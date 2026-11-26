@@ -277,10 +277,11 @@ export default function ShipPage() {
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
-                  aria-label={`Ship ${item.title || "this order"} on eBay (opens in a new tab)`}
+                  aria-label={`Print the shipping label for ${item.title || "this order"} on eBay (opens in a new tab)`}
+                  title="Opens this order in eBay Seller Hub — tap “Purchase shipping label” there"
                   className="flex items-center gap-1 text-xs font-medium text-[var(--accent-soft)] hover:underline flex-shrink-0 mt-0.5 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] lg:px-2.5 lg:py-1.5 lg:bg-[var(--accent-tint)] lg:no-underline"
                 >
-                  Ship
+                  Print label
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
