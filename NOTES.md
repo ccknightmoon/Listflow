@@ -1,5 +1,30 @@
 # Listflow — change notes
 
+## Nov 26, 2026 — `feat/phase-2` (sell more, think less) — based on `feat/phase-1`
+
+**Nothing applied to the live database; nothing sent to eBay.** Every automation below is OFF twice over: a Settings switch (default off) AND a Vercel env switch that must be exactly `1`.
+
+### What's done
+1. **Aging stock board** (Business → Aging stock): 0–30 / 31–60 / 61–90 / 90+ days, list value + cost tied up, per-item views/impressions, "lots of views → price problem / few views → title/photos", and what the ladder would do next. Read-only.
+2. **Price-drop ladder** (Settings → Automation → Price drops; migration 045): default 30/45/60 days → 10/15/20% off the ORIGINAL price, each step once, never below cost or $0.99, always above the Best Offer floor (eBay rejects a price at/below it), needs a floor or cost, 25/run, logged in `price_drop_log`. Mode "quiet price change" (env `PRICE_DROPS_ENABLED=1`) or "eBay sale with strikethrough price, 14 days" (env `MARKDOWN_SALES_ENABLED=1` + the sell.marketing permission).
+3. **Promoted listings** (opt-in; env `PROMOTED_LISTINGS_ENABLED=1` + sell.marketing): one cost-per-sale campaign "Listflow - promoted listings" at the chosen ad rate (2–20%, default 3%), Listflow items only; Settings spells out the cost ("at 3% a $30 sale costs $0.90").
+4. **Views & impressions** (`/api/ebay/traffic`, Analytics traffic report, last 30 days, read-only, needs sell.analytics.readonly).
+5. **Price from my own sold history** ("What did I sell these for?" under the draft price): same brand (+type/title words), real sold prices, range/typical/days to sell. "Use" only fills the box.
+6. **Tax export** (Business → Taxes): CSV per year or quarter — Schedule-C-style summary straight from eBay Finances (exact cents), every eBay money line, cost of goods sold. Formula-safe cells. "Prep material, not tax advice." Sync now stamps `drafts.sold_at` (migration 047) so COGS covers the full year going forward (eBay only gives ~90 days of item-level history).
+7. **AI reply drafts** on Messages: "Draft with AI" (listing facts only; never invents, never promises discounts, strips emails/phone numbers) + 5 templates. Only fills the box; Send is still its own tap + confirm.
+8. **Label link**: To-ship button is now "Print label" (opens the order on eBay; eBay's label API is whitelist-only).
+9. **"Sold!" phone alerts** (web push; Settings → Automation, per device): sent when the background sync sees a new sale. Needs `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (+ `VAPID_SUBJECT=mailto:you@…`), migrations 046 + 047. Dead devices are removed. "Instant" = as fast as the sync runs (5 min while the app is open, 10 min with the GitHub Action); true eBay push would need changing eBay notification settings (not done).
+
+### Not verified against live eBay (no writes allowed during development)
+Marketing API bodies (markdown sale, campaign, bulk ads) follow eBay's reference but were never sent. Keep `MARKDOWN_SALES_ENABLED` / `PROMOTED_LISTINGS_ENABLED` off until one sale/campaign has been tried and checked in Seller Hub. The quiet price-drop path reuses the same ReviseFixedPriceItem call as the existing price editor.
+
+### Migrations (NOT applied): 045, 046, 047 (idempotent; ran 040→047 twice in one PGlite DB).
+### New dependency: `web-push` (+ `@types/web-push`).
+### Env vars (all optional; unset = off): `PRICE_DROPS_ENABLED`, `MARKDOWN_SALES_ENABLED`, `PROMOTED_LISTINGS_ENABLED`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
+
+### Self-review (Phase 2)
+Every diff re-read against the rules. Flags: each automation needs setting ON + env `1` (+ eBay permission for marketing) — tested both ways, and a preview can never send ✓. Floor/cost: ladder tests cover cost clamp, floor+1¢, at-floor skip, never-raise, no-compounding; sale % is re-derived so the sale price ≥ the planned price ✓. No eBay writes ✓. Additive migrations ✓. Protected flows: sync pass only gained a try/catch'd `recordSales` after classification (sync tests unchanged and green); price editor untouched (new shared `ebay-price.ts` instead of refactoring the route); Messages send path untouched. Found + fixed in review: React purity lint error (Date.now in render), circular import (Switch moved to its own file), fake DB lacked delete. Results: **1015 tests green**, `tsc` clean, `eslint` 0 errors (16 warnings = main), `next build` clean.
+
 ## Nov 26, 2026 — `fix/auto-import` (listings made in the eBay app come in automatically)
 
 Base: `main` 6fd189c (= live production deploy dpl_AZFMM1Yz…, READY, no runtime errors since deploy). Sel's Home said "50 items are live on eBay but not in Listflow" with a Bring-into-Listflow button per item, "Stale listings 1018" and "1031 to do" for a 1,248-listing store.
