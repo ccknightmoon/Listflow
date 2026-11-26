@@ -6,6 +6,7 @@ import PriceFloorFields from "@/components/PriceFloorFields";
 import DraftExtrasFields from "@/components/DraftExtrasFields";
 import { useStorageSettings } from "@/components/StorageSettings";
 import { locationFor, showsLocationField } from "@/lib/storage-locations";
+import OwnSalesPanel from "@/components/OwnSalesPanel";
 import StoreIntroHint from "@/components/StoreIntroHint";
 import { checkPriceAndFloor, moneyText } from "@/lib/offer-floor";
 import Sheet from "@/components/Sheet";
@@ -1433,6 +1434,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           onFloorChange={setFloor}
         />
         <CompsPanel draftId={id} title={title} brand={brand} size={size} condition={condition} onUsePrice={(p) => setPrice(String(p))} />
+        <OwnSalesPanel title={title} brand={brand} itemType={itemType} size={size} onUsePrice={(p) => setPrice(String(p))} />
         <div>
           <label className="text-xs text-[var(--text-secondary)] mb-1 block">Cost (what you paid, optional)</label>
           <CurrencyInput value={cost} onChange={setCost} placeholder="0.00" aria-label="What you paid" />
