@@ -28,3 +28,14 @@ describe("Phase 2 pieces", () => {
     expect(renderToString(createElement(SaleAlertsSettings))).toContain('aria-checked="false"');
   });
 });
+
+import ReplyHelpers from "./ReplyHelpers";
+
+describe("reply helpers", () => {
+  it("only fill the box (no send button of their own)", () => {
+    const html = renderToString(createElement(ReplyHelpers, { question: "Pit to pit?", itemId: "123456789", onFill: () => {} }));
+    expect(html).toContain("Draft with AI");
+    expect(html).toContain("Fills the box only");
+    expect(html).not.toMatch(/>\s*Send/);
+  });
+});
