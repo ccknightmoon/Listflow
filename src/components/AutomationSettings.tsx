@@ -9,7 +9,15 @@ import { apiFetch } from "@/lib/api";
 import { SKIP_LABELS, type AutoOfferSettings, type OfferPlan } from "@/lib/auto-offers";
 import { formatMoney } from "@/lib/format";
 
-interface AutomationResponse { autoOffers: AutoOfferSettings | null; autoOffersLive: boolean; learnFixes: boolean | null }
+interface AgingS { enabled: boolean; mode: "price" | "sale"; steps: Array<{ days: number; percent: number }> }
+interface AutomationResponse {
+  autoOffers: AutoOfferSettings | null;
+  autoOffersLive: boolean;
+  learnFixes: boolean | null;
+  aging?: AgingS | null;
+  promoted?: { enabled: boolean; adRate: number } | null;
+  live?: { drops: boolean; sales: boolean; promoted: boolean };
+}
 interface PreviewResponse { available: boolean; reason?: string; plan?: OfferPlan; log?: Array<{ ebay_listing_id: string; discount_percent: number; offer_price: number | null; status: string; created_at: string }> }
 
 export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
@@ -143,6 +151,55 @@ export default function AutomationSettings() {
               </div>
             )}
           </div>
+        )}
+      </div>
+
+      {/* Price drops for aging items */}
+      <div className="card p-3" data-testid="aging-settings">
+        <div className="flex items-center gap-3">
+          <div className="flex-1">
+            <p className="text-sm font-medium">Price drops for old listings</p>
+            <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+              Once a day: {(data.aging?.steps ?? []).map((st) => `${st.days} days → ${st.percent}% off`).join(", ") || "30/45/60 days → 10/15/20% off"} (each step once, off the original price). Never below the floor or cost.
+            </p>
+          </div>
+          {data.aging && <Switch label="Price drops" checked={data.aging.enabled} onChange={(v) => void save({ aging: { enabled: v } }, { ...data, aging: { ...data.aging!, enabled: v } })} />}
+        </div>
+        {data.aging === null || data.aging === undefined ? (
+          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Needs a one-time database update (migration 045).</p>
+        ) : (
+          <div className="mt-2 flex flex-col gap-1 text-xs" style={{ opacity: data.aging.enabled ? 1 : 0.6 }}>
+            <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "price"} onChange={() => void save({ aging: { mode: "price" } }, { ...data, aging: { ...data.aging!, mode: "price" } })} /> Lower the price quietly</label>
+            <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "sale"} onChange={() => void save({ aging: { mode: "sale" } }, { ...data, aging: { ...data.aging!, mode: "sale" } })} /> Run an eBay sale instead (buyers see the strikethrough “was” price; 14 days; needs the extra eBay permission)</label>
+            <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>See exactly what would change under Business → Aging stock. Items need a floor or cost.</p>
+            {data.live && !(data.aging.mode === "price" ? data.live.drops : data.live.sales) && (
+              <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Safety switch: {data.aging.mode === "price" ? "PRICE_DROPS_ENABLED" : "MARKDOWN_SALES_ENABLED"} isn&apos;t set on the server, so nothing changes yet.</p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Promoted listings */}
+      <div className="card p-3" data-testid="promoted-settings">
+        <div className="flex items-center gap-3">
+          <div className="flex-1">
+            <p className="text-sm font-medium">Promoted listings</p>
+            <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+              Puts your Listflow items in one eBay ad campaign. You pay only when an item sells through the ad:
+              at {data.promoted?.adRate ?? 3}% a $30 sale (with shipping) costs ${(30 * (data.promoted?.adRate ?? 3) / 100).toFixed(2)}.
+            </p>
+          </div>
+          {data.promoted && <Switch label="Promoted listings" checked={data.promoted.enabled} onChange={(v) => void save({ promoted: { enabled: v } }, { ...data, promoted: { ...data.promoted!, enabled: v } })} />}
+        </div>
+        {data.promoted ? (
+          <label className="flex items-center gap-2 text-xs mt-2">Ad rate
+            <select className="input py-1" value={data.promoted.adRate} onChange={(e) => void save({ promoted: { adRate: Number(e.target.value) } }, { ...data, promoted: { ...data.promoted!, adRate: Number(e.target.value) } })}>
+              {[2, 2.5, 3, 4, 5, 6, 8, 10].map((r) => <option key={r} value={r}>{r}%</option>)}
+            </select>
+            {data.live && !data.live.promoted && <span style={{ color: "var(--text-tertiary)" }}>(PROMOTED_LISTINGS_ENABLED isn&apos;t set on the server — nothing is promoted yet)</span>}
+          </label>
+        ) : (
+          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Needs a one-time database update (migration 045).</p>
         )}
       </div>
 

@@ -11,6 +11,7 @@ import { importAfterSync } from "@/lib/ebay-auto-import-sync";
 import { sendBackupEmail } from "@/lib/email";
 import { autoOffersLive } from "@/lib/auto-offers";
 import { runAutoOffers } from "@/lib/auto-offers-server";
+import { envOn, runAging } from "@/lib/aging-server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -108,6 +109,28 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Aging automation (Phase 2): price-drop ladder / markdown sale /
+  // promoted listings. Each needs its env switch AND the seller's setting
+  // (runAging re-checks both); floor/cost protected.
+  const aging: Array<{ userId: string; done?: number; failed?: number; promoted?: number; reason?: string }> = [];
+  if (envOn("PRICE_DROPS_ENABLED") || envOn("MARKDOWN_SALES_ENABLED") || envOn("PROMOTED_LISTINGS_ENABLED")) {
+    for (const row of rows) {
+      try {
+        const connection = {
+          userId: row.user_id,
+          ebayUserId: row.ebay_user_id,
+          refreshToken: decryptToken(row.encrypted_refresh_token),
+          grantedScopes: (row as { granted_scopes?: string | null }).granted_scopes ?? null,
+          policies: {},
+        };
+        const r = await runAging({ db: supabase, logDb: supabase, connection }, row.user_id, { send: true });
+        aging.push({ userId: row.user_id, done: r.done, failed: r.failed, promoted: r.promoted, reason: r.reason });
+      } catch (e) {
+        aging.push({ userId: row.user_id, reason: (e as Error).message });
+      }
+    }
+  }
+
   // Weekly backup piggybacks on this daily cron (the free plan's two cron
   // slots are both used). Runs only when the last backup is ~a week old.
   const backup = await maybeRunWeeklyBackup(supabase, {
@@ -119,5 +142,5 @@ export async function GET(req: NextRequest) {
     },
   }).catch((e) => ({ ran: false, reason: (e as Error).message }));
 
-  return NextResponse.json({ date: today, results, autoOffers, backup });
+  return NextResponse.json({ date: today, results, autoOffers, aging, backup });
 }

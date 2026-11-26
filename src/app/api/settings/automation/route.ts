@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { autoOffersLive, settingsFromRow } from "@/lib/auto-offers";
+import { agingSettingsFromRow, parseSteps } from "@/lib/aging";
+import { envOn } from "@/lib/aging-server";
+import { isValidAdRate } from "@/lib/ebay-marketing";
 
 export const runtime = "nodejs";
 
@@ -9,20 +12,26 @@ export const runtime = "nodejs";
 // until the seller turns it on.
 //   autoOffers   -> migration 042
 //   learnFixes   -> migration 043
+//   aging/promo  -> migration 045 (price drops, markdown sales, promoted listings)
 const AUTO_COLS = "auto_offers_enabled, auto_offers_percent, auto_offers_min_days, auto_offers_all_items, auto_offers_repeat_days";
 
 export async function GET() {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
   const { supabase, user } = auth;
-  const [auto, learn] = await Promise.all([
+  const [auto, learn, aging] = await Promise.all([
     supabase.from("app_settings").select(AUTO_COLS).eq("user_id", user.id).maybeSingle(),
     supabase.from("app_settings").select("learn_fixes_enabled").eq("user_id", user.id).maybeSingle(),
+    supabase.from("app_settings").select("price_drops_enabled, price_drop_mode, price_drop_steps, promoted_enabled, promoted_ad_rate").eq("user_id", user.id).maybeSingle(),
   ]);
+  const ar = (aging.data ?? {}) as Record<string, unknown>;
   return NextResponse.json({
     autoOffers: auto.error ? null : settingsFromRow(auto.data as Record<string, unknown> | null),
     autoOffersLive: autoOffersLive(),
     learnFixes: learn.error ? null : (learn.data as { learn_fixes_enabled?: boolean } | null)?.learn_fixes_enabled === true,
+    aging: aging.error ? null : agingSettingsFromRow(ar),
+    promoted: aging.error ? null : { enabled: ar.promoted_enabled === true, adRate: Number(ar.promoted_ad_rate ?? 3) },
+    live: { drops: envOn("PRICE_DROPS_ENABLED"), sales: envOn("MARKDOWN_SALES_ENABLED"), promoted: envOn("PROMOTED_LISTINGS_ENABLED") },
   });
 }
 
@@ -50,11 +59,22 @@ export async function PATCH(req: NextRequest) {
     if (typeof body.learnFixes !== "boolean") return bad("learnFixes");
     patch.learn_fixes_enabled = body.learnFixes;
   }
+  const g = body.aging as Record<string, unknown> | undefined;
+  if (g && typeof g === "object") {
+    if (g.enabled !== undefined) { if (typeof g.enabled !== "boolean") return bad("aging.enabled"); patch.price_drops_enabled = g.enabled; }
+    if (g.mode !== undefined) { if (g.mode !== "price" && g.mode !== "sale") return bad("aging.mode"); patch.price_drop_mode = g.mode; }
+    if (g.steps !== undefined) { const st = parseSteps(g.steps); if (!st) return bad("ladder (1–5 steps, days 7–365 and % 5–50, both going up)"); patch.price_drop_steps = st; }
+  }
+  const pr = body.promoted as Record<string, unknown> | undefined;
+  if (pr && typeof pr === "object") {
+    if (pr.enabled !== undefined) { if (typeof pr.enabled !== "boolean") return bad("promoted.enabled"); patch.promoted_enabled = pr.enabled; }
+    if (pr.adRate !== undefined) { if (!isValidAdRate(pr.adRate)) return bad("ad rate (2–20%)"); patch.promoted_ad_rate = pr.adRate; }
+  }
   if (!Object.keys(patch).length) return NextResponse.json({ error: "Nothing to change." }, { status: 400 });
   const { error } = await supabase.from("app_settings").upsert({ user_id: user.id, ...patch }, { onConflict: "user_id" });
   if (error) {
-    const pending = /auto_offers|learn_fixes/.test(error.message ?? "") || error.code === "PGRST204" || error.code === "42703";
-    return NextResponse.json({ error: pending ? "This setting needs a one-time database update (migrations 042/043)." : "Couldn't save.", needsMigration: pending }, { status: pending ? 409 : 500 });
+    const pending = /auto_offers|learn_fixes|price_drop|promoted_/.test(error.message ?? "") || error.code === "PGRST204" || error.code === "42703";
+    return NextResponse.json({ error: pending ? "This setting needs a one-time database update (migrations 042/043/045)." : "Couldn't save.", needsMigration: pending }, { status: pending ? 409 : 500 });
   }
   return NextResponse.json({ ok: true });
 }

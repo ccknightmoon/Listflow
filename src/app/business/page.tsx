@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import HaulsPanel from "@/components/business/HaulsPanel";
+import AgingPanel from "@/components/business/AgingPanel";
 
-// Business: the money side of reselling. Phase 1: hauls + profit.
-const TABS = [{ id: "hauls", label: "Hauls & profit" }] as const;
+// Business: the money side of reselling. Hauls + profit (Phase 1); aging
+// stock with views and the price-drop ladder preview (Phase 2).
+const TABS = [{ id: "hauls", label: "Hauls & profit" }, { id: "aging", label: "Aging stock" }] as const;
 type TabId = (typeof TABS)[number]["id"];
 
 export default function BusinessPage() {
@@ -29,6 +31,7 @@ export default function BusinessPage() {
         ))}
       </div>
       {tab === "hauls" && <HaulsPanel />}
+      {tab === "aging" && <AgingPanel />}
     </main>
   );
 }
