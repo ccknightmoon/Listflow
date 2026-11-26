@@ -4,6 +4,7 @@ import { autoOffersLive, settingsFromRow } from "@/lib/auto-offers";
 import { agingSettingsFromRow, parseSteps } from "@/lib/aging";
 import { envOn } from "@/lib/aging-server";
 import { isValidAdRate } from "@/lib/ebay-marketing";
+import { automationSwitches } from "@/lib/automation-status";
 
 export const runtime = "nodejs";
 
@@ -32,6 +33,8 @@ export async function GET() {
     aging: aging.error ? null : agingSettingsFromRow(ar),
     promoted: aging.error ? null : { enabled: ar.promoted_enabled === true, adRate: Number(ar.promoted_ad_rate ?? 3) },
     live: { drops: envOn("PRICE_DROPS_ENABLED"), sales: envOn("MARKDOWN_SALES_ENABLED"), promoted: envOn("PROMOTED_LISTINGS_ENABLED") },
+    // On/off only, never the values.
+    switches: automationSwitches().map(({ env, label, on }) => ({ env, label, on })),
   });
 }
 

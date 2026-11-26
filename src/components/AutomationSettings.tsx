@@ -20,6 +20,7 @@ interface AutomationResponse {
   aging?: AgingS | null;
   promoted?: { enabled: boolean; adRate: number } | null;
   live?: { drops: boolean; sales: boolean; promoted: boolean };
+  switches?: Array<{ env: string; label: string; on: boolean }>;
 }
 interface PreviewResponse { available: boolean; reason?: string; plan?: OfferPlan; log?: Array<{ ebay_listing_id: string; discount_percent: number; offer_price: number | null; status: string; created_at: string }> }
 
@@ -211,6 +212,12 @@ export default function AutomationSettings() {
         </div>
         {data.learnFixes !== null && <Switch label="Learn my fixes" checked={data.learnFixes} onChange={(v) => void save({ learnFixes: v }, { ...data, learnFixes: v })} />}
       </div>
+      {data.switches && (
+        <details className="text-[11px]" data-testid="server-switches">
+          <summary>Server safety switches (set in Vercel)</summary>
+          <ul className="mt-1">{data.switches.map((s) => <li key={s.env}>{s.on ? "● On" : "○ Off"} — {s.label} <code>{s.env}</code></li>)}</ul>
+        </details>
+      )}
       {msg && <p className="text-[11px]" role="status" style={{ color: "var(--text-tertiary)" }}>{msg}</p>}
     </div>
   );

@@ -45,7 +45,7 @@ import { allowRequest, clientIp, rateLimitConfig, rateTier } from "@/lib/rate-li
 // — that would have made every API route reachable with zero
 // authentication, reopening exactly the bypass this middleware was
 // rewritten to close. Do not reintroduce a blanket "/api" public rule.
-const PUBLIC_PATHS = ["/", "/login", "/privacy", "/terms", "/forgot-password", "/reset-password", "/manifest.webmanifest", "/sw.js"];
+const PUBLIC_PATHS = ["/", "/login", "/privacy", "/terms", "/forgot-password", "/reset-password", "/manifest.webmanifest", "/sw.js", "/api/health"];
 // "/api/ebay/account-deletion": eBay's Marketplace Account Deletion
 // notifications (signed by eBay, verified in the route itself).
 // "/api/billing/webhook": Stripe events (Stripe-Signature verified in the route).

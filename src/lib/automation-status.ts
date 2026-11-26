@@ -1,0 +1,22 @@
+// One place listing every Phase 1–3 server switch, so Settings and the
+// health check can show what's on without exposing any secret values.
+// Every switch is OFF unless its env var is set (exactly "1" for the
+// automation switches). Tested: all default to off.
+export interface Switch { env: string; label: string; on: boolean }
+
+type Env = Record<string, string | undefined>;
+
+export function automationSwitches(env: Env = process.env): Switch[] {
+  const one = (k: string) => env[k] === "1";
+  const set = (k: string) => !!env[k]?.trim();
+  return [
+    { env: "AUTO_OFFERS_ENABLED", label: "Automatic offers to watchers can send", on: one("AUTO_OFFERS_ENABLED") },
+    { env: "PRICE_DROPS_ENABLED", label: "Price-drop ladder can change prices", on: one("PRICE_DROPS_ENABLED") },
+    { env: "MARKDOWN_SALES_ENABLED", label: "eBay markdown sales can be created", on: one("MARKDOWN_SALES_ENABLED") },
+    { env: "PROMOTED_LISTINGS_ENABLED", label: "Promoted listings can be created", on: one("PROMOTED_LISTINGS_ENABLED") },
+    { env: "AI_ESCALATION_MODEL", label: "Stronger AI model for hard items", on: set("AI_ESCALATION_MODEL") },
+    { env: "PHOTO_LEGACY_OWNER_ID", label: "Old shared photo folder can be cleaned", on: set("PHOTO_LEGACY_OWNER_ID") },
+    { env: "VAPID_PUBLIC_KEY", label: "Sold! phone alerts can be sent", on: set("VAPID_PUBLIC_KEY") && set("VAPID_PRIVATE_KEY") },
+    { env: "BILLING_ENABLED", label: "Billing (Stripe test mode)", on: one("BILLING_ENABLED") || env.BILLING_ENABLED === "true" },
+  ];
+}
