@@ -49,3 +49,14 @@ describe("voice note result", () => {
     expect(html).toContain("Add to flaws: small hole");
   });
 });
+
+import CrossListPanel from "./CrossListPanel";
+
+describe("cross-list panel", () => {
+  it("copy-ready only, links to the site's own sell page, no posting", () => {
+    const html = renderToString(createElement(CrossListPanel, { draftId: "d", listedOn: [], item: { title: "Lacoste Polo", description: "Nice", price: 40, ebayFeePercent: 13.6, floor: null, cost: 10, photoUrls: ["https://x/1.jpg"] } }));
+    expect(html).toContain("doesn&#x27;t post for you");
+    expect(html).toContain("https://poshmark.com/create-listing");
+    expect(html).toContain("I listed it on");
+  });
+});

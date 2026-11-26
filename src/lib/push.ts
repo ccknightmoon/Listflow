@@ -13,7 +13,7 @@ export interface SaleAlertItem { listingId: string; title: string }
 
 /** Notification text: one sale -> its title; several -> a count. */
 export function saleAlertPayload(items: SaleAlertItem[]): { title: string; body: string; url: string } {
-  if (items.length === 1) return { title: "Sold! 🎉", body: items[0].title.slice(0, 120), url: "/ship" };
+  if (items.length === 1) return { title: "Sold! 🎉", body: items[0].title.slice(0, 200), url: "/ship" };
   return { title: `Sold ${items.length} items 🎉`, body: items.slice(0, 3).map((i) => i.title.slice(0, 40)).join(" · "), url: "/ship" };
 }
 

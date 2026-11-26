@@ -8,6 +8,8 @@ import { useStorageSettings } from "@/components/StorageSettings";
 import { locationFor, showsLocationField } from "@/lib/storage-locations";
 import OwnSalesPanel from "@/components/OwnSalesPanel";
 import VoiceNote from "@/components/VoiceNote";
+import CrossListPanel from "@/components/CrossListPanel";
+import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 import StoreIntroHint from "@/components/StoreIntroHint";
 import { checkPriceAndFloor, moneyText } from "@/lib/offer-floor";
 import Sheet from "@/components/Sheet";
@@ -191,7 +193,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   // Bin + auto-offer opt-in (migrations 041/042); undefined = column not there yet.
   // Settings → Storage & pick list (OFF by default = no location field).
   const storage = useStorageSettings();
-  const [extras, setExtras] = useState<{ bin: string | null | undefined; optIn: boolean | undefined } | null>(null);
+  const [extras, setExtras] = useState<{ bin: string | null | undefined; optIn: boolean | undefined; crosslisted?: Array<"poshmark" | "mercari" | "depop"> } | null>(null);
   const [customSku, setCustomSku] = useState("");
   const initialCustomSku = useRef<string | null>(null);
   const [itemType, setItemType] = useState("");
@@ -266,6 +268,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         setExtras({
           bin: "bin_location" in d ? ((d.bin_location as string | null) ?? null) : undefined,
           optIn: "auto_offer_opt_in" in d ? !!d.auto_offer_opt_in : undefined,
+          crosslisted: "crosslisted_on" in d && Array.isArray(d.crosslisted_on) ? (d.crosslisted_on as Array<"poshmark" | "mercari" | "depop">) : undefined,
         });
         const loadedSku = str(d.custom_sku).trim();
         initialCustomSku.current = loadedSku || null;
@@ -1540,6 +1543,15 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           />
         </div>
       </div>
+
+      {extras && (
+        <CrossListPanel
+          key={`x-${id}`}
+          draftId={id}
+          listedOn={extras.crosslisted}
+          item={{ title, description, price: priceCheck.price, ebayFeePercent: EBAY_STANDARD_FEE_PERCENT, floor: priceCheck.floor, cost: cost ? Number(cost) : null, brand, size, condition, flaws, photoUrls }}
+        />
+      )}
 
       <SpecificsEditor
         aspects={specifics?.aspects ?? {}}

@@ -4,6 +4,7 @@
 //  2. Phone alert to the seller's devices (web push; migration 046 + VAPID keys).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendSaleAlerts } from "@/lib/push";
+import { delistReminder, type Platform } from "@/lib/crosslist";
 
 export async function recordSales(db: SupabaseClient, userId: string, listingIds: string[], nowIso: string): Promise<{ stamped: number; pushed: number }> {
   if (!listingIds.length) return { stamped: 0, pushed: 0 };
@@ -22,7 +23,16 @@ export async function recordSales(db: SupabaseClient, userId: string, listingIds
   let pushed = 0;
   try {
     // Only items newly stamped (or every sold id when 047 isn't there) -> no repeat alerts.
-    const items = rows.length ? rows.map((r) => ({ listingId: r.ebay_listing_id, title: r.title ?? "An item" })) : [];
+    // Cross-listed elsewhere (migration 048)? Put the take-down reminder in the alert.
+    const elsewhere = new Map<string, Platform[]>();
+    if (rows.length) {
+      const { data: x, error: xErr } = await db.from("drafts").select("ebay_listing_id, crosslisted_on").eq("user_id", userId).in("ebay_listing_id", rows.map((r) => r.ebay_listing_id));
+      if (!xErr) for (const r of x ?? []) elsewhere.set(String(r.ebay_listing_id), (r.crosslisted_on as Platform[]) ?? []);
+    }
+    const items = rows.map((r) => {
+      const note = delistReminder(elsewhere.get(r.ebay_listing_id));
+      return { listingId: r.ebay_listing_id, title: `${r.title ?? "An item"}${note ? ` — ${note}` : ""}` };
+    });
     if (items.length) pushed = await sendSaleAlerts(db, userId, items);
   } catch { /* push is optional */ }
   return { stamped, pushed };

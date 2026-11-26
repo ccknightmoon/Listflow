@@ -148,12 +148,13 @@ export async function GET(req: Request) {
   // 041 (no bin_location / storage_settings) still works.
   const { data: st, error: stErr } = await supabase.from("app_settings").select("storage_settings").maybeSingle();
   const storage = stErr ? STORAGE_DEFAULTS : storageFromRow((st as { storage_settings?: unknown } | null)?.storage_settings);
-  const picked: (typeof items[number] & { location: string | null; sku: string | null; draftId: string | null })[] =
-    items.map((i) => ({ ...i, location: null, sku: null, draftId: null }));
+  const picked: (typeof items[number] & { location: string | null; sku: string | null; draftId: string | null; crosslistedOn: string[] })[] =
+    items.map((i) => ({ ...i, location: null, sku: null, draftId: null, crosslistedOn: [] }));
   if (includeThumbnails && picked.length > 0) {
     const ids = [...new Set(picked.map((i) => i.listingId).filter(Boolean))];
     let rows: Array<Record<string, unknown>> | null = null;
-    const withBin = await supabase.from("drafts").select("id, ebay_listing_id, custom_sku, bin_location").in("ebay_listing_id", ids);
+    const withAll = await supabase.from("drafts").select("id, ebay_listing_id, custom_sku, bin_location, crosslisted_on").in("ebay_listing_id", ids);
+    const withBin = withAll.error ? await supabase.from("drafts").select("id, ebay_listing_id, custom_sku, bin_location").in("ebay_listing_id", ids) : withAll;
     if (!withBin.error) rows = withBin.data;
     else {
       const noBin = await supabase.from("drafts").select("id, ebay_listing_id, custom_sku").in("ebay_listing_id", ids);
@@ -165,6 +166,7 @@ export async function GET(req: Request) {
       if (r) {
         it.draftId = (r.id as string) ?? null;
         it.sku = (r.custom_sku as string | null) ?? null;
+        it.crosslistedOn = Array.isArray(r.crosslisted_on) ? (r.crosslisted_on as string[]) : [];
       }
       it.location = locationFor({ sku: it.sku, location: (r?.bin_location as string | null | undefined) ?? null }, storage);
     }

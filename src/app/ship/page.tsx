@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ExternalLink, ListChecks, Loader2, Package, Printer, RefreshCw, Shirt } from "lucide-react";
 import { groupPickList, sortPickList, STORAGE_DEFAULTS, UNASSIGNED, type StorageSettings } from "@/lib/storage-locations";
+import { delistReminder, type Platform } from "@/lib/crosslist";
 import Toast from "@/components/Toast";
 import { apiFetch } from "@/lib/api";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
@@ -32,6 +33,8 @@ interface ShipItem {
   /** From the item's draft + Settings → Storage & pick list; null = none. */
   location?: string | null;
   sku?: string | null;
+  /** Also listed on these sites (Phase 3). */
+  crosslistedOn?: string[];
 }
 
 function daysSince(dateStr: string): number {
@@ -238,6 +241,9 @@ export default function ShipPage() {
 
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium truncate">{item.title || "Unknown item"}</p>
+                  {delistReminder(item.crosslistedOn as Platform[] | undefined) && (
+                    <p className="text-[11px] mt-0.5 font-medium" style={{ color: "var(--danger)" }} data-testid="delist-reminder">{delistReminder(item.crosslistedOn as Platform[] | undefined)}</p>
+                  )}
                   {(item.location || item.sku) && (
                     <p className="text-[11px] mt-0.5 flex gap-2 flex-wrap" style={{ color: "var(--text-secondary)" }} data-testid="ship-location">
                       {item.sku && <span className="font-mono">SKU {item.sku}</span>}
