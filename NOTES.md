@@ -1,5 +1,24 @@
 # Listflow — change notes
 
+## Nov 26, 2026 — `feat/phase-3` (scale and open the doors) — based on `feat/phase-2`
+
+**Nothing applied to the live database; nothing sent to eBay or any other site.**
+
+### What's done
+1. **Offline capture** (Batch upload): with no signal the batch camera keeps working (photos are already kept on the phone by batch recovery / IndexedDB), uploads wait instead of burning their 3 retries, a banner says how many photos are waiting, and they upload by themselves when the connection is back. The service worker now also caches the `/batch-upload` page so it opens offline. AI analysis still needs a connection (the banner says so).
+2. **Voice notes** (draft editor, under Flaws): hold to talk → OpenAI transcription (`whisper-1`; `OPENAI_TRANSCRIBE_MODEL` to change; counts 1 AI use) → measurements / flaws / era parsed locally → one-tap "Add to description / flaws". Nothing changes until tapped.
+3. **Safe cross-listing helpers** (draft editor → "Cross-list to Poshmark / Mercari / Depop"): copy-ready title + description (+ Depop hashtags), photo links, and a price that keeps about the eBay net and never goes under break-even (fees: Posh $2.95 <$15 else 20%; Mercari ~10%; Depop ~3.3% + $0.45 — check current fees). Links to each site's own sell page. **No bots, no automated posting.** "I listed it on …" (migration 048) → To-ship and the Sold! alert say "Remove it from Poshmark … so it can't sell twice."
+4. **Tests + monitoring**: guard test that every new automation is OFF with an empty environment (and only an exact `1` turns eBay-writing switches on); guard test that every migration 040+ is additive/re-runnable with a rollback note; public `/api/health` (200/503 + db check + version, nothing private) for an outside uptime monitor; Settings → Automation → "Server safety switches" shows which are on (never the values).
+5. **Multi-seller readiness**: "Get set up" checklist on Home for new accounts (connect eBay → policies → first photo → first listing; hidden once done); LAUNCH-READINESS.md updated. Billing unchanged behind `BILLING_ENABLED`.
+
+### Migration (NOT applied): 048 (`drafts.crosslisted_on`). All of 040→048 ran twice in one PGlite database.
+
+### Self-review (Phase 3)
+Re-read every diff (and the full main→phase-3 list of modified files: 40 existing files touched, each change additive or behind a check). Rules: no automation acts on eBay without Sel ✓ (cross-listing never posts anywhere); floor/cost respected (cross-list price ≥ break-even, tested) ✓; additive migration ✓; protected flows: batch upload only gained the offline wait/retry (uploads still go through the same `startBackgroundUploads`), the draft editor only gained self-contained panels, ship route keeps working without migrations 041/048. Found + fixed in review: Poshmark price rounding at the $15 jump (lowest price search), one render test tripped by React SSR text markers. Results: **1042 tests green (149 files; main had 913)**, `tsc` clean, `eslint` 0 errors (16 warnings = main), `next build` clean.
+
+### How to resume / what's next
+All three branches are in `~/Downloads/listflow` (fetched from the sandbox clone). Next candidates: eBay sandbox end-to-end tests (Playwright), helper logins (G3), staging Supabase project, eBay Growth Check, try one markdown sale + one promoted campaign by hand before turning those env switches on.
+
 ## Nov 26, 2026 — `feat/phase-2` (sell more, think less) — based on `feat/phase-1`
 
 **Nothing applied to the live database; nothing sent to eBay.** Every automation below is OFF twice over: a Settings switch (default off) AND a Vercel env switch that must be exactly `1`.
