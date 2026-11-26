@@ -8,3 +8,23 @@ describe("Phase 2 screens", () => {
     expect(renderToString(createElement(AgingPanel))).toContain("Loading your live listings");
   });
 });
+
+import TaxPanel from "./business/TaxPanel";
+import { OwnSalesView } from "./OwnSalesPanel";
+import SaleAlertsSettings from "./SaleAlertsSettings";
+
+describe("Phase 2 pieces", () => {
+  it("tax panel says it's not tax advice and offers a download", () => {
+    const html = renderToString(createElement(TaxPanel, { thisYear: 2026 }));
+    expect(html).toContain("not tax advice");
+    expect(html).toContain("/api/business/tax-export?year=2026");
+  });
+  it("own sales view", () => {
+    expect(renderToString(createElement(OwnSalesView, { summary: null, onUsePrice: () => {} }))).toContain("haven&#x27;t sold anything like this");
+    const html = renderToString(createElement(OwnSalesView, { summary: { count: 3, low: 28, high: 35, median: 30, avgDaysToSell: 12, matches: [] }, onUsePrice: () => {} }));
+    expect(html).toContain("~12 days");
+  });
+  it("sale alerts switch starts off", () => {
+    expect(renderToString(createElement(SaleAlertsSettings))).toContain('aria-checked="false"');
+  });
+});

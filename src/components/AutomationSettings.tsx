@@ -8,6 +8,9 @@ import { Loader2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { SKIP_LABELS, type AutoOfferSettings, type OfferPlan } from "@/lib/auto-offers";
 import { formatMoney } from "@/lib/format";
+import SaleAlertsSettings from "@/components/SaleAlertsSettings";
+import Switch from "@/components/Switch";
+export { default as Switch } from "@/components/Switch";
 
 interface AgingS { enabled: boolean; mode: "price" | "sale"; steps: Array<{ days: number; percent: number }> }
 interface AutomationResponse {
@@ -20,15 +23,6 @@ interface AutomationResponse {
 }
 interface PreviewResponse { available: boolean; reason?: string; plan?: OfferPlan; log?: Array<{ ebay_listing_id: string; discount_percent: number; offer_price: number | null; status: string; created_at: string }> }
 
-export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
-  return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)}
-      className="relative w-10 h-6 rounded-full flex-none transition-colors"
-      style={{ background: checked ? "var(--accent)" : "var(--glass-line)", opacity: disabled ? 0.5 : 1 }}>
-      <span className="absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all" style={{ left: checked ? 18 : 2 }} />
-    </button>
-  );
-}
 
 interface CorrectionsResponse { available: boolean; minRepeats?: number; corrections: Array<{ field: string; from: string; to: string; count: number }> }
 
@@ -202,6 +196,8 @@ export default function AutomationSettings() {
           <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Needs a one-time database update (migration 045).</p>
         )}
       </div>
+
+      <SaleAlertsSettings />
 
       {/* Learn my fixes */}
       <div className="card p-3 flex items-center gap-3">

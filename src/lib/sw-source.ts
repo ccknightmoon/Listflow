@@ -100,5 +100,27 @@ self.addEventListener("fetch", (event) => {
   }
   if (isStatic(url)) event.respondWith(staticFirst(req));
 });
+
+// Phase 2: "Sold!" phone alerts (web push). Only shows what the server sent;
+// tapping opens the To-ship list (same origin only).
+self.addEventListener("push", (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { data = {}; }
+  const title = typeof data.title === "string" ? data.title.slice(0, 80) : "Listflow";
+  const body = typeof data.body === "string" ? data.body.slice(0, 200) : "";
+  const url = typeof data.url === "string" && data.url.startsWith("/") && !data.url.startsWith("//") ? data.url : "/ship";
+  event.waitUntil(self.registration.showNotification(title, { body, icon: "/icon.png", badge: "/icon.png", data: { url } }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || "/ship";
+  event.waitUntil((async () => {
+    for (const c of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) {
+      if ("focus" in c) { c.navigate(url); return c.focus(); }
+    }
+    return self.clients.openWindow(url);
+  })());
+});
 `;
 }

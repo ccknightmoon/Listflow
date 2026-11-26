@@ -19,12 +19,14 @@
     "next": "16.4.6",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "resend": "^6.38.1"
+    "resend": "^6.38.1",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@types/node": "^20.12.12",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
+    "@types/web-push": "^3.6.4",
     "autoprefixer": "^10.4.19",
     "eslint": "^9.37.0",
     "eslint-config-next": "16.4.6",

@@ -5,10 +5,11 @@ export type Row = Record<string, unknown>;
 export function fakeDb(tables: Record<string, Row[] | { error: { code?: string; message: string } }>) {
   const inserts: Array<{ table: string; row: Row }> = [];
   const updates: Array<{ table: string; patch: Row }> = [];
+  const deletes: Array<{ table: string }> = [];
   function from(table: string) {
     const filters: Array<(r: Row) => boolean> = [];
     let single = false;
-    let op: "select" | "update" = "select";
+    let op: "select" | "update" | "delete" = "select";
     let patch: Row = {};
     const b = {
       select: () => b,
@@ -24,6 +25,7 @@ export function fakeDb(tables: Record<string, Row[] | { error: { code?: string; 
       maybeSingle: () => ((single = true), b),
       single: () => ((single = true), b),
       update: (p: Row) => ((op = "update"), (patch = p), b),
+      delete: () => ((op = "delete"), b),
       insert: (row: Row) => (inserts.push({ table, row }), Promise.resolve({ error: null })),
       upsert: (row: Row) => (inserts.push({ table, row }), Promise.resolve({ error: null })),
       then(resolve: (v: unknown) => void) {
@@ -31,10 +33,11 @@ export function fakeDb(tables: Record<string, Row[] | { error: { code?: string; 
         if (t && !Array.isArray(t)) return resolve({ data: null, error: t.error });
         const rows = (t ?? []).filter((r) => filters.every((f) => f(r)));
         if (op === "update") { updates.push({ table, patch }); rows.forEach((r) => Object.assign(r, patch)); }
+        if (op === "delete" && Array.isArray(t)) { deletes.push({ table }); for (const r of rows) t.splice(t.indexOf(r), 1); }
         resolve({ data: single ? rows[0] ?? null : rows, error: null });
       },
     };
     return b;
   }
-  return { db: { from } as never, inserts, updates };
+  return { db: { from } as never, inserts, updates, deletes };
 }
