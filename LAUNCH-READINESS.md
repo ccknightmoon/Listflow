@@ -48,3 +48,13 @@
 | 26 | **Data migration for Sel's account** | Sel's existing data (drafts, costs, snapshots) must survive moves to Pro, staging or a new domain. Documented backup → restore runbook, tested once. | S | ⬜ |
 | 27 | **Accessibility (WCAG AA)** | Broader audience; app-store and legal expectations. See PLAN-ux 3.4. | S | ⬜ |
 | 28 | **Pending migrations applied** | 024 (function search_path), 025 (sale_costs), 026 (snapshots, listing start) — each written with rollback, awaiting approval. | S | 🟡 |
+
+## Phase 3 additions (Nov 26, 2026)
+
+Done in code (`feat/phase-3`):
+- First-run "Get set up" checklist on Home (connect eBay → policies → first photo → first listing; store intro optional). Hidden for set-up accounts.
+- Every automation is per-seller (settings rows, RLS) AND behind a server switch; `src/lib/automation-status.ts` lists them, and a test fails if any defaults to on.
+- `/api/health` for an outside uptime monitor; guard test that every migration 040+ is additive and re-runnable.
+- Billing stays behind `BILLING_ENABLED` (unchanged).
+
+Still to do before other sellers join (unchanged from above): Supabase Pro (backups), Vercel Pro (commercial use, frequent crons), rate limiting on, Turnstile on signup, eBay Application Growth Check, custom domain + email domain, helper logins (G3), end-to-end tests against the eBay sandbox.

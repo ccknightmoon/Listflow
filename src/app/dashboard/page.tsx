@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import NeedsAttention from "@/components/NeedsAttention";
+import OnboardingChecklist from "@/components/OnboardingChecklist";
 import { SyncIndicator, UnlinkedAlert } from "@/components/SyncStatus";
 import { getPublishQueue, type PublishItem } from "@/lib/publish-queue";
 import Link from "next/link";
@@ -419,6 +420,7 @@ export default function DashboardPage() {
         </div>
 
         <div className="col-span-2 lg:col-start-9 lg:col-span-4 lg:row-start-1 lg:row-span-3 lg:self-start">
+        <OnboardingChecklist />
         <UnlinkedAlert />
         <NeedsAttention
           counts={{

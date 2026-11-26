@@ -60,3 +60,17 @@ describe("cross-list panel", () => {
     expect(html).toContain("I listed it on");
   });
 });
+
+import OnboardingChecklist, { OnboardingView } from "./OnboardingChecklist";
+import { onboardingSteps } from "@/lib/onboarding";
+
+describe("onboarding", () => {
+  it("hidden until loaded (existing accounts never flash it)", () => {
+    expect(renderToString(createElement(OnboardingChecklist))).toBe("");
+  });
+  it("lists steps with progress", () => {
+    const html = renderToString(createElement(OnboardingView, { steps: onboardingSteps({ ebayConnected: true, policiesPicked: false, draftCount: 0, listedCount: 0, storeIntroSet: false }) })).replace(/<!-- -->/g, "");
+    expect(html).toContain("Get set up · 1/4");
+    expect(html).toContain("Pick your shipping and return policies");
+  });
+});
