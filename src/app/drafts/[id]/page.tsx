@@ -7,6 +7,7 @@ import DraftExtrasFields from "@/components/DraftExtrasFields";
 import { useStorageSettings } from "@/components/StorageSettings";
 import { locationFor, showsLocationField } from "@/lib/storage-locations";
 import OwnSalesPanel from "@/components/OwnSalesPanel";
+import VoiceNote from "@/components/VoiceNote";
 import StoreIntroHint from "@/components/StoreIntroHint";
 import { checkPriceAndFloor, moneyText } from "@/lib/offer-floor";
 import Sheet from "@/components/Sheet";
@@ -1532,6 +1533,10 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
             rows={2}
             value={flaws}
             onChange={(e) => setFlaws(e.target.value)}
+          />
+          <VoiceNote
+            onAddFlaws={(t) => setFlaws((f) => (f.trim() ? `${f.trim()}; ${t}` : t))}
+            onAddDescription={(t) => setDescription((d) => (d.trim() ? `${d.trim()}\n${t}` : t))}
           />
         </div>
       </div>

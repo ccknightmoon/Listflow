@@ -39,3 +39,13 @@ describe("reply helpers", () => {
     expect(html).not.toMatch(/>\s*Send/);
   });
 });
+
+import { VoiceResult } from "./VoiceNote";
+
+describe("voice note result", () => {
+  it("offers one-tap adds, applies nothing by itself", () => {
+    const html = renderToString(createElement(VoiceResult, { text: "pit to pit 22, small hole", fields: { measurements: [{ name: "Pit to pit", value: "22 in" }], flaws: ["small hole"], era: null, notes: "" }, onAddFlaws: () => {}, onAddDescription: () => {} }));
+    expect(html).toContain("Add to description: Pit to pit 22 in");
+    expect(html).toContain("Add to flaws: small hole");
+  });
+});
