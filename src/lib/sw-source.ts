@@ -14,7 +14,9 @@
 //    out, pending deletion), the saved copy is deleted and the open page is
 //    told to go there.
 //  * Never: /api/*, anything not GET, other sites.
-export const SW_PAGE_PATHS = ["/dashboard", "/inventory", "/sales"];
+// Phase 3: /batch-upload too, so the batch camera opens with no signal
+// (photos are kept on the phone and upload when back online).
+export const SW_PAGE_PATHS = ["/dashboard", "/inventory", "/sales", "/batch-upload"];
 
 export function buildServiceWorker(version: string): string {
   const v = JSON.stringify(version.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 40) || "dev");

@@ -63,6 +63,7 @@ import { getListingReadiness } from "@/lib/listing-readiness";
 import { parseEbayFieldErrors, problemAspectNames } from "@/lib/listing-problems";
 import { isCardLocked, sameGroups, statusAfterEdit, statusAfterListFailure } from "@/lib/batch-card-state";
 import { clearBatchRecovery, loadBatchRecovery, saveBatchRecovery } from "@/lib/batch-recovery";
+import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
 
 interface SlotImage {
   data: string;
@@ -278,6 +279,10 @@ export default function BatchUploadPage() {
   const router = useRouter();
   const [step, setStep] = useState<Step>("upload");
   const [photos, setPhotos] = useState<SlotImage[]>([]);
+  // Offline capture (Phase 3): photos taken without signal upload later.
+  const [online, setOnline] = useState(true);
+  const photosForRetry = useRef<SlotImage[]>([]);
+  useEffect(() => { photosForRetry.current = photos; }, [photos]);
   const [groups, setGroups] = useState<number[][]>([]);
   // Full-screen photo viewer (tap any photo).
   const [viewer, setViewer] = useState<{ photos: string[]; index: number } | null>(null);
@@ -709,6 +714,9 @@ export default function BatchUploadPage() {
   // retried (3 tries) and failures are not fatal: save retries any photo
   // that still has no URL, and analysis sends it inline instead.
   function startBackgroundUploads(items: { idx: number; photo: SlotImage }[]) {
+    // Offline (Phase 3): don't burn the retries; these stay queued and
+    // the "online" listener below uploads them when the signal is back.
+    if (!isOnline()) return;
     const fresh = items.filter(({ idx }) => !(idx in uploadPromises.current) && !uploadedPhotoUrls.current[idx]);
     if (fresh.length === 0) return;
     const gen = uploadGen.current;
@@ -739,6 +747,27 @@ export default function BatchUploadPage() {
       uploadPromises.current[idx] = promise;
     }
   }
+
+  // Back online -> upload everything that was waiting (offline capture).
+  useEffect(() => {
+    const update = () => {
+      const now = isOnline();
+      setOnline(now);
+      if (!now) return;
+      const list = photosForRetry.current;
+      const idxs = photosNeedingUpload(list, uploadedPhotoUrls.current, uploadPromises.current);
+      if (idxs.length) startBackgroundUploads(idxs.map((idx) => ({ idx, photo: list[idx] })));
+    };
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    const t = window.setTimeout(update, 0);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+      window.clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- listeners read refs only
+  }, []);
 
   // The photo's storage URL: already uploaded, or wait (bounded) for its
   // in-flight background upload. Never starts a new upload.
@@ -2498,6 +2527,11 @@ export default function BatchUploadPage() {
         </Link>
         <h1 className="text-xl font-medium">Batch upload</h1>
       </div>
+      {!online && (
+        <div role="status" className="card p-3 mb-4 text-xs" data-testid="offline-banner" style={{ background: "var(--warning-bg)", borderColor: "var(--warning-border)" }}>
+          {offlineMessage(photosNeedingUpload(photos, uploadedPhotoUrls.current, uploadPromises.current).length)} AI analysis needs a connection.
+        </div>
+      )}
 
       <input
         ref={addPhotoInput}
