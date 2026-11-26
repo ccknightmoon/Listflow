@@ -5,14 +5,16 @@ import { useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import HaulsPanel from "@/components/business/HaulsPanel";
 import AgingPanel from "@/components/business/AgingPanel";
+import TaxPanel from "@/components/business/TaxPanel";
 
 // Business: the money side of reselling. Hauls + profit (Phase 1); aging
 // stock with views and the price-drop ladder preview (Phase 2).
-const TABS = [{ id: "hauls", label: "Hauls & profit" }, { id: "aging", label: "Aging stock" }] as const;
+const TABS = [{ id: "hauls", label: "Hauls & profit" }, { id: "aging", label: "Aging stock" }, { id: "taxes", label: "Taxes" }] as const;
 type TabId = (typeof TABS)[number]["id"];
 
 export default function BusinessPage() {
   const [tab, setTab] = useState<TabId>("hauls");
+  const [thisYear] = useState(() => new Date().getFullYear());
   return (
     <main className="relative min-h-screen max-w-md lg:max-w-[1100px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8 pb-24">
       <div className="flex items-center gap-3 mb-4">
@@ -32,6 +34,7 @@ export default function BusinessPage() {
       </div>
       {tab === "hauls" && <HaulsPanel />}
       {tab === "aging" && <AgingPanel />}
+      {tab === "taxes" && <TaxPanel thisYear={thisYear} />}
     </main>
   );
 }

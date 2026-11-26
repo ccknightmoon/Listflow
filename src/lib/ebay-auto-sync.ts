@@ -12,6 +12,7 @@
 // on app open (/api/jobs/kick), daily (snapshot cron), and every ~10 min
 // from /api/cron/ebay-sync if an external scheduler is set up.
 // Never writes to eBay.
+import { recordSales } from "@/lib/sale-events";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { tradingRequest } from "@/lib/ebay-inventory";
 import { syncDraftWithEbay } from "@/lib/ebay-sync";
@@ -184,6 +185,14 @@ export async function runSyncPass(db: SupabaseClient, userId: string, opts: { no
     const s = await syncDraftWithEbay(db, userId, r.id).catch(() => null);
     if (s?.status === "updated") edited++;
     if (s?.status === "conflict") conflicts++;
+  }
+
+  // Phase 2: stamp sold_at (tax export) + phone alert. Best-effort; never
+  // affects the sync result.
+  if (c.sold.length) {
+    try {
+      await recordSales(db, userId, c.sold, nowIso);
+    } catch { /* optional */ }
   }
 
   const changed = events.length > 0;

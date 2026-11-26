@@ -1,0 +1,29 @@
+// What happens when the background sync sees a sale (Phase 2). Best-effort
+// and never throws: a missing migration or a push failure can't break sync.
+//  1. drafts.sold_at stamped the first time (migration 047) -> tax export COGS.
+//  2. Phone alert to the seller's devices (web push; migration 046 + VAPID keys).
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { sendSaleAlerts } from "@/lib/push";
+
+export async function recordSales(db: SupabaseClient, userId: string, listingIds: string[], nowIso: string): Promise<{ stamped: number; pushed: number }> {
+  if (!listingIds.length) return { stamped: 0, pushed: 0 };
+  let stamped = 0;
+  let rows: Array<{ id: string; title: string | null; bin_location?: string | null; ebay_listing_id: string }> = [];
+  try {
+    const { data, error } = await db
+      .from("drafts")
+      .update({ sold_at: nowIso })
+      .eq("user_id", userId)
+      .in("ebay_listing_id", listingIds.slice(0, 200))
+      .is("sold_at", null)
+      .select("id, title, ebay_listing_id");
+    if (!error) { stamped = data?.length ?? 0; rows = (data ?? []) as typeof rows; }
+  } catch { /* migration 047 not applied */ }
+  let pushed = 0;
+  try {
+    // Only items newly stamped (or every sold id when 047 isn't there) -> no repeat alerts.
+    const items = rows.length ? rows.map((r) => ({ listingId: r.ebay_listing_id, title: r.title ?? "An item" })) : [];
+    if (items.length) pushed = await sendSaleAlerts(db, userId, items);
+  } catch { /* push is optional */ }
+  return { stamped, pushed };
+}
