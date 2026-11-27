@@ -1,5 +1,23 @@
 # Listflow — change notes
 
+## Nov 26, 2026 — `fix/auto-import` (listings made in the eBay app come in automatically)
+
+Base: `main` 6fd189c (= live production deploy dpl_AZFMM1Yz…, READY, no runtime errors since deploy). Sel's Home said "50 items are live on eBay but not in Listflow" with a Bring-into-Listflow button per item, "Stale listings 1018" and "1031 to do" for a 1,248-listing store.
+
+### What's done
+1. **Auto-import** (`src/lib/ebay-auto-import.ts`, `ebay-import-state.ts`, `ebay-auto-import-sync.ts`). Every live eBay listing not linked to a Listflow item becomes a linked Live item from GetItem: title, price, quantity, photos (eBay's URLs, nothing re-uploaded), category, item specifics, SKU, start date (`ebay_listed_at`), Best Offer floor (eBay's MinimumBestOfferPrice). Same path as "Edit in Listflow" (`importLiveItem` now calls `importOne`). **Read-only on eBay** (GetMyeBaySelling + GetItem only — test-enforced). Runs after every background sync pass (app open / 5 min), the daily cron and the optional external cron.
+2. **Dedupe**: UNIQUE (user_id, ebay_listing_id) (migration 049) + `ON CONFLICT DO NOTHING`; SKU match links the existing draft instead of copying it; a per-seller lease stops overlapping runs; 3-minute grace for brand-new listings so Listflow's own publish links them first; and if the import still wins that race, `saveListingLink` removes the untouched import copy.
+3. **First-time backfill**: resumable by design — "missing" = eBay's live list − linked − deleted, recomputed each step (80 items / 20 s per step, 3 at a time, 2,000 GetItem/seller/day cap). While the app is open the browser loops steps in the background; Home/Inventory show "Importing your eBay listings… 400 / 1,248".
+4. **Settings → eBay**: "Auto-import listings made in the eBay app", ON by default. OFF = the old banner.
+5. **Home**: big banner replaced by "12 new listings from eBay imported" (dismissible, opens Inventory filtered to them: `?status=live&filter=imported&since=`); real failures only, with ONE Retry. **Needs attention**: only listings that *turned* 30 days this week count as a to-do; the whole aging pile is a quiet "Aging: 1,018 listings live 30+ days · Review" line (two binary searches over the same sorted pages, no extra big calls).
+6. **Everything else keeps working with imported items**: Inventory (filters; `/api/ebay/inventory` now paged), sold/ended via the existing sync, recycle bin (deleting an imported item adds it to a "don't re-import" list; Restore / Edit in Listflow undo it), SKU boxes (SKU kept), store intro (description stored exactly as on eBay; intro only on Update on eBay, idempotent — tested). **Update on eBay now sends the item's own quantity** (was always 1: would have cut multi-quantity imports to 1); two-way sync pulls quantity edits.
+7. **1,000-row cap fixes** (`src/lib/db-pages.ts`): photo cleanup / trash purge / delete (deciding "unused photos" from a capped list could have deleted in-use photos once a store passes 1,000 items), SKU sequence, reconcile, inventory; auto-offers reads in chunks of 200.
+
+### Migration 049 — APPLIED to live (Nov 26, via Supabase MCP), additive + idempotent (re-ran: no-op). 0 duplicate links before the unique index; ON CONFLICT inference checked in a rolled-back transaction. Safe with the live code (it never reads the new columns).
+
+### Checks
+1,021 tests (was 986), `tsc` clean, `eslint` 0 errors (16 warnings = main), `next build` clean (fonts stubbed only for the sandbox build).
+
 ## Nov 26, 2026 — `feat/phase-1` (roadmap Phase 1 + competitor study)
 
 Base: `docs/roadmap` (= main `07232dc` + ROADMAP). Built in a sandbox clone, fetched back. **Nothing was applied to the live database, nothing was sent to eBay** (all eBay calls in this branch that write — offers — are behind switches that are off).
