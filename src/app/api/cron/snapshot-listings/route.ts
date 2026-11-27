@@ -7,6 +7,7 @@ import { xmlFind } from "@/lib/sales-parse";
 import { fetchEbayIdentity, storeEbayIdentity } from "@/lib/ebay-identity";
 import { maybeRunWeeklyBackup } from "@/lib/backup";
 import { runSyncPass } from "@/lib/ebay-auto-sync";
+import { importAfterSync } from "@/lib/ebay-auto-import-sync";
 import { sendBackupEmail } from "@/lib/email";
 import { autoOffersLive } from "@/lib/auto-offers";
 import { runAutoOffers } from "@/lib/auto-offers-server";
@@ -47,7 +48,11 @@ async function snapshotOne(
     }
     // Daily safety net for the background sync (eBay-app edits, sold /
     // ended, items listed outside Listflow).
-    await ebayContext.run(connection, () => runSyncPass(supabase, row.user_id, { editLimit: 25 })).catch(() => null);
+    await ebayContext.run(connection, async () => {
+      const pass = await runSyncPass(supabase, row.user_id, { editLimit: 25 });
+      // ...and import listings made in the eBay app (read-only on eBay).
+      await importAfterSync(supabase, row.user_id, pass.state, pass.persisted, { budgetMs: 15_000 });
+    }).catch(() => null);
     const activeCount = parseInt(xmlFind(xmlFind(body, "ActiveList"), "TotalNumberOfEntries") || xmlFind(body, "TotalNumberOfEntries") || "0", 10) || 0;
     const { error: upErr } = await supabase
       .from("active_listing_snapshots")

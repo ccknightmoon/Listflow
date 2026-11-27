@@ -44,7 +44,7 @@ export function fieldsFromEbay(live: LiveItem) {
   return {
     title: f.title, brand: f.brand, color: f.color, size: f.size, condition: f.condition, flaws: f.flaws,
     suggested_price: f.suggested_price, description: f.description, photo_urls: f.photo_urls, thumbnail_url: f.thumbnail_url,
-    store_category_id: f.store_category_id, item_specifics: f.item_specifics,
+    store_category_id: f.store_category_id, item_specifics: f.item_specifics, quantity: f.quantity,
   };
 }
 

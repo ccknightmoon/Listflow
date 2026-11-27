@@ -15,6 +15,7 @@
 // A photo still used by ANY other draft is never deleted.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { parsePrivatePhotoRef, PRIVATE_BUCKET } from "@/lib/private-photos";
+import { selectAllRows } from "@/lib/db-pages";
 
 export const ORPHAN_MIN_AGE_DAYS = 7;
 const MAX_DRAFTS_PER_RUN = 25;
@@ -149,11 +150,12 @@ export async function runPhotoCleanup(deps: CleanupDeps, userId: string, opts: {
   // Claim today's run first so two app opens don't both run it.
   await deps.db.from("app_settings").update({ photo_cleanup_last_run: new Date(now).toISOString() }).eq("user_id", userId);
 
-  const { data: rows, error } = await deps.db
+  // Every draft (paged: one response stops at 1,000 rows, and a missing
+  // draft here would make its photos look unused).
+  const { data: rows, error } = await selectAllRows<CleanupDraft>(() => deps.db
     .from("drafts")
     .select("id, ebay_listing_id, ebay_listed_at, photo_urls, thumbnail_url")
-    .eq("user_id", userId)
-    .limit(10_000);
+    .eq("user_id", userId));
   if (error) return { ...report, skippedReason: error.message };
   let drafts = (rows ?? []) as CleanupDraft[];
 
@@ -216,7 +218,7 @@ async function pathsInUse(deps: CleanupDeps, userId: string, drafts: CleanupDraf
     }
   }
   // Drafts in the recycle bin (migration 037) still own their photos.
-  const { data: trash, error: tErr } = await deps.db.from("draft_trash").select("photo_urls").eq("user_id", userId);
+  const { data: trash, error: tErr } = await selectAllRows(() => deps.db.from("draft_trash").select("photo_urls").eq("user_id", userId));
   if (tErr && !/draft_trash|does not exist|could not find/i.test(tErr.message)) return null;
   for (const t of (trash ?? []) as Array<{ photo_urls?: unknown }>) {
     for (const u of Array.isArray(t.photo_urls) ? (t.photo_urls as string[]) : []) {
@@ -304,7 +306,7 @@ async function legacyPathsInUse(db: SupabaseClient, supabaseUrl: string): Promis
     for (const d of data ?? []) { (d.photo_urls as string[] | null)?.forEach(add); add(d.thumbnail_url); }
     if (!data || data.length < 1000) break;
   }
-  const { data: trash, error: tErr } = await db.from("draft_trash").select("photo_urls");
+  const { data: trash, error: tErr } = await selectAllRows(() => db.from("draft_trash").select("photo_urls"));
   if (tErr && !/draft_trash|does not exist|could not find/i.test(tErr.message)) return null;
   for (const t of (trash ?? []) as Array<{ photo_urls?: unknown }>) if (Array.isArray(t.photo_urls)) t.photo_urls.forEach(add);
   const { data: jobs, error: jErr } = await db.from("listing_jobs").select("input").in("status", ["queued", "running", "dead"]);
@@ -344,7 +346,7 @@ const mb = (b: number) => Math.round((b / 1048576) * 10) / 10;
 /** What a cleanup would delete right now. Read-only. */
 export async function previewCleanup(deps: CleanupDeps, userId: string): Promise<StoragePreview> {
   const now = (deps.now ?? Date.now)();
-  const { data: rows } = await deps.db.from("drafts").select("id, ebay_listing_id, ebay_listed_at, photo_urls, thumbnail_url").eq("user_id", userId).limit(10_000);
+  const { data: rows } = await selectAllRows<CleanupDraft>(() => deps.db.from("drafts").select("id, ebay_listing_id, ebay_listed_at, photo_urls, thumbnail_url").eq("user_id", userId));
   const o = await findOrphans(deps, userId, (rows ?? []) as CleanupDraft[], now);
   const isOwner = legacyOwner() === userId;
   let legacy: StoragePreview["legacy"] = null;

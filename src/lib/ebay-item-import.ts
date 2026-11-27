@@ -1,8 +1,14 @@
 // Open a live eBay listing in Listflow: find (or make) the Listflow draft
 // linked to it, filled from eBay's current data. Server only; needs an
 // eBay request context and the caller's Supabase client (RLS-scoped).
+// Same path as the automatic import (src/lib/ebay-auto-import.ts), so a
+// listing brought in by hand and one imported in the background are
+// identical -- and the unique (user_id, ebay_listing_id) index means the
+// two can never both create it.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { draftFieldsFromLiveItem, getLiveItem, liveItemHash, type LiveItem } from "@/lib/ebay-item";
+import { importOne } from "@/lib/ebay-auto-import";
+import { updateIgnoredListings } from "@/lib/ebay-import-state";
 
 export interface ImportResult {
   draftId?: string;
@@ -18,29 +24,31 @@ export async function markSynced(db: SupabaseClient, userId: string, draftId: st
   await db.from("drafts").update({ ebay_revision_hash: hash, ebay_synced_at: new Date().toISOString() }).eq("id", draftId).eq("user_id", userId);
 }
 
+const missingColumn = (msg: string | undefined) => /column|schema cache|imported_from_ebay_at|quantity/i.test(msg ?? "");
+
 export async function importLiveItem(db: SupabaseClient, userId: string, itemId: string, opts: { live?: LiveItem } = {}): Promise<ImportResult> {
   const live = opts.live ?? (await getLiveItem(itemId));
   if ("error" in live) return { error: live.error };
   const hash = liveItemHash(live);
 
-  const { data: existing } = await db
-    .from("drafts")
-    .select("id")
-    .eq("user_id", userId)
-    .eq("ebay_listing_id", itemId)
-    .order("updated_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (existing?.id) {
-    // Already linked: the editor's sync step decides whether to refresh it.
-    return { draftId: existing.id as string, created: false, hash };
+  const r = await importOne(db, userId, live, new Date().toISOString());
+  if (r.kind === "exists" && r.draftId) return { draftId: r.draftId, created: false, hash };
+  if (r.kind === "linked") return { draftId: r.draftId, created: false, hash };
+  if (r.kind === "exists") return { error: "This listing is being brought into Listflow right now — try again in a moment." };
+  if (r.kind === "created") {
+    // Brought in by hand: automatic import may pick it up again if it's deleted later.
+    await updateIgnoredListings(db, userId, [], [itemId]);
+    return { draftId: r.draftId, created: true, hash };
   }
+  if (r.kind === "error" && !missingColumn(r.error)) return { error: r.error };
 
+  // Before migration 049 (no import columns yet): the original insert.
   const fields = draftFieldsFromLiveItem(live);
-  const row = { ...fields, user_id: userId, custom_sku: live.sku && /^[A-Za-z0-9]{1,50}$/.test(live.sku) ? live.sku : null };
+  const { quantity: _q, ...basic } = fields;
+  void _q;
+  const row = { ...basic, user_id: userId, custom_sku: live.sku && /^[A-Za-z0-9]{1,50}$/.test(live.sku) ? live.sku : null };
   let { data, error } = await db.from("drafts").insert([row]).select("id").single();
   if (error && error.code === "23505") {
-    // The SKU is already used by another draft: import without it.
     ({ data, error } = await db.from("drafts").insert([{ ...row, custom_sku: null }]).select("id").single());
   }
   if (error || !data?.id) return { error: error?.message ?? "Couldn't open this listing in Listflow." };

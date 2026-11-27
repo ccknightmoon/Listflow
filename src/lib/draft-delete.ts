@@ -13,6 +13,7 @@
 // can't prove they're unused by someone else).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { draftUrls, removeStoragePaths, storagePath, PRIVATE_PATH_MARK } from "@/lib/photo-cleanup";
+import { selectAllRows } from "@/lib/db-pages";
 
 export interface DeletableDraft {
   id: string;
@@ -88,11 +89,12 @@ export async function deleteDraftsCompletely(db: SupabaseClient, storageDb: Supa
   if (gone.length) {
     // What must stay: photos on the seller's remaining drafts and in jobs
     // that haven't finished (a queued job may still create a draft from them).
-    const { data: others } = await db.from("drafts").select("photo_urls, thumbnail_url").eq("user_id", userId);
+    const { data: others, error: othersErr } = await selectAllRows(() => db.from("drafts").select("photo_urls, thumbnail_url").eq("user_id", userId));
+    if (othersErr) throw new Error(othersErr.message); // unsure what's in use -> delete no photos
     // listing_jobs is optional (migration 029); a read error just means no jobs.
     const { data: jobs } = await db.from("listing_jobs").select("input").eq("user_id", userId).in("status", ["queued", "running"]);
     // Recycle bin (migration 037): photos of drafts waiting there stay until it's purged.
-    const { data: trash } = await db.from("draft_trash").select("photo_urls").eq("user_id", userId);
+    const { data: trash } = await selectAllRows(() => db.from("draft_trash").select("photo_urls").eq("user_id", userId));
     const keepUrls = [
       ...((others ?? []) as Array<Pick<DeletableDraft, "photo_urls" | "thumbnail_url">>).flatMap((d) => draftUrls(d)),
       ...(jobs ?? []).flatMap((j) => urlsInJson((j as { input?: unknown }).input)),

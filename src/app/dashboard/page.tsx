@@ -26,6 +26,7 @@ const TREND_SALES_CACHE_KEY = "dashboard:trendSales";
 const PENDING_OFFERS_CACHE_KEY = "dashboard:pendingOffers";
 const BUYER_QUESTIONS_CACHE_KEY = "dashboard:buyerQuestions";
 const STALE_LISTINGS_CACHE_KEY = "dashboard:staleListings";
+const NEWLY_STALE_CACHE_KEY = "dashboard:newlyStale";
 const DRAFT_GAPS_CACHE_KEY = "dashboard:draftGaps";
 const WEEK_SALES_CACHE_KEY = "dashboard:weekSales";
 // The Sales page's own tab cache (src/app/sales/page.tsx FEED_CACHE_KEY).
@@ -47,6 +48,7 @@ interface DashboardSummaryResponse {
   pendingOffers?: number | null;
   buyerQuestions?: number | null;
   staleListings?: number | null;
+  newlyStale?: number | null;
 }
 
 interface Stats {
@@ -77,6 +79,7 @@ interface HomeSnapshot {
   pendingOffers?: number;
   buyerQuestions?: number;
   staleListings?: number;
+  newlyStale?: number;
   draftGaps?: { photo: number; price: number };
 }
 const HOME_SNAPSHOT = "home";
@@ -142,6 +145,9 @@ export default function DashboardPage() {
   );
   const failedListings = queueItems.filter((i) => i.status === "failed").length;
   const [staleListingsCount, setStaleListingsCount] = useState<number | null>(() => getPageCache<number>(STALE_LISTINGS_CACHE_KEY) ?? null);
+  // To-do = only listings that crossed 30 days this week; the whole aging
+  // pile is a quiet line under the list (a big imported store is mostly old).
+  const [newlyStaleCount, setNewlyStaleCount] = useState<number | null>(() => getPageCache<number>(NEWLY_STALE_CACHE_KEY) ?? null);
 
   // Instant paint on open: before the first paint, fill every number from
   // the last copy saved on this device (src/lib/persisted-snapshot.ts) when
@@ -159,6 +165,7 @@ export default function DashboardPage() {
     if (v.pendingOffers != null) setPendingOffersCount(v.pendingOffers);
     if (v.buyerQuestions != null) setBuyerQuestionsCount(v.buyerQuestions);
     if (v.staleListings != null) setStaleListingsCount(v.staleListings);
+    if (v.newlyStale != null) setNewlyStaleCount(v.newlyStale);
     if (v.draftGaps) setDraftGaps(v.draftGaps);
   }
 
@@ -187,7 +194,7 @@ export default function DashboardPage() {
           clearSnapshots();
           snapshotUser.current = null;
           setStats(null); setShipCount(null); setDisplayName(null); setTrendSales(null); setWeekSales(null);
-          setPendingOffersCount(null); setBuyerQuestionsCount(null); setStaleListingsCount(null); setDraftGaps(null);
+          setPendingOffersCount(null); setBuyerQuestionsCount(null); setStaleListingsCount(null); setNewlyStaleCount(null); setDraftGaps(null);
         }
         const prev = getPageCache<Stats>(STATS_CACHE_KEY);
         const keep = (v: number | null | undefined, old: number | null | undefined) =>
@@ -211,6 +218,7 @@ export default function DashboardPage() {
         apply(s.pendingOffers, setPendingOffersCount, PENDING_OFFERS_CACHE_KEY);
         apply(s.buyerQuestions, setBuyerQuestionsCount, BUYER_QUESTIONS_CACHE_KEY);
         apply(s.staleListings, setStaleListingsCount, STALE_LISTINGS_CACHE_KEY);
+        apply(s.newlyStale, setNewlyStaleCount, NEWLY_STALE_CACHE_KEY);
         apply(s.displayName, setDisplayName, DISPLAY_NAME_CACHE_KEY);
         markHomeContent("live");
         persist({
@@ -222,6 +230,7 @@ export default function DashboardPage() {
           pendingOffers: s.pendingOffers ?? undefined,
           buyerQuestions: s.buyerQuestions ?? undefined,
           staleListings: s.staleListings ?? undefined,
+          newlyStale: s.newlyStale ?? undefined,
         }, s.userId ?? null);
       } catch {
         // Transient failure: keep whatever (cached) numbers are showing.
@@ -419,8 +428,9 @@ export default function DashboardPage() {
             failedListings,
             draftsNeedPhoto: draftGaps?.photo ?? null,
             draftsNeedPrice: draftGaps?.price ?? null,
-            stale: staleListingsCount,
+            stale: newlyStaleCount,
           }}
+          aging={staleListingsCount}
         />
         </div>
       </div>

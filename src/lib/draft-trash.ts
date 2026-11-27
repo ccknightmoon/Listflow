@@ -14,6 +14,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { deleteDraftsCompletely, photoPathsToPurge, urlsInJson, type DeletableDraft, type DeleteResult } from "@/lib/draft-delete";
 import { draftUrls, removeStoragePaths } from "@/lib/photo-cleanup";
+import { selectAllRows } from "@/lib/db-pages";
+import { updateIgnoredListings } from "@/lib/ebay-import-state";
 
 export const TRASH_DAYS = 7;
 export const TRASH_TABLE = "draft_trash";
@@ -95,6 +97,7 @@ export async function trashDrafts(db: SupabaseClient, storageDb: SupabaseClient,
   if (insErr) {
     if (isMissingTrashTable(insErr)) {
       const permanent = await deleteDraftsCompletely(db, storageDb, userId, ids, supabaseUrl);
+      await updateIgnoredListings(db, userId, found.filter((r) => permanent.deleted.includes(r.id)).map((r) => String(r.ebay_listing_id ?? "")));
       return { mode: "permanent", trashed: permanent.deleted, notFound: permanent.notFound, purgeAfter: null, permanent };
     }
     throw new Error(insErr.message);
@@ -103,6 +106,9 @@ export async function trashDrafts(db: SupabaseClient, storageDb: SupabaseClient,
   const { data: removed, error: delErr } = await db.from("drafts").delete().eq("user_id", userId).in("id", found.map((r) => r.id)).select("id");
   if (delErr) throw new Error(delErr.message);
   const trashed = (removed ?? []).map((r) => (r as { id: string }).id);
+  // Deleted in Listflow while still live on eBay: the automatic import
+  // must not bring them straight back (Restore / "Edit in Listflow" undo this).
+  await updateIgnoredListings(db, userId, found.filter((r) => trashed.includes(r.id)).map((r) => String(r.ebay_listing_id ?? "")));
   return { mode: "trash", trashed, notFound: [...notFound, ...found.map((r) => r.id).filter((id) => !trashed.includes(id))], purgeAfter: after };
 }
 
@@ -150,6 +156,7 @@ export async function restoreDrafts(db: SupabaseClient, userId: string, ids: str
     await db.from(TRASH_TABLE).delete().eq("user_id", userId).eq("id", t.id);
     restored.push(t.id);
   }
+  await updateIgnoredListings(db, userId, [], rows.filter((t) => restored.includes(t.id)).map((t) => String(t.row?.ebay_listing_id ?? "")));
   return { restored, notFound: ids.filter((id) => !rows.some((r) => r.id === id)), skuCleared };
 }
 
@@ -161,9 +168,9 @@ export async function restoreDrafts(db: SupabaseClient, userId: string, ids: str
 export async function purgeTrashRows(db: SupabaseClient, storageDb: SupabaseClient, userId: string, targets: Array<Pick<TrashRow, "id" | "photo_urls">>, supabaseUrl: string): Promise<{ purged: string[]; photosRemoved: number; photosKept: number }> {
   if (!targets.length) return { purged: [], photosRemoved: 0, photosKept: 0 };
   const targetIds = new Set(targets.map((t) => t.id));
-  const { data: drafts, error: dErr } = await db.from("drafts").select("photo_urls, thumbnail_url").eq("user_id", userId);
+  const { data: drafts, error: dErr } = await selectAllRows(() => db.from("drafts").select("photo_urls, thumbnail_url").eq("user_id", userId));
   if (dErr) throw new Error(dErr.message); // unsure what's in use -> delete nothing
-  const { data: others } = await db.from(TRASH_TABLE).select("id, photo_urls").eq("user_id", userId);
+  const { data: others } = await selectAllRows(() => db.from(TRASH_TABLE).select("id, photo_urls").eq("user_id", userId));
   const { data: jobs } = await db.from("listing_jobs").select("input").eq("user_id", userId).in("status", ["queued", "running"]);
   const keepUrls = [
     ...((drafts ?? []) as Array<Pick<DeletableDraft, "photo_urls" | "thumbnail_url">>).flatMap((d) => draftUrls(d)),

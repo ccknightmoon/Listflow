@@ -82,15 +82,18 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
 
     const drafts = new Map<string, Record<string, unknown>>();
     if (ids.length) {
-      const { data, error } = await deps.db
-        .from("drafts")
-        .select("id, ebay_listing_id, best_offer_floor, cost_basis, auto_offer_opt_in, ebay_listed_at")
-        .eq("user_id", userId)
-        .in("ebay_listing_id", ids);
-      if (error) {
-        return { available: !isMissingRelation(error, "auto_offer_opt_in|best_offer_floor"), live, settings, reason: "Couldn't read your items (database update pending?)." };
+      // In chunks: a big imported store has 1,000+ live ids (URL length, 1,000-row cap).
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data, error } = await deps.db
+          .from("drafts")
+          .select("id, ebay_listing_id, best_offer_floor, cost_basis, auto_offer_opt_in, ebay_listed_at")
+          .eq("user_id", userId)
+          .in("ebay_listing_id", ids.slice(i, i + 200));
+        if (error) {
+          return { available: !isMissingRelation(error, "auto_offer_opt_in|best_offer_floor"), live, settings, reason: "Couldn't read your items (database update pending?)." };
+        }
+        for (const d of data ?? []) drafts.set(String(d.ebay_listing_id), d);
       }
-      for (const d of data ?? []) drafts.set(String(d.ebay_listing_id), d);
     }
 
     const lastSent = new Map<string, string>();

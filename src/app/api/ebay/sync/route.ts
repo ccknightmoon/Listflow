@@ -4,13 +4,15 @@ import { featureBlocked } from "@/lib/billing/entitlements";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { dismissUnlinked, parseState, readSyncState, runSyncPass } from "@/lib/ebay-auto-sync";
+import { importAfterSync } from "@/lib/ebay-auto-import-sync";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
 // Background sync with eBay (see src/lib/ebay-auto-sync.ts).
 //   GET                       last saved sync state (no eBay call)
-//   POST {clientState?}       run a pass now (at most one per 2 min)
+//   POST {clientState?}       run a pass now (at most one per 2 min), then import
+//                             new eBay-app listings (ebay-auto-import.ts)
 //   POST {dismiss: [ids]}     hide items from the "not in Listflow" alert
 const noStore = { "Cache-Control": "no-store" };
 
@@ -42,7 +44,12 @@ export async function POST(req: NextRequest) {
   const connection = await requireEbayConnection(auth).catch(() => null);
   if (!connection) return NextResponse.json({ connected: false }, { headers: noStore });
   try {
-    const r = await ebayContext.run(connection, () => runSyncPass(auth.supabase, userId, { clientState: parseState(body.clientState) }));
+    const r = await ebayContext.run(connection, async () => {
+      const pass = await runSyncPass(auth.supabase, userId, { clientState: parseState(body.clientState) });
+      // Listings made in the eBay app -> Listflow (when the setting is on).
+      const imp = await importAfterSync(auth.supabase, userId, pass.state, pass.persisted, { budgetMs: 15_000 });
+      return { ...pass, state: imp.syncState, import: imp.status, imported: imp.imported };
+    });
     return NextResponse.json({ connected: true, ...r }, { headers: noStore });
   } catch (err) {
     return NextResponse.json({ connected: true, error: (err as Error).message }, { status: 200, headers: noStore });

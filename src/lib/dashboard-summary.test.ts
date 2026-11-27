@@ -95,7 +95,7 @@ describe("Home sales use the Sales page's definitions", () => {
 describe("getDashboardSummary cache", () => {
   const summary = (n: number): DashboardSummary => ({
     active: n, weeklyRevenue: 0, weeklySales: 0, trendSales: [], shipCount: 0,
-    pendingOffers: 0, buyerQuestions: 0, staleListings: 0, generatedAt: "x",
+    pendingOffers: 0, buyerQuestions: 0, staleListings: 0, newlyStale: 0, generatedAt: "x",
   });
 
   it("builds once per TTL per seller, shares in-flight builds, and refreshes on demand", async () => {

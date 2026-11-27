@@ -5,6 +5,7 @@ import { ebayContext } from "@/lib/ebay-request-context";
 import { fetchAllOfListType, isListTypeError, invalidateListingsAround, toListing } from "@/lib/ebay-listings";
 import { findDraftListingMatches, type ReconcileDraft, type ReconcileListing } from "@/lib/draft-reconcile";
 import { saveListingLink } from "@/lib/listing-link";
+import { selectAllRows } from "@/lib/db-pages";
 
 export const runtime = "nodejs";
 
@@ -31,10 +32,10 @@ async function loadState(auth: Auth) {
       .filter((l) => l.listingId)
       .map((l) => ({ listingId: l.listingId, title: l.title, sku: l.sku, price: l.price, thumbnail: l.thumbnail, status: l.status }));
 
-    const { data: drafts, error } = await auth.supabase
+    const { data: drafts, error } = await selectAllRows<{ id: string; title: string | null; custom_sku: string | null; ebay_listing_id: string | null }>(() => auth.supabase
       .from("drafts")
       .select("id, title, custom_sku, ebay_listing_id")
-      .eq("user_id", auth.user.id);
+      .eq("user_id", auth.user.id));
     if (error) return { error: error.message };
     const rows = drafts ?? [];
     const unlinked = rows.filter((d) => !d.ebay_listing_id) as ReconcileDraft[];

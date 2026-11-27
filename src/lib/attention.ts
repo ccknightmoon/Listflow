@@ -7,6 +7,7 @@ export interface AttentionCounts {
   failedListings: number | null;
   draftsNeedPhoto: number | null;
   draftsNeedPrice: number | null;
+  /** Listings that crossed 30 days live in the last 7 days (not the whole aging pile). */
   stale: number | null;
 }
 
@@ -26,7 +27,7 @@ const DEFS: Array<Omit<AttentionItem, "count"> & { one: string }> = [
   { key: "failedListings", label: "Listings that failed", one: "Listing that failed", detail: "Open the tray below to retry", href: "#publish-tray", tone: "danger" },
   { key: "draftsNeedPhoto", label: "Drafts missing photos", one: "Draft missing photos", detail: "Add a photo to list them", href: "/inventory?status=draft&filter=needs-photo", tone: "warning" },
   { key: "draftsNeedPrice", label: "Drafts missing a price", one: "Draft missing a price", detail: "Set a price to list them", href: "/inventory?status=draft&filter=needs-price", tone: "warning" },
-  { key: "stale", label: "Stale listings", one: "Stale listing", detail: "30+ days live — lower prices or send offers", href: "/inventory?status=live&filter=stale", tone: "warning" },
+  { key: "stale", label: "Listings turned 30 days this week", one: "Listing turned 30 days this week", detail: "Lower the price or send offers", href: "/inventory?status=live&filter=stale", tone: "warning" },
 ];
 
 export function attentionItems(c: AttentionCounts): AttentionItem[] {
@@ -41,4 +42,16 @@ export function allCaughtUp(c: AttentionCounts): boolean | null {
   const vals = Object.values(c);
   if (vals.some((v) => v === null)) return null;
   return vals.every((v) => v === 0);
+}
+
+/**
+ * The aging pile (everything live 30+ days) as a quiet summary line under
+ * "Needs attention" -- context, never part of the "to do" count. A store
+ * imported from eBay is mostly old listings; 1,018 "stale" items aren't
+ * 1,018 jobs for today.
+ */
+export function agingSummary(total: number | null | undefined): { text: string; href: string } | null {
+  if (!total || total <= 0) return null;
+  const n = total.toLocaleString("en-US");
+  return { text: `${n} listing${total === 1 ? "" : "s"} live 30+ days`, href: "/inventory?status=live&filter=stale" };
 }

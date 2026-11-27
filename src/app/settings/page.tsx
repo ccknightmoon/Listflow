@@ -35,6 +35,7 @@ import {
 import AutomationSettings from "@/components/AutomationSettings";
 import StorageSettingsCard from "@/components/StorageSettings";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
+import AutoImportSettings from "@/components/AutoImportSettings";
 import PhotoCleanupSettings from "@/components/PhotoCleanupSettings";
 import { setStoreIntroCache } from "@/components/StoreIntroHint";
 import { STORE_INTRO_DEFAULT, STORE_INTRO_MAX, introTextToHtml } from "@/lib/store-intro";
@@ -892,6 +893,7 @@ export default function SettingsPage() {
               <a href="/api/ebay/connect" className="btn text-xs px-3 py-1.5">Reconnect</a>
             </div>
             <EbayPermissionsCard />
+            <AutoImportSettings />
 
             {needsPolicySetup ? (
               <div

@@ -51,6 +51,8 @@ interface StoreListing {
   endTime: string | null;
   status: "active" | "ended";
   draftId?: string | null;
+  /** Brought in from eBay automatically / by hand (migration 049). */
+  importedAt?: string | null;
   costBasis?: number | null;
   watchCount?: number | null;
 }
@@ -68,6 +70,8 @@ export default function ListingsView() {
   // Inside Inventory the status filter (Live / Ended) picks the list; the
   // page remounts this view per filter and the listings repaint from cache.
   const [staleOnly, setStaleOnly] = useState(false);
+  // ?filter=imported[&since=ISO]: "N new listings from eBay imported" -> just those.
+  const [importedSince, setImportedSince] = useState<string | null>(null);
   const [sort, setSort] = useState<SortKey>("newest");
   const [search, setSearch] = useState("");
   const [editingPrice, setEditingPrice] = useState<Map<string, string>>(new Map());
@@ -91,7 +95,7 @@ export default function ListingsView() {
     // (Supabase, usually fast) and eBay's live listing set (Trading API,
     // paginated, usually slower for a store of any real size). Neither is
     // painted on its own: see the comment above this function for why.
-    const supabasePromise = apiFetch<{ listings?: Array<{ listingId: string; title: string; price: string | null; thumbnail: string | null; sku: string | null; startTime: string | null; draftId: string }> }>("/api/ebay/inventory");
+    const supabasePromise = apiFetch<{ listings?: Array<{ listingId: string; title: string; price: string | null; thumbnail: string | null; sku: string | null; startTime: string | null; draftId: string; importedAt?: string | null }> }>("/api/ebay/inventory");
     // /api/ebay/store's real response never had a `total` field (it's
     // `activeTotal` + `unsoldTotal`, added when the route started
     // returning ended/unsold listings too) -- the old `data.total` read
@@ -113,6 +117,7 @@ export default function ListingsView() {
         endTime: null,
         status: "active" as const,
         draftId: l.draftId,
+        importedAt: l.importedAt ?? null,
       }));
       supabaseListingIds = new Set(supabaseItems.map((i) => i.listingId));
     } catch {
@@ -151,7 +156,7 @@ export default function ListingsView() {
       const reconciledSupabaseItems = supabaseItems
         .map((l) => {
           const match = ebayById.get(l.listingId);
-          return match ? { ...match, draftId: l.draftId } : l;
+          return match ? { ...match, draftId: l.draftId, importedAt: l.importedAt ?? null } : l;
         })
         .filter((l) => ebayById.has(l.listingId) || !complete);
       const merged = [...reconciledSupabaseItems, ...ebayItems];
@@ -170,6 +175,14 @@ export default function ListingsView() {
   // Background eBay sync saw sold / ended / edited items: refresh quietly.
   useEffect(() => onEbayChanged(() => { void loadAll(true); }), []);
   // Deep link from the Dashboard's "Needs attention": /store?filter=stale
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("filter") !== "imported") return;
+    const since = params.get("since");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read the URL once on arrival
+    setTab("active");
+    setImportedSince(since && Number.isFinite(Date.parse(since)) ? since : "1970-01-01T00:00:00Z");
+  }, []);
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("filter") !== "stale") return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- read the URL once on arrival
@@ -356,11 +369,12 @@ export default function ListingsView() {
   // sort are the only things that actually change the result — worth
   // skipping for a store that can hold hundreds of listings.
   const filtered = useMemo(() => {
-    const base = staleOnly
+    const byStale = staleOnly
       ? tabListings.filter((l) => {
           return isStale(l.startTime);
         })
       : tabListings;
+    const base = importedSince ? byStale.filter((l) => !!l.importedAt && l.importedAt >= importedSince) : byStale;
     if (!q) return base;
     return base.filter((l) => {
       const sku = (l.sku ?? "").toLowerCase();
@@ -370,7 +384,7 @@ export default function ListingsView() {
       const titleWords = l.title.toLowerCase().split(/[\s\-\/,.()&]+/);
       return qWords.every((qw) => titleWords.some((tw) => tw.startsWith(qw)));
     });
-  }, [tabListings, q, staleOnly]);
+  }, [tabListings, q, staleOnly, importedSince]);
 
   const sorted = useMemo(() => {
     return [...filtered].sort((a, b) => {
@@ -561,6 +575,17 @@ export default function ListingsView() {
               <option value="price-desc">Price: high</option>
             </select>
           </div>
+          {importedSince && (
+            <button
+              type="button"
+              onClick={() => setImportedSince(null)}
+              className="self-start text-xs font-medium px-3 py-1.5 rounded-full"
+              style={{ background: "var(--accent-tint)", color: "var(--text-primary)", border: "1px solid var(--glass-line)" }}
+              aria-label="Show all listings"
+            >
+              Imported from eBay · {sorted.length.toLocaleString("en-US")} ✕
+            </button>
+          )}
           {tab === "active" && staleCount > 0 && (
             <button
               onClick={() => setStaleOnly((v) => !v)}

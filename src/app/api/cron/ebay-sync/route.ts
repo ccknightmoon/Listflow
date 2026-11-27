@@ -3,6 +3,7 @@ import { getServiceClient } from "@/lib/supabase-service";
 import { ebayConnectionForUser } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { runSyncPass } from "@/lib/ebay-auto-sync";
+import { importAfterSync } from "@/lib/ebay-auto-import-sync";
 import { featureBlocked } from "@/lib/billing/entitlements";
 
 export const runtime = "nodejs";
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
   const { data: rows, error } = await db.from("ebay_connections").select("user_id");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const users = (rows ?? []).map((r) => r.user_id as string);
-  const results: Array<{ userId: string; changed?: boolean; skipped?: string; error?: string }> = [];
+  const results: Array<{ userId: string; changed?: boolean; skipped?: string; error?: string; imported?: number }> = [];
   let cursor = 0;
   async function worker() {
     while (cursor < users.length) {
@@ -37,8 +38,13 @@ export async function GET(req: NextRequest) {
         if (await featureBlocked(userId, "sync")) { results.push({ userId, skipped: "plan" }); continue; }
         const conn = await ebayConnectionForUser(db, userId);
         if (!conn) { results.push({ userId, skipped: "not connected" }); continue; }
-        const r = await ebayContext.run(conn, () => runSyncPass(db, userId, { editLimit: 15 }));
-        results.push({ userId, changed: r.summary?.changed ?? false, skipped: r.skipped });
+        const r = await ebayContext.run(conn, async () => {
+          const pass = await runSyncPass(db, userId, { editLimit: 15 });
+          // Listings made in the eBay app -> Listflow (read-only on eBay).
+          const imp = await importAfterSync(db, userId, pass.state, pass.persisted, { budgetMs: 20_000 });
+          return { ...pass, imported: imp.imported };
+        });
+        results.push({ userId, changed: r.summary?.changed ?? false, skipped: r.skipped, imported: r.imported });
       } catch (e) {
         results.push({ userId, error: (e as Error).message });
       }

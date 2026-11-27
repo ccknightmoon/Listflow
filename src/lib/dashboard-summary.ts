@@ -29,7 +29,10 @@ export interface DashboardSummary {
   shipCount: number | null;
   pendingOffers: number | null;
   buyerQuestions: number | null;
+  /** Live 30+ days (the whole "aging" pile -- context, not a to-do). */
   staleListings: number | null;
+  /** Crossed 30 days in the last 7: the ones worth acting on this week. */
+  newlyStale: number | null;
   generatedAt: string;
 }
 
@@ -146,12 +149,31 @@ export async function countStaleSorted(
   return (target - 1) * pageSize + (within === -1 ? p.startTimes.length : within);
 }
 
-async function fetchStaleCount(nowMs: number): Promise<number | null> {
-  const cutoff = nowMs - STALE_DAYS_THRESHOLD * DAY_MS;
-  return countStaleSorted(async (page) => {
+export const NEWLY_STALE_DAYS = 7;
+
+/**
+ * Stale (30+ days) and newly stale (crossed 30 days in the last 7 days) from
+ * the same oldest-first pages: two binary searches, pages fetched once.
+ * A big store imported from eBay is mostly "old" -- 1,018 of 1,248 -- so the
+ * whole pile is shown as context and only the newly stale count as a to-do.
+ */
+export async function countStaleBoth(fetchPage: (page: number) => Promise<SortedPage | null>, nowMs: number): Promise<{ stale: number | null; newlyStale: number | null }> {
+  const memo = new Map<number, Promise<SortedPage | null>>();
+  const get = (p: number) => {
+    if (!memo.has(p)) memo.set(p, fetchPage(p));
+    return memo.get(p)!;
+  };
+  const stale = await countStaleSorted(get, nowMs - STALE_DAYS_THRESHOLD * DAY_MS);
+  if (stale == null) return { stale: null, newlyStale: null };
+  const older = await countStaleSorted(get, nowMs - (STALE_DAYS_THRESHOLD + NEWLY_STALE_DAYS) * DAY_MS);
+  return { stale, newlyStale: older == null ? null : Math.max(0, stale - older) };
+}
+
+async function fetchStaleCounts(nowMs: number): Promise<{ stale: number | null; newlyStale: number | null }> {
+  return countStaleBoth(async (page) => {
     const r = await tradingRequest("GetMyeBaySelling", activeSortedXml(page));
     return parseSortedPage(r.body);
-  }, cutoff);
+  }, nowMs);
 }
 
 // --------------------------------------------------------------- active --
@@ -177,7 +199,7 @@ export async function buildDashboardSummary(nowMs = Date.now()): Promise<Dashboa
     fetchUnshippedOrders(),
     countPendingOffers(),
     fetchUnansweredQuestions(),
-    fetchStaleCount(nowMs),
+    fetchStaleCounts(nowMs),
   ]);
   const bodies = settled(salesBodies);
   const trend = bodies ? parseTrendSales(bodies, nowMs - TREND_DAYS * DAY_MS) : null;
@@ -194,7 +216,8 @@ export async function buildDashboardSummary(nowMs = Date.now()): Promise<Dashboa
     shipCount: shipRes && !shipRes.error ? shipRes.items.length : null,
     pendingOffers: settled(offers),
     buyerQuestions: q && !q.error ? q.questions.length : null,
-    staleListings: settled(stale),
+    staleListings: settled(stale)?.stale ?? null,
+    newlyStale: settled(stale)?.newlyStale ?? null,
     generatedAt: new Date(nowMs).toISOString(),
   };
 }

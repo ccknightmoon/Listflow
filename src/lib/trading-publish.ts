@@ -81,6 +81,16 @@ export function draftBestOffer(draft: Pick<DraftRow, "suggested_price" | "best_o
   return mode === "add" ? { enabled: false } : undefined;
 }
 
+/**
+ * Quantity sent to eBay. Listflow-made items are 1 of a kind; a listing
+ * imported from eBay keeps its own (total) quantity, so "Update on eBay"
+ * never cuts a multi-quantity listing down to 1.
+ */
+export function draftQuantity(d: Record<string, unknown>): number {
+  const q = Number(d.quantity);
+  return Number.isInteger(q) && q >= 1 && q <= 10_000 ? q : 1;
+}
+
 export function draftPictureUrls(d: Pick<DraftRow, "photo_urls" | "thumbnail_url">): string[] {
   const urls = (d.photo_urls ?? []).filter((u): u is string => typeof u === "string" && /^https?:\/\//.test(u));
   if (urls.length === 0 && d.thumbnail_url && /^https?:\/\//.test(d.thumbnail_url)) urls.push(d.thumbnail_url);
@@ -178,7 +188,7 @@ export async function buildItemForDraft(draft: DraftRow, opts: { categoryId: str
       aspects,
       pictureUrls: draftPictureUrls(draft),
       price: Number(draft.suggested_price),
-      quantity: 1,
+      quantity: draftQuantity(draft),
       sku: opts.sku,
       package: { weightOz, lengthIn: pkg.dimensions.length, widthIn: pkg.dimensions.width, heightIn: pkg.dimensions.height, packageType: "packageType" in pkg ? (pkg as { packageType?: string }).packageType : undefined },
       storeCategoryId: draft.store_category_id ? String(draft.store_category_id) : null,

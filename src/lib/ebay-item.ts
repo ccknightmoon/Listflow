@@ -30,6 +30,10 @@ export interface LiveItem {
   watchCount: number | null;
   /** Created with the Inventory API (Trading can't revise it). */
   inventoryModel: boolean;
+  /** Best Offer on the listing (GetItem, seller's own view). */
+  bestOfferEnabled?: boolean;
+  /** eBay's auto-decline price ("MinimumBestOfferPrice"), seller-only. */
+  minimumBestOfferPrice?: number | null;
 }
 
 const first = (xml: string, t: string) => xml.match(new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)</${t}>`))?.[1]?.trim() ?? "";
@@ -75,6 +79,11 @@ export function parseGetItem(xml: string): LiveItem | null {
     watchCount: Number.isFinite(watch) ? watch : null,
     // eBay marks listings it manages through the Inventory model.
     inventoryModel: /<SellerInventoryID>|<IsInventoryModel>true/.test(item),
+    bestOfferEnabled: first(first(item, "BestOfferDetails"), "BestOfferEnabled") === "true",
+    minimumBestOfferPrice: (() => {
+      const v = num(first(first(item, "ListingDetails"), "MinimumBestOfferPrice"));
+      return Number.isFinite(v) && v > 0 ? v : null;
+    })(),
   };
 }
 
@@ -131,6 +140,9 @@ export function draftFieldsFromLiveItem(i: LiveItem) {
     photo_urls: i.pictures.slice(0, 24),
     thumbnail_url: i.pictures[0] ?? null,
     ebay_listing_id: i.itemId,
+    // Total quantity as eBay counts it (available = quantity - sold); kept so
+    // "Update on eBay" never resets a multi-quantity listing to 1.
+    quantity: Number.isInteger(i.quantity) && i.quantity > 0 ? i.quantity : 1,
     store_category_id: i.storeCategoryId,
     item_specifics: { categoryId: i.categoryId, categoryPath: i.categoryName, aspects: i.specifics, measurements: [] },
     shipping_mode: "calculated",

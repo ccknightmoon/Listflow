@@ -29,6 +29,7 @@ import { getLiveItem, isEndedStatus, liveItemHash } from "@/lib/ebay-item";
 import { markSynced } from "@/lib/ebay-item-import";
 import { chooseCategory } from "@/lib/ebay-category";
 import { saveListingLink } from "@/lib/listing-link";
+import { selectAllRows } from "@/lib/db-pages";
 
 
 interface EbayApiError {
@@ -270,7 +271,7 @@ export async function publishDraft(ctx: PublishContext, body: PublishBody): Prom
         // RLS scopes this to the signed-in user; the row count stays small.
         // Parsed numerically in JS because custom_sku is text ("9" > "100").
         readSkus: async () => {
-          const { data } = await supabase.from("drafts").select("custom_sku").eq("user_id", userId).not("custom_sku", "is", null);
+          const { data } = await selectAllRows<{ custom_sku: string | null }>(() => supabase.from("drafts").select("custom_sku").eq("user_id", userId).not("custom_sku", "is", null));
           return (data ?? []).map((r) => r.custom_sku as string | null);
         },
         tryClaim: async (candidate) => {

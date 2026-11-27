@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { CheckCircle2, ChevronRight } from "lucide-react";
-import { allCaughtUp, attentionItems, type AttentionCounts } from "@/lib/attention";
+import { agingSummary, allCaughtUp, attentionItems, type AttentionCounts } from "@/lib/attention";
 
 // One inbox for everything waiting on Sel, most urgent first. Rows only
 // appear when there's something to do; each is one tap to the fix.
-export default function NeedsAttention({ counts }: { counts: AttentionCounts }) {
+export default function NeedsAttention({ counts, aging }: { counts: AttentionCounts; aging?: number | null }) {
   const items = attentionItems(counts);
+  const agingLine = agingSummary(aging);
   const caughtUp = allCaughtUp(counts);
   const tone = { danger: "var(--danger)", accent: "var(--accent)", warning: "var(--warning-border)" } as const;
 
@@ -50,6 +51,13 @@ export default function NeedsAttention({ counts }: { counts: AttentionCounts }) 
             );
           })}
         </div>
+      )}
+      {agingLine && (
+        <Link href={agingLine.href} className="tap flex items-center gap-2 text-[11.5px] pt-2 mt-1" style={{ borderTop: "1px solid var(--border)", color: "var(--text-tertiary)" }} data-testid="aging-line">
+          <span className="flex-1 min-w-0 truncate">Aging: {agingLine.text}</span>
+          <span className="font-semibold" style={{ color: "var(--accent)" }}>Review</span>
+          <ChevronRight className="w-3.5 h-3.5 flex-none" />
+        </Link>
       )}
     </div>
   );
