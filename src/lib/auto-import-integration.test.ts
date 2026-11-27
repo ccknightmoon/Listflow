@@ -115,7 +115,7 @@ describe("Home: a big imported store doesn't drown 'Needs attention'", () => {
     const items = attentionItems(counts);
     expect(items.reduce((a, i) => a + i.count, 0)).toBe(21);
     expect(items.find((i) => i.key === "stale")?.label).toBe("Listings turned 30 days this week");
-    expect(agingSummary(1018)).toEqual({ text: "1,018 listings live 30+ days", href: "/inventory?status=live&filter=stale" });
+    expect(agingSummary(1018)).toEqual({ text: "1,018 listings live 30+ days", href: "/business?tab=aging" });
     expect(agingSummary(0)).toBeNull();
     expect(allCaughtUp({ ...counts, toShip: 0, questions: 0, stale: 0 })).toBe(true);
   });

@@ -48,10 +48,10 @@ export function allCaughtUp(c: AttentionCounts): boolean | null {
  * The aging pile (everything live 30+ days) as a quiet summary line under
  * "Needs attention" -- context, never part of the "to do" count. A store
  * imported from eBay is mostly old listings; 1,018 "stale" items aren't
- * 1,018 jobs for today.
+ * 1,018 jobs for today. Opens Business -> Aging stock (buckets, price-drop ladder).
  */
 export function agingSummary(total: number | null | undefined): { text: string; href: string } | null {
   if (!total || total <= 0) return null;
   const n = total.toLocaleString("en-US");
-  return { text: `${n} listing${total === 1 ? "" : "s"} live 30+ days`, href: "/inventory?status=live&filter=stale" };
+  return { text: `${n} listing${total === 1 ? "" : "s"} live 30+ days`, href: "/business?tab=aging" };
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import HaulsPanel from "@/components/business/HaulsPanel";
 import AgingPanel from "@/components/business/AgingPanel";
@@ -14,6 +14,12 @@ type TabId = (typeof TABS)[number]["id"];
 
 export default function BusinessPage() {
   const [tab, setTab] = useState<TabId>("hauls");
+  // Deep link (Home's "Aging: N listings live 30+ days" -> ?tab=aging).
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read the URL once on arrival
+    if (t && TABS.some((x) => x.id === t)) setTab(t as TabId);
+  }, []);
   const [thisYear] = useState(() => new Date().getFullYear());
   return (
     <main className="relative min-h-screen max-w-md lg:max-w-[1100px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8 pb-24">
