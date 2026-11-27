@@ -26,7 +26,8 @@ describe("new migrations are additive and re-runnable", () => {
         expect(c.indexOf(`drop policy if exists "${m[1]}" on ${m[2]}`)).toBeLessThan(m.index!);
       }
       expect(c).not.toMatch(/\bnot applied\b/); // that note belongs in a comment
-      expect(sql).toMatch(/NOT APPLIED/);
+      // Status stated up front: NOT APPLIED, or APPLIED (to live, after review -- e.g. 049).
+      expect(sql).toMatch(/NOT APPLIED|\bAPPLIED to live\b/);
     });
   }
 });
