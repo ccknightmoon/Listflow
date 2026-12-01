@@ -48,6 +48,8 @@ export function draftBodyError(body: Body): string | null {
   }
   const pkgErr = packageOverrideError(body.packageOverride);
   if (pkgErr) return pkgErr;
+  const photoErr = photoExtrasError(body.photoHash, body.photoOriginals);
+  if (photoErr) return photoErr;
 
   return null;
 }
@@ -96,6 +98,8 @@ export function draftRowFromBody(userId: string, body: Body) {
         ...(body.bestOfferFloor !== undefined && { best_offer_floor: body.bestOfferFloor ?? null }),
         ...(specifics !== undefined && { item_specifics: specifics }),
         ...(body.packageOverride !== undefined && { package_override: packageOverrideValue(body.packageOverride) }),
+        ...(body.photoHash !== undefined && { photo_hash: body.photoHash ?? null }),
+        ...(body.photoOriginals !== undefined && { photo_originals: photoOriginalsValue(body.photoOriginals) }),
       };
   return row;
 }
@@ -105,7 +109,7 @@ export function draftRowFromBody(userId: string, body: Body) {
  * a write fails because one is missing, returns the values without it so
  * the rest still saves; null when the error is something else.
  */
-export const OPTIONAL_DRAFT_COLUMNS = ["item_specifics", "best_offer_floor", "package_override"] as const;
+export const OPTIONAL_DRAFT_COLUMNS = ["item_specifics", "best_offer_floor", "package_override", "photo_hash", "photo_originals"] as const;
 export function withoutMissingColumn<T extends Record<string, unknown>>(values: T, error: { code?: string; message?: string } | null | undefined): T | null {
   for (const col of OPTIONAL_DRAFT_COLUMNS) {
     if (col in values && isMissingColumnError(error, col)) {
@@ -138,5 +142,26 @@ export function packageOverrideValue(v: unknown): Record<string, unknown> | null
   const o = v as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const k of ["weightOz", "packageType", "lengthIn", "widthIn", "heightIn"]) if (o[k] !== undefined && o[k] !== null) out[k] = o[k];
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * drafts.photo_hash / photo_originals (migration 053): the cover photo's
+ * perceptual hash (16 hex) and {fixedUrl: originalUrl} for auto-fixed photos.
+ */
+export function photoExtrasError(hash: unknown, originals: unknown): string | null {
+  if (hash !== undefined && hash !== null && (typeof hash !== "string" || !/^[0-9a-f]{16}$/.test(hash))) return "photoHash must be 16 hex characters or null.";
+  if (originals === undefined || originals === null) return null;
+  if (typeof originals !== "object" || Array.isArray(originals)) return "photoOriginals must be an object or null.";
+  const entries = Object.entries(originals as Record<string, unknown>);
+  if (entries.length > 24) return "photoOriginals: at most 24 photos.";
+  for (const [k, v] of entries) if (!/^https:\/\//.test(k) || typeof v !== "string" || !/^https:\/\//.test(v)) return "photoOriginals must map photo URLs to photo URLs.";
+  return null;
+}
+
+export function photoOriginalsValue(v: unknown): Record<string, string> | null {
+  if (!v || typeof v !== "object") return null;
+  const out: Record<string, string> = {};
+  for (const [k, u] of Object.entries(v as Record<string, unknown>)) if (typeof u === "string") out[k] = u;
   return Object.keys(out).length ? out : null;
 }

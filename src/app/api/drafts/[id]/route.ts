@@ -7,7 +7,7 @@ import { trashDrafts } from "@/lib/draft-trash";
 import { serviceDb } from "@/lib/jobs/supabase-store";
 import { sanitizeStoredSpecifics } from "@/lib/item-specifics";
 import { isValidCostBasis } from "@/lib/profit";
-import { withoutMissingColumn, packageOverrideError, packageOverrideValue } from "@/lib/draft-row";
+import { withoutMissingColumn, packageOverrideError, packageOverrideValue, photoExtrasError, photoOriginalsValue } from "@/lib/draft-row";
 import { storedFloorError } from "@/lib/offer-floor";
 
 // Same guard as POST /api/drafts -- see that file for why isHeavy/
@@ -66,7 +66,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   if (!isUuid(id)) return NextResponse.json({ error: "Draft not found" }, { status: 404 });
-  const fieldsError = draftFieldsError(body) ?? packageOverrideError(body.packageOverride);
+  const fieldsError = draftFieldsError(body) ?? packageOverrideError(body.packageOverride) ?? photoExtrasError(body.photoHash, body.photoOriginals);
   if (fieldsError) return NextResponse.json({ error: fieldsError }, { status: 400 });
   if (!isValidStoreCategoryId(body.storeCategoryId)) {
     return NextResponse.json({ error: "Invalid store category ID." }, { status: 400 });
@@ -144,6 +144,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(specifics !== undefined && { item_specifics: specifics }),
       ...(body.bestOfferFloor !== undefined && { best_offer_floor: body.bestOfferFloor ?? null }),
       ...(body.packageOverride !== undefined && { package_override: packageOverrideValue(body.packageOverride) }),
+      ...(body.photoHash !== undefined && { photo_hash: body.photoHash ?? null }),
+      ...(body.photoOriginals !== undefined && { photo_originals: photoOriginalsValue(body.photoOriginals) }),
   };
   // "Learn my fixes" (migration 043): remember what the seller changed.
   // Read-only here; recorded after the response, best-effort.
@@ -165,7 +167,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   let values: Record<string, unknown> = patch;
   let { data, error } = await run(values);
   // Migrations 027/035 not applied yet: save the rest instead of failing.
-  for (let tries = 0; error && tries < 3; tries++) {
+  for (let tries = 0; error && tries < 5; tries++) {
     const rest = withoutMissingColumn(values, error);
     if (!rest) break;
     values = rest;

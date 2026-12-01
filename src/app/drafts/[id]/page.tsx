@@ -67,6 +67,8 @@ interface Draft {
   sell_odds: string | null;
   thumbnail_url: string | null;
   photo_urls: string[] | null;
+  /** Auto photo fix (migration 053): {fixedUrl: originalUrl}. */
+  photo_originals?: Record<string, string> | null;
   custom_sku: string | null;
   item_type: string | null;
   style: string | null;
@@ -815,6 +817,18 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     }
   }
 
+  // Auto photo fix: swap a fixed photo back to its untouched original (Undo works as for any photo change).
+  async function swapToOriginalPhoto(index: number) {
+    const orig = draft?.photo_originals?.[photoUrls[index]];
+    if (!orig) return;
+    const next = photoUrls.map((u, i) => (i === index ? orig : u));
+    try {
+      await savePhotoUrls(next, photoUrls);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   async function moveListingPhoto(index: number, direction: -1 | 1) {
     const target = index + direction;
     if (target < 0 || target >= photoUrls.length) return;
@@ -1238,6 +1252,17 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
                 <div className="absolute bottom-1 right-1 bg-black/50 rounded-full px-1.5 py-0.5">
                   <span className="text-white text-[10px]">{i + 1}/{photoUrls.length}</span>
                 </div>
+              )}
+              {draft?.photo_originals?.[url] && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => { e.stopPropagation(); void swapToOriginalPhoto(i); }}
+                  className="absolute top-8 right-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white"
+                  title="This photo was auto-fixed (straightened / trimmed / brightened). Tap to use the untouched original."
+                >
+                  Use original
+                </button>
               )}
               {i === 0 && photoUrls.length > 1 && (
                 <div className="absolute top-1 left-1 bg-black/50 rounded px-1.5 py-0.5">

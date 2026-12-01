@@ -38,6 +38,7 @@ import AppHealth from "@/components/AppHealth";
 import StorageSettingsCard from "@/components/StorageSettings";
 import ShippingPresetsCard from "@/components/ShippingPresets";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
+import { PhotoFixSettings } from "@/components/V3Settings";
 import AutoImportSettings from "@/components/AutoImportSettings";
 import PhotoCleanupSettings from "@/components/PhotoCleanupSettings";
 import { setStoreIntroCache } from "@/components/StoreIntroHint";
@@ -759,6 +760,10 @@ export default function SettingsPage() {
         icon={HardDrive}
       >
         <PhotoCleanupSettings />
+      </SettingsSection>
+
+      <SettingsSection delay="d3" title="Photos" description="How new photos are prepared before the AI and eBay see them." icon={HardDrive}>
+        <PhotoFixSettings />
       </SettingsSection>
 
       <SettingsSection

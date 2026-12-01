@@ -69,6 +69,8 @@ import TitleCounter from "@/components/TitleCounter";
 import { reportTiming } from "@/lib/timing-report";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
 import { fillFromPreset, packageOverrideFor, presetFor } from "@/lib/shipping-presets";
+import { pickCover, withCoverFirst } from "@/lib/photo-enhance";
+import { enhancePhoto } from "@/lib/photo-enhance-client";
 
 interface SlotImage {
   data: string;
@@ -80,6 +82,37 @@ interface SlotImage {
   takenAt?: number | null;
   /** The file's own modified time -- only used when no photo in the batch has a camera time. */
   fileTime?: number | null;
+  /** Auto photo fix (release/v3): the untouched photo when this one was fixed; kept and uploaded too. */
+  original?: string;
+  /** Cover score 0-1 (best front shot goes first) and perceptual hash (duplicate catcher). */
+  coverScore?: number;
+  hash?: string | null;
+}
+
+/** Keeps a data URL as a Blob object URL (null if the browser can't). */
+async function toBlobUrl(dataUrl: string): Promise<string | null> {
+  try {
+    return URL.createObjectURL(await (await fetch(dataUrl)).blob());
+  } catch {
+    return null;
+  }
+}
+
+/** Back to a data URL for uploading (blob URLs don't survive a reload: then this throws and the original is skipped). */
+async function fromBlobUrl(u: string): Promise<string> {
+  if (!u.startsWith("blob:")) return u;
+  const blob = await (await fetch(u)).blob();
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as string);
+    r.onerror = () => reject(new Error("original photo is no longer available"));
+    r.readAsDataURL(blob);
+  });
+}
+
+/** Best front shot first in every auto-made group (keeps the seller's first photo unless clearly worse). */
+function withCovers(groups: number[][], photos: SlotImage[]): number[][] {
+  return groups.map((g) => withCoverFirst(g, pickCover(g.map((i) => photos[i]?.coverScore ?? null))));
 }
 
 // Times to group by: camera times when every photo has one; file times when
@@ -286,6 +319,14 @@ export default function BatchUploadPage() {
   const shippingPresets = useShippingPresets();
   const [step, setStep] = useState<Step>("upload");
   const [photos, setPhotos] = useState<SlotImage[]>([]);
+  // Auto photo fix setting (release/v3). ON unless switched off in Settings.
+  const photoFixOn = useRef(true);
+  useEffect(() => {
+    fetch("/api/settings/v3")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j?.settings?.photoEnhance) photoFixOn.current = j.settings.photoEnhance.enabled !== false; })
+      .catch(() => {});
+  }, []);
   // Offline capture (Phase 3): photos taken without signal upload later.
   const [online, setOnline] = useState(true);
   const photosForRetry = useRef<SlotImage[]>([]);
@@ -427,6 +468,8 @@ export default function BatchUploadPage() {
   // full photo upload for the whole group. Across a real batch that meant
   // the same unchanged photos crossing the network 2-3x each for nothing.
   const uploadedPhotoUrls = useRef<Record<number, string>>({});
+  // Auto photo fix: uploaded originals behind fixed photos (photoIdx -> URL).
+  const uploadedOriginalUrls = useRef<Record<number, string>>({});
   // Background uploads (Volume Phase 1): each photo starts uploading as
   // soon as it's compressed, UPLOAD_CONCURRENCY at a time with retries.
   // uploadPromises lets analysis/save wait for an in-flight upload instead
@@ -741,7 +784,17 @@ export default function BatchUploadPage() {
       timed(t, "compress", async () => {
         // EXIF must be read from the original: the canvas resize drops it.
         const [{ dataUrl, mediaType }, takenAt] = await Promise.all([resizeImage(file), readCaptureTimeMs(file)]);
-        return { data: dataUrl.split(",")[1], mediaType, previewUrl: dataUrl, takenAt, fileTime: file.lastModified || null };
+        // Auto photo fix (Settings → Photos; ON by default for new uploads). The
+        // untouched photo is kept in `original` and uploaded too (photo_originals).
+        const fx = await enhancePhoto(dataUrl, { fix: photoFixOn.current });
+        const shown = fx.changed ? fx.dataUrl : dataUrl;
+        // The original is kept as a Blob (binary, outside the JS heap) rather than a
+        // second base64 string, so big batches don't double phone memory.
+        const original = fx.changed ? await toBlobUrl(dataUrl) : null;
+        return {
+          data: shown.split(",")[1], mediaType, previewUrl: shown, takenAt, fileTime: file.lastModified || null,
+          ...(original ? { original } : {}), coverScore: fx.score, hash: fx.hash,
+        };
       })
     );
     t.photos += out.length;
@@ -752,6 +805,7 @@ export default function BatchUploadPage() {
   function resetUploadState() {
     uploadGen.current++;
     uploadedPhotoUrls.current = {};
+    uploadedOriginalUrls.current = {};
     uploadPromises.current = {};
     setUploadProgress({ done: 0, failed: 0, total: 0 });
     timingsRef.current = newTimings();
@@ -1102,7 +1156,7 @@ export default function BatchUploadPage() {
   async function tryTimeGrouping(thumbFor: (idx: number) => Promise<Thumbnail>): Promise<boolean> {
     const byTime = await groupByTime(thumbFor);
     if (!byTime) return false;
-    setGroups(byTime.groups);
+    setGroups(withCovers(byTime.groups, photos));
     setGroupingNotices([
       `Grouped by when each photo was taken${byTime.aiChecks ? ` (${byTime.aiChecks} unclear pause${byTime.aiChecks === 1 ? "" : "s"} checked with AI)` : " (no AI needed)"}. Check the items below — merge or split if a pause fooled it.`,
     ]);
@@ -1129,7 +1183,7 @@ export default function BatchUploadPage() {
       const finalGroups = buildGroupsFromDividers(manualDividers, newItemStarts, photos.length);
       setManualDividers(new Set());
       setNewItemStarts(new Set());
-      setGroups(finalGroups);
+      setGroups(withCovers(finalGroups, photos));
       setStep("review");
       return;
     }
@@ -1194,7 +1248,7 @@ export default function BatchUploadPage() {
 
         if (markers.length > 0) {
           const { groups: finalMarkerGroups, skuByGroupIndex } = buildGroupsFromMarkers(markers, totalPhotos);
-          setGroups(finalMarkerGroups);
+          setGroups(withCovers(finalMarkerGroups, photos));
           if (Object.keys(skuByGroupIndex).length > 0) {
             setCustomSkus((prev) => ({ ...prev, ...skuByGroupIndex }));
           }
@@ -1278,7 +1332,7 @@ export default function BatchUploadPage() {
         }
       }
 
-      setGroups(finalGroups);
+      setGroups(withCovers(finalGroups, photos));
       setGroupingNotices(groupingNoticeLines(finalGroups, autoPlacedGlobal, duplicateGlobal, anyUnusable));
       setAutoPlacedPhotos(new Set(autoPlacedGlobal));
       setStep("review");
@@ -2053,6 +2107,21 @@ export default function BatchUploadPage() {
         });
       }
       const thumbnailUrl = photoUrls[0] ?? null;
+      // Originals of auto-fixed photos (uploaded once, cached like the others).
+      const photoOriginals: Record<string, string> = {};
+      await Promise.all(group.map(async (photoIdx, k) => {
+        const orig = photos[photoIdx]?.original;
+        const fixedUrl = uploadOutcomes[k];
+        if (!orig || typeof fixedUrl !== "string") return;
+        try {
+          const url = uploadedOriginalUrls.current[photoIdx] ?? (await uploadThumbnail(await fromBlobUrl(orig)));
+          uploadedOriginalUrls.current[photoIdx] = url;
+          photoOriginals[fixedUrl] = url;
+        } catch {
+          // the fixed photo is saved either way; only "Use original" is missing for it
+        }
+      }));
+      const coverHash = photos[group[0]]?.hash ?? null;
 
       const payload = {
         title: result.suggestedTitle,
@@ -2070,6 +2139,8 @@ export default function BatchUploadPage() {
         activeRangeHigh: hasRealPricing ? suggestion.activeRangeHigh : null,
         sellOdds: hasRealPricing ? suggestion.sellOdds : null,
         ...(photoUrls.length > 0 ? { thumbnailUrl, photoUrls } : {}),
+        ...(Object.keys(photoOriginals).length ? { photoOriginals } : {}),
+        ...(coverHash && /^[0-9a-f]{16}$/.test(coverHash) ? { photoHash: coverHash } : {}),
         itemType: result.itemType ?? null,
         style: result.style ?? null,
         material: result.material ?? null,
