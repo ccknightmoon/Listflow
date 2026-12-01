@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { fmtDuration, type StepStats } from "@/lib/step-timing";
 
 interface Issue { code: string; level: "error" | "warning"; count: number; text: string; fixable: boolean }
 interface Health {
@@ -13,6 +14,30 @@ interface Health {
   import: { enabled: boolean; importedTotal: number; remaining: number; backfilling: boolean; lastRunAt: string | null; lastError: string | null; failures: unknown[]; paused: string | null } | null;
   check: { checkedAt: string; issues: Issue[] };
   events: { available: boolean; items: Array<{ at: string; level: string; source: string; text: string }> };
+  /** Average step times, last 7 days (null = log not set up). */
+  timings?: StepStats[] | null;
+}
+
+/** "How long things take" table (exported for the render test). */
+export function StepTimings({ stats }: { stats: StepStats[] | null | undefined }) {
+  const sec = { color: "var(--text-tertiary)" };
+  if (!stats) return <p className="text-xs" style={sec}>Not recorded yet (database update 050).</p>;
+  if (!stats.some((s) => s.count > 0)) return <p className="text-xs" style={sec}>Nothing timed in the last 7 days yet — list a few items and check back.</p>;
+  return (
+    <table className="text-xs tabular-nums w-full" data-testid="step-timings">
+      <thead><tr style={sec}><th className="text-left font-normal">Step</th><th className="text-right font-normal">Average</th><th className="text-right font-normal">Slowest 10%</th><th className="text-right font-normal">Times</th></tr></thead>
+      <tbody>
+        {stats.map((s) => (
+          <tr key={s.step}>
+            <td>{s.label}</td>
+            <td className="text-right">{fmtDuration(s.avgMs)}</td>
+            <td className="text-right">{fmtDuration(s.p90Ms)}</td>
+            <td className="text-right">{s.count}{s.failed ? <span style={{ color: "var(--danger, #c0392b)" }}> ({s.failed} failed)</span> : null}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 export function ago(iso: string | null | undefined, now = Date.now()): string {
@@ -112,6 +137,11 @@ export default function AppHealth() {
           ))
         )}
         {fixMsg && <p style={sec}>{fixMsg}</p>}
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <strong>How long things take (last 7 days)</strong>
+        <StepTimings stats={h.timings} />
       </div>
 
       <div className="flex flex-col gap-1">

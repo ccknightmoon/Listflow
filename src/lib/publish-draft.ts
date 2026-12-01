@@ -3,6 +3,7 @@
 // with the service-role client -- so EVERY drafts query below is scoped to
 // ctx.userId explicitly, not left to RLS.
 import { footerIncluded } from "@/lib/store-intro";
+import { logStepTiming } from "@/lib/step-timing";
 import { packageOverrideFor, presetsFromRow } from "@/lib/shipping-presets";
 import { descriptionPrefsFrom } from "@/lib/store-intro";
 import { storedFloorError } from "@/lib/offer-floor";
@@ -103,7 +104,23 @@ export interface PublishContext {
   connection: EbayConnectionContext | null;
 }
 
+/**
+ * Check with eBay / publish, timed for App health (step timing, best-effort).
+ * "ok" = no error in the answer.
+ */
 export async function publishDraft(ctx: PublishContext, body: PublishBody): Promise<NextResponse> {
+  const start = Date.now();
+  const res = await publishDraftInner(ctx, body);
+  try {
+    const json = (await res.clone().json().catch(() => ({}))) as { error?: unknown };
+    await logStepTiming(ctx.supabase, ctx.userId, body.verifyOnly === true ? "ebay_check" : "publish", Date.now() - start, { ok: res.status < 400 && !json.error });
+  } catch {
+    /* timing is optional */
+  }
+  return res;
+}
+
+async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promise<NextResponse> {
   const { supabase, userId } = ctx;
   const { draftId, shippingMode: rawShippingMode, shippingCost: rawShippingCost, customSku: requestCustomSku, isHeavy: rawIsHeavy, allowRelist: rawAllowRelist } = body;
   // Only drafts/[id]'s explicit "Relist on eBay" button (shown once a

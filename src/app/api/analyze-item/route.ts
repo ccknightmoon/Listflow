@@ -1,4 +1,5 @@
 import { imageListError } from "@/lib/input-validation";
+import { logStepTiming } from "@/lib/step-timing";
 import { visionModel } from "@/lib/ai-models";
 import { NextRequest, NextResponse } from "next/server";
 import { openAIPost } from "@/lib/openai-request";
@@ -58,6 +59,7 @@ export async function POST(req: NextRequest) {
     image_url: { url: `data:${img.mediaType};base64,${img.data}` },
   }));
 
+  const fillStart = Date.now();
   try {
     const data = await openAIPost(apiKey, {
       model: visionModel(),
@@ -91,6 +93,7 @@ export async function POST(req: NextRequest) {
       parsed,
       connection ? (fn) => ebayContext.run(connection, fn) : null,
     );
+    await logStepTiming(auth.supabase, auth.user.id, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, route: "item" });
     return NextResponse.json(enriched);
   } catch (err) {
     return NextResponse.json(

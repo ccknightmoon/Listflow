@@ -81,6 +81,8 @@ export async function recentEvents(db: Db, userId: string, limit = 20): Promise<
       .from("app_events")
       .select("id, created_at, source, level, code, message, detail")
       .eq("user_id", userId)
+      // Step timings (src/lib/step-timing.ts) live in the same log but aren't problems.
+      .not("code", "like", "timing.%")
       .order("created_at", { ascending: false })
       .range(0, Math.max(0, limit - 1));
     if (error) return { available: false, events: [] };

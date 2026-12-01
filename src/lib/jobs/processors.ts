@@ -11,6 +11,7 @@ import type { Correction } from "@/lib/learned-fixes";
 import { loadLearnedRules } from "@/lib/learned-fixes-server";
 import { checkAndConsumeAiUsage, type UsageCheckResult } from "@/lib/ai-usage";
 import { buildDraftPayload } from "@/lib/draft-payload";
+import { logStepTiming, type TimingStep } from "@/lib/step-timing";
 import { presetsFromRow, PRESETS_DEFAULT, type ShippingPresetSettings } from "@/lib/shipping-presets";
 import { draftRowFromBody, withoutMissingColumn } from "@/lib/draft-row";
 import { ebayConnectionForUser } from "@/lib/ebay-connection";
@@ -48,6 +49,8 @@ export interface ProcessorDeps {
   learnedRules?(userId: string): Promise<Correction[]>;
   /** Settings → Shipping presets (defaults when missing). Optional. */
   shippingPresets?(userId: string): Promise<ShippingPresetSettings>;
+  /** Step timing for App health (best-effort). Optional. */
+  logTiming?(userId: string, step: TimingStep, ms: number, detail?: Record<string, unknown>): Promise<unknown>;
 }
 
 const errMsg = (e: unknown) => (e as Error)?.message || "Unexpected error";
@@ -78,9 +81,11 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
     try {
       const images = await deps.resolveImages(urls.slice(0, MAX_ANALYSIS_PHOTOS).map((url) => ({ url })), userId);
       const rules = deps.learnedRules ? await deps.learnedRules(userId).catch(() => []) : [];
+      const fillStart = Date.now();
       const { enriched, timings } = await deps.analyze(deps.apiKey, images, runWithEbay, rules);
       r.analysis = enriched;
       r.timings = timings;
+      await deps.logTiming?.(userId, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, route: "queue" }).catch(() => {});
     } catch (e) {
       return { type: "retry", error: errMsg(e), rateLimited: isRate(e) };
     }
@@ -170,7 +175,9 @@ export async function processGroup(job: Job, ctx: ProcessorContext, deps: Proces
     const parts: GroupImagePart[] = chunkUrls.map((img) => ({ type: "image_url", image_url: { url: img.url as string, detail: "low" } }));
     let answer: GroupChunkResult;
     try {
+      const groupStart = Date.now();
       answer = await deps.groupChunk(deps.apiKey, parts);
+      await deps.logTiming?.(job.user_id, "grouping", Date.now() - groupStart, { ok: true, photos: parts.length, route: "queue" }).catch(() => {});
     } catch (e) {
       // Keep what's done; the retry resumes from this chunk.
       await ctx.checkpoint({ grouping: state });
@@ -262,6 +269,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     },
     groupChunk: groupPhotosCore,
     learnedRules: (userId) => loadLearnedRules(db, userId),
+    logTiming: (userId, step, ms, detail) => logStepTiming(db, userId, step, ms, detail, "server"),
     shippingPresets: async (userId) => {
       const { data, error } = await db.from("app_settings").select("shipping_presets").eq("user_id", userId).maybeSingle();
       return error ? PRESETS_DEFAULT : presetsFromRow((data as { shipping_presets?: unknown } | null)?.shipping_presets);

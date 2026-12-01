@@ -1,4 +1,5 @@
 import { imageListError } from "@/lib/input-validation";
+import { withStepTiming } from "@/lib/step-timing";
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
@@ -57,7 +58,9 @@ export async function POST(req: NextRequest) {
   }));
 
   try {
-    return NextResponse.json(await groupPhotosCore(apiKey, parts));
+    // Step timing (App health): AI grouping, per batch.
+    const grouped = await withStepTiming(auth.supabase, auth.user.id, "grouping", () => groupPhotosCore(apiKey, parts), () => ({ photos: parts.length }));
+    return NextResponse.json(grouped);
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }

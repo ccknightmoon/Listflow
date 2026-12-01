@@ -1,4 +1,5 @@
 import { imageListError } from "@/lib/input-validation";
+import { logStepTiming } from "@/lib/step-timing";
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
@@ -82,6 +83,7 @@ export async function POST(req: NextRequest) {
       continue;
     }
     const timings: Record<string, number> = {};
+    const fillStart = Date.now();
     try {
       const images = await resolveImagesForOpenAI(groups[i].images ?? [], auth.user.id);
       const result = await analyzeGroupSmart(apiKey, images, timings);
@@ -91,8 +93,10 @@ export async function POST(req: NextRequest) {
       // Per-stage timings: returned to the page and logged for Vercel logs.
       console.log(JSON.stringify({ event: "analyze_item", ...timings }));
       results.push({ ...enriched, timings });
+      await logStepTiming(auth.supabase, auth.user.id, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, visionMs: timings.visionMs, enrichMs: timings.enrichMs, route: "batch" });
     } catch (err) {
       results.push({ error: (err as Error).message, rateLimited: !!(err as { isRateLimit?: boolean }).isRateLimit, timings });
+      await logStepTiming(auth.supabase, auth.user.id, "ai_fill", Date.now() - fillStart, { ok: false, route: "batch" });
     }
 
   }

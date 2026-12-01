@@ -66,6 +66,7 @@ import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery
 import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
 import TitleCounter from "@/components/TitleCounter";
+import { reportTiming } from "@/lib/timing-report";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
 import { fillFromPreset, packageOverrideFor, presetFor } from "@/lib/shipping-presets";
 
@@ -773,7 +774,14 @@ export default function BatchUploadPage() {
         .run(() =>
           gen !== uploadGen.current
             ? Promise.resolve(undefined)
-            : timed(timingsRef.current, "upload", () => retry(() => uploadThumbnail(photo.previewUrl), 3))
+            : (() => {
+                // Step timing (Settings → App health): each photo's upload, retries included.
+                const upStart = Date.now();
+                return timed(timingsRef.current, "upload", () => retry(() => uploadThumbnail(photo.previewUrl), 3)).then(
+                  (u) => { reportTiming("upload", Date.now() - upStart, !!u); return u; },
+                  (e) => { reportTiming("upload", Date.now() - upStart, false); throw e; },
+                );
+              })()
         )
         .then((url) => {
           if (gen !== uploadGen.current || !url) return undefined;
