@@ -127,14 +127,42 @@ export async function deleteEbayUserData(db: SupabaseClient, d: DeletionData): P
     // Before migration 032 the column doesn't exist: skip that match.
     if (!error) for (const r of data ?? []) owners.add(r.user_id as string);
   }
-  for (const userId of owners) {
-    // eBay-derived history first, then the connection itself (token + IDs).
-    for (const table of ["sale_costs", "active_listing_snapshots", "auto_offer_log", "price_drop_log"]) {
-      const { error } = await db.from(table).delete().eq("user_id", userId);
-      if (error && !/does not exist|schema cache/i.test(error.message)) throw new Error(`${table}: ${error.message}`);
-    }
-    const { error } = await db.from("ebay_connections").delete().eq("user_id", userId);
-    if (error) throw new Error(`ebay_connections: ${error.message}`);
-  }
+  for (const userId of owners) await clearEbayDataFor(db, userId, { includeSaleCosts: true });
   return { matched: owners.size };
+}
+
+/** eBay-derived history Listflow keeps per seller (never the seller's own drafts/photos). */
+export const EBAY_DERIVED_TABLES = ["active_listing_snapshots", "auto_offer_log", "price_drop_log", "automation_log"] as const;
+/** app_settings columns holding eBay sync/import bookkeeping (reset to null on disconnect). */
+export const EBAY_STATE_COLUMNS = ["ebay_sync_state", "ebay_import_state", "ebay_events_synced_at", "ebay_import_lease_until", "promoted_campaign_id"] as const;
+
+/**
+ * Removes one seller's eBay connection (encrypted token, eBay ids, policy
+ * ids) and eBay-derived history/state. Used by eBay's account-deletion
+ * notice (includeSaleCosts: everything tied to that eBay account) and by
+ * Settings → "Disconnect eBay" (keeps the seller's own entered sale costs,
+ * drafts and photos so a reconnect picks up where they left off).
+ * Service client only; every statement is scoped to user_id.
+ */
+export async function clearEbayDataFor(db: SupabaseClient, userId: string, opts: { includeSaleCosts?: boolean } = {}): Promise<{ cleared: string[] }> {
+  const cleared: string[] = [];
+  const tables = opts.includeSaleCosts ? ["sale_costs", ...EBAY_DERIVED_TABLES] : [...EBAY_DERIVED_TABLES];
+  for (const table of tables) {
+    const { error } = await db.from(table).delete().eq("user_id", userId);
+    if (error && !/does not exist|schema cache/i.test(error.message)) throw new Error(`${table}: ${error.message}`);
+    if (!error) cleared.push(table);
+  }
+  // Bookkeeping columns one by one (an unapplied migration only skips that column).
+  for (const col of EBAY_STATE_COLUMNS) {
+    try {
+      const { error } = await db.from("app_settings").update({ [col]: null }).eq("user_id", userId);
+      if (!error) cleared.push(`app_settings.${col}`);
+    } catch {
+      // bookkeeping only: never blocks removing the connection itself
+    }
+  }
+  const { error } = await db.from("ebay_connections").delete().eq("user_id", userId);
+  if (error) throw new Error(`ebay_connections: ${error.message}`);
+  cleared.push("ebay_connections");
+  return { cleared };
 }

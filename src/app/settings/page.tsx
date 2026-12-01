@@ -38,6 +38,7 @@ import AppHealth from "@/components/AppHealth";
 import StorageSettingsCard from "@/components/StorageSettings";
 import ShippingPresetsCard from "@/components/ShippingPresets";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
+import DisconnectEbay from "@/components/DisconnectEbay";
 import { PhotoFixSettings, AiHistorySettings, SmartRelistSettings, BundleOffersSettings, WeeklySummarySettings } from "@/components/V3Settings";
 import AutoImportSettings from "@/components/AutoImportSettings";
 import PhotoCleanupSettings from "@/components/PhotoCleanupSettings";
@@ -930,6 +931,7 @@ export default function SettingsPage() {
             </div>
             <EbayPermissionsCard />
             <AutoImportSettings />
+            <DisconnectEbay onDone={() => setEbayConnected(false)} />
 
             {needsPolicySetup ? (
               <div

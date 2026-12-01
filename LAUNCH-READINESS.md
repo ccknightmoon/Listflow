@@ -58,3 +58,9 @@ Done in code (`feat/phase-3`):
 - Billing stays behind `BILLING_ENABLED` (unchanged).
 
 Still to do before other sellers join (unchanged from above): Supabase Pro (backups), Vercel Pro (commercial use, frequent crons), rate limiting on, Turnstile on signup, eBay Application Growth Check, custom domain + email domain, helper logins (G3), end-to-end tests against the eBay sandbox.
+
+
+## Dec 1, 2026 (release/v3) — multi-seller readiness
+- **Disconnect eBay** is built (Settings → eBay): deletes the seller's eBay connection (encrypted refresh token, eBay ids, policy ids) + eBay-derived logs/state (`active_listing_snapshots`, `auto_offer_log`, `price_drop_log`, `automation_log`, sync/import bookkeeping); drafts, photos and entered costs stay; live eBay listings untouched. Links to eBay's third-party app permissions page to remove the grant on eBay's side (no token-revoke call is made: eBay's revoke endpoint wasn't verified, and deleting the only copy of the token already stops all access). eBay's account-deletion notice uses the same function (+ `sale_costs`).
+- **Onboarding**: the Home "Get set up" checklist (connect → policies → first photo → first listing) now opens with a one-line "how it works".
+- **⚠️ LEGAL REVIEW NEEDED (not done, not claimed):** Privacy and Terms were updated by the developer (Disconnect sentence added Dec 1). They have **not** been reviewed by a lawyer and must be before other sellers are invited — including the eBay API License Agreement obligations, AI processing (OpenAI) disclosure, data retention, buyer messages sent by the new bundle-offer automation, and state privacy laws.

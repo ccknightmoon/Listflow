@@ -70,7 +70,8 @@ export default function PrivacyPage() {
           </p>
           <p>
             You can remove Listflow’s access at any time in your eBay account (Account settings → Permissions → Third-party
-            app access). When eBay tells us an eBay account was closed or deleted, Listflow deletes the eBay data it holds for
+            app access), and in Listflow with Settings → eBay → Disconnect eBay, which deletes Listflow’s eBay sign-in for
+            your account and the eBay history it keeps (your drafts, photos and costs stay until you delete them). When eBay tells us an eBay account was closed or deleted, Listflow deletes the eBay data it holds for
             that account (connection, eBay sales and listing history, offer and price-change logs). Listflow is not affiliated
             with or endorsed by eBay.
           </p>
