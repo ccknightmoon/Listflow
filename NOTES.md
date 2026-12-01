@@ -1,5 +1,43 @@
 # Listflow — change notes
 
+## Dec 1, 2026 — `feat/next-improvements` (eBay new-API write side, model comparison, tape measurements, shipping presets, step timing) — based on `fix/description-tighten`
+
+Built while Sel was listing: no deploys, no env changes, no eBay writes. `feat/ebay-modern-apis` = this branch's first commit (rebased onto main, so it's an ancestor). Migrations: **052 APPLIED to live** (additive; 051 came with fix/description-tighten).
+
+### 1. eBay 2027 migration, step 2 (all OFF by default)
+- **Writes** (`src/lib/ebay-modern/listing-writes.ts`): AddFixedPriceItem → `createListing` (idempotencyKey = the draft's UUID), VerifyAdd… → `createListing` with `options.operationMode: VALIDATE` (nothing listed), ReviseFixedPriceItem → `updateListing`, Relist → `relistListing`, EndItem → `endListing` (NOT_AVAILABLE). Answers come back in the Trading result shape so publish/retry/link code is unchanged. Buyer replies → Message `sendMessage` (pairs with the Message API question list).
+- **Switch rules** (`mode.ts`): reads move with `EBAY_API_MODE=modern` or `EBAY_API_MODE_<CALL>=modern` and fall back to Trading on any error until 2027-06-30. **Writes never move with the global switch**: each needs `EBAY_API_MODE_<CALL>=modern` AND `EBAY_MODERN_WRITES=1`; a failed modern write is shown, never retried through Trading. Offers (GetBestOffers/RespondToBestOffer) stay legacy: eBay hasn't documented the seller-side offer list yet.
+- **Remaining reads** through `trading-shim.ts` (one switch point inside `tradingRequest`, answers in Trading XML so ~25 callers are unchanged): GetSellerTransactions → Fulfillment `getOrders` (lastmodifieddate window; Sales/Home/dashboard), GetSellerEvents → `sellerListingSearch` modifiedAtRange, GetUser → Identity (keeps the saved EIAS token), GetStore → Stores categories. Still direct Trading: GetItem in sales/ship thumbnails + benchmark, the sorted GetMyeBaySelling for Home's stale count, offers.
+- **Parity check** (read-only): `GET /api/admin/ebay-parity[?items=5]`, admin = `ADMIN_USER_IDS`. Compares legacy vs modern for active listings, a sample of full listings, 30 days of sales, to-ship, 24 h of changes, user id, store categories; reports ids only one side has + field mismatches + eBay's exact error per side. Never writes (test-enforced).
+- `?scopes=modern` now also asks for `sell.listing`, `commerce.identity.readonly`, `sell.stores.readonly`. **Test plan for the one real test listing**: MIGRATION-EBAY-2027.md (Preview only; VALIDATE first; create → edit in the eBay app → update → end → relist → end).
+- Field names follow eBay's reference anchors but were never sent to eBay from here; the parity check and the VALIDATE step show any wrong one.
+
+### 2. AI model comparison (Benchmark page)
+- Pick a model and an optional "Compare with" model (datalist: gpt-4o-mini, gpt-4.1-mini, gpt-5-mini, gpt-4o, gpt-5.1). Same listings, both models one after the other. Table: field accuracy, exact category, title score, **$ per item / per 1,000** (OpenAI's own token counts × list price, vision + text pass), **average and p90 time**; plain-English verdict lines.
+- Ground truth: all live listings, or **only listings published from Listflow** (Sel's corrected versions; eBay-app imports excluded).
+- Reasoning models (gpt-5 family, o-series) get `max_completion_tokens` + `reasoning_effort: low` automatically (in `openAIPost`), so setting `OPENAI_VISION_MODEL=gpt-5-mini` later won't break analysis. **Default unchanged (gpt-4o-mini).** Prices in `MODEL_PRICES` checked Dec 1, 2026 from public lists; confirm on openai.com/api/pricing.
+- How to run: Settings → Benchmark (`/benchmark`) → Listings 20 → Ground truth → Vision model blank (= current) → Compare with `gpt-5-mini` → Run. ~2 AI analyses per listing (not counted against the monthly cap). Download results to keep them.
+
+### 3. Measurements from tape-measure photos
+- Vision step now returns `tapePhotos` and a 0–1 `measurementConfidence` per value (read at the garment's edge; flat waist doubled). `src/lib/tape-measurements.ts`: only confident (≥ 0.6), plausible values fill the fields (tops: pit to pit/length/sleeve/shoulder; bottoms: waist/inseam/rise/leg opening; a flat waist that wasn't doubled is refused); 0.6–0.8 = filled and marked approx; anything else is **left blank and flagged** on the card ("Pit to pit: the tape was hard to read (55% sure) — left blank, measure it and type it in"). No tape photo = no numbers.
+- "Measurements: see photos" ON: fields are still filled; only the description says "See photos for measurements." Fixtures in `src/lib/__fixtures__/tape/`.
+
+### 4. Shipping presets by item type (ON by default)
+- Settings → Shipping presets: tee 8 oz, polo 10 oz, hoodie/sweatshirt 1 lb 8 oz, jeans 1 lb 8 oz, jacket 2 lb 8 oz, plus coat, sweater, pants, jersey, shorts, button-up, hat; each with package type (thick envelope / padded envelope / box) and size. Editable, reset to defaults.
+- Review cards and the draft editor show the item's package: typed values win, the preset for the detected type fills only empty fields; editable per item (`drafts.package_override`). Publish declares the item's package → else the preset → else the old estimate.
+- eBay policies: Listflow lists with calculated shipping only and always sends ShippingPackageDetails; presets only change those numbers (and only to the 3 package types already sent, so the "untyped" retry still works). Flat/free policies ignore them. Note: Update on eBay for an older listing now declares the preset weight for its type (same as the editor shows).
+
+### 5. Step timing
+- Recorded in `app_events` (`timing.<step>`, level info, `detail.ms`): photo upload (per photo, browser → `/api/timings`, batched), AI grouping (per call), AI fill per item (single, batch and queue), Check with eBay, publish. Settings → App health: "How long things take (last 7 days)" with average, slowest 10% and count per step. Timing rows never appear under Recent problems; purged after 30 days like the rest.
+
+### Checks
+1,288 tests (172 files), `tsc` clean, `eslint` 0 errors (16 warnings = main), `next build` clean (Google fonts stubbed only in the sandbox build). Guard test: empty env = every automation and every modern write off.
+
+### Sel to provide / decide
+- eBay: Application Keys page → confirm `sell.listing`, `sell.listing.read`, `commerce.message`, `commerce.identity.readonly`, `sell.stores.readonly`; then reconnect with `/api/ebay/connect?scopes=modern`. Optional: eBay sandbox keys (App ID, Cert ID, RuName + sandbox seller login).
+- Vercel (when ready, not now): `ADMIN_USER_IDS=6c0e7bd3-3668-4990-b8a4-70d9f6a1ac61` to open the parity check.
+- Supabase Pro (daily backups) — his decision, costs money.
+
 ## Dec 1, 2026 — `fix/description-tighten` (short, non-repeating eBay descriptions; no SKU) — based on `fix/title-quality`
 
 ### Sel's report (SKU 1750, Dave Matthews Band tee, eBay 168898531420)
