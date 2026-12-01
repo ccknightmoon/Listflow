@@ -71,6 +71,7 @@ import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPrese
 import { fillFromPreset, packageOverrideFor, presetFor } from "@/lib/shipping-presets";
 import { pickCover, withCoverFirst } from "@/lib/photo-enhance";
 import { enhancePhoto } from "@/lib/photo-enhance-client";
+import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
 
 interface SlotImage {
   data: string;
@@ -319,6 +320,7 @@ export default function BatchUploadPage() {
   const shippingPresets = useShippingPresets();
   const [step, setStep] = useState<Step>("upload");
   const [photos, setPhotos] = useState<SlotImage[]>([]);
+
   // Auto photo fix setting (release/v3). ON unless switched off in Settings.
   const photoFixOn = useRef(true);
   useEffect(() => {
@@ -349,6 +351,31 @@ export default function BatchUploadPage() {
   const [draftIds, setDraftIds] = useState<Record<number, string>>({});
   const [listStatus, setListStatus] = useState<Record<number, "idle" | "saving" | "listing" | "listed" | "error">>({});
   const [listErrors, setListErrors] = useState<Record<number, string>>({});
+  // Duplicate catcher (release/v3): possible matches already in Listflow, per card; "List anyway" dismisses.
+  const [dupMatches, setDupMatches] = useState<Record<number, DupMatch[]>>({});
+  const [dupDismissed, setDupDismissed] = useState<Record<number, boolean>>({});
+  const dupChecked = useRef<Record<number, string>>({});
+  useEffect(() => {
+    results.forEach((r, i) => {
+      if (!r?.suggestedTitle) return;
+      const cover = groups[i]?.[0];
+      const hash = cover !== undefined ? photosForRetry.current[cover]?.hash ?? null : null;
+      const key = `${r.suggestedTitle}|${r.brand ?? ""}|${r.size ?? ""}|${hash ?? ""}|${draftIds[i] ?? ""}`;
+      if (dupChecked.current[i] === key) return;
+      dupChecked.current[i] = key;
+      fetch("/api/drafts/duplicates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: r.suggestedTitle, brand: r.brand, size: r.size, photoHash: hash, excludeId: draftIds[i] ?? null }),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((j: { matches?: DupMatch[] } | null) => {
+          if (dupChecked.current[i] !== key) return;
+          setDupMatches((p) => ({ ...p, [i]: j?.matches ?? [] }));
+        })
+        .catch(() => {});
+    });
+  }, [results, groups, draftIds]);
   const [listMissingAspects, setListMissingAspects] = useState<Record<number, string[]>>({});
   const [listStoreCategoryWarnings, setListStoreCategoryWarnings] = useState<Record<number, string>>({});
   // Aspect names eBay complained about on the last List/Check attempt
@@ -647,7 +674,7 @@ export default function BatchUploadPage() {
     setPhotoUploadWarnings({});
     setDraftIds({});
     setListStatus({});
-    setListErrors({});
+    setListErrors({}); setDupMatches({}); setDupDismissed({}); dupChecked.current = {};
     setListMissingAspects({});
     setListStoreCategoryWarnings({});
     setListFieldErrors({});
@@ -1718,7 +1745,7 @@ export default function BatchUploadPage() {
     else {
       setStoreCategoryChoice({});
       setListStatus({});
-      setListErrors({});
+      setListErrors({}); setDupMatches({}); setDupDismissed({}); dupChecked.current = {};
       setListFieldErrors({});
       setCheckStatus({});
       setSaveStatus({});
@@ -2278,6 +2305,12 @@ export default function BatchUploadPage() {
   async function handleListOnEbay(index: number, batchJobId?: string): Promise<boolean>;
   async function handleListOnEbay(index: number, batchJobId: string | undefined, prepareOnly: true): Promise<string | false>;
   async function handleListOnEbay(index: number, batchJobId?: string, prepareOnly = false): Promise<boolean | string> {
+    // Only a strong match (same / very similar photo, near-identical title) stops List; weaker ones just warn on the card.
+    if (dupMatches[index]?.some((m) => m.score >= STRONG_DUPLICATE) && !dupDismissed[index]) {
+      setListStatus((prev) => ({ ...prev, [index]: "error" }));
+      setListErrors((prev) => ({ ...prev, [index]: `Possible duplicate. ${duplicateMessage(dupMatches[index][0])} Tap “List anyway” if it's a different item.` }));
+      return false;
+    }
     if (photoUploadWarnings[index]) {
       setListStatus((prev) => ({ ...prev, [index]: "error" }));
       setListErrors((prev) => ({
@@ -3956,6 +3989,15 @@ export default function BatchUploadPage() {
                       {saveErrors[i] || "Could not save draft. Try again."}
                     </p>
                   )}
+                  {dupMatches[i]?.length && !dupDismissed[i] ? (
+                    <div className="text-xs mb-2 flex flex-wrap items-center gap-2 rounded-lg p-2" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)" }} data-testid="dup-warning">
+                      <span>{duplicateMessage(dupMatches[i][0])}</span>
+                      <a className="underline" href={`/drafts/${dupMatches[i][0].id}`} target="_blank" rel="noreferrer">View</a>
+                      <button type="button" className="underline font-medium" onClick={() => { setDupDismissed((p) => ({ ...p, [i]: true })); setListErrors((p) => { const n = { ...p }; delete n[i]; return n; }); }}>
+                        List anyway
+                      </button>
+                    </div>
+                  ) : null}
                   {photoUploadWarnings[i] && (
                     <div className="text-xs mb-2 flex items-center gap-2" style={{ color: "var(--danger)" }}>
                       {photoUploadWarnings[i]}
