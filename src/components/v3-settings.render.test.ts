@@ -78,3 +78,15 @@ describe("This week panel", () => {
     expect(html).toContain("Old tee");
   });
 });
+
+import { StoreProfitView } from "./business/StoreProfitPanel";
+describe("Store profit panel", () => {
+  it("monthly table with a total row and the list of sales missing a cost (imports marked)", () => {
+    const m = { month: "2026-03", grossSales: 100, ebayCosts: -18.6, netFromEbay: 81.4, cogs: 4, profit: 77.4, itemsSold: 1, missingCost: 1 };
+    const html = renderToString(createElement(StoreProfitView, { months: [m], total: { ...m, month: "2026" }, missing: [{ title: "Imported hat", soldAt: "2026-03-02T00:00:00Z", draftId: "d1", listingId: "1", imported: true }] }));
+    expect(html).toContain("Total 2026");
+    expect(html).toContain("Imported hat");
+    expect(html).toContain("from the eBay app");
+    expect(html).toContain("not tax advice");
+  });
+});
