@@ -4,6 +4,7 @@ import { decodeEntities } from "@/lib/html-entities";
 import { fetchFinanceTransactions } from "@/lib/ebay-finances";
 import { orderIdOf, shipState } from "@/lib/ship-status";
 import { readWithFallback } from "@/lib/ebay-modern/fallback";
+import { compareRecords } from "@/lib/ebay-modern/compare";
 import { fetchUnshippedOrdersModern } from "@/lib/ebay-modern/orders";
 
 // Moved out of api/ebay/ship/route.ts so the daily-digest cron
@@ -71,7 +72,14 @@ async function ordersWithEbayLabels(): Promise<Set<string>> {
 
 export async function fetchUnshippedOrders(): Promise<FetchUnshippedOrdersResult> {
   // EBAY_API_MODE (2027 migration): Fulfillment getOrders, legacy on any failure.
-  return readWithFallback("GetSellerTransactions", () => fetchUnshippedOrdersModern(), fetchUnshippedOrdersLegacy);
+  return readWithFallback("GetSellerTransactions", () => fetchUnshippedOrdersModern(), fetchUnshippedOrdersLegacy, undefined, { compare: compareUnshipped });
+}
+
+/** Shadow comparison of the to-ship list (key = item + transaction; multi-line orders use the line item id on the new API). */
+export function compareUnshipped(l: FetchUnshippedOrdersResult, m: FetchUnshippedOrdersResult) {
+  if (l.error || m.error) return null;
+  const key = (r: Record<string, unknown>) => `${r.listingId}-${r.transactionId}`;
+  return compareRecords("To ship", l.items as unknown as Record<string, unknown>[], m.items as unknown as Record<string, unknown>[], key, ["title", "price", "qty", "total", "paidAt", "address", "buyerUserId"]);
 }
 
 export async function fetchUnshippedOrdersLegacy(): Promise<FetchUnshippedOrdersResult> {

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { requireEbayConnection } from "@/lib/ebay-connection";
-import { missingExtraScopes } from "@/lib/ebay-oauth";
+import { missingExtraScopes, missingModernScopes, modernPromptActive } from "@/lib/ebay-oauth";
 
 export const runtime = "nodejs";
 
@@ -24,5 +24,9 @@ export async function GET() {
   return NextResponse.json({
     connected: !!connection,
     missingPermissions: connection ? missingExtraScopes(connection.grantedScopes) : [],
+    // eBay's 2027 switch: the new-API permissions, asked for automatically once
+    // the migration is on (EBAY_API_MODE*). One tap: /api/ebay/connect?scopes=modern
+    // (which also includes every permission above).
+    missingModernPermissions: connection && modernPromptActive() ? missingModernScopes(connection.grantedScopes) : [],
   });
 }

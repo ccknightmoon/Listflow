@@ -32,7 +32,7 @@ const LISTING_FIELDS = `
   listingTerms { listingFormat lifecycleTerms { startAt scheduledEndAt actualEndAt listingStatus } bestOfferTerms { acceptBestOffer autoDeclineThresholdAmount { original { value } } } }
 `;
 
-export const SELLER_LISTING_SEARCH = `query SellerListingSearch($input: SellerListingSearchInput!) {
+export const SELLER_LISTING_SEARCH = `query SellerListingSearch($input: SellerActiveListingSearchInput!) {
   sellerListingSearch(input: $input) {
     total
     activeListings { ${LISTING_FIELDS} }
@@ -41,7 +41,7 @@ export const SELLER_LISTING_SEARCH = `query SellerListingSearch($input: SellerLi
   }
 }`;
 
-export const SELLER_LISTINGS = `query SellerListings($input: SellerListingsInput!) {
+export const SELLER_LISTINGS = `query SellerListings($input: SellerListingInput!) {
   sellerListings(input: $input) {
     listings {
       listingId

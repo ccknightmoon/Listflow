@@ -3,9 +3,22 @@
 // June 30, 2027; each Trading call Listflow makes gets a modern (REST /
 // GraphQL) replacement behind this switch, one call at a time.
 //
-//   EBAY_API_MODE=legacy|modern          default for every call (unset = legacy)
-//   EBAY_API_MODE_<CALL>=legacy|modern   per-call override, e.g.
-//                                        EBAY_API_MODE_GETMYEBAYSELLING=modern
+//   EBAY_API_MODE=legacy|shadow|auto|modern          default for every READ (unset = legacy)
+//   EBAY_API_MODE_<CALL>=legacy|shadow|auto|modern   per-call override, e.g.
+//                                                    EBAY_API_MODE_GETMYEBAYSELLING=modern
+//
+// Rollout modes for READS (shadow.ts):
+//   legacy  Trading only (today).
+//   shadow  Trading answers the page; the new API runs alongside on a sample
+//           of calls and every difference is logged to app_events
+//           (ebay.shadow.<call>). Nothing the seller sees changes.
+//   auto    shadow until the last N comparisons for that call (per seller)
+//           were all clean, then the new API answers (still compared on a
+//           sample; one difference sends it back to Trading). Fallback to
+//           Trading on any error, as with modern.
+//   modern  the new API answers; Trading only as the error fallback.
+// WRITES only know legacy | modern (shadow/auto = legacy): a write can't be
+// "tried both ways".
 //
 // Safety rules (tested in mode.test.ts):
 //  * Anything but the exact word "modern" means legacy.
@@ -20,6 +33,8 @@
 //    legacy API still exists (fallback.ts), so turning one on can't break a page.
 
 export type ApiMode = "legacy" | "modern";
+/** What a READ call does right now (see the rollout modes above). */
+export type ReadMode = "legacy" | "shadow" | "auto" | "modern";
 type Env = Record<string, string | undefined>;
 
 /** Trading calls Listflow makes that only read from eBay. */
@@ -50,12 +65,22 @@ const PAIRED: Partial<Record<TradingCallName, TradingCallName>> = {
 
 const isWrite = (c: TradingCallName) => (WRITE_CALLS as readonly string[]).includes(c);
 
-function requested(call: TradingCallName, env: Env): ApiMode {
-  const own = env[`EBAY_API_MODE_${call.toUpperCase()}`]?.trim().toLowerCase();
-  if (own === "modern" || own === "legacy") return own;
+const MODES: readonly ReadMode[] = ["legacy", "shadow", "auto", "modern"];
+const asMode = (v: string | undefined): ReadMode | null => {
+  const m = v?.trim().toLowerCase();
+  return m && (MODES as readonly string[]).includes(m) ? (m as ReadMode) : null;
+};
+
+function requestedRaw(call: TradingCallName, env: Env): ReadMode {
+  const own = asMode(env[`EBAY_API_MODE_${call.toUpperCase()}`]);
+  if (own) return own;
   // The global switch only moves READS; a write needs its own override.
   if (isWrite(call)) return "legacy";
-  return env.EBAY_API_MODE?.trim().toLowerCase() === "modern" ? "modern" : "legacy";
+  return asMode(env.EBAY_API_MODE) ?? "legacy";
+}
+
+function requested(call: TradingCallName, env: Env): ApiMode {
+  return requestedRaw(call, env) === "modern" ? "modern" : "legacy";
 }
 
 function allowed(call: TradingCallName, env: Env): boolean {
@@ -72,7 +97,30 @@ export function apiModeFor(call: TradingCallName, env: Env = process.env): ApiMo
   return "modern";
 }
 
+/**
+ * Rollout mode of a READ call. Writes always answer "legacy" here (use apiModeFor).
+ * shadow needs only a built modern version (it never serves the answer);
+ * auto/modern also need the paired call to be able to go modern.
+ */
+export function readModeFor(call: TradingCallName, env: Env = process.env): ReadMode {
+  if (isWrite(call) || !MODERN_READY.has(call)) return "legacy";
+  const want = requestedRaw(call, env);
+  if (want === "legacy" || want === "shadow") return want;
+  const partner = PAIRED[call];
+  // A paired read can only SERVE modern answers when its partner write is modern too;
+  // until then it can still be compared.
+  if (partner && !allowedRaw(partner, env)) return "shadow";
+  return want;
+}
+
+function allowedRaw(call: TradingCallName, env: Env): boolean {
+  if (!MODERN_READY.has(call)) return false;
+  if (isWrite(call)) return env.EBAY_MODERN_WRITES === "1" && requestedRaw(call, env) === "modern";
+  const m = requestedRaw(call, env);
+  return m === "modern" || m === "auto";
+}
+
 /** For Settings / health: what each call is using (never secret values). */
-export function apiModeSummary(env: Env = process.env): Array<{ call: TradingCallName; mode: ApiMode; write: boolean; modernReady: boolean }> {
-  return [...READ_CALLS, ...WRITE_CALLS].map((call) => ({ call, mode: apiModeFor(call, env), write: isWrite(call), modernReady: MODERN_READY.has(call) }));
+export function apiModeSummary(env: Env = process.env): Array<{ call: TradingCallName; mode: ApiMode; rollout: ReadMode; write: boolean; modernReady: boolean }> {
+  return [...READ_CALLS, ...WRITE_CALLS].map((call) => ({ call, mode: apiModeFor(call, env), rollout: isWrite(call) ? apiModeFor(call, env) : readModeFor(call, env), write: isWrite(call), modernReady: MODERN_READY.has(call) }));
 }

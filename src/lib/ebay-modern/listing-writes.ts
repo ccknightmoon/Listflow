@@ -157,6 +157,10 @@ export function createListingInput(i: TradingItemInput, opts: { validate: boolea
   const items = itemsInput(i);
   if (items) input.listingItems = items;
   if (i.sku) input.sku = i.sku.slice(0, 50);
+  // Trading's default is tracking by item number (SKUs are just labels and may
+  // repeat, e.g. imported listings). eBay's listing-creation guide: the
+  // Listing API tracks by SKU unless inventoryTrackingBySku is false.
+  input.inventoryTrackingBySku = false;
   // Same 32-hex duplicate guard as Trading's UUID: a retried publish of the
   // same draft round can't create a second listing.
   if (i.uuid) input.idempotencyKey = i.uuid.toLowerCase();

@@ -85,3 +85,16 @@ describe("Storage & pick list settings", () => {
     expect(renderToString(createElement(StorageSettingsView, { initial: STORAGE_DEFAULTS, available: false, onSave: save }))).toContain("migration 041");
   });
 });
+
+describe("Reconnect for eBay's 2027 switch (new-API permissions)", () => {
+  it("shows the one-tap modern reconnect, and only it, when new-API permissions are missing", () => {
+    const html = renderToString(createElement(EbayPermissionsView, { missing: ["marketing"], missingModern: ["listing", "messages"] }));
+    expect(html).toContain("/api/ebay/connect?scopes=modern");
+    expect(html).toContain("Reconnect eBay to unlock new features");
+    expect(html).not.toContain("scopes=extended");
+  });
+  it("Home (compact) shows nothing unless the new-API permissions are missing", () => {
+    expect(renderToString(createElement(EbayPermissionsView, { missing: ["marketing"], compact: true }))).toBe("");
+    expect(renderToString(createElement(EbayPermissionsView, { missing: [], missingModern: ["stores"], compact: true }))).toContain("scopes=modern");
+  });
+});

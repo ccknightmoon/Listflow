@@ -1,4 +1,4 @@
-import { apiModeFor, READ_CALLS, type TradingCallName } from "@/lib/ebay-modern/mode";
+import { apiModeFor, readModeFor, READ_CALLS, type TradingCallName } from "@/lib/ebay-modern/mode";
 import https from "node:https";
 import { getAccessToken } from "./ebay-oauth";
 import { getEbayContext } from "./ebay-request-context";
@@ -474,13 +474,16 @@ export async function getAllOffers() {
 const SHIMMED_CALLS = new Set(["GetSellerTransactions", "GetSellerEvents", "GetUser", "GetStore", "ReviseFixedPriceItem", "EndItem", "RelistFixedPriceItem", "AddMemberMessageRTQ"]);
 
 export async function tradingRequest(callName: string, xmlBody: string, compatLevel = "967"): Promise<{ status: number; body: string }> {
-  if (!SHIMMED_CALLS.has(callName) || apiModeFor(callName as TradingCallName) !== "modern") return legacyTradingRequest(callName, xmlBody, compatLevel);
-  const { modernTradingCall } = await import("@/lib/ebay-modern/trading-shim");
+  if (!SHIMMED_CALLS.has(callName)) return legacyTradingRequest(callName, xmlBody, compatLevel);
   const call = callName as TradingCallName;
+  const isRead = (READ_CALLS as readonly string[]).includes(callName);
+  // Reads: legacy | shadow | auto | modern (readModeFor). Writes: legacy | modern (apiModeFor).
+  if (isRead ? readModeFor(call) === "legacy" : apiModeFor(call) !== "modern") return legacyTradingRequest(callName, xmlBody, compatLevel);
+  const { modernTradingCall } = await import("@/lib/ebay-modern/trading-shim");
   const legacy = () => legacyTradingRequest(callName, xmlBody, compatLevel);
-  if ((READ_CALLS as readonly string[]).includes(callName)) {
-    const { readWithFallback } = await import("@/lib/ebay-modern/fallback");
-    return readWithFallback(call, () => modernTradingCall(call, xmlBody), legacy);
+  if (isRead) {
+    const [{ readWithFallback }, { shimComparator }] = await Promise.all([import("@/lib/ebay-modern/fallback"), import("@/lib/ebay-modern/shim-compare")]);
+    return readWithFallback(call, () => modernTradingCall(call, xmlBody), legacy, undefined, { compare: shimComparator(callName, xmlBody, compatLevel) });
   }
   // Writes: never retried through the other API. A refused/unknown request
   // comes back as a Trading-style failure the caller already knows how to show.

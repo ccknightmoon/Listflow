@@ -92,6 +92,21 @@ export function hasScope(granted: string | null | undefined, scope: string): boo
   return scopesForRefresh(granted).split(" ").includes(scope);
 }
 
+/** New-API permissions (2027 migration) the seller hasn't granted yet. */
+export function missingModernScopes(granted: string | null | undefined): Array<keyof typeof EBAY_MODERN_SCOPES> {
+  return (Object.keys(EBAY_MODERN_SCOPES) as Array<keyof typeof EBAY_MODERN_SCOPES>).filter((k) => !hasScope(granted, EBAY_MODERN_SCOPES[k]));
+}
+
+/**
+ * Show the "Reconnect eBay" prompt for the new-API permissions only once the
+ * migration has started on this server (any read in shadow/auto/modern, or a
+ * modern write). Before that, asking would be pointless.
+ */
+export function modernPromptActive(env: Record<string, string | undefined> = process.env): boolean {
+  const vals = Object.entries(env).filter(([k]) => k === "EBAY_API_MODE" || k.startsWith("EBAY_API_MODE_")).map(([, v]) => (v ?? "").trim().toLowerCase());
+  return vals.some((v) => v === "shadow" || v === "auto" || v === "modern");
+}
+
 /** Extra permissions the seller hasn't granted yet. */
 export function missingExtraScopes(granted: string | null | undefined): Array<keyof typeof EBAY_EXTRA_SCOPES> {
   return (Object.keys(EBAY_EXTRA_SCOPES) as Array<keyof typeof EBAY_EXTRA_SCOPES>).filter((k) => !hasScope(granted, EBAY_EXTRA_SCOPES[k]));

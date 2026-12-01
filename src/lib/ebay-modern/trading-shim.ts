@@ -151,7 +151,7 @@ async function getSellerTransactions(xml: string, d: RestDeps): Promise<string> 
 
 // ---------------- GetSellerEvents -> sellerListingSearch(modifiedAtRange) ----------------
 
-const SEARCH_BY_MODIFIED = `query SellerListingSearch($input: SellerListingSearchInput!) {
+const SEARCH_BY_MODIFIED = `query SellerListingSearch($input: SellerActiveListingSearchInput!) {
   sellerListingSearch(input: $input) {
     total
     activeListings { listingId sellerProduct { title } items { itemTerms { availability { quantityAvailable quantitySold } } } listingTerms { lifecycleTerms { startAt listingStatus } } }

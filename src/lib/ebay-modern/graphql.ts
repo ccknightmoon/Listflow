@@ -1,7 +1,10 @@
 // eBay GraphQL client (Listing / Order / Offer APIs). Per eBay's guide:
 // POST https://graphqlapi.ebay.com/graphql, Bearer user token,
-// X-EBAY-C-MARKETPLACE-ID, JSON body, inputs ONLY through variables, and a
-// 200 can still carry errors. Server only.
+// X-EBAY-C-MARKETPLACE-ID (required), Content-Type: application/json
+// (required), inputs ONLY through variables (inline literals are refused),
+// POST only, and a 200 can still carry errors (errors[].extensions = {code,
+// domain, category: APPLICATION | BUSINESS | REQUEST, remedy, parameters}).
+// Re-checked against "Using eBay GraphQL APIs" on 2026-12-01. Server only.
 import { ebayHttps } from "@/lib/ebay-app-token";
 import { getAccessToken } from "@/lib/ebay-oauth";
 
@@ -36,6 +39,8 @@ export function classifyGraphqlFailure(status: number, errors: GqlError[] | unde
   if (/token|unauthori[sz]ed|authenticat/.test(text)) return new ModernApiError("auth", msg, status);
   if (/too many|rate limit|throttl/.test(text)) return new ModernApiError("rate", msg, status);
   if (errors.some((e) => e.extensions?.category === "BUSINESS")) return new ModernApiError("business", msg, status);
+  // eBay's error categories: APPLICATION = their side failed (transient), REQUEST = ours.
+  if (errors.some((e) => e.extensions?.category === "APPLICATION")) return new ModernApiError("http", msg, status);
   // Unknown field / validation errors: our query doesn't match eBay's schema.
   return new ModernApiError("schema", msg, status);
 }

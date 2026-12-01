@@ -3,6 +3,7 @@ import { xmlFind, xmlFindAll } from "@/lib/ebay-listings";
 import { decodeEntities } from "@/lib/html-entities";
 import { getEbayContext } from "@/lib/ebay-request-context";
 import { readWithFallback } from "@/lib/ebay-modern/fallback";
+import { compareRecords } from "@/lib/ebay-modern/compare";
 import { fetchUnansweredQuestionsModern } from "@/lib/ebay-modern/messages";
 
 // Buyer questions come in through eBay's "Ask seller a question" flow on a
@@ -73,7 +74,14 @@ export function parseMemberMessages(body: string): BuyerQuestion[] {
 export async function fetchUnansweredQuestions(): Promise<{ questions: BuyerQuestion[]; error?: string; reconnect?: boolean }> {
   // EBAY_API_MODE (2027 migration): Message API, only together with the
   // modern reply call (ids differ) -- see ebay-modern/mode.ts.
-  return readWithFallback("GetMemberMessages", () => fetchUnansweredQuestionsModern(getEbayContext().ebayUserId), fetchUnansweredQuestionsLegacy);
+  return readWithFallback("GetMemberMessages", () => fetchUnansweredQuestionsModern(getEbayContext().ebayUserId), fetchUnansweredQuestionsLegacy, undefined, { compare: compareQuestions });
+}
+
+/** Shadow comparison of unanswered questions. Ids differ by design (Trading MessageID vs conversation id), so the key is listing + buyer. */
+export function compareQuestions(l: { questions: BuyerQuestion[]; error?: string }, m: { questions: BuyerQuestion[]; error?: string }) {
+  if (l.error || m.error) return null;
+  const rows = (qs: BuyerQuestion[]) => qs.map((q) => ({ key: `${q.itemId ?? "-"}|${q.senderId.toLowerCase()}`, body: q.body.replace(/\s+/g, " ").trim().slice(0, 200) }));
+  return compareRecords("Buyer questions", rows(l.questions), rows(m.questions), (r) => r.key, ["body"]);
 }
 
 export async function fetchUnansweredQuestionsLegacy(): Promise<{ questions: BuyerQuestion[]; error?: string; reconnect?: boolean }> {

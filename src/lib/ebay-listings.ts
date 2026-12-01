@@ -4,6 +4,7 @@ import { getEbayContext } from "@/lib/ebay-request-context";
 import { createSwrCache } from "@/lib/swr-cache";
 import { after } from "next/server";
 import { readWithFallback } from "@/lib/ebay-modern/fallback";
+import { compareRecords } from "@/lib/ebay-modern/compare";
 import { fetchAllOfListTypeModern } from "@/lib/ebay-modern/listings";
 
 // Shared XML helpers + eBay "My eBay Selling" listing-fetch logic, used by
@@ -75,7 +76,14 @@ export function isListTypeError(r: unknown): r is ListTypeError {
 // history — there's no way to widen that from our side).
 async function fetchAllOfListTypeUncached(listType: ListType): Promise<{ items: string[]; total: number } | ListTypeError> {
   // EBAY_API_MODE (2027 migration): GraphQL sellerListingSearch, legacy on any failure.
-  return readWithFallback("GetMyeBaySelling", () => fetchAllOfListTypeModern(listType), () => fetchAllOfListTypeLegacy(listType));
+  return readWithFallback("GetMyeBaySelling", () => fetchAllOfListTypeModern(listType), () => fetchAllOfListTypeLegacy(listType), undefined, { compare: (l, m) => compareListTypes(listType, l, m) });
+}
+
+/** Shadow comparison: same ids, titles, prices, SKUs and start times (watchers + thumbnails aren't in the new search). */
+export function compareListTypes(listType: ListType, l: { items: string[]; total: number } | ListTypeError, m: { items: string[]; total: number } | ListTypeError) {
+  if (isListTypeError(l) || isListTypeError(m)) return null;
+  const status = listType === "ActiveList" ? "active" : "ended";
+  return compareRecords(`GetMyeBaySelling ${listType}`, l.items.map((x) => toListing(x, status)), m.items.map((x) => toListing(x, status)), (r) => r.listingId, ["title", "price", "sku", "startTime"]);
 }
 
 export async function fetchAllOfListTypeLegacy(listType: ListType): Promise<{ items: string[]; total: number } | ListTypeError> {

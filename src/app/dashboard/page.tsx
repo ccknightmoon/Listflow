@@ -5,6 +5,7 @@ import NeedsAttention from "@/components/NeedsAttention";
 import OnboardingChecklist from "@/components/OnboardingChecklist";
 import { SyncIndicator, UnlinkedAlert } from "@/components/SyncStatus";
 import HealthAlert from "@/components/HealthAlert";
+import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import { getPublishQueue, type PublishItem } from "@/lib/publish-queue";
 import Link from "next/link";
 import { Plus, ImagePlus, FileText, BarChart2, TrendingUp } from "lucide-react";
@@ -424,6 +425,7 @@ export default function DashboardPage() {
         <OnboardingChecklist />
         <UnlinkedAlert />
         <HealthAlert />
+        <EbayPermissionsCard compact />
         <NeedsAttention
           counts={{
             toShip: shipCount,

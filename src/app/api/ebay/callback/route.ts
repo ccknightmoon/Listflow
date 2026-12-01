@@ -26,6 +26,14 @@ export async function GET(req: NextRequest) {
   cookieStore.delete(EBAY_OAUTH_SCOPES_COOKIE);
 
   if (!code) {
+    // eBay sends ?error=... when the seller cancels or the app keyset lacks a permission (invalid_scope).
+    const ebayError = req.nextUrl.searchParams.get("error");
+    if (ebayError) {
+      const why = ebayError === "invalid_scope"
+        ? "eBay refused one of the new permissions (it isn't enabled for this app yet). Your eBay connection is unchanged."
+        : "eBay didn't finish connecting (cancelled). Your eBay connection is unchanged.";
+      return NextResponse.redirect(new URL(`/settings?ebay=error&message=${encodeURIComponent(why)}`, req.url));
+    }
     return NextResponse.redirect(new URL("/settings?ebay=error&message=Missing+code+parameter", req.url));
   }
   if (!expectedState || !state || state !== expectedState) {

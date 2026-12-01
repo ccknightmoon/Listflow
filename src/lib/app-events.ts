@@ -83,6 +83,8 @@ export async function recentEvents(db: Db, userId: string, limit = 20): Promise<
       .eq("user_id", userId)
       // Step timings (src/lib/step-timing.ts) live in the same log but aren't problems.
       .not("code", "like", "timing.%")
+      // eBay new-API comparisons (ebay-modern/shadow.ts) are for the migration runbook, not problems.
+      .not("code", "like", "ebay.shadow.%")
       .order("created_at", { ascending: false })
       .range(0, Math.max(0, limit - 1));
     if (error) return { available: false, events: [] };

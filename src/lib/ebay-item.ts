@@ -7,6 +7,7 @@ import { tradingRequest } from "@/lib/ebay-inventory";
 import { decodeEntities } from "@/lib/html-entities";
 import { TRADING_COMPAT_LEVEL } from "@/lib/trading-listing";
 import { readWithFallback } from "@/lib/ebay-modern/fallback";
+import { compareRecords, ITEM_FIELDS } from "@/lib/ebay-modern/compare";
 import { getLiveItemModern } from "@/lib/ebay-modern/listings";
 
 export interface LiveItem {
@@ -96,10 +97,16 @@ export function liveItemHash(i: LiveItem): string {
   return createHash("sha256").update(payload).digest("hex").slice(0, 32);
 }
 
+/** Shadow comparison (ebay-modern/shadow.ts): one listing, legacy vs new API. Error-shaped answers aren't compared. */
+export function compareLiveItems(l: LiveItem | { error: string }, m: LiveItem | { error: string }) {
+  if ("error" in l || "error" in m) return null;
+  return compareRecords("GetItem", [l as unknown as Record<string, unknown>], [m as unknown as Record<string, unknown>], (r) => String(r.itemId), ITEM_FIELDS);
+}
+
 export async function getLiveItem(itemId: string): Promise<LiveItem | { error: string }> {
   if (!/^\d{9,15}$/.test(itemId)) return { error: "Invalid eBay item number." };
   // EBAY_API_MODE (2027 migration): GraphQL sellerListings, legacy on any failure.
-  return readWithFallback("GetItem", () => getLiveItemModern(itemId), () => getLiveItemLegacy(itemId));
+  return readWithFallback("GetItem", () => getLiveItemModern(itemId), () => getLiveItemLegacy(itemId), undefined, { compare: compareLiveItems });
 }
 
 export async function getLiveItemLegacy(itemId: string): Promise<LiveItem | { error: string }> {

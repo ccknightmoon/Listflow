@@ -49,4 +49,32 @@ describe("EBAY_API_MODE switch", () => {
   it("lists every call once", () => {
     expect(new Set([...READ_CALLS, ...WRITE_CALLS]).size).toBe(READ_CALLS.length + WRITE_CALLS.length);
   });
+  it("rollout modes for reads: shadow / auto / modern; writes never shadow", async () => {
+    const { readModeFor } = await import("./mode");
+    expect(readModeFor("GetItem", {})).toBe("legacy");
+    expect(readModeFor("GetItem", { EBAY_API_MODE: "shadow" })).toBe("shadow");
+    expect(readModeFor("GetItem", { EBAY_API_MODE: "AUTO" })).toBe("auto");
+    expect(readModeFor("GetItem", { EBAY_API_MODE: "shadow", EBAY_API_MODE_GETITEM: "modern" })).toBe("modern");
+    expect(readModeFor("GetItem", { EBAY_API_MODE: "bogus" })).toBe("legacy");
+    // shadow never serves modern answers, so apiModeFor stays legacy
+    expect(apiModeFor("GetItem", { EBAY_API_MODE: "shadow" })).toBe("legacy");
+    expect(apiModeFor("GetItem", { EBAY_API_MODE: "auto" })).toBe("legacy");
+    // writes: shadow/auto anywhere = legacy
+    for (const c of WRITE_CALLS) {
+      expect(readModeFor(c, { EBAY_API_MODE: "shadow", [`EBAY_API_MODE_${c.toUpperCase()}`]: "shadow", EBAY_MODERN_WRITES: "1" }), c).toBe("legacy");
+      expect(apiModeFor(c, { EBAY_API_MODE: "auto", [`EBAY_API_MODE_${c.toUpperCase()}`]: "auto", EBAY_MODERN_WRITES: "1" }), c).toBe("legacy");
+    }
+    // not built = legacy even in shadow
+    expect(readModeFor("GetBestOffers", { EBAY_API_MODE: "shadow" })).toBe("legacy");
+    // paired read: can be compared, but only serves modern with its reply call
+    expect(readModeFor("GetMemberMessages", { EBAY_API_MODE: "shadow" })).toBe("shadow");
+    expect(readModeFor("GetMemberMessages", { EBAY_API_MODE: "modern" })).toBe("shadow");
+    expect(readModeFor("GetMemberMessages", { EBAY_API_MODE: "modern", EBAY_API_MODE_ADDMEMBERMESSAGERTQ: "modern", EBAY_MODERN_WRITES: "1" })).toBe("modern");
+  });
+  it("the planned production env (reads=shadow, writes unset) moves no write and serves no modern answer", async () => {
+    const { readModeFor } = await import("./mode");
+    const env = { EBAY_API_MODE: "shadow", ADMIN_USER_IDS: "6c0e7bd3-3668-4990-b8a4-70d9f6a1ac61" };
+    for (const r of apiModeSummary(env)) expect(r.mode, r.call).toBe("legacy");
+    for (const c of READ_CALLS) expect(["legacy", "shadow"]).toContain(readModeFor(c, env));
+  });
 });

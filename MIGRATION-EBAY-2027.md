@@ -151,3 +151,9 @@ Goal: prove that a listing created through the new API is a normal listing you c
 **Afterwards:** remove all the `EBAY_API_MODE_*` write variables and `EBAY_MODERN_WRITES` from Preview. Write down what failed and the fixes. If Step 2's eBay-app edit failed in any way, STOP: modern publishing must not be turned on (Trading keeps working until June 30, 2027) and we ask eBay developer support.
 
 If eBay sandbox keys are provided (sandbox App ID / Cert ID / RuName + a sandbox seller login), Steps 1–5 can run there first; eBay hasn't documented Listing API sandbox support, so the real test listing above is still the deciding check.
+
+## Dec 1, 2026 (evening) — shadow / auto rollout (`release/v3`)
+
+- Read modes are now `legacy | shadow | auto | modern`. **shadow**: Trading answers, the new API is compared on a sample and every difference is logged (`app_events` `ebay.shadow.<Call>`). **auto**: the new API answers a call once its last N comparisons were clean, with Trading as fallback and an instant step back on any difference. Writes: unchanged (legacy | modern + `EBAY_MODERN_WRITES=1`).
+- Production env since Dec 1: `EBAY_API_MODE=shadow`, `ADMIN_USER_IDS=<Sel>`. `GET /api/admin/ebay-shadow` shows per-call readiness and what to flip.
+- Docs re-check fixed two GraphQL input type names (`SellerActiveListingSearchInput`, `SellerListingInput`) and added `inventoryTrackingBySku: false` to createListing. The runbook is in NOTES.md ("POST-PUSH RUNBOOK").
