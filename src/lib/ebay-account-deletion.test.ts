@@ -74,7 +74,7 @@ describe("deleteEbayUserData", () => {
   it("deletes the matching seller's eBay data by username or EIAS token", async () => {
     const { db, deleted } = fakeDb([{ user_id: "a", ebay_user_id: "seller1" }, { user_id: "b", ebay_user_id: null, ebay_eias_token: "E9" }]);
     expect((await deleteEbayUserData(db, { username: "seller1", eiasToken: "E9" })).matched).toBe(2);
-    expect(deleted).toEqual(expect.arrayContaining(["ebay_connections:a", "ebay_connections:b", "sale_costs:a", "active_listing_snapshots:b"]));
+    expect(deleted).toEqual(expect.arrayContaining(["ebay_connections:a", "ebay_connections:b", "sale_costs:a", "active_listing_snapshots:b", "auto_offer_log:a", "price_drop_log:b"]));
   });
   it("does nothing for eBay users who never used Listflow, and works before migration 032", async () => {
     const { db, deleted } = fakeDb([{ user_id: "a", ebay_user_id: "seller1" }], false);

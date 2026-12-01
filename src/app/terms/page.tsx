@@ -8,7 +8,7 @@ import { ArrowLeft } from "lucide-react";
 // the reasoning behind each section. This is NOT attorney-drafted language;
 // have a Florida-licensed attorney review before treating it as binding,
 // especially the liability/indemnification sections.
-const EFFECTIVE_DATE = "September 3, 2026";
+const EFFECTIVE_DATE = "December 1, 2026";
 const CONTACT_EMAIL = "funkyvaultvintage+listflow@gmail.com";
 const VENUE_COUNTY = "Miami-Dade County, Florida";
 
@@ -106,6 +106,15 @@ export default function TermsPage() {
           <p>
             We may update the Service or these Terms over time. Continued use of the app after changes means you
             accept the updated Terms.
+          </p>
+        </Section>
+
+        <Section title="9a. eBay and other marketplaces">
+          <p>
+            Listflow is an independent tool. It is not affiliated with, endorsed by, or sponsored by eBay Inc., Poshmark,
+            Mercari or Depop; those names are trademarks of their owners. You remain responsible for following each
+            marketplace’s own rules, including eBay’s listing policies (no keyword spam, no links off eBay, no active
+            content in descriptions). Listflow never posts to other marketplaces for you.
           </p>
         </Section>
 

@@ -7,7 +7,7 @@ import { ArrowLeft } from "lucide-react";
 // isn't just user-facing polish, it's part of staying compliant with the
 // terms Listflow's own eBay API access depends on. See the "Listflow Legal
 // Ledger" reference doc for the research and sourcing behind each section.
-const EFFECTIVE_DATE = "September 3, 2026";
+const EFFECTIVE_DATE = "December 1, 2026";
 const CONTACT_EMAIL = "funkyvaultvintage+listflow@gmail.com";
 
 export default function PrivacyPage() {
@@ -47,13 +47,39 @@ export default function PrivacyPage() {
             <li><b className="text-[var(--text-primary)]">OpenAI</b> — photos you upload are sent to OpenAI’s API to generate listing suggestions. OpenAI does not use API data to train its models by default, and retains it briefly (about 30 days) for abuse-monitoring purposes.</li>
             <li><b className="text-[var(--text-primary)]">eBay</b> — once you connect your eBay account, we exchange listing and order data with eBay’s APIs on your behalf. eBay’s own Privacy Notice governs eBay’s use of that data.</li>
             <li><b className="text-[var(--text-primary)]">Vercel</b> — hosting infrastructure.</li>
+            <li><b className="text-[var(--text-primary)]">Sentry</b> — error monitoring (technical details about a crash, such as the page and error message).</li>
+            <li><b className="text-[var(--text-primary)]">Upstash</b> — when switched on, request counting for rate limiting (IP address, kept briefly).</li>
+            <li><b className="text-[var(--text-primary)]">Resend</b> — sending you Listflow emails (for example the daily summary).</li>
+            <li><b className="text-[var(--text-primary)]">OpenAI (voice notes)</b> — if you record a voice note, the audio is sent to OpenAI to be turned into text; the audio is not stored by Listflow.</li>
+            <li><b className="text-[var(--text-primary)]">Your browser’s push service</b> — only if you turn on “Sold!” phone alerts: a short sale notice is delivered through your browser maker’s push service (Apple, Google or Mozilla).</li>
+            <li><b className="text-[var(--text-primary)]">Stripe</b> — only if you subscribe to a paid plan: payment details go directly to Stripe; Listflow never sees your card number.</li>
           </ul>
+          <p>
+            Listflow does not post to Poshmark, Mercari, Depop or any other site for you. The cross-listing helper only
+            prepares text for you to copy.
+          </p>
+        </Section>
+
+        <Section title="3a. eBay data">
+          <p>
+            When you connect eBay, eBay asks you to approve the specific permissions Listflow requests. Listflow stores an
+            encrypted eBay sign-in token (AES-256), your eBay user ID, the business policies you pick, and a copy of your own
+            listings, sales totals and costs so the app works quickly. Buyer names and shipping addresses are shown to you
+            live from eBay (to help you ship) and are not saved by Listflow. Listflow only uses eBay data to run the app for
+            you, never for advertising, and never sells or shares it.
+          </p>
+          <p>
+            You can remove Listflow’s access at any time in your eBay account (Account settings → Permissions → Third-party
+            app access). When eBay tells us an eBay account was closed or deleted, Listflow deletes the eBay data it holds for
+            that account (connection, eBay sales and listing history, offer and price-change logs). Listflow is not affiliated
+            with or endorsed by eBay.
+          </p>
         </Section>
 
         <Section title="4. Cookies">
           <p>
-            We use one necessary cookie to remember your light/dark/system appearance preference. We do not use
-            advertising or third-party tracking cookies.
+            We use only necessary cookies: to keep you signed in, to complete the eBay connection step, and to remember
+            your light/dark/system appearance preference. We do not use advertising or third-party tracking cookies.
           </p>
         </Section>
 

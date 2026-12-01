@@ -9,7 +9,7 @@
 //
 // What Listflow stores per eBay user: the seller's eBay connection (encrypted
 // refresh token, eBay user ID, policy IDs) plus eBay-derived history
-// (sale_costs, active_listing_snapshots). Buyers' details are never stored
+// (sale_costs, active_listing_snapshots, auto_offer_log, price_drop_log). Buyers' details are never stored
 // (Ship/Messages read them live from eBay). The Listflow account itself and
 // the seller's own drafts are Listflow data and are kept; the seller is
 // simply disconnected from eBay.
@@ -129,7 +129,7 @@ export async function deleteEbayUserData(db: SupabaseClient, d: DeletionData): P
   }
   for (const userId of owners) {
     // eBay-derived history first, then the connection itself (token + IDs).
-    for (const table of ["sale_costs", "active_listing_snapshots"]) {
+    for (const table of ["sale_costs", "active_listing_snapshots", "auto_offer_log", "price_drop_log"]) {
       const { error } = await db.from(table).delete().eq("user_id", userId);
       if (error && !/does not exist|schema cache/i.test(error.message)) throw new Error(`${table}: ${error.message}`);
     }

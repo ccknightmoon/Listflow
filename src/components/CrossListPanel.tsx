@@ -9,6 +9,7 @@ import { Check, Copy, ExternalLink } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
 import { buildCrossDraft, PLATFORM_INFO, PLATFORMS, type CrossItem, type Platform } from "@/lib/crosslist";
+import { crossListablePhotos } from "@/lib/listing-policy";
 
 interface Props { draftId: string; item: CrossItem; listedOn: Platform[] | undefined }
 
@@ -29,6 +30,7 @@ export default function CrossListPanel({ draftId, item, listedOn }: Props) {
   const [msg, setMsg] = useState<string | null>(null);
   const d = buildCrossDraft(platform, item);
   const info = PLATFORM_INFO[platform];
+  const { photos, ebayHosted } = crossListablePhotos(item.photoUrls);
 
   async function toggleListed(v: boolean) {
     const next = v ? [...new Set([...listed, platform])] : listed.filter((p) => p !== platform);
@@ -57,10 +59,13 @@ export default function CrossListPanel({ draftId, item, listedOn }: Props) {
         {d.warning && <p style={{ color: "var(--warning, #b45309)" }}>{d.warning}</p>}
         <div><p className="font-medium">Title</p><p className="truncate">{d.title}</p><CopyBtn text={d.title} label="Copy title" /></div>
         <div><p className="font-medium">Description</p><p className="whitespace-pre-wrap max-h-32 overflow-auto" style={{ color: "var(--text-secondary)" }}>{d.description}</p><CopyBtn text={d.description} label="Copy description" /></div>
-        {item.photoUrls.length > 0 && (
-          <div><p className="font-medium">Photos ({item.photoUrls.length}) — open, then save to your phone</p>
-            <div className="flex flex-wrap gap-1 mt-1">{item.photoUrls.map((u, i) => <a key={u} href={u} target="_blank" rel="noopener noreferrer" download className="underline">#{i + 1}</a>)}</div>
+        {photos.length > 0 && (
+          <div><p className="font-medium">Photos ({photos.length}) — open, then save to your phone</p>
+            <div className="flex flex-wrap gap-1 mt-1">{photos.map((u, i) => <a key={u} href={u} target="_blank" rel="noopener noreferrer" download className="underline">#{i + 1}</a>)}</div>
           </div>
+        )}
+        {ebayHosted > 0 && (
+          <p style={{ color: "var(--text-tertiary)" }}>{ebayHosted} photo{ebayHosted === 1 ? " is" : "s are"} hosted by eBay, so {ebayHosted === 1 ? "it isn't" : "they aren't"} offered here (eBay&apos;s developer rules). Use your original photos.</p>
         )}
         <div className="flex flex-wrap items-center gap-2">
           <a href={info.sellUrl} target="_blank" rel="noopener noreferrer" className="btn text-xs py-1 px-2">Open {info.name} <ExternalLink className="w-3 h-3" /></a>

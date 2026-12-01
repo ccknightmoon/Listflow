@@ -1,0 +1,70 @@
+import { describe, it, expect } from "vitest";
+import { sanitizeListingDescription, titlePolicyIssues, isEbayUrl, crossListablePhotos } from "./listing-policy";
+import { finalizeListingDescription } from "./store-intro";
+import { buildDescriptionHtml } from "./item-specifics";
+
+describe("sanitizeListingDescription (eBay active content + links policy)", () => {
+  it("removes scripts, iframes, forms, embeds and event handlers", () => {
+    const html = `<p onclick="x()">Hi</p><script>alert(1)</script><iframe src="https://x.com"></iframe><form action="/a"><input name="q"></form><embed src="a.swf"><object data="b"></object><img src="https://i.ebayimg.com/a.jpg" onerror="steal()">`;
+    const out = sanitizeListingDescription(html);
+    expect(out).not.toMatch(/script|iframe|<form|<input|<embed|<object|onclick|onerror/i);
+    expect(out).toContain("<p>Hi</p>");
+    expect(out).toContain(`<img src="https://i.ebayimg.com/a.jpg">`);
+  });
+  it("drops javascript:/data: URLs", () => {
+    expect(sanitizeListingDescription(`<a href="javascript:void(0)">x</a>`)).not.toMatch(/javascript/i);
+    expect(sanitizeListingDescription(`<img src="data:image/png;base64,AAA">`)).not.toMatch(/data:/);
+  });
+  it("keeps eBay links, unlinks off-eBay links but keeps their text", () => {
+    const out = sanitizeListingDescription(`<a href="https://www.ebay.com/str/funkyvault">My store</a> <a href="https://poshmark.com/closet/me">Posh</a>`);
+    expect(out).toContain(`<a href="https://www.ebay.com/str/funkyvault">My store</a>`);
+    expect(out).toContain("<span>Posh</span>");
+    expect(out).not.toContain("poshmark.com");
+  });
+  it("leaves Listflow's own template untouched and is idempotent", () => {
+    const html = buildDescriptionHtml({ title: "Nike Hoodie", summary: "Warm & soft", details: [["Brand", "Nike"]], measurements: [], conditionLabel: "Pre-owned", flaws: null, notes: "Ships fast", sku: "1740" } as never);
+    expect(sanitizeListingDescription(html)).toBe(html);
+    const once = sanitizeListingDescription(`<p>a</p><script>x</script><a href="http://evil.test">b</a>`);
+    expect(sanitizeListingDescription(once)).toBe(once);
+  });
+  it("runs on every description sent to eBay (finalizeListingDescription)", () => {
+    const out = finalizeListingDescription(`<p>Hi</p><script>bad()</script>`, null);
+    expect(out).toBe("<p>Hi</p>");
+  });
+  it("isEbayUrl only accepts eBay-owned hosts", () => {
+    expect(isEbayUrl("https://i.ebayimg.com/images/g/x/s-l1600.jpg")).toBe(true);
+    expect(isEbayUrl("https://www.ebay.co.uk/itm/1")).toBe(true);
+    expect(isEbayUrl("https://ebay.com.evil.test/x")).toBe(false);
+    expect(isEbayUrl("https://notebay.com")).toBe(false);
+    expect(isEbayUrl("/api/photo/abc")).toBe(false);
+  });
+});
+
+describe("titlePolicyIssues (keyword spam / other brands)", () => {
+  it("is quiet for a normal title", () => {
+    expect(titlePolicyIssues("Vintage 90s Nike Center Swoosh Crewneck Sweatshirt Men's XL Gray")).toEqual([]);
+    expect(titlePolicyIssues("Levi's 505 Like New Jeans 34x30")).toEqual([]);
+    expect(titlePolicyIssues("NFL Dallas Cowboys Jersey NWT Size L")).toEqual([]);
+  });
+  it("flags L@@K, WOW!!, repeated symbols", () => {
+    expect(titlePolicyIssues("L@@K Rare Vintage Tee").join(" ")).toMatch(/L@@K/);
+    expect(titlePolicyIssues("WOW!! Vintage Tee").join(" ")).toMatch(/WOW/);
+    expect(titlePolicyIssues("Vintage Tee !!!").join(" ")).toMatch(/repeated symbols/);
+  });
+  it("flags another brand used as a comparison", () => {
+    expect(titlePolicyIssues("Hoodie not Supreme Box Logo").join(" ")).toMatch(/another brand/);
+    expect(titlePolicyIssues("Bag similar to Coach Leather").join(" ")).toMatch(/another brand/);
+  });
+  it("flags long all-caps titles", () => {
+    expect(titlePolicyIssues("VINTAGE CARHARTT DETROIT JACKET BROWN").join(" ")).toMatch(/ALL CAPS/);
+  });
+});
+
+describe("crossListablePhotos", () => {
+  it("keeps the seller's own uploads and leaves out eBay-hosted copies", () => {
+    expect(crossListablePhotos(["https://x.supabase.co/storage/v1/object/public/photos/a.jpg", "https://i.ebayimg.com/b.jpg", "/api/photo/c"])).toEqual({
+      photos: ["https://x.supabase.co/storage/v1/object/public/photos/a.jpg", "/api/photo/c"],
+      ebayHosted: 1,
+    });
+  });
+});

@@ -3,6 +3,8 @@
 // category because the category search was just "men's used Jersey" — the
 // fabric meaning won — and nothing checked the result.) Pure, tested.
 
+import { titlePolicyIssues } from "@/lib/listing-policy";
+
 export type GarmentKind =
   | "sports-jersey" | "top" | "outerwear" | "bottom" | "dress" | "shoes" | "hat" | "bag" | "jewelry" | "accessory" | "unknown";
 
@@ -230,6 +232,7 @@ export function consistencyIssues(f: { title?: string | null; kind: GarmentKind;
   for (const name of Object.keys(f.aspects)) {
     if (!aspectFitsKind(name, f.kind)) issues.push(`"${name}" doesn't apply to this kind of item.`);
   }
+  issues.push(...titlePolicyIssues(f.title));
   return [...new Set(issues)];
 }
 

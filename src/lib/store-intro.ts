@@ -14,6 +14,7 @@
 //
 // Pure functions only (unit tested in store-intro.test.ts).
 
+import { sanitizeListingDescription } from "@/lib/listing-policy";
 export const STORE_INTRO_MAX = 2000;
 
 /** Prefilled in Settings only when the seller has no saved intro yet. */
@@ -156,5 +157,6 @@ export function measurementsSeePhotos(html: string): string {
 export function finalizeListingDescription(html: string, prefs: DescriptionPrefs | null | undefined): string {
   const p = prefs ?? NO_DESCRIPTION_PREFS;
   const out = p.measurementsSeePhotos ? measurementsSeePhotos(html) : html;
-  return applyStoreIntro(out, p.storeIntro);
+  // eBay policy: no active content / off-eBay links (see listing-policy.ts).
+  return sanitizeListingDescription(applyStoreIntro(out, p.storeIntro));
 }
