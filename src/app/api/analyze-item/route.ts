@@ -2,6 +2,7 @@ import { imageListError } from "@/lib/input-validation";
 import { logStepTiming } from "@/lib/step-timing";
 import { visionModel } from "@/lib/ai-models";
 import { NextRequest, NextResponse } from "next/server";
+import { loadSellerHistory } from "@/lib/seller-history-server";
 import { openAIPost } from "@/lib/openai-request";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
@@ -92,6 +93,7 @@ export async function POST(req: NextRequest) {
       apiKey,
       parsed,
       connection ? (fn) => ebayContext.run(connection, fn) : null,
+      await loadSellerHistory(auth.supabase, auth.user.id),
     );
     await logStepTiming(auth.supabase, auth.user.id, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, route: "item" });
     return NextResponse.json(enriched);

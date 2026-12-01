@@ -3,6 +3,7 @@
 import { visionModel, escalationModel } from "@/lib/ai-models";
 import { tagEvidence } from "@/lib/listing-enrich";
 import { applyLearnedFixes, type Correction } from "@/lib/learned-fixes";
+import type { HistoryLookup } from "@/lib/seller-history";
 import { openAIPost } from "@/lib/openai-request";
 import { ITEM_VISION_PROMPT as PROMPT } from "@/lib/vision-prompt";
 import { enrichVisionResult } from "@/lib/listing-enrich";
@@ -119,11 +120,11 @@ export async function analyzeGroupSmart(apiKey: string, images: InImage[], timin
 type RunWithEbay = (<T>(fn: () => Promise<T>) => Promise<T>) | null;
 
 /** Vision pass + Pass B enrichment, with per-stage timings. Throws on failure. */
-export async function analyzeAndEnrich(apiKey: string, images: InImage[], runWithEbay: RunWithEbay, rules: Correction[] = []) {
+export async function analyzeAndEnrich(apiKey: string, images: InImage[], runWithEbay: RunWithEbay, rules: Correction[] = [], history: HistoryLookup | null = null) {
   const timings: Record<string, number> = {};
   const result = await analyzeGroupSmart(apiKey, images, timings);
   const t = Date.now();
-  const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay), rules);
+  const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history), rules);
   timings.enrichMs = Date.now() - t;
   return { enriched, timings };
 }

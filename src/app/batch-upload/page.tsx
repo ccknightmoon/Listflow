@@ -3984,6 +3984,9 @@ export default function BatchUploadPage() {
                     />
                   </div>
 
+                  {result.historyHint && (
+                    <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }} data-testid="history-hint">{result.historyHint}</p>
+                  )}
                   {status === "error" && (
                     <p className="text-xs mb-2" style={{ color: "var(--danger)" }}>
                       {saveErrors[i] || "Could not save draft. Try again."}

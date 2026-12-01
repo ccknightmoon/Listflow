@@ -8,6 +8,7 @@
 //  5. fit the title and flag required aspects that are still empty.
 // Runs inside an eBay request context (taxonomy calls use the seller's token).
 import { openAIPost } from "@/lib/openai-request";
+import { historyHintText, type HistoryLookup } from "@/lib/seller-history";
 import { textModel } from "@/lib/ai-models";
 import { buildAspectSchema, parseSchemaAnswer } from "@/lib/aspect-schema";
 import { ensureSubjectInTitle, seoTitle, titleIssues } from "@/lib/seo-title";
@@ -224,7 +225,7 @@ export function vintageEvidence(v: Vision): boolean {
 
 const specific = (v: Vision, k: string) => str(((v.specifics ?? {}) as Record<string, unknown>)[k]);
 
-export async function enrichListing(apiKey: string, v: Vision): Promise<EnrichedListing> {
+export async function enrichListing(apiKey: string, v: Vision, history: HistoryLookup | null = null): Promise<EnrichedListing> {
   const facts = visionFacts(v);
   const hints = { team: specific(v, "Team") || null, league: specific(v, "League") || null, player: specific(v, "Player") || null };
   const titleForCategory = fitTitle(facts.title) || [facts.brand, facts.item_type].filter(Boolean).join(" ");
@@ -258,6 +259,8 @@ export async function enrichListing(apiKey: string, v: Vision): Promise<Enriched
     ...facts, tag: tagOf(v), tagText: str(v.tagText), printedText: str(v.printedText), era: str(v.era), flaws: str(v.flaws),
     seenFeatures: photoFeatures, specifics: v.specifics ?? {}, measurements: measurementLines(ms),
   };
+  // "AI learns your history" (off by default): the seller's own similar listings, as wording reference only.
+  const hist = history ? history({ brand: facts.brand, itemType: facts.item_type }) : null;
   if (defs.length > 0) {
     try {
       const sch = buildAspectSchema(defs);
@@ -265,7 +268,7 @@ export async function enrichListing(apiKey: string, v: Vision): Promise<Enriched
         model: textModel(),
         max_tokens: 1500,
         response_format: { type: "json_schema", json_schema: { name: "item_specifics", strict: true, schema: sch.schema } },
-        messages: [{ role: "user", content: passBPrompt(passAFacts, `${facts.item_type || kind}${hints.team ? ` (${hints.team})` : ""}${cat?.categoryPath ? ` — eBay category: ${cat.categoryPath}` : ""}`) }],
+        messages: [{ role: "user", content: passBPrompt(passAFacts, `${facts.item_type || kind}${hints.team ? ` (${hints.team})` : ""}${cat?.categoryPath ? ` — eBay category: ${cat.categoryPath}` : ""}`) + (hist ? `\n\n${hist.promptBlock}` : "") }],
       })) as { choices?: { message?: { content?: string } }[] };
       const raw = parseSchemaAnswer(JSON.parse(res.choices?.[0]?.message?.content ?? "{}"), sch);
       // Visual aspects only if the photo step actually reported that value.
@@ -346,7 +349,8 @@ export async function enrichVisionResult(
   apiKey: string,
   vision: Vision,
   runWithEbay: (<T>(fn: () => Promise<T>) => Promise<T>) | null,
-): Promise<Vision & Partial<EnrichedListing> & { measurementLines?: string[] }> {
+  history: HistoryLookup | null = null,
+): Promise<Vision & Partial<EnrichedListing> & { measurementLines?: string[]; historyHint?: string }> {
   const v0 = flattenVision(vision);
   // The buyer summary must agree with the print (a "2002" on a "2005" shirt is dropped) and
   // can't say "vintage" without evidence: one short factual sentence (description-tighten.ts).
@@ -369,12 +373,14 @@ export async function enrichVisionResult(
     measurementFlags: tape.flags,
     tapeDetected: tape.tapeDetected,
   });
-  if (!runWithEbay) return plain();
+  const h = history ? history({ brand: str((v0 as Record<string, unknown>).brand), itemType: str((v0 as Record<string, unknown>).itemType) }) : null;
+  const hint = h ? { historyHint: historyHintText(h) } : {};
+  if (!runWithEbay) return { ...plain(), ...hint };
   try {
-    const e = await runWithEbay(() => enrichListing(apiKey, v));
-    return { ...withTrustedTopLevel(v, e.measurementsList), ...e, measurementLines: measurementLines(e.measurementsList) };
+    const e = await runWithEbay(() => enrichListing(apiKey, v, history));
+    return { ...withTrustedTopLevel(v, e.measurementsList), ...e, measurementLines: measurementLines(e.measurementsList), ...hint };
   } catch {
-    return plain();
+    return { ...plain(), ...hint };
   }
 }
 

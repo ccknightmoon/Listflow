@@ -10,6 +10,7 @@ import { enrichVisionResult } from "@/lib/listing-enrich";
 import { analyzeGroupSmart, type InImage } from "@/lib/analyze-core";
 import { applyLearnedFixes } from "@/lib/learned-fixes";
 import { loadLearnedRules } from "@/lib/learned-fixes-server";
+import { loadSellerHistory } from "@/lib/seller-history-server";
 import { resolveImagesForOpenAI } from "@/lib/private-photos-server";
 
 export const runtime = "nodejs";
@@ -76,6 +77,8 @@ export async function POST(req: NextRequest) {
 
   // "Learn my fixes": [] unless the seller turned it on (migration 043).
   const rules = await loadLearnedRules(auth.supabase as never, auth.user.id);
+  // "AI learns your history": null unless switched on (migration 053).
+  const history = await loadSellerHistory(auth.supabase, auth.user.id);
 
   for (let i = 0; i < groups.length; i++) {
     if (i >= processLimit) {
@@ -88,7 +91,7 @@ export async function POST(req: NextRequest) {
       const images = await resolveImagesForOpenAI(groups[i].images ?? [], auth.user.id);
       const result = await analyzeGroupSmart(apiKey, images, timings);
       const t = Date.now();
-      const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay), rules);
+      const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history), rules);
       timings.enrichMs = Date.now() - t;
       // Per-stage timings: returned to the page and logged for Vercel logs.
       console.log(JSON.stringify({ event: "analyze_item", ...timings }));

@@ -60,3 +60,18 @@ export function PhotoFixSettings() {
     </div>
   );
 }
+
+export function AiHistorySettings() {
+  const { s, save, msg } = useV3Settings();
+  return (
+    <div>
+      <Row
+        title="Learn from my past listings"
+        sub="The AI fill sees up to 5 of your own listed or sold items of the same brand/type (titles, prices, your usual Department/Fit…) so new items match how you list. Facts still come only from the photos. Off by default."
+        checked={s.aiHistory}
+        onChange={(v) => save("aiHistory", v)}
+      />
+      {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
+    </div>
+  );
+}

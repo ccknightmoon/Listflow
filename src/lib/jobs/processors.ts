@@ -9,6 +9,8 @@ import { currentConfidence } from "@/lib/ai-result";
 import { analyzeAndEnrich, isOwnPhotoUrl } from "@/lib/analyze-core";
 import type { Correction } from "@/lib/learned-fixes";
 import { loadLearnedRules } from "@/lib/learned-fixes-server";
+import { loadSellerHistory } from "@/lib/seller-history-server";
+import type { HistoryLookup } from "@/lib/seller-history";
 import { checkAndConsumeAiUsage, type UsageCheckResult } from "@/lib/ai-usage";
 import { buildDraftPayload } from "@/lib/draft-payload";
 import { logStepTiming, type TimingStep } from "@/lib/step-timing";
@@ -47,6 +49,8 @@ export interface ProcessorDeps {
   groupChunk(apiKey: string, parts: GroupImagePart[]): Promise<GroupChunkResult>;
   /** "Learn my fixes" rules for a seller ([] when off). Optional. */
   learnedRules?(userId: string): Promise<Correction[]>;
+  /** "AI learns your history" lookup for a seller (null when off). Optional. */
+  sellerHistory?(userId: string): Promise<HistoryLookup | null>;
   /** Settings → Shipping presets (defaults when missing). Optional. */
   shippingPresets?(userId: string): Promise<ShippingPresetSettings>;
   /** Step timing for App health (best-effort). Optional. */
@@ -81,8 +85,9 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
     try {
       const images = await deps.resolveImages(urls.slice(0, MAX_ANALYSIS_PHOTOS).map((url) => ({ url })), userId);
       const rules = deps.learnedRules ? await deps.learnedRules(userId).catch(() => []) : [];
+      const history = deps.sellerHistory ? await deps.sellerHistory(userId).catch(() => null) : null;
       const fillStart = Date.now();
-      const { enriched, timings } = await deps.analyze(deps.apiKey, images, runWithEbay, rules);
+      const { enriched, timings } = await deps.analyze(deps.apiKey, images, runWithEbay, rules, history);
       r.analysis = enriched;
       r.timings = timings;
       await deps.logTiming?.(userId, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, route: "queue" }).catch(() => {});
@@ -269,6 +274,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     },
     groupChunk: groupPhotosCore,
     learnedRules: (userId) => loadLearnedRules(db, userId),
+    sellerHistory: (userId) => loadSellerHistory(db, userId),
     logTiming: (userId, step, ms, detail) => logStepTiming(db, userId, step, ms, detail, "server"),
     shippingPresets: async (userId) => {
       const { data, error } = await db.from("app_settings").select("shipping_presets").eq("user_id", userId).maybeSingle();
