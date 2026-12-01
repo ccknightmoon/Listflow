@@ -12,6 +12,8 @@ import { sendBackupEmail } from "@/lib/email";
 import { autoOffersLive } from "@/lib/auto-offers";
 import { runAutoOffers } from "@/lib/auto-offers-server";
 import { envOn, runAging } from "@/lib/aging-server";
+import { runSelfCheck } from "@/lib/self-check";
+import { logAppEvent, purgeOldEvents } from "@/lib/app-events";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -53,7 +55,7 @@ async function snapshotOne(
       const pass = await runSyncPass(supabase, row.user_id, { editLimit: 25 });
       // ...and import listings made in the eBay app (read-only on eBay).
       await importAfterSync(supabase, row.user_id, pass.state, pass.persisted, { budgetMs: 15_000 });
-    }).catch(() => null);
+    }).catch((e) => logAppEvent(supabase, row.user_id, { source: "cron", code: "sync.daily_failed", message: `Daily eBay sync failed: ${(e as Error)?.message ?? e}` }));
     const activeCount = parseInt(xmlFind(xmlFind(body, "ActiveList"), "TotalNumberOfEntries") || xmlFind(body, "TotalNumberOfEntries") || "0", 10) || 0;
     const { error: upErr } = await supabase
       .from("active_listing_snapshots")
@@ -86,6 +88,21 @@ export async function GET(req: NextRequest) {
     }
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, rows.length) }, () => worker()));
+
+  // Daily self-check (Dec 2026): Listflow's own data only, never eBay.
+  // Repairs only unambiguous cases (e.g. links a draft that's live on eBay);
+  // everything else shows in Settings -> App health.
+  const selfCheck: Array<{ userId: string; issues?: number; repaired?: number; error?: string }> = [];
+  for (const row of rows) {
+    try {
+      const r = await runSelfCheck(supabase, row.user_id, { repair: true, source: "cron" });
+      selfCheck.push({ userId: row.user_id, issues: r.issues.length, repaired: r.repaired.length });
+    } catch (e) {
+      selfCheck.push({ userId: row.user_id, error: (e as Error).message });
+    }
+  }
+  for (const r of results) if (r.error) await logAppEvent(supabase, r.userId, { source: "cron", code: "cron.snapshot_failed", message: `Daily check-in with eBay failed: ${r.error}` });
+  await purgeOldEvents(supabase);
 
   // Automatic offers to watchers (Phase 1). Only when Vercel env
   // AUTO_OFFERS_ENABLED=1; then only for sellers who switched it on in
@@ -142,5 +159,5 @@ export async function GET(req: NextRequest) {
     },
   }).catch((e) => ({ ran: false, reason: (e as Error).message }));
 
-  return NextResponse.json({ date: today, results, autoOffers, aging, backup });
+  return NextResponse.json({ date: today, results, selfCheck, autoOffers, aging, backup });
 }

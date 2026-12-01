@@ -2,6 +2,7 @@
 // list). Light module: no eBay code, safe to use from the recycle bin.
 // The import itself is in ebay-auto-import.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { ensureSettingsRow } from "@/lib/settings-row";
 
 export const STEP_BUDGET_MS = 20_000;
 export const STEP_MAX_ITEMS = 80;
@@ -159,6 +160,8 @@ export async function readImportSettings(db: Db, userId: string): Promise<Import
   const r = await db.from("app_settings").select("auto_import_enabled, ebay_import_state").eq("user_id", userId).maybeSingle();
   if (r.error) return { available: false, enabled: false, state: parseImportState(null) };
   const d = r.data as { auto_import_enabled?: boolean | null; ebay_import_state?: unknown } | null;
+  // No row: the lease and the state could never be saved -> make it.
+  if (!d) await ensureSettingsRow(db as never, userId);
   // Default ON (read-only bookkeeping); only an explicit false turns it off.
   return { available: true, enabled: d?.auto_import_enabled !== false, state: parseImportState(d?.ebay_import_state) };
 }

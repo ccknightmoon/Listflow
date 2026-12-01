@@ -13,6 +13,7 @@ import {
   ArrowLeft, Download, ExternalLink, Lightbulb, Loader2, RefreshCw, Shirt,
 } from "lucide-react";
 import Toast from "@/components/Toast";
+import LoadFailed from "@/components/LoadFailed";
 import { apiFetch } from "@/lib/api";
 import { formatMoney, formatMoneyShort } from "@/lib/format";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
@@ -519,6 +520,8 @@ export default function SalesPage() {
         }
         onClose={() => setError(null)}
       />
+
+      {!loading && !view && error && <LoadFailed what="sales" message={error} onRetry={() => void load(true)} />}
 
       {loading && !view && (
         <>

@@ -37,7 +37,12 @@ export default function ScheduledView() {
       <p className="text-xs mb-4" style={{ color: "var(--text-tertiary)" }}>
         Listings waiting to go live. Finish one here, or in the eBay app under Selling → Scheduled (&quot;List it now&quot; starts it right away).
       </p>
-      {error && <div className="card p-4 text-sm" role="alert">{error}</div>}
+      {error && (
+        <div className="card p-4 text-sm" role="alert">
+          {error}
+          <button type="button" className="btn text-xs py-1 px-2 ml-2" onClick={() => { setError(null); setItems(null); setRev((r) => r + 1); }}>Retry</button>
+        </div>
+      )}
       {!items && !error && <Loader2 className="w-5 h-5 animate-spin" />}
       {items && items.length === 0 && <div className="card p-4 text-sm">Nothing scheduled right now.</div>}
       <ul className="flex flex-col gap-2">

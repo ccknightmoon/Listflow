@@ -1,3 +1,6 @@
+import { friendlyHttpError, networkErrorMessage } from "@/lib/friendly-errors";
+import { reportClientError } from "@/lib/report-error";
+
 export type ApiFetchOptions = RequestInit & {
   headers?: Record<string, string>;
   redirectOnUnauthorized?: boolean;
@@ -18,14 +21,20 @@ export async function apiFetch<T = unknown>(
 
   normalizedHeaders.set("Accept", "application/json");
 
-  const response = await fetch(input, {
-    ...init,
-    headers: normalizedHeaders,
-  });
+  let response: Response;
+  try {
+    response = await fetch(input, {
+      ...init,
+      headers: normalizedHeaders,
+    });
+  } catch (err) {
+    // No connection / aborted: a sentence the seller can act on.
+    throw Object.assign(new Error(networkErrorMessage(err)), { network: true, cause: err });
+  }
 
   const contentType = response.headers.get("content-type") ?? "";
   const hasJsonBody = contentType.includes("application/json");
-  const data = hasJsonBody ? await response.json() : await response.text();
+  const data = hasJsonBody ? await response.json().catch(() => null) : await response.text().catch(() => "");
 
   if (response.status === 401 && redirectOnUnauthorized && typeof window !== "undefined") {
     const nextUrl = new URL("/login", window.location.origin);
@@ -33,12 +42,15 @@ export async function apiFetch<T = unknown>(
   }
 
   if (!response.ok) {
-    const message =
-      typeof data === "object" && data && "error" in data && typeof data.error === "string"
-        ? data.error
-        : `Request failed with status ${response.status}`;
-
-    throw new Error(message);
+    const serverMessage =
+      typeof data === "object" && data && "error" in data && typeof data.error === "string" ? data.error : null;
+    const message = friendlyHttpError(response.status, serverMessage);
+    // Server-side failures go to Settings -> App health (never silent).
+    const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
+    if (response.status >= 500 && !String(url).includes("/api/errors")) {
+      reportClientError("api.failed", new Error(`${init.method ?? "GET"} ${String(url).split("?")[0]} → ${response.status}: ${serverMessage ?? "no details"}`), { status: response.status }, "warning");
+    }
+    throw Object.assign(new Error(message), { status: response.status, data });
   }
 
   return data as T;

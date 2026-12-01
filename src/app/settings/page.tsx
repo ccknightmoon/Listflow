@@ -31,8 +31,10 @@ import {
   Images,
   HardDrive,
   Package,
+  Activity,
 } from "lucide-react";
 import AutomationSettings from "@/components/AutomationSettings";
+import AppHealth from "@/components/AppHealth";
 import StorageSettingsCard from "@/components/StorageSettings";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import AutoImportSettings from "@/components/AutoImportSettings";
@@ -1093,6 +1095,11 @@ export default function SettingsPage() {
           </p>
         )}
         </>)}
+      </SettingsSection>
+
+      <div id="app-health" />
+      <SettingsSection delay="d8" title="App health" description="Is everything working? Last eBay sync, imports, today's self-check and any recent problems — in plain English." icon={Activity}>
+        <AppHealth />
       </SettingsSection>
 
       <SettingsSection delay="d8" title="Storage & pick list" description="Where your items live, so To-ship can tell you where to grab each one. Off by default." icon={Package}>

@@ -189,7 +189,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
   if (!data) {
     return NextResponse.json(
-      { error: "This draft changed in another tab. Reload it before saving your changes.", stale: true },
+      { error: "This item was changed on another device or tab, so your older copy wasn't saved over it. Reload to see the latest version.", stale: true },
       { status: 409 }
     );
   }

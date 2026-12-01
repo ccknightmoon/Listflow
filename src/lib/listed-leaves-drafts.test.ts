@@ -88,7 +88,7 @@ describe("resume list is built from the server, listed items excluded", () => {
     m.tables.drafts[0].ebay_listing_id = "168888305919";
     const res = await STATUS(new Request(`http://x/api/drafts/status?ids=${A},${B},not-a-uuid,${"0".repeat(8)}-0000-4000-8000-000000000000`) as never);
     const body = (await res.json()) as { items: Array<{ id: string; exists: boolean; ebayListingId: string | null }> };
-    expect(body.items).toEqual([
+    expect(body.items.map(({ id, exists, ebayListingId }) => ({ id, exists, ebayListingId }))).toEqual([
       { id: A, exists: true, ebayListingId: "168888305919" },
       { id: B, exists: true, ebayListingId: null },
       { id: "00000000-0000-4000-8000-000000000000", exists: false, ebayListingId: null },

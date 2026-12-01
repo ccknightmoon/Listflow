@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Loader2, RefreshCw, Shirt, Tag, Check, X, PencilLine } from "lucide-react";
 import Toast from "@/components/Toast";
+import LoadFailed from "@/components/LoadFailed";
 import { apiFetch } from "@/lib/api";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
 
@@ -59,6 +60,8 @@ export default function OffersPage() {
   const [offers, setOffers] = useState<PendingOffer[]>(() => getPageCache<PendingOffer[]>(OFFERS_CACHE_KEY) ?? []);
   const [loading, setLoading] = useState(() => getPageCache<PendingOffer[]>(OFFERS_CACHE_KEY) === undefined);
   const [error, setError] = useState<string | null>(null);
+  // Load failed (not an empty list): keeps a Retry card up after the toast closes.
+  const [loadFailed, setLoadFailed] = useState<string | null>(null);
   const [needsConnect, setNeedsConnect] = useState(false);
   const [needsReconnect, setNeedsReconnect] = useState(false);
   const [truncated, setTruncated] = useState(false);
@@ -88,6 +91,7 @@ export default function OffersPage() {
     const requestId = ++loadIdRef.current;
     if (!opts.silent) setLoading(true);
     setError(null);
+    setLoadFailed(null);
     setNeedsConnect(false);
     setNeedsReconnect(false);
     try {
@@ -104,6 +108,7 @@ export default function OffersPage() {
       if (requestId !== loadIdRef.current) return;
       if (data.error) {
         setError(data.error);
+        setLoadFailed(data.error);
         setNeedsConnect(!!data.connect);
         setNeedsReconnect(!!data.reconnect);
         // Don't clear the list on a transient error -- this branch also
@@ -119,9 +124,10 @@ export default function OffersPage() {
       setOffers(data.offers ?? []);
       setListingsChecked(data.listingsChecked ?? 0);
       setTruncated(!!data.truncated);
-    } catch {
+    } catch (err) {
       if (requestId !== loadIdRef.current) return;
-      setError("Failed to load pending offers");
+      setError((err as Error)?.message || "Failed to load pending offers");
+      setLoadFailed((err as Error)?.message || "Failed to load pending offers");
     } finally {
       if (requestId === loadIdRef.current) setLoading(false);
     }
@@ -195,7 +201,7 @@ export default function OffersPage() {
         </Link>
         <div className="flex-1">
           <h1 className="text-xl font-medium">Pending offers</h1>
-          {!loading && !error && (
+          {!loading && !error && !loadFailed && (
             <p className="text-xs text-[var(--text-secondary)]">
               {offers.length === 0
                 ? "No offers awaiting a response"
@@ -235,15 +241,17 @@ export default function OffersPage() {
         onClose={() => setError(null)}
       />
 
-      {!loading && !error && truncated && (
+      {!loading && !error && !loadFailed && truncated && (
         <p className="text-[11px] text-[var(--text-tertiary)] mb-3 leading-relaxed">
           Checked the first {listingsChecked} active listings for offers -- you have more than that, so a few of your newest ones weren&apos;t checked this time.
         </p>
       )}
 
+      {loadFailed && !loading && offers.length === 0 && <LoadFailed what="pending offers" message={loadFailed} onRetry={() => void load()} />}
+
       {loading && <ListSkeleton label="Checking your active listings for offers…" />}
 
-      {!loading && !error && offers.length === 0 && (
+      {!loading && !error && !loadFailed && offers.length === 0 && (
         <div className="card p-10 text-center">
           <Tag className="w-8 h-8 mx-auto mb-3 text-[var(--text-tertiary)]" />
           <p className="text-sm font-medium mb-1">All caught up!</p>

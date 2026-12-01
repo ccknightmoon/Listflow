@@ -148,6 +148,7 @@ const THUMB_QUALITY = 0.5;
 // small worker pool (COMPRESS_CONCURRENCY / UPLOAD_CONCURRENCY) instead of
 // all at once, so a big pick doesn't spike phone memory.
 const MAX_PHOTOS = 500;
+const REMOVED_ELSEWHERE = "This item was deleted on another device, so it wasn't saved again. Restore it from the Recycle bin if you still need it.";
 const COMPRESS_CONCURRENCY = 4;
 const UPLOAD_CONCURRENCY = 4;
 // Photos sent inline (base64) when an item's uploads haven't finished or
@@ -337,6 +338,8 @@ export default function BatchUploadPage() {
   const [recoveredBatch, setRecoveredBatch] = useState<number | false>(false);
   // Items on eBay, readable synchronously by saves/auto-saves (state can lag a render).
   const listedRef = useRef<Record<number, true>>({});
+  // Recovered items whose draft was deleted on another device: never saved again.
+  const removedRef = useRef<Record<number, true>>({});
   const recoveryHydrated = useRef(false);
   const recoveryWriteTimer = useRef<number | null>(null);
   const [listingAllProgress, setListingAllProgress] = useState<{ done: number; total: number } | null>(null);
@@ -521,6 +524,15 @@ export default function BatchUploadPage() {
         setListedUrls(listed);
         setListStatus(Object.fromEntries(Object.keys(listed).map((k) => [Number(k), "listed" as const])));
         for (const k of Object.keys(snapshot.draftIds ?? {})) autoSavedForIndex.current.add(Number(k));
+        // Server versions: a save from this recovered copy only lands if
+        // nobody changed the item since (another device / the editor).
+        if (checked) {
+          for (const [k, v] of Object.entries(checked.versions)) draftUpdatedAt.current[Number(k)] = v;
+          if (checked.removed.length) {
+            for (const i of checked.removed) removedRef.current[i] = true;
+            setSaveErrors((prev) => ({ ...prev, ...Object.fromEntries(checked.removed.map((i) => [i, REMOVED_ELSEWHERE])) }));
+          }
+        }
         if (checked && checked.unfinished > 0) setRecoveredBatch(checked.unfinished);
       }
       recoveryHydrated.current = true;
@@ -607,6 +619,7 @@ export default function BatchUploadPage() {
     autoSavedForIndex.current = new Set();
     autoSavingForIndex.current = new Set();
     listedRef.current = {};
+    removedRef.current = {};
     draftUpdatedAt.current = {};
     analyzedGroups.current = null;
   }
@@ -1954,6 +1967,11 @@ export default function BatchUploadPage() {
     const silent = opts?.silent ?? false;
     // Already on eBay: nothing here may overwrite it (edit it from Inventory).
     if (listedRef.current[index]) return draftIds[index] ?? null;
+    // Deleted on another device since this batch was saved: don't bring it back.
+    if (removedRef.current[index]) {
+      if (!silent) setSaveErrors((prev) => ({ ...prev, [index]: REMOVED_ELSEWHERE }));
+      return null;
+    }
     if (!silent) {
       setSaveStatus((prev) => ({ ...prev, [index]: "saving" }));
     }
@@ -2136,7 +2154,7 @@ export default function BatchUploadPage() {
   // the draft row; it never lists anything on eBay.
   useEffect(() => {
     results.forEach((r, i) => {
-      if (r.pending || r.error || listedRef.current[i]) return;
+      if (r.pending || r.error || listedRef.current[i] || removedRef.current[i]) return;
       if (autoSavedForIndex.current.has(i) || autoSavingForIndex.current.has(i)) return;
       autoSavingForIndex.current.add(i);
       void handleSaveDraft(i, { silent: true }).then((draftId) => {

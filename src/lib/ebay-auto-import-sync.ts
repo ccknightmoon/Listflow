@@ -4,6 +4,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { SyncState } from "@/lib/ebay-auto-sync";
 import { runImportStep, type ImportStatus } from "@/lib/ebay-auto-import";
+import { logAppEvent } from "@/lib/app-events";
 
 export interface AfterSync {
   syncState: SyncState;
@@ -26,7 +27,10 @@ export async function importAfterSync(db: SupabaseClient, userId: string, syncSt
     const next: SyncState = { ...syncState, unlinked: syncState.unlinked.filter((u) => !done.has(u.listingId)) };
     if (persisted) await db.from("app_settings").update({ ebay_sync_state: next }).eq("user_id", userId);
     return { syncState: next, status: step.status, imported: step.created + step.linked };
-  } catch {
+  } catch (e) {
+    // Used to vanish silently (looked like "import unavailable"). Now it's
+    // in Settings -> App health and the server log.
+    await logAppEvent(db, userId, { source: "server", level: "error", code: "import.crashed", message: `Importing eBay listings stopped with an error: ${(e as Error)?.message ?? e}` });
     return { syncState, status: null, imported: 0 };
   }
 }

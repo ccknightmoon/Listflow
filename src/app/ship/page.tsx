@@ -7,6 +7,7 @@ import { ArrowLeft, ExternalLink, ListChecks, Loader2, Package, Printer, Refresh
 import { groupPickList, sortPickList, STORAGE_DEFAULTS, UNASSIGNED, type StorageSettings } from "@/lib/storage-locations";
 import { delistReminder, type Platform } from "@/lib/crosslist";
 import Toast from "@/components/Toast";
+import LoadFailed from "@/components/LoadFailed";
 import { apiFetch } from "@/lib/api";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
 import { usePullToRefresh } from "@/components/usePullToRefresh";
@@ -52,6 +53,8 @@ export default function ShipPage() {
   const [items, setItems] = useState<ShipItem[]>(() => getPageCache<ShipItem[]>(SHIP_CACHE_KEY) ?? []);
   const [loading, setLoading] = useState(() => getPageCache<ShipItem[]>(SHIP_CACHE_KEY) === undefined);
   const [error, setError] = useState<string | null>(null);
+  // Load failed (not an empty list): keeps a Retry card up after the toast closes.
+  const [loadFailed, setLoadFailed] = useState<string | null>(null);
   // True during EVERY check with eBay (cached rows can show meanwhile, but
   // the list always reconciles with eBay on open / refresh / pull-down).
   const [checking, setChecking] = useState(true);
@@ -70,6 +73,7 @@ export default function ShipPage() {
     setChecking(true);
     if (getPageCache<ShipItem[]>(SHIP_CACHE_KEY) === undefined) setLoading(true);
     setError(null);
+    setLoadFailed(null);
     setNeedsConnect(false);
     setNeedsReconnect(false);
     try {
@@ -77,6 +81,7 @@ export default function ShipPage() {
       if (data.storage) setStorage(data.storage);
       if (data.error) {
         setError(data.error);
+        setLoadFailed(data.error);
         setNeedsConnect(!!data.connect);
         setNeedsReconnect(!!data.reconnect);
         setItems([]);
@@ -84,8 +89,9 @@ export default function ShipPage() {
       }
       setItems(data.items ?? []);
       setPageCache(SHIP_CACHE_KEY, data.items ?? []);
-    } catch {
-      setError("Failed to load shipments");
+    } catch (err) {
+      setError((err as Error)?.message || "Failed to load shipments");
+      setLoadFailed((err as Error)?.message || "Failed to load shipments");
     } finally {
       setLoading(false);
       setChecking(false);
@@ -122,7 +128,7 @@ export default function ShipPage() {
           <h1 className="text-xl font-medium">To ship</h1>
           {checking && !loading ? (
             <p className="text-xs text-[var(--text-secondary)]">Checking with eBay…</p>
-          ) : !loading && !error && (
+          ) : !loading && !error && !loadFailed && (
             <p className="text-xs text-[var(--text-secondary)]">
               {items.length === 0
                 ? "All caught up"
@@ -205,9 +211,11 @@ export default function ShipPage() {
         onClose={() => setError(null)}
       />
 
+      {loadFailed && !loading && items.length === 0 && <LoadFailed what="shipments" message={loadFailed} onRetry={() => void load()} />}
+
       {loading && <ListSkeleton label="Loading shipments…" />}
 
-      {!loading && !error && items.length === 0 && (
+      {!loading && !error && !loadFailed && items.length === 0 && (
         <div className="card p-10 text-center">
           <Package className="w-8 h-8 mx-auto mb-3 text-[var(--text-tertiary)]" />
           <p className="text-sm font-medium mb-1">All caught up!</p>

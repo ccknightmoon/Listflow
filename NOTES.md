@@ -1,5 +1,44 @@
 # Listflow — change notes
 
+## Dec 1, 2026 — `fix/bug-hunt-2026-12` (bug hunt, data audit, "never miss an error again") — based on `fix/listed-leaves-drafts`
+
+### How it was checked
+Every pipeline read end to end in code (capture/offline → grouping → AI → review → price/floor → check → list → link → Inventory → auto-import/sync → offers/price drops → sold → ship → profit → recycle bin → settings), with extra attention to stale device copies overriding the server. Live data audited read-only (Supabase SQL). Vercel runtime errors (7 days): **none**. Supabase API errors (Nov 26–Dec 1): only 2× 404 on `sale_costs` (Nov 26, before that table existed). Advisors: security = leaked-password protection off (dashboard toggle) + 2 INFO (service-only tables, intended); performance = 3 unindexed foreign keys (fixed in 050) + unused-index INFOs (tiny tables; left).
+
+### Bugs found (worst first)
+1. **Nothing was reaching Sentry.** `NEXT_PUBLIC_SENTRY_DSN` is not set in Vercel (CLAUDE.md said it was), and the browser init lived in `sentry.client.config.ts`, which Next 16/Turbopack never loads. Fixed: own error log + App health (below); browser init moved to `src/instrumentation-client.ts`, Sentry loaded lazily only when a DSN exists. Sel must add the DSN to turn Sentry on.
+2. **Recovered Batch upload could overwrite edits made on another device** (same class as the Dec 1 bug). The phone's recovered copy saved with no version, so an item edited on the Mac afterwards was silently replaced; items deleted on another device came back as "unfinished" and failed with "Draft not found". Fixed: `/api/drafts/status` returns each row's `updated_at`; recovery seeds the versions (a stale save gets a clear 409), deleted items are marked and never re-saved/re-created. Test.
+3. **eBay-app edits were dropped when more than 10–25 listings changed between syncs**: the sync read only `editLimit` items and then moved its window on. Fixed: the rest is carried over (`pendingEdits`, max 500) and read first next pass. Test (30 edits → 10 + 15 + 5, none lost).
+4. **A seller without an `app_settings` row could never sync or import** (all bookkeeping is `update … where user_id`, so nothing saved; import lease never taken → "busy" forever). Sel has a row; the second account doesn't (never signed in). Fixed: `ensureSettingsRow` in the sync and import readers; self-check repairs it. Test.
+5. **Import crashes were silent** (`importAfterSync` caught everything and looked like "import unavailable"). Now logged to App health + server log. Test.
+6. **Failed loads looked like "nothing there"**: To ship / Offers / Buyer questions showed "All caught up" once the error toast closed (a failed check read as "nothing to ship"); Sales showed a blank page; Sold/Scheduled had no Retry. Fixed: a persistent "Couldn't load … Retry" card (`LoadFailed`). Test.
+7. **No per-screen error page**: a crash anywhere replaced the whole app and claimed "reported automatically". Added `src/app/error.tsx` (Retry / Reload app / Home; detects an outdated app after a deploy), global-error copy fixed. Test.
+8. **Unclear messages**: timeouts and connection drops showed "Request failed with status 504" / "Load failed". `apiFetch` now gives plain sentences (timeout warns it may have finished), keeps our own server messages, and reports 5xx to App health. Test.
+Checked and fine: double-tap/duplicate publish (UUID guard), link-save retries + import-copy cleanup, auth on every API route (4 public ones are intended), service worker never caches /api, 1,000-row cap (all big reads paged), money/floor rounding (existing tests), RLS on every table.
+
+### Live data audit (read-only counts, Dec 1)
+8 items (2 live, 6 drafts), 1 settings row, 1 eBay connection, 0 trash. Listed without date 0 · duplicate eBay ids 0 · duplicate SKUs 0 · drafts matching a live-but-unlinked eBay title 0 (the 6 Nov 25 drafts are not on eBay) · stale "not in Listflow" entries 0 · queued/running jobs 0 · photos referenced but missing 0 (64 referenced). Storage: 553 files / 251 MB, of which 470 in the old shared folder and ~18 unused private photos (cleanup needs `PHOTO_LEGACY_OWNER_ID`). 1 auth user (never signed in) has no settings row — left alone (the app now creates it on first use). **No rows repaired** — nothing was clearly wrong. Auto-import hasn't run yet: production got it at 08:40 UTC, after today's 08:20 cron; it starts the next time the app is opened (or tomorrow's cron), 50 eBay-app listings waiting.
+
+### New safeguards
+- **Migration 050 (APPLIED to live Dec 1, additive):** `app_events` (RLS own read/insert, 30-day retention), `app_settings.self_check_state`, 3 FK indexes. Security advisor re-run: nothing new.
+- **Daily self-check** (`src/lib/self-check.ts`, in the 08:20 `snapshot-listings` cron): Listflow DB only, never eBay. Auto-repairs only unambiguous cases: missing settings row, stale "not in Listflow" entries, a draft that's live on eBay (exact title, one each side, saved in the 24 h before eBay showed it — otherwise waits for a tap), a stuck import lock. Reports duplicates, missing listed dates, stale/failed sync, import failures/pauses, overdue trash.
+- **Settings → App health**: last sync, imports, the checks with one-tap Fix, recent problems in plain English. **Home** shows one line when there's a problem.
+- **Browser errors**: uncaught errors/rejections, crashed screens and 5xx answers → `/api/errors` (signed-in, rate-limited, repeats dropped, tokens/emails stripped) → App health; plus Sentry when a DSN is set.
+
+### Speed / efficiency
+- **~40 KB gzipped less JavaScript on every page** (shared start-up bundle ~170 → ~130 KB gz): the Sentry SDK was in it even with no DSN; now it loads only when a DSN exists, after the page is idle.
+- AI: 37 calls in November. Estimated ~$0.015–0.025 per item with gpt-4o-mini (photos ≤6 at high detail, the rest low). Note: gpt-4o-mini bills images at ~33× tokens, so a newer mini model (or gpt-4o for high-detail shots) may be cheaper *and* better — compare on the Benchmark page before switching (`OPENAI_VISION_MODEL`).
+- eBay calls: a sync pass = 1 GetSellerEvents + ≤10 GetItem (app open, every 5 min) / 15 (10-min cron) / 25 (daily); auto-import ≤2,000 GetItem/day. Worst realistic day ≈ 2,000 + ~1,200 ≈ 3,200 of the default 5,000 Trading calls — fine for one seller; ask eBay for a Growth Check before adding sellers.
+- Bigger ones (not done): AI timing/token logging per item; Vercel Hobby keeps 1 h of logs (a log drain or Sentry fixes that).
+
+### Sel to do (dashboard toggles, no code)
+1. Vercel → listflow → Settings → Environment Variables: add `NEXT_PUBLIC_SENTRY_DSN` (Production + Preview) = the DSN from Sentry → Project → Settings → Client Keys. Redeploy.
+2. Supabase → Authentication → Password security: turn on leaked-password protection.
+3. Optional: `PHOTO_LEGACY_OWNER_ID` = your user id (frees ~214 MB of old photos via Settings → Photo storage → Clean up). Delete the unused env vars `EBAY_USER_TOKEN`, `EBAY_DEV_ID`, `EBAY_OAUTH_REFRESH_TOKEN`, `EBAY_SHIPPING_*_ID`, `EBAY_RETURN_POLICY_ID`.
+
+### Checks
+1,147 tests (was 1,119), `tsc` clean, `eslint` 0 errors (16 warnings = main), `next build` clean (Google fonts stubbed only in the sandbox build, not committed). Never wrote to eBay.
+
 ## Dec 1, 2026 — `fix/listed-leaves-drafts` (a listed item must never look like a draft)
 
 ### Sel's report

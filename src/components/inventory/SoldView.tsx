@@ -46,6 +46,9 @@ export default function SoldView() {
         <div className="card p-4 text-sm mb-4" role="alert">
           {error.message}
           {(error.connect || error.reconnect) && <a href="/api/ebay/connect" className="underline ml-2 font-medium">{error.connect ? "Connect eBay →" : "Reconnect eBay →"}</a>}
+          {!error.connect && !error.reconnect && (
+            <button type="button" className="btn text-xs py-1 px-2 ml-2" onClick={() => { setError(null); setRev((r) => r + 1); }}>Retry</button>
+          )}
         </div>
       )}
       {!items && !error && <ListSkeleton label="Loading sales…" />}

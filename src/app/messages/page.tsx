@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Loader2, RefreshCw, MessageCircle, Shirt, Send } from "lucide-react";
 import Toast from "@/components/Toast";
+import LoadFailed from "@/components/LoadFailed";
 import { apiFetch } from "@/lib/api";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
 import { useIsDesktop } from "@/lib/use-is-desktop";
@@ -50,6 +51,8 @@ export default function MessagesPage() {
   const [questions, setQuestions] = useState<BuyerQuestion[]>(() => getPageCache<BuyerQuestion[]>(MESSAGES_CACHE_KEY) ?? []);
   const [loading, setLoading] = useState(() => getPageCache<BuyerQuestion[]>(MESSAGES_CACHE_KEY) === undefined);
   const [error, setError] = useState<string | null>(null);
+  // Load failed (not an empty list): keeps a Retry card up after the toast closes.
+  const [loadFailed, setLoadFailed] = useState<string | null>(null);
   const [needsConnect, setNeedsConnect] = useState(false);
   const [needsReconnect, setNeedsReconnect] = useState(false);
   const [replying, setReplying] = useState<Set<string>>(new Set());
@@ -81,6 +84,7 @@ export default function MessagesPage() {
     const requestId = ++loadIdRef.current;
     if (!opts.silent) setLoading(true);
     setError(null);
+    setLoadFailed(null);
     setNeedsConnect(false);
     setNeedsReconnect(false);
     try {
@@ -90,6 +94,7 @@ export default function MessagesPage() {
       if (requestId !== loadIdRef.current) return;
       if (data.error) {
         setError(data.error);
+        setLoadFailed(data.error);
         setNeedsConnect(!!data.connect);
         setNeedsReconnect(!!data.reconnect);
         // Don't clear the list on a transient error -- this branch also
@@ -103,9 +108,10 @@ export default function MessagesPage() {
         return;
       }
       setQuestions(data.questions ?? []);
-    } catch {
+    } catch (err) {
       if (requestId !== loadIdRef.current) return;
-      setError("Failed to load buyer questions");
+      setError((err as Error)?.message || "Failed to load buyer questions");
+      setLoadFailed((err as Error)?.message || "Failed to load buyer questions");
     } finally {
       if (requestId === loadIdRef.current) setLoading(false);
     }
@@ -165,7 +171,7 @@ export default function MessagesPage() {
         </Link>
         <div className="flex-1">
           <h1 className="text-xl font-medium">Buyer questions</h1>
-          {!loading && !error && (
+          {!loading && !error && !loadFailed && (
             <p className="text-xs text-[var(--text-secondary)]">
               {questions.length === 0
                 ? "No unanswered questions"
@@ -205,9 +211,11 @@ export default function MessagesPage() {
         onClose={() => setError(null)}
       />
 
+      {loadFailed && !loading && questions.length === 0 && <LoadFailed what="buyer questions" message={loadFailed} onRetry={() => void load()} />}
+
       {loading && <ListSkeleton label="Checking for buyer questions…" />}
 
-      {!loading && !error && questions.length === 0 && (
+      {!loading && !error && !loadFailed && questions.length === 0 && (
         <div className="card p-10 text-center">
           <MessageCircle className="w-8 h-8 mx-auto mb-3 text-[var(--text-tertiary)]" />
           <p className="text-sm font-medium mb-1">All caught up!</p>

@@ -13,6 +13,7 @@
 // from /api/cron/ebay-sync if an external scheduler is set up.
 // Never writes to eBay.
 import { recordSales } from "@/lib/sale-events";
+import { ensureSettingsRow } from "@/lib/settings-row";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { tradingRequest } from "@/lib/ebay-inventory";
 import { syncDraftWithEbay } from "@/lib/ebay-sync";
@@ -68,6 +69,27 @@ export interface SyncState {
   lastError: string | null;
   /** Live on eBay, no Listflow draft, first seen by a sync pass. */
   unlinked: UnlinkedItem[];
+  /**
+   * Linked listings edited on eBay that this pass had no GetItem budget for.
+   * Checked first next time. Before (Dec 2026 bug hunt) they were dropped:
+   * the window moved on and those eBay-app edits never reached Listflow.
+   */
+  pendingEdits?: string[];
+}
+
+export const MAX_PENDING_EDITS = 500;
+
+/** Pure: which linked listings to re-read now (pending first), and what's left for next time. */
+export function planEdits(pending: string[], editedNow: string[], skip: Set<string>, limit: number): { now: string[]; later: string[] } {
+  const queue: string[] = [];
+  const seen = new Set<string>();
+  for (const id of [...pending, ...editedNow]) {
+    if (seen.has(id) || skip.has(id)) continue;
+    seen.add(id);
+    queue.push(id);
+  }
+  const n = Math.max(0, limit);
+  return { now: queue.slice(0, n), later: queue.slice(n, n + MAX_PENDING_EDITS) };
 }
 
 export const EMPTY_STATE: SyncState = { lastRunAt: null, lastChangeAt: null, lastError: null, unlinked: [] };
@@ -118,13 +140,17 @@ export function parseState(raw: unknown): SyncState {
     lastChangeAt: typeof r.lastChangeAt === "string" ? r.lastChangeAt : null,
     lastError: typeof r.lastError === "string" ? r.lastError : null,
     unlinked: Array.isArray(r.unlinked) ? r.unlinked.filter((u) => u && typeof u.listingId === "string").slice(0, MAX_UNLINKED) : [],
+    ...(Array.isArray(r.pendingEdits) && r.pendingEdits.length ? { pendingEdits: r.pendingEdits.filter((x) => typeof x === "string" && /^\d{6,20}$/.test(x)).slice(0, MAX_PENDING_EDITS) } : {}),
   };
 }
 
 /** Saved state (migration 038). null = column missing; the client keeps its own copy then. */
 export async function readSyncState(db: SupabaseClient, userId: string): Promise<{ state: SyncState; persisted: boolean; eventsSyncedAt: string | null }> {
   const full = await db.from("app_settings").select("ebay_sync_state, ebay_events_synced_at").eq("user_id", userId).maybeSingle();
-  if (!full.error) return { state: parseState(full.data?.ebay_sync_state), persisted: true, eventsSyncedAt: (full.data?.ebay_events_synced_at as string | null) ?? null };
+  if (!full.error) {
+    if (!full.data) await ensureSettingsRow(db, userId); // no row = nothing would ever be saved
+    return { state: parseState(full.data?.ebay_sync_state), persisted: true, eventsSyncedAt: (full.data?.ebay_events_synced_at as string | null) ?? null };
+  }
   const basic = await db.from("app_settings").select("ebay_events_synced_at").eq("user_id", userId).maybeSingle();
   return { state: { ...EMPTY_STATE }, persisted: false, eventsSyncedAt: basic.error ? null : ((basic.data?.ebay_events_synced_at as string | null) ?? null) };
 }
@@ -179,10 +205,21 @@ export async function runSyncPass(db: SupabaseClient, userId: string, opts: { no
   const c = classifyEvents(events, linked, state.unlinked, nowIso);
 
   // eBay-app edits on live, linked listings (GetItem per item, capped).
+  // Whatever doesn't fit this pass is carried over (pendingEdits), never dropped.
   let edited = 0, conflicts = 0;
   const done = new Set([...c.sold, ...c.ended]);
-  for (const r of linkedRows.filter((r) => ids.includes(r.ebay_listing_id) && !done.has(r.ebay_listing_id)).slice(0, opts.editLimit ?? 10)) {
-    const s = await syncDraftWithEbay(db, userId, r.id).catch(() => null);
+  const editedNow = linkedRows.filter((r) => ids.includes(r.ebay_listing_id)).map((r) => String(r.ebay_listing_id));
+  const plan = planEdits(state.pendingEdits ?? [], editedNow, done, opts.editLimit ?? 10);
+  const draftByListing = new Map(linkedRows.map((r) => [String(r.ebay_listing_id), r.id]));
+  const missing = plan.now.filter((id) => !draftByListing.has(id));
+  if (missing.length) {
+    const { data } = await db.from("drafts").select("id, ebay_listing_id").eq("user_id", userId).in("ebay_listing_id", missing);
+    for (const r of (data ?? []) as Array<{ id: string; ebay_listing_id: string }>) draftByListing.set(String(r.ebay_listing_id), r.id);
+  }
+  for (const listingId of plan.now) {
+    const draftId = draftByListing.get(listingId);
+    if (!draftId) continue; // unlinked/deleted since: nothing to update
+    const s = await syncDraftWithEbay(db, userId, draftId).catch(() => null);
     if (s?.status === "updated") edited++;
     if (s?.status === "conflict") conflicts++;
   }
@@ -201,7 +238,7 @@ export async function runSyncPass(db: SupabaseClient, userId: string, opts: { no
     invalidateSalesFeed(userId);
     invalidateDashboardSummary(userId);
   }
-  const next: SyncState = { lastRunAt: nowIso, lastChangeAt: changed ? nowIso : state.lastChangeAt, lastError: null, unlinked: c.unlinked };
+  const next: SyncState = { lastRunAt: nowIso, lastChangeAt: changed ? nowIso : state.lastChangeAt, lastError: null, unlinked: c.unlinked, ...(plan.later.length ? { pendingEdits: plan.later } : {}) };
   await saveState(db, userId, next, saved.persisted);
   // Keep the older sweep's bookmark in step (migration 034), so it doesn't redo this window.
   await db.from("app_settings").update({ ebay_events_synced_at: nowIso }).eq("user_id", userId);

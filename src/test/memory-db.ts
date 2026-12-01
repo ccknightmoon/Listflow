@@ -93,6 +93,8 @@ export function memoryDb(init: Record<string, Row[]> = {}, opts: { unique?: Uniq
       neq: (k: string, v: unknown) => (filters.push((r) => r[k] !== v), b),
       in: (k: string, v: unknown[]) => (filters.push((r) => v.includes(r[k])), b),
       is: (k: string, v: unknown) => (filters.push((r) => (r[k] ?? null) === v), b),
+      lt: (k: string, v: unknown) => (filters.push((r) => r[k] != null && String(r[k]) < String(v)), b),
+      gt: (k: string, v: unknown) => (filters.push((r) => r[k] != null && String(r[k]) > String(v)), b),
       not: (k: string, _o: string, v: unknown) => (filters.push((r) => (r[k] ?? null) !== v), b),
       or: (expr: string) => {
         const parts = expr.split(/,(?=\w+\.)/);
