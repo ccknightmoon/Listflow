@@ -90,3 +90,12 @@ describe("Store profit panel", () => {
     expect(html).toContain("not tax advice");
   });
 });
+
+import { TipsView } from "./business/SourcingTipsPanel";
+describe("Sourcing tips panel", () => {
+  it("is honest when the tips are general patterns", () => {
+    const html = renderToString(createElement(TipsView, { tips: [{ label: "Hoodies", lift: 0, windowSales: 0, totalSales: 0, text: "Hoodies: usually sell well", source: "general" }], window: "Nov–Dec", enoughHistory: false, sales: 3 }));
+    expect(html).toContain("general resale patterns");
+    expect(html).toContain("Hoodies: usually sell well");
+  });
+});

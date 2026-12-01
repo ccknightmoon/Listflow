@@ -9,10 +9,11 @@ import TaxPanel from "@/components/business/TaxPanel";
 import PricingCoachPanel from "@/components/business/PricingCoachPanel";
 import WeeklyPanel from "@/components/business/WeeklyPanel";
 import StoreProfitPanel from "@/components/business/StoreProfitPanel";
+import SourcingTipsPanel from "@/components/business/SourcingTipsPanel";
 
 // Business: the money side of reselling. Hauls + profit (Phase 1); aging
 // stock with views and the price-drop ladder preview (Phase 2).
-const TABS = [{ id: "week", label: "This week" }, { id: "hauls", label: "Hauls & profit" }, { id: "aging", label: "Aging stock" }, { id: "coach", label: "Pricing coach" }, { id: "profit", label: "Store profit" }, { id: "taxes", label: "Taxes" }] as const;
+const TABS = [{ id: "week", label: "This week" }, { id: "hauls", label: "Hauls & profit" }, { id: "aging", label: "Aging stock" }, { id: "coach", label: "Pricing coach" }, { id: "profit", label: "Store profit" }, { id: "sourcing", label: "Sourcing tips" }, { id: "taxes", label: "Taxes" }] as const;
 type TabId = (typeof TABS)[number]["id"];
 
 export default function BusinessPage() {
@@ -46,6 +47,7 @@ export default function BusinessPage() {
       {tab === "aging" && <AgingPanel />}
       {tab === "coach" && <PricingCoachPanel />}
       {tab === "profit" && <StoreProfitPanel thisYear={thisYear} />}
+      {tab === "sourcing" && <SourcingTipsPanel />}
       {tab === "taxes" && <TaxPanel thisYear={thisYear} />}
     </main>
   );
