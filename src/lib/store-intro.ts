@@ -143,7 +143,8 @@ export function applyStoreIntro(html: string, intro: string | null): string {
   return block + clean;
 }
 
-const MEASUREMENT_SECTION = /<h3\b[^>]*>Measurements \(taken flat\)<\/h3>\s*<ul\b[^>]*>[\s\S]*?<\/ul>/i;
+// Any of our measurement headers ("Measurements", "(taken flat)", "(taken flat, approximate)") + its list.
+const MEASUREMENT_SECTION = /<h3\b[^>]*>Measurements(?: \([^)<]*\))?<\/h3>\s*<ul\b[^>]*>[\s\S]*?<\/ul>/i;
 
 /** Swaps the measurement list for one line pointing to the tape-measure photos. */
 export function measurementsSeePhotos(html: string): string {
@@ -159,4 +160,9 @@ export function finalizeListingDescription(html: string, prefs: DescriptionPrefs
   const out = p.measurementsSeePhotos ? measurementsSeePhotos(html) : html;
   // eBay policy: no active content / off-eBay links (see listing-policy.ts).
   return sanitizeListingDescription(applyStoreIntro(out, p.storeIntro));
+}
+
+/** Settings → Shipping & returns notes → "Include in listings". null/missing = included (as before). */
+export function footerIncluded(flag: boolean | null | undefined): boolean {
+  return flag !== false;
 }

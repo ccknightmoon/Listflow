@@ -312,7 +312,7 @@ export async function upsertInventoryItem(sku: string, draft: {
       // clean/reusable, and every listing always picks up whatever the
       // seller has saved as their footer right now, not a snapshot frozen
       // in at draft-save time.
-      description: finalizeListingDescription(listingDescriptionHtml({ ...draft, description: removeIntroFromPlainText(draft.description, descPrefs?.storeIntro ?? null) }, aspects, ms, storeFooter), descPrefs),
+      description: finalizeListingDescription(listingDescriptionHtml({ ...draft, description: removeIntroFromPlainText(draft.description, descPrefs?.storeIntro ?? null) }, aspects, ms, storeFooter, null, descPrefs?.storeIntro ?? null), descPrefs),
       aspects,
       ...(() => {
         const urls = (draft.photo_urls ?? []).filter((u) => u?.startsWith("http"));

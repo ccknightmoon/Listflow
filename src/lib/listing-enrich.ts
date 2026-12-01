@@ -12,6 +12,7 @@ import { textModel } from "@/lib/ai-models";
 import { buildAspectSchema, parseSchemaAnswer } from "@/lib/aspect-schema";
 import { ensureSubjectInTitle, seoTitle, titleIssues } from "@/lib/seo-title";
 import { isBlankBrand, titleSubject } from "@/lib/title-subject";
+import { tightenSummary } from "@/lib/description-tighten";
 import { assessConfidence, type Confidence } from "@/lib/confidence";
 import { chooseCategory } from "@/lib/ebay-category";
 import { classifyGarment, consistencyIssues, dedupeAspects, defsForKind, measurementKeysFor, PHOTO_ONLY_ASPECTS, sanitizeForItem, type GarmentKind } from "@/lib/garment";
@@ -327,7 +328,17 @@ export async function enrichVisionResult(
   vision: Vision,
   runWithEbay: (<T>(fn: () => Promise<T>) => Promise<T>) | null,
 ): Promise<Vision & Partial<EnrichedListing> & { measurementLines?: string[] }> {
-  const v = flattenVision(vision);
+  const v0 = flattenVision(vision);
+  // The buyer summary must agree with the print (a "2002" on a "2005" shirt is dropped) and
+  // can't say "vintage" without evidence: one short factual sentence (description-tighten.ts).
+  const v = {
+    ...v0,
+    description: tightenSummary(str(v0.description), {
+      // What's printed is the truth; the AI's own title only counts when nothing is printed.
+      reference: [str(v0.printedText) ? "" : str(v0.suggestedTitle), str(v0.printedText), str(v0.subject), str(tagOf(v0).dateCode), str(v0.tagText)].join(" "),
+      vintageEvidence: vintageEvidence(v0),
+    }),
+  };
   const lines = measurementLines(visionMeasurements(v));
   if (!runWithEbay) return { ...v, suggestedTitle: visionOnlyTitle(v), measurementLines: lines };
   try {

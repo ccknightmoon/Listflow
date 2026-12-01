@@ -1,3 +1,4 @@
+import { footerIncluded } from "@/lib/store-intro";
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { isValidFeePercent } from "@/lib/ebay-fees";
@@ -32,7 +33,11 @@ export async function GET() {
     .select("store_intro_enabled, store_intro_text, measurements_see_photos")
     .eq("user_id", user.id)
     .maybeSingle();
+  // Shipping & returns notes → "Include in listings" (migration 051; missing column/null = included).
+  const { data: footerRow, error: footerColError } = await supabase.from("app_settings").select("store_footer_enabled").eq("user_id", user.id).maybeSingle();
   const intro = {
+    storeFooterEnabled: footerIncluded((footerRow as { store_footer_enabled?: boolean | null } | null)?.store_footer_enabled),
+    storeFooterToggleAvailable: !footerColError,
     storeIntroEnabled: introRow?.store_intro_enabled === true,
     storeIntroText: typeof introRow?.store_intro_text === "string" ? introRow.store_intro_text : "",
     measurementsSeePhotos: introRow?.measurements_see_photos === true,
@@ -75,7 +80,10 @@ export async function PATCH(req: NextRequest) {
 
   const body = await req.json();
   const { defaultShippingMode, storeDescriptionFooter, accentColor, autoDetectItemDividers, aiStoreCategorySuggestions, ebayFeePercentOverride, notificationEmailEnabled, notificationEmailHourUtc, photoEditorLayout } = body;
-  const { storeIntroEnabled, storeIntroText, measurementsSeePhotos } = body;
+  const { storeIntroEnabled, storeIntroText, measurementsSeePhotos, storeFooterEnabled } = body;
+  if (storeFooterEnabled !== undefined && typeof storeFooterEnabled !== "boolean") {
+    return NextResponse.json({ error: "storeFooterEnabled must be a boolean" }, { status: 400 });
+  }
 
   if (storeIntroEnabled !== undefined && typeof storeIntroEnabled !== "boolean") {
     return NextResponse.json({ error: "storeIntroEnabled must be a boolean" }, { status: 400 });
@@ -167,5 +175,12 @@ export async function PATCH(req: NextRequest) {
       );
     }
   }
-  return NextResponse.json({ success: true, defaultShippingMode: defaultShippingMode === undefined ? undefined : "calculated", storeDescriptionFooter, accentColor, autoDetectItemDividers, aiStoreCategorySuggestions, ebayFeePercentOverride, notificationEmailEnabled, notificationEmailHourUtc, photoEditorLayout, storeIntroEnabled, storeIntroText, measurementsSeePhotos });
+  if (storeFooterEnabled !== undefined) {
+    const { error: fErr } = await supabase.from("app_settings").update({ store_footer_enabled: storeFooterEnabled }).eq("user_id", user.id);
+    if (fErr) {
+      const missing = isMissingColumnError(fErr, "store_footer_enabled");
+      return NextResponse.json({ error: missing ? "This needs a one-time database update (migration 051)." : fErr.message }, { status: missing ? 503 : 500 });
+    }
+  }
+  return NextResponse.json({ success: true, storeFooterEnabled, defaultShippingMode: defaultShippingMode === undefined ? undefined : "calculated", storeDescriptionFooter, accentColor, autoDetectItemDividers, aiStoreCategorySuggestions, ebayFeePercentOverride, notificationEmailEnabled, notificationEmailHourUtc, photoEditorLayout, storeIntroEnabled, storeIntroText, measurementsSeePhotos });
 }

@@ -106,8 +106,9 @@ describe("condition", () => {
     expect(pickCondition("Excellent used", null)).toBeNull();
   });
   it("writes an honest condition note listing flaws", () => {
-    expect(conditionNote("Good - minor flaws", "small stain on left cuff, light fading")).toBe("Pre-owned in good condition with minor wear. Flaws: small stain on left cuff, light fading. Please see all photos.");
-    expect(conditionNote("New with tags", "")).toBe("New with tags attached.");
+    expect(conditionNote("Good - minor flaws", "small stain on left cuff, light fading")).toBe("Good pre-owned condition. Flaws: small stain on left cuff, light fading. Please see all photos.");
+    expect(conditionNote("Good - minor flaws", "light fading", { photosMentioned: true })).toBe("Good pre-owned condition. Flaws: light fading.");
+    expect(conditionNote("New with tags", "")).toBe("New with tags.");
   });
 });
 
@@ -144,7 +145,8 @@ describe("description template", () => {
     expect(html).toContain("<b>Brand:</b> Carhartt");
     expect(html).not.toContain("Era");
     expect(html).toContain("Pit to pit: 26&quot;");
-    expect(html).toContain("Length: 28&quot; (approx.)");
+    expect(html).toContain("Measurements (taken flat, approximate)");
+    expect(html).toContain("Length: 28&quot;</li>"); // approximate is said once, in the header
     expect(html).toContain("Flaws: fraying at cuffs.");
     expect(html).toContain("Ships in 1 business day.<br>Returns accepted.");
     expect(html).toContain("&lt;3");
@@ -193,8 +195,8 @@ describe("publish helpers", () => {
     expect(html).toContain("<b>Team / player:</b> Dallas Cowboys Michael Irvin #88");
     expect(html).toContain("<b>Era:</b> 1990s");
     expect(html).toContain("Pit to pit: 24&quot;");
-    expect(html).toContain("Pre-owned in excellent condition.");
-    expect(html).toContain("SKU 57");
+    expect(html).toContain("Excellent pre-owned condition.");
+    expect(html).not.toContain("SKU"); // seller-only: eBay's Custom label field, never the description
   });
   it("keeps a description that is already our template", () => {
     const tpl = '<div style="font-family:Arial,Helvetica">x</div>';

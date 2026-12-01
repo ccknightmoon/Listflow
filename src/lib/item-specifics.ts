@@ -1,3 +1,4 @@
+import { coveredTopics, dropRepeats, tightenSummary } from "@/lib/description-tighten";
 // Listing quality (Nov 2026): eBay item specifics, measurements, condition,
 // title and description, built like a pro reseller's listing.
 //
@@ -494,19 +495,24 @@ export const CONDITION_ID_TO_ENUM: Record<string, string> = {
   "4000": "USED_VERY_GOOD", "5000": "USED_GOOD", "6000": "USED_ACCEPTABLE", "7000": "FOR_PARTS_OR_NOT_WORKING",
 };
 
-/** Honest buyer-facing condition note: tier + every visible flaw, no fluff. */
-export function conditionNote(label: string | null | undefined, flaws: string | null | undefined): string {
+/**
+ * Honest buyer-facing condition note: tier + every visible flaw, no fluff.
+ * `photosMentioned`: the Store intro / notes already tell buyers to check
+ * the photos, so it isn't said again here.
+ */
+export function conditionNote(label: string | null | undefined, flaws: string | null | undefined, opts: { photosMentioned?: boolean } = {}): string {
   const f = (flaws ?? "").trim().replace(/\s+/g, " ");
   const base: Record<string, string> = {
-    "New with tags": "New with tags attached.",
+    "New with tags": "New with tags.",
     "New without tags": "New without tags, unworn.",
-    "Excellent used": "Pre-owned in excellent condition.",
-    "Good - minor flaws": "Pre-owned in good condition with minor wear.",
-    "Fair - notable flaws": "Pre-owned in fair condition with noticeable wear.",
+    "Excellent used": "Excellent pre-owned condition.",
+    "Good - minor flaws": "Good pre-owned condition.",
+    "Fair - notable flaws": "Fair pre-owned condition with noticeable wear.",
   };
   const head = base[label ?? ""] ?? "Pre-owned.";
-  if (!f) return /^New/.test(label ?? "") ? head : `${head} No major flaws seen — please see all photos.`;
-  return `${head} Flaws: ${f.replace(/\.?$/, ".")} Please see all photos.`;
+  const photos = opts.photosMentioned ? "" : " Please see all photos.";
+  if (!f) return /^New/.test(label ?? "") ? head : `${head} No major flaws.${photos}`;
+  return `${head} Flaws: ${f.replace(/\.?$/, ".")}${photos}`;
 }
 
 // ---------------------------------------------------------------- title --
@@ -571,37 +577,57 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 
 export interface DescriptionInput {
   title: string;
-  summary?: string | null; // 1–3 sentence AI blurb (no keyword lists)
+  summary?: string | null; // AI blurb; tightened to one factual sentence
   details: Array<[string, string | null | undefined]>; // e.g. ["Brand","Carhartt"]
   measurements: Measurement[];
   conditionLabel?: string | null;
   flaws?: string | null;
   notes?: string | null; // seller's shipping/returns notes (Settings)
+  /** Not shown to buyers (Sel, Dec 2026): the SKU goes only in eBay's seller-only Custom label/SKU field. */
   sku?: string | null;
+  /** Settings → Store intro text (added on top later): used only to avoid repeating it. */
+  intro?: string | null;
+  /** Vintage backed by a tag/date/era; otherwise the word is dropped from the summary. */
+  vintageEvidence?: boolean;
 }
 
 /**
  * Clean, mobile-friendly HTML (eBay strips scripts/CSS files; inline styles
- * and simple tags are fine). Consistent sections, no keyword stuffing.
+ * and simple tags are fine). Short and non-repeating (Dec 2026): no heading
+ * repeating the title (eBay shows it right above), one factual summary
+ * sentence, only useful details, and nothing the Store intro or the
+ * Shipping & returns notes already say (description-tighten.ts).
  */
 export function buildDescriptionHtml(d: DescriptionInput): string {
   const p = (s: string) => `<p style="margin:0 0 10px">${s}</p>`;
   const h = (s: string) => `<h3 style="font-size:16px;margin:16px 0 6px">${esc(s)}</h3>`;
   const ul = (items: string[]) => (items.length ? `<ul style="margin:0 0 10px;padding-left:18px">${items.map((i) => `<li>${i}</li>`).join("")}</ul>` : "");
-  const details = d.details.filter(([, v]) => ok(v ?? null)).map(([k, v]) => `<b>${esc(k)}:</b> ${esc(String(v))}`);
-  const meas = measurementLines(d.measurements).map(esc);
+  const shown = d.details.filter(([k, v]) => ok(v ?? null) && !(k === "Color" && /^multi/i.test(String(v))));
+  const details = shown.map(([k, v]) => `<b>${esc(k)}:</b> ${esc(String(v))}`);
+  const covered = coveredTopics(d.intro, d.notes);
+  const summary = tightenSummary(d.summary, { reference: [d.title, ...d.details.map(([, v]) => v ?? "")].join(" "), vintageEvidence: !!d.vintageEvidence });
+  // The header says it once; no "(approx.)" on every line.
+  const meas = measurementLines(d.measurements).map((l) => esc(l.replace(/ \(approx\.\)$/, "")));
+  const measHeader = covered.has("measure-flat") ? "Measurements" : "Measurements (taken flat, approximate)";
+  const condition = conditionNote(d.conditionLabel, d.flaws, { photosMentioned: covered.has("photos") });
+  const notes = ok(d.notes ?? null) ? dropRepeats(d.notes!.trim(), [d.intro ?? "", summary, condition]) : "";
   const parts = [
     `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;max-width:700px">`,
-    `<h2 style="font-size:18px;margin:0 0 10px">${esc(fitTitle(d.title))}</h2>`,
-    ok(d.summary ?? null) ? p(esc(d.summary!.trim())) : "",
+    summary ? p(esc(summary)) : "",
     details.length ? h("Details") + ul(details) : "",
-    meas.length ? h("Measurements (taken flat)") + ul(meas) : "",
-    h("Condition") + p(esc(conditionNote(d.conditionLabel, d.flaws))),
-    ok(d.notes ?? null) ? h("Shipping & returns") + p(esc(d.notes!.trim()).replace(/\n+/g, "<br>")) : "",
-    ok(d.sku ?? null) ? `<p style="margin:12px 0 0;color:#888;font-size:12px">SKU ${esc(d.sku!)}</p>` : "",
+    meas.length ? h(measHeader) + ul(meas) : "",
+    h("Condition") + p(esc(condition)),
+    notes ? h("Shipping & returns") + p(esc(notes).replace(/\n+/g, "<br>")) : "",
     `</div>`,
   ];
   return parts.filter(Boolean).join("");
+}
+
+/** Removes the "SKU 1750" line and the heading that repeated the title from our older layout. */
+export function stripBuyerHiddenParts(html: string): string {
+  return html
+    .replace(/<p style="margin:12px 0 0;color:#888;font-size:12px">SKU [^<]*<\/p>/g, "")
+    .replace(/(<div style="font-family:Arial[^>]*>)<h2 style="font-size:18px;margin:0 0 10px">[^<]*<\/h2>/, "$1");
 }
 
 /** True if a saved description is already our HTML template (don't wrap it twice). */
@@ -720,15 +746,18 @@ export function listingDescriptionHtml(
   notes: string | null | undefined,
   /** "Lacoste size 9 = 4XL": keeps the tag's own size next to eBay's. */
   sizeNote?: string | null,
+  /** Settings → Store intro text, so the body doesn't repeat it. */
+  intro?: string | null,
 ): string {
-  if (isTemplateHtml(draft.description)) return draft.description!.trim();
+  // A saved copy of our older layout: same body, minus the SKU line and the title heading.
+  if (isTemplateHtml(draft.description)) return stripBuyerHiddenParts(draft.description!.trim());
   const first = (...names: string[]) => names.map((n) => aspects[n]?.join(", ")).find(Boolean) ?? null;
   const sizeText = [first("Size"), first("Size Type") && first("Size Type") !== "Regular" ? first("Size Type") : null].filter(Boolean).join(" ") || null;
+  // Only facts a buyer uses (the type is in the title; "Multicolor" says nothing).
   const details: Array<[string, string | null]> = [
     ["Brand", first("Brand")],
     ["Size", sizeText && sizeNote ? `${sizeText} (tag: ${sizeNote})` : sizeText],
     ["Department", first("Department")],
-    ["Type", first("Type")],
     ["Model / line", [first("Product Line"), first("Model")].filter(Boolean).join(" ") || null],
     ["Team / player", [first("Team"), first("Player"), first("Jersey Number") ? `#${first("Jersey Number")}` : null].filter(Boolean).join(" ") || null],
     ["Era", first("Decade") ?? (first("Vintage") === "Yes" ? "Vintage" : null)],
@@ -745,6 +774,8 @@ export function listingDescriptionHtml(
     flaws: draft.flaws,
     notes,
     sku: draft.custom_sku ?? null,
+    intro: intro ?? null,
+    vintageEvidence: first("Vintage") === "Yes" || !!first("Decade"),
   });
 }
 

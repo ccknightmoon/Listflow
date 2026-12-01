@@ -103,6 +103,10 @@ export default function SettingsPage() {
   const [introError, setIntroError] = useState<string | null>(null);
   const [introPreviewOpen, setIntroPreviewOpen] = useState(false);
   const [measSeePhotos, setMeasSeePhotos] = useState(false);
+  // Shipping & returns notes → "Include in listings" (on unless turned off).
+  const [footerOn, setFooterOn] = useState(true);
+  const [footerToggleAvailable, setFooterToggleAvailable] = useState(true);
+  const [footerToggleSaving, setFooterToggleSaving] = useState(false);
   const [measSaving, setMeasSaving] = useState(false);
   const [measError, setMeasError] = useState<string | null>(null);
 
@@ -184,6 +188,8 @@ export default function SettingsPage() {
     fetch("/api/settings")
       .then((r) => r.json())
       .then((data) => {
+        setFooterOn(data.storeFooterEnabled !== false);
+        setFooterToggleAvailable(data.storeFooterToggleAvailable !== false);
         const f = data.storeDescriptionFooter ?? "";
         setFooter(f);
         setSavedFooter(f);
@@ -388,6 +394,24 @@ export default function SettingsPage() {
     if (introSaving || next === introEnabled) return;
     // Flipping the switch also saves any unsaved text (e.g. the prefilled default).
     await saveIntro(introText !== savedIntroText ? { storeIntroEnabled: next, storeIntroText: introText } : { storeIntroEnabled: next });
+  }
+
+  async function handleFooterToggle(next: boolean) {
+    if (footerToggleSaving || next === footerOn) return;
+    const prev = footerOn;
+    setFooterOn(next);
+    setFooterToggleSaving(true);
+    setFooterError(null);
+    try {
+      const res = await fetch("/api/settings", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storeFooterEnabled: next }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not save — try again.");
+    } catch (err) {
+      setFooterOn(prev);
+      setFooterError((err as Error).message || "Could not save — try again.");
+    } finally {
+      setFooterToggleSaving(false);
+    }
   }
 
   async function handleMeasToggle(next: boolean) {
@@ -807,7 +831,7 @@ export default function SettingsPage() {
             {/* introTextToHtml escapes the text: same markup eBay receives. */}
             <div style={{ background: "#f6f6f6", borderRadius: 6, padding: "10px 12px", marginBottom: 14 }} dangerouslySetInnerHTML={{ __html: introTextToHtml(introText) }} />
             <p style={{ color: "#888", fontSize: 13 }}>Item title, details, measurements and condition…</p>
-            {footer.trim() && (
+            {footerOn && footer.trim() && (
               <>
                 <p style={{ fontWeight: 700, fontSize: 16, margin: "14px 0 6px" }}>Shipping &amp; returns</p>
                 <p className="whitespace-pre-line">{footer.trim()}</p>
@@ -830,9 +854,13 @@ export default function SettingsPage() {
       <SettingsSection
         delay="d4"
         title="Shipping & returns notes"
-        description="Shown at the bottom of every eBay description."
+        description="Added at the bottom of every eBay description, under “Shipping & returns”. Leave it empty or turn it off to leave that section out."
         icon={FileText}
+        action={footerToggleAvailable ? <Switch checked={footerOn} disabled={footerToggleSaving} onChange={handleFooterToggle} label="Include in listings" /> : undefined}
       >
+        <p className="text-xs mb-2" style={{ color: footerOn && footer.trim() ? "var(--text-secondary)" : "var(--text-tertiary)" }} data-testid="footer-status">
+          {!footer.trim() ? "Empty — no Shipping & returns section is added." : footerOn ? "Included in listings (bottom of the description). Sentences your Store intro already says are left out automatically." : "Off — saved here but not added to listings."}
+        </p>
         <AutoGrowTextarea
           aria-label="Shipping and returns notes"
           minRows={3}

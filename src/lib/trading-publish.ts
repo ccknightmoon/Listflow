@@ -179,7 +179,7 @@ export async function buildItemForDraft(draft: DraftRow, opts: { categoryId: str
       descriptionHtml: finalizeListingDescription(
         isForeignHtml(draft.description)
           ? String(draft.description)
-          : listingDescriptionHtml({ ...draft, description: removeIntroFromPlainText(draft.description as string | null | undefined, opts.descPrefs?.storeIntro ?? null) } as never, aspects, measurements, opts.storeFooter, sizeNote),
+          : listingDescriptionHtml({ ...draft, description: removeIntroFromPlainText(draft.description as string | null | undefined, opts.descPrefs?.storeIntro ?? null) } as never, aspects, measurements, opts.storeFooter, sizeNote, opts.descPrefs?.storeIntro ?? null),
         opts.descPrefs,
       ),
       categoryId: opts.categoryId,

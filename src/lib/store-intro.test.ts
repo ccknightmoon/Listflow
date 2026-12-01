@@ -51,7 +51,8 @@ describe("applyStoreIntro", () => {
     expect(text.startsWith(SEL.split("\n").map((l) => l.trimEnd()).join("\n"))).toBe(true);
     for (const l of LINES) expect(text).toContain(l);
     expect(text).toContain("Grab yours now and return for more!\n\nItem Condition:");
-    expect(text.indexOf("Welcome to our store :)!")).toBeLessThan(text.indexOf("Nike Hoodie Mens L"));
+    // (no heading repeating the title any more: eBay shows the title right above)
+    expect(text.indexOf("Welcome to our store :)!")).toBe(0);
     // Shipping & returns stays at the bottom.
     expect(text.indexOf("Shipping & returns")).toBeGreaterThan(text.indexOf("Condition\n"));
     // Still our template (so later builds recognise it) and no raw tags in the text.

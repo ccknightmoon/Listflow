@@ -1,5 +1,23 @@
 # Listflow — change notes
 
+## Dec 1, 2026 — `fix/description-tighten` (short, non-repeating eBay descriptions; no SKU) — based on `fix/title-quality`
+
+### Sel's report (SKU 1750, Dave Matthews Band tee, eBay 168898531420)
+"When on the setting I only put the welcome to store paragraph" but the posted description also had a "Shipping & returns" section, a heading repeating the title, an AI paragraph saying "vintage … from a concert in 2002" (the shirt says 2005) and "great casual piece for fans", "(approx.)" on every measurement, "Please see all photos" again, and "SKU 1750".
+
+### Why "Shipping & returns" was there
+It's the separate Settings card **"Shipping & returns notes"** (`app_settings.store_description_footer`), not the Store intro. Live (read-only, Dec 1): Store intro ON (444 chars, the "Welcome to our store :)!…" text), Measurements: see photos OFF, and the notes box has 303 chars saved: "Ships within 1 business day, carefully packed. / All items are pre-owned, unique, and sold as-is. Please review all photos and measurements before purchasing. / No returns. If an item arrives significantly not as described, message me and I'll make it right. / Measurements are taken flat and are approximate." His saved text was **not changed**.
+
+### Fix
+- Settings → Shipping & returns notes: says plainly it's added at the bottom of every description, shows "Included / Off / Empty", and has an **Include in listings** switch (`app_settings.store_footer_enabled`, migration **051, APPLIED to live**, additive; null = included as before). Empty box = no heading at all.
+- Description body (`buildDescriptionHtml`): no heading repeating the title (eBay shows it right above); **no SKU line** (the SKU stays only in eBay's seller-only Custom label field, so inventory, pick list and dedupe keep working; older saved layouts get the SKU line and heading stripped too); the AI summary is cut to ONE factual sentence (`src/lib/description-tighten.ts`): sales talk dropped, "vintage" dropped without evidence, and a sentence with a year that isn't on the item/title is dropped rather than guessed; Details without Type (in the title) and without "Multicolor"; Measurements header says "taken flat, approximate" once (or just "Measurements" when the notes already say it), no "(approx.)" per line; Condition "Good pre-owned condition. Flaws: …" and "Please see all photos" only when neither the intro nor the notes say it.
+- Repeats removed across Store intro → body → notes: a notes sentence is dropped when it only repeats a topic already covered (see photos, measured flat/approximate, pre-owned, sold as-is, ships/packed) and adds nothing concrete (numbers, "no returns", "message me" stay). SKU 1750 now keeps "Ships within 1 business day…", "…sold as-is.", "No returns…", "Measurements are taken flat…" and drops "Please review all photos and measurements…" (the intro says "See photos for details and measurements").
+- Accuracy at analysis time: the vision prompt asks for one factual sentence using names/years exactly as printed (no concert/tour guesses, no "vintage" without evidence); `enrichVisionResult` runs the same check with the **printed text** as the reference (the AI's own title only when nothing is printed).
+- Existing listing: nothing was sent to eBay. After this ships, open SKU 1750 → **Update on eBay** to resend the new description (the store intro is added once; running it again gives the same HTML — tested).
+
+### Checks
+`src/lib/description-tighten.test.ts` (18, the exact SKU 1750 example with Sel's real intro + notes) + updated template tests. Full suite 1,189 passing, `tsc` clean, `eslint` 0 errors (16 warnings = main), `next build` clean (Google fonts stubbed only in the sandbox build). No eBay writes.
+
 ## Dec 1, 2026 — `fix/title-quality` (titles lead with what's printed; x/80 counter) — based on `main`
 
 ### Sel's report
