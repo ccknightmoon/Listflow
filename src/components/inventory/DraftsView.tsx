@@ -14,6 +14,7 @@ import DataTable from "@/components/DataTable";
 import type { RowAction } from "@/components/RowMenu";
 import { useIsDesktop } from "@/lib/use-is-desktop";
 import { getPublishQueue } from "@/lib/publish-queue";
+import ListAllReady from "@/components/ListAllReady";
 import type { BulkEdit } from "@/lib/bulk-edit";
 import Toast from "@/components/Toast";
 import { apiFetch } from "@/lib/api";
@@ -612,6 +613,12 @@ export default function DraftsView() {
           loadDrafts();
         }}
       />
+
+      {!loading && drafts.length > 0 && (
+        <div className="flex justify-end mb-2">
+          <ListAllReady />
+        </div>
+      )}
 
       {!loading && (drafts.length > 0 || search || filter !== "all") && (
         <div className="flex items-center gap-2 mb-4">

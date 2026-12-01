@@ -11,3 +11,16 @@ describe("Settings → Photos", () => {
     expect(html).toContain('aria-checked="true"');
   });
 });
+
+import { ReadyRowsView } from "./ListAllReady";
+describe("List all ready progress list", () => {
+  it("shows per-item results and a retry for the ones eBay refused", () => {
+    const html = renderToString(createElement(ReadyRowsView, { rows: [
+      { id: "a", title: "Nike Hoodie", thumbnail: null, status: "queued", message: "eBay accepted it — listing now" },
+      { id: "b", title: "Polo", thumbnail: null, status: "rejected", message: "Size is missing" },
+    ], onRetry: () => {} }));
+    expect(html).toContain("Nike Hoodie");
+    expect(html).toContain("Size is missing");
+    expect(html).toContain("Check again");
+  });
+});
