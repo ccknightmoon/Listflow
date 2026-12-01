@@ -36,6 +36,7 @@ import {
 import AutomationSettings from "@/components/AutomationSettings";
 import AppHealth from "@/components/AppHealth";
 import StorageSettingsCard from "@/components/StorageSettings";
+import ShippingPresetsCard from "@/components/ShippingPresets";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import AutoImportSettings from "@/components/AutoImportSettings";
 import PhotoCleanupSettings from "@/components/PhotoCleanupSettings";
@@ -1128,6 +1129,10 @@ export default function SettingsPage() {
       <div id="app-health" />
       <SettingsSection delay="d8" title="App health" description="Is everything working? Last eBay sync, imports, today's self-check and any recent problems — in plain English." icon={Activity}>
         <AppHealth />
+      </SettingsSection>
+
+      <SettingsSection delay="d8" title="Shipping presets" description="Weight and package by item type, filled in on new items. On by default; anything you type on an item wins." icon={Package}>
+        <ShippingPresetsCard />
       </SettingsSection>
 
       <SettingsSection delay="d8" title="Storage & pick list" description="Where your items live, so To-ship can tell you where to grab each one. Off by default." icon={Package}>

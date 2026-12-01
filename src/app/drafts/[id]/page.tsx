@@ -38,6 +38,8 @@ import { FINISH_SCHEDULE_DAYS, FEE_NOTE, hasSeenFinishExplainer, markFinishExpla
 import { getListingReadiness } from "@/lib/listing-readiness";
 import { afterListedOnEbay } from "@/lib/listed-local";
 import TitleCounter from "@/components/TitleCounter";
+import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
+import { fillFromPreset, presetFor, type PackageFields } from "@/lib/shipping-presets";
 
 const CONDITIONS = [
   "New with tags",
@@ -87,6 +89,7 @@ interface Draft {
   is_heavy: boolean | null;
   shipping_cost: number | null;
   shipping_mode: ShippingMode | null;
+  package_override?: PackageFields | null;
   updated_at: string;
 }
 
@@ -128,6 +131,10 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const [isHeavy, setIsHeavy] = useState(false);
   const [shippingCost, setShippingCost] = useState("");
   const [shippingMode, setShippingMode] = useState<ShippingMode>("calculated");
+  // Package (Shipping presets): the item's own values; the preset for its type fills what's empty.
+  const [pkg, setPkg] = useState<PackageFields | null>(null);
+  const [pkgTouched, setPkgTouched] = useState(false);
+  const shippingPresets = useShippingPresets();
   const [photoUrls, setPhotoUrls] = useState<string[]>([]);
   const [photoEditorLayout, setPhotoEditorLayout] = useState<"carousel" | "grid">("carousel");
   const photoScrollerRef = useRef<HTMLDivElement | null>(null);
@@ -276,6 +283,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         initialCustomSku.current = loadedSku || null;
         setCustomSku(loadedSku);
         setItemType(str(d.item_type));
+        setPkg(d.package_override && typeof d.package_override === "object" ? d.package_override : null);
         setStyle(str(d.style));
         setMaterial(str(d.material));
         setTheme(str(d.theme));
@@ -327,7 +335,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     title, brand, color, size, condition, flaws, price, floor, cost, customSku,
     itemType, style, material, theme, sleeveLength, neckline, fit, pattern,
     description, vintage, character, characterFamily, yearManufactured, season,
-    storeCategoryId, storeCategoryName, shippingMode, isHeavy, shippingCost,
+    storeCategoryId, storeCategoryName, shippingMode, isHeavy, shippingCost, pkg,
   });
 
   useEffect(() => {
@@ -453,6 +461,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       shippingMode,
       isHeavy: shippingMode === "buyer_pays",
       shippingCost: shippingMode === "buyer_pays" && shippingCost ? Number(shippingCost) : null,
+      // Only what Sel changed here is saved (an untouched item keeps what it had).
+      ...(pkgTouched ? { packageOverride: pkg } : {}),
     };
     // Invalid price/floor isn't saved -- the inline error shows instead.
     // A blank price still saves as "no price" (same as before).
@@ -1598,6 +1608,16 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         </div>
 
         <div className="flex flex-col gap-3">
+          {(() => {
+            const preset = presetFor(itemType, title, shippingPresets);
+            const filled = fillFromPreset(pkg, preset);
+            return (
+              <div>
+                <label className="text-xs text-[var(--text-secondary)] mb-1 block">Package (calculated shipping)</label>
+                <PackageFieldsRow idPrefix="draft" fields={filled.fields} presetLabel={filled.filled.length ? preset?.label : null} onChange={(f) => { setPkg(f); setPkgTouched(true); }} />
+              </div>
+            );
+          })()}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs text-[var(--text-secondary)] mb-1 block">Type</label>

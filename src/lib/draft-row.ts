@@ -46,6 +46,8 @@ export function draftBodyError(body: Body): string | null {
     const floorErr = storedFloorError(body.suggestedPrice, body.bestOfferFloor);
     if (floorErr) return floorErr;
   }
+  const pkgErr = packageOverrideError(body.packageOverride);
+  if (pkgErr) return pkgErr;
 
   return null;
 }
@@ -93,6 +95,7 @@ export function draftRowFromBody(userId: string, body: Body) {
         shipping_mode: "calculated", // calculated-only; older clients may still send free/buyer_pays
         ...(body.bestOfferFloor !== undefined && { best_offer_floor: body.bestOfferFloor ?? null }),
         ...(specifics !== undefined && { item_specifics: specifics }),
+        ...(body.packageOverride !== undefined && { package_override: packageOverrideValue(body.packageOverride) }),
       };
   return row;
 }
@@ -102,7 +105,7 @@ export function draftRowFromBody(userId: string, body: Body) {
  * a write fails because one is missing, returns the values without it so
  * the rest still saves; null when the error is something else.
  */
-export const OPTIONAL_DRAFT_COLUMNS = ["item_specifics", "best_offer_floor"] as const;
+export const OPTIONAL_DRAFT_COLUMNS = ["item_specifics", "best_offer_floor", "package_override"] as const;
 export function withoutMissingColumn<T extends Record<string, unknown>>(values: T, error: { code?: string; message?: string } | null | undefined): T | null {
   for (const col of OPTIONAL_DRAFT_COLUMNS) {
     if (col in values && isMissingColumnError(error, col)) {
@@ -112,4 +115,28 @@ export function withoutMissingColumn<T extends Record<string, unknown>>(values: 
     }
   }
   return null;
+}
+
+/**
+ * drafts.package_override (migration 052): the item's own package. null
+ * clears it (back to the estimate). Partial values are fine (e.g. weight only).
+ */
+export function packageOverrideError(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "object" || Array.isArray(v)) return "packageOverride must be an object or null.";
+  const o = v as Record<string, unknown>;
+  const n = (k: string, lo: number, hi: number) => o[k] === undefined || o[k] === null || (typeof o[k] === "number" && Number.isFinite(o[k]) && (o[k] as number) >= lo && (o[k] as number) <= hi);
+  if (!n("weightOz", 1, 1120)) return "Package weight must be between 1 oz and 70 lb.";
+  for (const k of ["lengthIn", "widthIn", "heightIn"]) if (!n(k, 1, 108)) return "Package sides must be 1–108 inches.";
+  if (o.packageType !== undefined && o.packageType !== null && !["PACKAGE_THICK_ENVELOPE", "PARCEL_OR_PADDED_ENVELOPE", "MAILING_BOX"].includes(String(o.packageType))) return "Unknown package type.";
+  return null;
+}
+
+/** Only the known keys are stored; an empty object is stored as null. */
+export function packageOverrideValue(v: unknown): Record<string, unknown> | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of ["weightOz", "packageType", "lengthIn", "widthIn", "heightIn"]) if (o[k] !== undefined && o[k] !== null) out[k] = o[k];
+  return Object.keys(out).length ? out : null;
 }

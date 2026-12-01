@@ -66,6 +66,8 @@ import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery
 import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
 import TitleCounter from "@/components/TitleCounter";
+import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
+import { fillFromPreset, packageOverrideFor, presetFor } from "@/lib/shipping-presets";
 
 interface SlotImage {
   data: string;
@@ -280,6 +282,7 @@ function buildGroupsFromMarkers(
 
 export default function BatchUploadPage() {
   const router = useRouter();
+  const shippingPresets = useShippingPresets();
   const [step, setStep] = useState<Step>("upload");
   const [photos, setPhotos] = useState<SlotImage[]>([]);
   // Offline capture (Phase 3): photos taken without signal upload later.
@@ -2084,6 +2087,8 @@ export default function BatchUploadPage() {
         isHeavy: shippingModes[index] === "buyer_pays",
         shippingMode: shippingModes[index] ?? defaultShippingMode,
         shippingCost: (shippingModes[index] ?? defaultShippingMode) === "buyer_pays" && shippingCosts[index] ? Number(shippingCosts[index]) : null,
+        // Typed package, plus the preset for the detected type in the empty fields (null = auto estimate).
+        packageOverride: packageOverrideFor(result, shippingPresets),
       };
 
       let id: string = existingId ?? "";
@@ -3630,6 +3635,22 @@ export default function BatchUploadPage() {
                         Calculated shipping
                       </span>
                     </div>
+                    {(() => {
+                      // Shipping presets: the detected type fills only the EMPTY package fields.
+                      const preset = presetFor(result.itemType, result.suggestedTitle, shippingPresets);
+                      const pkg = fillFromPreset(result.packageOverride, preset);
+                      return (
+                        <div className="mt-1.5">
+                          <PackageFieldsRow
+                            idPrefix={`batch-${i}`}
+                            fields={pkg.fields}
+                            presetLabel={pkg.filled.length ? preset?.label : null}
+                            disabled={locked}
+                            onChange={(f) => { markEdited(i); setResults((prev) => prev.map((r, j) => (j === i ? { ...r, packageOverride: f } : r))); }}
+                          />
+                        </div>
+                      );
+                    })()}
                     <div className="grid grid-cols-3 gap-1 mt-2">
                       <div>
                         <p className="text-[10px] text-[var(--text-tertiary)] mb-0.5">Brand</p>

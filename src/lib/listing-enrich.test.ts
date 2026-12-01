@@ -51,7 +51,9 @@ describe("enrichListing", () => {
     for (const k of ["Product Line", "Model", "Vintage"]) expect(r.itemSpecifics[k]).toBeUndefined();
     expect(r.missingRequired).toEqual([]);
     expect(r.suggestedTitle.length).toBeLessThanOrEqual(80);
-    expect(r.measurementsList).toEqual([{ key: "pitToPit", inches: 26, approx: false }, { key: "length", inches: 28, approx: true }]);
+    // Tape rules (Dec 2026): "28 approx" with no confidence counts as unsure → left blank and flagged.
+    expect(r.measurementsList).toEqual([{ key: "pitToPit", inches: 26, approx: false }]);
+    expect(r.issues.some((i) => /^Length: the tape was hard to read/.test(i))).toBe(true);
     // Everything required was already known from the photos, so only
     // recommended aspects that are still empty were sent to the text model.
     const prompt = JSON.stringify(ai.mock.calls[0]?.[1] ?? {});
@@ -84,7 +86,8 @@ describe("enrichVisionResult", () => {
   it("without an eBay connection returns the vision fields with flattened measurements", async () => {
     const r = await enrichVisionResult("k", CARHARTT, null);
     expect(r.pitToPit).toBe("26");
-    expect(r.measurementLines).toEqual(['Pit to pit: 26"', 'Length: 28" (approx.)']);
+    expect(r.measurementLines).toEqual(['Pit to pit: 26"']); // the unsure "28 approx" is left blank
+    expect(r.measurementFlags?.map((f) => f.key)).toEqual(["length"]);
     expect(r.itemSpecifics).toBeUndefined();
   });
   it("falls back cleanly when enrichment throws", async () => {

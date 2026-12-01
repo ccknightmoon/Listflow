@@ -11,6 +11,7 @@ import type { Correction } from "@/lib/learned-fixes";
 import { loadLearnedRules } from "@/lib/learned-fixes-server";
 import { checkAndConsumeAiUsage, type UsageCheckResult } from "@/lib/ai-usage";
 import { buildDraftPayload } from "@/lib/draft-payload";
+import { presetsFromRow, PRESETS_DEFAULT, type ShippingPresetSettings } from "@/lib/shipping-presets";
 import { draftRowFromBody, withoutMissingColumn } from "@/lib/draft-row";
 import { ebayConnectionForUser } from "@/lib/ebay-connection";
 import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-context";
@@ -45,6 +46,8 @@ export interface ProcessorDeps {
   groupChunk(apiKey: string, parts: GroupImagePart[]): Promise<GroupChunkResult>;
   /** "Learn my fixes" rules for a seller ([] when off). Optional. */
   learnedRules?(userId: string): Promise<Correction[]>;
+  /** Settings → Shipping presets (defaults when missing). Optional. */
+  shippingPresets?(userId: string): Promise<ShippingPresetSettings>;
 }
 
 const errMsg = (e: unknown) => (e as Error)?.message || "Unexpected error";
@@ -104,7 +107,8 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
     await ctx.checkpoint(r);
   }
 
-  const payload = buildDraftPayload(analysis, r.pricing as PriceSuggestion | null, urls);
+  const presets = deps.shippingPresets ? await deps.shippingPresets(userId).catch(() => PRESETS_DEFAULT) : PRESETS_DEFAULT;
+  const payload = buildDraftPayload(analysis, r.pricing as PriceSuggestion | null, urls, presets);
   let draftId: string;
   try {
     draftId = await deps.drafts.insert(job.id, draftRowFromBody(userId, payload));
@@ -210,7 +214,7 @@ export function supabaseDraftWriter(db: SupabaseClient): DraftWriter {
       let withJob: Record<string, unknown> = { ...row, source_job_id: jobId };
       let { data, error } = await db.from("drafts").insert([withJob]).select("id");
       // Migrations 027/035 not applied yet: save the rest.
-      for (let tries = 0; error && tries < 2; tries++) {
+      for (let tries = 0; error && tries < 3; tries++) {
         const rest = withoutMissingColumn(withJob, error);
         if (!rest) break;
         withJob = rest;
@@ -258,5 +262,9 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     },
     groupChunk: groupPhotosCore,
     learnedRules: (userId) => loadLearnedRules(db, userId),
+    shippingPresets: async (userId) => {
+      const { data, error } = await db.from("app_settings").select("shipping_presets").eq("user_id", userId).maybeSingle();
+      return error ? PRESETS_DEFAULT : presetsFromRow((data as { shipping_presets?: unknown } | null)?.shipping_presets);
+    },
   };
 }

@@ -5,8 +5,9 @@ import { formatMeasurements, storedSpecificsFrom, type AiResult } from "@/lib/ai
 import { getPriceSuggestion, type Condition, type PriceSuggestion } from "@/lib/pricing";
 import { estimateIsHeavy } from "@/lib/shipping";
 import { defaultFloorFor } from "@/lib/offer-floor";
+import { packageOverrideFor, PRESETS_DEFAULT, type ShippingPresetSettings } from "@/lib/shipping-presets";
 
-export function buildDraftPayload(result: AiResult, pricing: PriceSuggestion | null | undefined, photoUrls: string[]) {
+export function buildDraftPayload(result: AiResult, pricing: PriceSuggestion | null | undefined, photoUrls: string[], presets: ShippingPresetSettings = PRESETS_DEFAULT) {
   const hasRealPricing = !!pricing && !pricing.noData;
   const suggestion: PriceSuggestion = hasRealPricing
     ? pricing!
@@ -58,5 +59,7 @@ export function buildDraftPayload(result: AiResult, pricing: PriceSuggestion | n
     isHeavy: false,
     shippingMode: "calculated" as const,
     shippingCost: null,
+    // Shipping presets: package for the detected type (only empty fields).
+    packageOverride: packageOverrideFor(result, presets),
   };
 }

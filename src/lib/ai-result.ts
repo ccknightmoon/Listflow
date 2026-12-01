@@ -56,6 +56,8 @@ export interface AiResult {
   /** Values left blank on purpose (tape unclear / implausible / no tape photo). */
   measurementFlags?: import("./tape-measurements").MeasurementFlag[];
   tapeDetected?: boolean;
+  /** Package typed on the review card (Shipping presets fill only what's empty). */
+  packageOverride?: import("./shipping-presets").PackageFields | null;
 }
 
 /** What's stored in drafts.item_specifics (migration 027). */

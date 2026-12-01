@@ -11,6 +11,7 @@ import { conditionNote, fitTitle, isTemplateHtml, listingDescriptionHtml, pickCo
 import type { LiveItem } from "@/lib/ebay-item";
 import { finalizeListingDescription, removeIntroFromPlainText, type DescriptionPrefs } from "@/lib/store-intro";
 import { buildPackageWeightAndSize } from "@/lib/shipping";
+import { declaredPackage } from "@/lib/shipping-presets";
 import { createTtlDedupeCache } from "@/lib/ttl-cache";
 import { saveListingLink } from "@/lib/listing-link";
 import { bestOfferTerms } from "@/lib/offer-floor";
@@ -171,7 +172,13 @@ export async function buildItemForDraft(draft: DraftRow, opts: { categoryId: str
   const enums = [...new Set([preferred, ...getConditionCandidates(draft.condition, draft.title || "")].filter((x): x is string => !!x))];
   const conditionIds = enums.map((e) => CONDITION_ENUM_TO_ID[e]).filter((n): n is number => !!n);
   const pkg = buildPackageWeightAndSize(draft.item_type, draft.size, draft.material, opts.packageTyped === false ? "untyped" : "typed", draft.title);
-  const weightOz = pkg.weight.unit === "OUNCE" ? pkg.weight.value : pkg.weight.value * 16;
+  // The item's own package (Shipping presets / typed on the card) wins over the estimate.
+  const declared = declaredPackage(draft.package_override, {
+    weightOz: pkg.weight.unit === "OUNCE" ? pkg.weight.value : pkg.weight.value * 16,
+    packageType: "packageType" in pkg ? (pkg as { packageType?: string }).packageType : undefined,
+    lengthIn: pkg.dimensions.length, widthIn: pkg.dimensions.width, heightIn: pkg.dimensions.height,
+  });
+  const weightOz = declared.weightOz;
   return {
     conditionIds,
     missingRequired,
@@ -197,7 +204,8 @@ export async function buildItemForDraft(draft: DraftRow, opts: { categoryId: str
       price: Number(draft.suggested_price),
       quantity: draftQuantity(draft),
       sku: opts.sku,
-      package: { weightOz, lengthIn: pkg.dimensions.length, widthIn: pkg.dimensions.width, heightIn: pkg.dimensions.height, packageType: "packageType" in pkg ? (pkg as { packageType?: string }).packageType : undefined },
+      // The "untyped" retry (eBay refused the package type) still drops the type.
+      package: { weightOz, lengthIn: declared.lengthIn, widthIn: declared.widthIn, heightIn: declared.heightIn, packageType: opts.packageTyped === false ? undefined : declared.packageType },
       storeCategoryId: draft.store_category_id ? String(draft.store_category_id) : null,
       bestOffer: draftBestOffer(draft, draft.ebay_listing_id ? "revise" : "add"),
     },

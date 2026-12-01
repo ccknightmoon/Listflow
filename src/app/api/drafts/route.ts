@@ -200,7 +200,7 @@ export async function POST(req: NextRequest) {
   let { data, error } = await auth.supabase.from("drafts").insert([row]).select();
   // Before migrations 027/035 are applied (item_specifics, best_offer_floor)
   // save everything else rather than failing the whole draft.
-  for (let tries = 0; error && tries < 2; tries++) {
+  for (let tries = 0; error && tries < 3; tries++) {
     const rest = withoutMissingColumn(row, error);
     if (!rest) break;
     row = rest;

@@ -3,6 +3,7 @@
 // with the service-role client -- so EVERY drafts query below is scoped to
 // ctx.userId explicitly, not left to RLS.
 import { footerIncluded } from "@/lib/store-intro";
+import { packageOverrideFor, presetsFromRow } from "@/lib/shipping-presets";
 import { descriptionPrefsFrom } from "@/lib/store-intro";
 import { storedFloorError } from "@/lib/offer-floor";
 import { isPrivatePhotoRef } from "@/lib/private-photos";
@@ -170,6 +171,14 @@ export async function publishDraft(ctx: PublishContext, body: PublishBody): Prom
       .single();
 
     if (dbError || !draft) return NextResponse.json({ error: "Draft not found" }, { status: 404 });
+
+    // Shipping presets (migration 052): an item with no package of its own
+    // gets the preset for its type, the same values the review card shows.
+    // In-memory only; a missing column/setting = the old estimate.
+    if (!draft.package_override) {
+      const { data: presetRow, error: presetErr } = await supabase.from("app_settings").select("shipping_presets").eq("user_id", userId).maybeSingle();
+      if (!presetErr) draft.package_override = packageOverrideFor({ itemType: draft.item_type, suggestedTitle: draft.title }, presetsFromRow((presetRow as { shipping_presets?: unknown } | null)?.shipping_presets));
+    }
 
     // Private draft photos (/api/photos/...): eBay needs readable links, so
     // swap them for signed URLs here (eBay copies the pictures at publish).
