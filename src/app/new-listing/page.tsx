@@ -41,6 +41,7 @@ import { estimateShipping, type ShippingMode } from "@/lib/shipping";
 import AIDisclaimer from "@/components/AIDisclaimer";
 import { getListingReadiness } from "@/lib/listing-readiness";
 import { afterListedOnEbay } from "@/lib/listed-local";
+import TitleCounter from "@/components/TitleCounter";
 
 const CONDITIONS: Condition[] = [
   "New with tags",
@@ -886,7 +887,7 @@ export default function NewListingPage() {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <p className="mt-1 text-right text-[11px] text-[var(--text-tertiary)]">{title.length}/80</p>
+          <TitleCounter title={title} />
         </div>
 
         <select

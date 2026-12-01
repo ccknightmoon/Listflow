@@ -1,3 +1,4 @@
+import { titleLengthError } from "@/lib/title-length";
 // Small server-side input checks shared by the API routes (Security 4e).
 // Browser-safe and dependency-free. The aim is to reject wrong TYPES and
 // absurd SIZES early with a clear 400, not to second-guess content.
@@ -53,6 +54,8 @@ export function draftFieldsError(body: Record<string, unknown>): string | null {
   for (const [k, max] of Object.entries(TEXT_LIMITS)) {
     if (body[k] !== undefined && !isScalarText(body[k], max)) return `${k} must be text of at most ${max} characters.`;
   }
+  const titleErr = titleLengthError(body.title);
+  if (titleErr) return titleErr;
   for (const k of MONEY_FIELDS) {
     if (body[k] !== undefined && !isMoney(body[k])) return `${k} must be a number between 0 and 100000, or null.`;
   }

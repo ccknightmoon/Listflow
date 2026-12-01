@@ -18,6 +18,7 @@ import {
   nextUndecided, swipeDecision, willList, draftIdsToList,
   type Decision, type Decisions, type ReviewItem,
 } from "@/lib/review-queue";
+import TitleCounter from "@/components/TitleCounter";
 
 interface Props {
   open: boolean;
@@ -161,6 +162,7 @@ export default function ReviewQueue({ open, items, decisions, onDecide, onSavePr
               <div className="w-full aspect-square rounded-xl mb-3" style={{ background: "var(--glass)" }} />
             )}
             <p className="font-semibold leading-snug">{item.title}</p>
+            <TitleCounter title={item.title} className="!text-left" />
             <div className="flex items-center gap-2 mt-1 text-sm">
               <span className="font-semibold">{priceCheck.price != null ? formatMoney(priceCheck.price) : "—"}</span>
               {priceCheck.floor != null && <span className="text-xs" style={{ color: "var(--text-secondary)" }}>offers from {formatMoney(priceCheck.floor)}</span>}

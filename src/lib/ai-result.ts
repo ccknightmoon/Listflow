@@ -44,7 +44,7 @@ export interface AiResult {
   issues?: string[];
   /** Ready / Needs a look (src/lib/confidence.ts). */
   confidence?: import("./confidence").Confidence;
-  evidence?: { brandFromTag: boolean; sizeFromTag: boolean; materialFromTag?: boolean; countryFromTag?: boolean; singleStitch?: boolean; dateCode?: string | null };
+  evidence?: { brandFromTag: boolean; sizeFromTag: boolean; materialFromTag?: boolean; countryFromTag?: boolean; singleStitch?: boolean; dateCode?: string | null; subject?: string | null };
   /** Category item specifics, eBay names → values. */
   itemSpecifics?: Record<string, string[]>;
   missingRequired?: string[];
@@ -87,7 +87,7 @@ export function currentConfidence(r: Pick<AiResult, "evidence" | "missingRequire
     categoryNeedsReview: r.categoryNeedsReview,
     issues: r.issues,
     missingRequired: r.missingRequired,
-    titleIssues: titleIssues(r.suggestedTitle ?? "", aspects),
+    titleIssues: titleIssues(r.suggestedTitle ?? "", aspects, { subject: r.evidence?.subject }),
     brandFromTag: !!r.evidence?.brandFromTag,
     brandUnbranded: /^unbranded$/i.test(aspects["Brand"]?.[0] ?? ""),
     sizeFromTag: !!r.evidence?.sizeFromTag,

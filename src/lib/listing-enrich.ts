@@ -10,7 +10,8 @@
 import { openAIPost } from "@/lib/openai-request";
 import { textModel } from "@/lib/ai-models";
 import { buildAspectSchema, parseSchemaAnswer } from "@/lib/aspect-schema";
-import { seoTitle, titleIssues } from "@/lib/seo-title";
+import { ensureSubjectInTitle, seoTitle, titleIssues } from "@/lib/seo-title";
+import { isBlankBrand, titleSubject } from "@/lib/title-subject";
 import { assessConfidence, type Confidence } from "@/lib/confidence";
 import { chooseCategory } from "@/lib/ebay-category";
 import { classifyGarment, consistencyIssues, dedupeAspects, defsForKind, measurementKeysFor, PHOTO_ONLY_ASPECTS, sanitizeForItem, type GarmentKind } from "@/lib/garment";
@@ -57,6 +58,8 @@ export interface TagEvidence {
   countryFromTag: boolean;
   singleStitch: boolean;
   dateCode: string | null;
+  /** What the print says (band/tour/year, movie, team...), for the title. */
+  subject?: string | null;
 }
 
 const tagOf = (v: Vision) => ((v.tag && typeof v.tag === "object" ? v.tag : {}) as Record<string, unknown>);
@@ -80,6 +83,7 @@ export function tagEvidence(v: Vision): TagEvidence & { brand: string; size: str
     brandFromTag: !!brand, sizeFromTag: !!size, materialFromTag: !!fiber, countryFromTag: !!country,
     singleStitch: v.singleStitch === true || v.singleStitch === "true",
     dateCode: str(t.dateCode) || null,
+    subject: titleSubject({ subject: str(v.subject), printedText: str(v.printedText) }) || null,
   };
 }
 
@@ -109,7 +113,8 @@ function visionSpecifics(v: Vision): Aspects {
 /** eBay search order starts with the brand: "Vintage 90s Carhartt Jacket" → "Carhartt Vintage 90s Jacket". */
 export function brandFirst(title: string, brand: string | null | undefined): string {
   const b = (brand ?? "").trim();
-  if (!b || /^unbranded$/i.test(b) || !title) return title;
+  // Blank-tee makers (Gildan, Fruit of the Loom...) never lead: the print is what buyers search.
+  if (!b || /^unbranded$/i.test(b) || isBlankBrand(b) || !title) return title;
   const i = title.toLowerCase().indexOf(b.toLowerCase());
   if (i <= 0) return title;
   return fitTitle(`${title.slice(i, i + b.length)} ${title.slice(0, i)}${title.slice(i + b.length)}`);
@@ -117,7 +122,9 @@ export function brandFirst(title: string, brand: string | null | undefined): str
 
 /** Title: the AI's own if it's sensible, else composed from the facts in eBay order. */
 export function chooseTitle(v: Vision, aspects: Aspects): string {
-  const own = brandFirst(fitTitle(str(v.suggestedTitle)), aspects["Brand"]?.[0] ?? str(v.brand));
+  const brand = aspects["Brand"]?.[0] ?? str(v.brand);
+  const subject = titleSubject({ subject: str(v.subject), printedText: str(v.printedText), aspects });
+  const own = ensureSubjectInTitle(brandFirst(fitTitle(str(v.suggestedTitle)), brand), subject, brand);
   if (own.length >= 25) return own;
   const first = (k: string) => aspects[k]?.[0] ?? null;
   return composeTitle({
@@ -130,6 +137,13 @@ export function chooseTitle(v: Vision, aspects: Aspects): string {
     size: first("Size"),
     color: first("Color"),
   }) || own;
+}
+
+/** The AI's own title (no eBay connection): same subject check. */
+export function visionOnlyTitle(v: Vision): string {
+  const brand = str(tagOf(v).brand) || str(v.brand);
+  const subject = titleSubject({ subject: str(v.subject), printedText: str(v.printedText) });
+  return ensureSubjectInTitle(brandFirst(fitTitle(str(v.suggestedTitle)), brand), subject, brand) || str(v.suggestedTitle);
 }
 
 const FILL_SCHEMA = {
@@ -262,8 +276,10 @@ export async function enrichListing(apiKey: string, v: Vision): Promise<Enriched
   // SEO title from the validated specifics (never contradicts them); the
   // AI's own title only if the specifics are too thin to build one.
   const ev = tagEvidence(v);
-  const composed = seoTitle(merged.aspects, { vintage: evidence, era: evidence ? str(v.era) || null : null, singleStitch: ev.singleStitch, graphic: /graphic/i.test(str(v.pattern)) || !!str(v.printedText) && kind === "top" });
-  const finalTitle = composed.split(" ").length >= 4 ? composed : chooseTitle(v, merged.aspects);
+  const subject = titleSubject({ subject: str(v.subject), printedText: str(v.printedText), aspects: merged.aspects });
+  const evWithSubject = { ...ev, subject: subject || null };
+  const composed = seoTitle(merged.aspects, { vintage: evidence, era: evidence ? str(v.era) || null : null, singleStitch: ev.singleStitch, graphic: /graphic/i.test(str(v.pattern)) || !!str(v.printedText) && kind === "top", subject });
+  const finalTitle = ensureSubjectInTitle(composed.split(" ").length >= 4 ? composed : chooseTitle(v, merged.aspects), subject, merged.aspects["Brand"]?.[0]);
   return {
     categoryId,
     categoryPath: cat?.categoryPath ?? null,
@@ -275,12 +291,12 @@ export async function enrichListing(apiKey: string, v: Vision): Promise<Enriched
     aspectDefs: defsForClient(defs),
     measurementsList: ms,
     suggestedTitle: finalTitle,
-    evidence: ev,
+    evidence: evWithSubject,
     confidence: assessConfidence({
       categoryNeedsReview: !!cat?.needsReview,
       issues,
       missingRequired: merged.missingRequired,
-      titleIssues: titleIssues(finalTitle, merged.aspects),
+      titleIssues: titleIssues(finalTitle, merged.aspects, { subject }),
       brandFromTag: ev.brandFromTag,
       brandUnbranded: /^unbranded$/i.test(merged.aspects["Brand"]?.[0] ?? ""),
       sizeFromTag: ev.sizeFromTag,
@@ -313,12 +329,12 @@ export async function enrichVisionResult(
 ): Promise<Vision & Partial<EnrichedListing> & { measurementLines?: string[] }> {
   const v = flattenVision(vision);
   const lines = measurementLines(visionMeasurements(v));
-  if (!runWithEbay) return { ...v, suggestedTitle: fitTitle(str(v.suggestedTitle)) || str(v.suggestedTitle), measurementLines: lines };
+  if (!runWithEbay) return { ...v, suggestedTitle: visionOnlyTitle(v), measurementLines: lines };
   try {
     const e = await runWithEbay(() => enrichListing(apiKey, v));
     return { ...v, ...e, measurementLines: measurementLines(e.measurementsList) };
   } catch {
-    return { ...v, suggestedTitle: fitTitle(str(v.suggestedTitle)), measurementLines: lines };
+    return { ...v, suggestedTitle: visionOnlyTitle(v), measurementLines: lines };
   }
 }
 

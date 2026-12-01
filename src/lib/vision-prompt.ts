@@ -48,7 +48,8 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
     "madeIn": "country after 'Made in' on a tag (e.g. 'Honduras'), else empty",
     "dateCode": "any date/copyright/manufacture date printed on a tag or the print (e.g. '© 1994', '03/98'), else empty"
   },
-  "printedText": "the exact words/numbers printed or embroidered on the item itself (graphics, team, player name, number), else empty",
+  "printedText": "read EVERY word/number printed, screen-printed or embroidered on the item itself, front AND back (graphics, band/artist, tour/album name, years, team, player, number, slogans), exactly as spelled, blocks separated by ' / '. Else empty.",
+  "subject": "what a buyer would search for to find THIS print, from the printed text: band/artist + tour/album + year (e.g. 'Dave Matthews Band Stand Up 2005'), movie/TV show/character, sports team, brand logo, event, place or company. Exact names and spelling from the print; add 'Tour' only if the print says tour or lists tour dates. Never the blank-shirt tag brand (Fruit of the Loom, Gildan, Hanes, Anvil, Delta, Jerzees, Tultex, Port & Company, Comfort Colors...). Empty if nothing meaningful is printed.",
   "singleStitch": "true ONLY if a single row of stitching on the sleeve/bottom hem is clearly visible in a close-up; otherwise false",
   "color": "main color(s), e.g. 'Brown' or 'Navy, White'",
   "size": "size exactly as on the tag, e.g. 'XL', 'L Tall', '32x30', '10.5'. Empty if no size tag is visible. Never estimate.",
@@ -98,5 +99,5 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
     "Fit": "if on the tag"
   },
   "description": "2-3 plain sentences for buyers: what it is, standout details and who it suits. Facts only, no keyword lists, no hype.",
-  "suggestedTitle": "eBay title, MAX 80 characters, in this order: Brand + Vintage/era (only if true) + Men's/Women's + item type + key details (model, team/player, material, style, features) + Size + Color. Use the space well but no spam words (no 'L@@K', 'WOW', 'RARE'), no claims you can't see."
+  "suggestedTitle": "eBay title, MAX 80 characters, Title Case, written like a top vintage reseller: lead with what buyers search. PRINTED items (graphic tees, sweatshirts, hats): subject first (exactly as in 'subject'), then Vintage/era ONLY with evidence (dated tag, copyright date, single stitch), then notable details (Tie Dye, Single Stitch, Double Sided, Distressed), then item type, Men's/Women's, size, color; a blank-shirt tag brand (Fruit of the Loom, Gildan, Hanes...) goes LAST or is dropped if space is tight. Example: 'Dave Matthews Band Stand Up 2005 Tie Dye T-Shirt Men's Medium Fruit of the Loom'. OTHER items with a real brand (Carhartt, Nike, Levi's...): Brand + Vintage/era (only if evidenced) + model/line/team/player + item type + features + size + color. 'Made in USA' only if a tag shows it. No spam words (no 'L@@K', 'WOW', 'RARE'), no other brands' names, nothing you can't see."
 }`;

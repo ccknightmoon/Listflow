@@ -1,5 +1,30 @@
 # Listflow — change notes
 
+## Dec 1, 2026 — `fix/title-quality` (titles lead with what's printed; x/80 counter) — based on `main`
+
+### Sel's report
+Tie-dye tee with a big "DAVE MATTHEWS BAND / STAND UP 2005" print, Fruit of the Loom blank tag, size M: the AI title didn't mention Dave Matthews Band.
+
+### Why
+1. The final title (`seoTitle`) was built only from item specifics, Brand first. The print (`printedText`) never reached the title, and a band isn't a Team/Player/Character, so nothing carried it.
+2. `brandFirst()` moved the tag brand to the front of the AI's own title, even a blank-tee maker, and the 80-char cut then dropped the end.
+3. The vision prompt asked for "Brand + … + item type" for every item.
+
+### Fix
+- `src/lib/title-subject.ts`: the **subject** = what buyers search for in the print (band/artist + tour/album + year, movie/character, team, event, place, company). From the vision step's new `subject` field, else the printed text (split into its blocks; copyright lines, URLs and tour-date lists dropped), else a Band/Artist/Movie aspect. Title Case, exact spelling, ≤ 50 chars. Knows ~40 blank-tee brands (Fruit of the Loom, Gildan, Hanes, Anvil, Delta, Jerzees, Tultex, Port & Company, Comfort Colors, Bella+Canvas, Next Level…).
+- `seoTitle` (subject-led when something is printed): [real brand] Subject · Vintage/era (evidence only) · Tie Dye / Single Stitch / Double Sided / Distressed · type · Men's/Women's · size (M → "Medium") · color · Made in USA (tag only) · blank brand. Subject, type and size always stay (a too-long subject is shortened word by word); the rest is added by importance, and the blank brand is the first thing dropped. "Tour" only if printed. No subject = the old brand-first title (plain tees, jackets unchanged).
+- Quality check `ensureSubjectInTitle`: any title missing the subject (the AI's own, the no-eBay path, the fallback) gets it put first, blank brand removed. If a title still lacks it (e.g. edited by hand), the card shows "Title tip: buyers search for “Dave Matthews Band” …" (subject saved in `evidence.subject`). A missing blank brand is no longer flagged; a missing real brand still is.
+- `brandFirst` never moves a blank brand to the front. Vision prompt: reads all printed text front and back exactly, new `subject` field, new title rules with the DMB example.
+- DMB result: "Dave Matthews Band Stand Up 2005 Tie Dye T-Shirt Men's Medium Fruit of the Loom" (79 chars).
+
+### Title counter (Sel: no character counter when editing a title)
+- `TitleCounter` ("x/80", amber from 72, red + "too long for eBay" over 80) under the title in Batch upload cards, New listing, the draft editor (also used for Edit in Listflow / Update on eBay) and the swipe review (read-only title there). All title inputs have `maxLength={80}`.
+- Counted like eBay (`src/lib/title-length.ts`): trimmed, Unicode-normalised, one per character (emoji, accents and "&" count once).
+- Server: `draftFieldsError` refuses a title over 80 on create and update ("Title is 85 characters — eBay allows 80."). Bulk edit already refused over-80 results.
+
+### Checks
+Tests `src/lib/title-quality.test.ts` (19: DMB tee, blank-brand displacement, long-name truncation, Tour/Vintage only with evidence, real brand + subject, quality check, Title tip) and `src/components/title-counter.render.test.ts` (4). Full suite 1,170 passing, `tsc` clean, `eslint` 0 errors (16 warnings = main), `next build` clean (Google fonts stubbed only in the sandbox build). No migration, no env change, nothing sent to eBay.
+
 ## Dec 1, 2026 — `fix/bug-hunt-2026-12` (bug hunt, data audit, "never miss an error again") — based on `fix/listed-leaves-drafts`
 
 ### How it was checked

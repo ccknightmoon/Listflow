@@ -65,6 +65,7 @@ import { isCardLocked, sameGroups, statusAfterEdit, statusAfterListFailure } fro
 import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery, type DraftServerStatus } from "@/lib/batch-recovery";
 import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
+import TitleCounter from "@/components/TitleCounter";
 
 interface SlotImage {
   data: string;
@@ -3601,12 +3602,14 @@ export default function BatchUploadPage() {
                     <input
                       className="input w-full text-sm font-medium mb-1"
                       value={result.suggestedTitle}
+                      maxLength={80}
                       disabled={locked}
                       onChange={(e) => {
                         const val = e.target.value;
                         markEdited(i); setResults((prev) => prev.map((r, j) => j === i ? { ...r, suggestedTitle: val } : r));
                       }}
                     />
+                    <TitleCounter title={result.suggestedTitle} className="!mt-0" />
                     <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                       <select
                         className="tap text-xs font-semibold rounded-full px-3 py-1.5 border appearance-none"

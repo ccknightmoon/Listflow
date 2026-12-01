@@ -5,6 +5,7 @@
 //   type (buyer term) · notable features · Size · Color
 // ≤ 80 chars, no ALL CAPS, no filler/repeats, nothing unverified.
 import { fitTitle, TITLE_MAX, type Aspects } from "@/lib/item-specifics";
+import { isBlankBrand, subjectKey, titleHasSubject } from "@/lib/title-subject";
 
 // Buyer search terms for common types.
 const BUYER_TERMS: Array<[RegExp, (graphic: boolean) => string]> = [
@@ -36,9 +37,86 @@ export interface TitleEvidence {
   era?: string | null; // "90s", "Y2K" — evidenced only
   singleStitch?: boolean;
   graphic?: boolean;
+  /** What the print says (title-subject.ts): band/tour/year, movie, team, event... */
+  subject?: string | null;
+}
+
+const LETTER_SIZE_WORD: Record<string, string> = { XS: "XS", S: "Small", SM: "Small", M: "Medium", MD: "Medium", MED: "Medium", L: "Large", LG: "Large" };
+
+/** "M" → "Medium", "XL" → "Size XL", "32x30" → "Size 32x30". */
+export function sizeWords(size: string): string {
+  const s = size.replace(/^size\s*/i, "").trim();
+  return LETTER_SIZE_WORD[s.toUpperCase()] ?? `Size ${s}`;
+}
+
+/**
+ * Subject-led title for printed items (Dec 2026, Sel: "it didn't put that
+ * it's a Dave Matthews Band and that's important"). Order:
+ *   [real brand] Subject · Vintage/era (evidenced) · details (Tie Dye,
+ *   Single Stitch, Double Sided, Distressed) · type · Men's/Women's · size ·
+ *   color · Made in USA (tag) · blank-tee brand
+ * Subject, type and size always stay; the rest is added by importance while
+ * it fits 80 chars (the blank brand goes first when space is tight).
+ */
+function subjectTitle(a: Aspects, ev: TitleEvidence, subject: string): string {
+  const brandRaw = first(a, "Brand");
+  const brand = brandRaw && !/^unbranded$/i.test(brandRaw) ? brandRaw : null;
+  const blank = brand && isBlankBrand(brand) ? brand : null;
+  const realBrand = brand && !blank ? brand : null;
+  const typeRaw = first(a, "Type", "Product", "Style") ?? "";
+  const term = /^t-?shirts?$|^tees?$|graphic tee/i.test(typeRaw.trim())
+    ? "T-Shirt"
+    : BUYER_TERMS.find(([re]) => re.test(typeRaw.trim()))?.[1](false) ?? typeRaw.replace(/^NFL |^NBA |Men's |Women's /gi, "");
+  const dept = first(a, "Department");
+  const deptWord = dept ? (/^wom/i.test(dept) ? "Women's" : /^men/i.test(dept) ? "Men's" : /^boy/i.test(dept) ? "Boys" : /^girl/i.test(dept) ? "Girls" : null) : null;
+  const decade = first(a, "Decade");
+  const era = ev.era ?? (decade ? decade.replace(/^19(\d0)s$/, "$1s") : null);
+  const pattern = [first(a, "Pattern"), ...(a["Features"] ?? []), ...(a["Accents"] ?? [])].filter(Boolean).join(" ");
+  const tieDye = /tie[- ]?dye/i.test(pattern) ? "Tie Dye" : null;
+  const doubleSided = /double[- ]sided|back print|front (and|&) back/i.test(pattern) ? "Double Sided" : null;
+  const distressed = /distress/i.test(pattern) ? "Distressed" : null;
+  const size = first(a, "Size");
+  const colorRaw = first(a, "Color");
+  const color = colorRaw && !tieDye && !/multi/i.test(colorRaw) ? colorRaw : null;
+  const country = first(a, "Country/Region of Manufacture");
+  const usa = country && /^(united states|usa|us)$/i.test(country.trim()) ? "Made in USA" : null;
+  const subj = realBrand && subject.toLowerCase().startsWith(realBrand.toLowerCase()) ? subject.slice(realBrand.length).trim() || subject : subject;
+
+  // order = where it sits in the title; prio = who gets the space first (lower wins)
+  type Part = { text: string; order: number; prio: number };
+  const all: Part[] = [];
+  const add = (text: string | null | undefined, order: number, prio: number) => { if (text && text.trim()) all.push({ text: text.trim(), order, prio }); };
+  add(realBrand, 0, 0);
+  add(subj, 1, 0);
+  add(term, 7, 0);
+  add(size ? sizeWords(size) : null, 9, 0);
+  add(ev.vintage ? "Vintage" : null, 2, 2);
+  add(era, 3, 2);
+  add(tieDye, 5, 3);
+  add(deptWord, 8, 4);
+  add(ev.singleStitch ? "Single Stitch" : null, 5.1, 5);
+  add(doubleSided, 5.2, 6);
+  add(distressed, 5.3, 7);
+  add(usa, 11, 8);
+  add(color, 10, 9);
+  add(blank, 12, 10);
+
+  const render = (ps: Part[]) => [...ps].sort((x, y) => x.order - y.order).map((p) => p.text).join(" ");
+  const chosen = all.filter((p) => p.prio === 0);
+  // The subject must fit with the type and size: shorten it word by word if needed.
+  while (render(chosen).length > TITLE_MAX) {
+    const sp = chosen.find((p) => p.order === 1);
+    if (!sp || !sp.text.includes(" ")) break;
+    sp.text = sp.text.slice(0, sp.text.lastIndexOf(" "));
+  }
+  for (const p of all.filter((x) => x.prio > 0).sort((x, y) => x.prio - y.prio)) {
+    if (render([...chosen, p]).length <= TITLE_MAX) chosen.push(p);
+  }
+  return fitTitle(deCaps(render(chosen)));
 }
 
 export function seoTitle(a: Aspects, ev: TitleEvidence = {}): string {
+  if (ev.subject && ev.subject.trim()) return subjectTitle(a, ev, ev.subject.trim());
   const brand = first(a, "Brand");
   const typeRaw = first(a, "Type", "Product", "Style") ?? "";
   const graphic = !!ev.graphic || /graphic/i.test(first(a, "Pattern", "Style") ?? "");
@@ -74,16 +152,32 @@ export function seoTitle(a: Aspects, ev: TitleEvidence = {}): string {
 }
 
 /** Does the title agree with the specifics? Returns problems (empty = good). */
-export function titleIssues(title: string, a: Aspects): string[] {
+export function titleIssues(title: string, a: Aspects, opts: { subject?: string | null } = {}): string[] {
   const t = title.toLowerCase();
   const out: string[] = [];
   if (!title.trim()) return ["Title is empty."];
   if (title.length > TITLE_MAX) out.push(`Title is over ${TITLE_MAX} characters.`);
   const brand = first(a, "Brand");
-  if (brand && !/^unbranded$/i.test(brand) && !t.includes(brand.toLowerCase())) out.push(`Title doesn't mention the brand (${brand}).`);
+  // A blank-tee brand (Gildan, Fruit of the Loom...) may be dropped for space; a real brand may not.
+  if (brand && !/^unbranded$/i.test(brand) && !isBlankBrand(brand) && !t.includes(brand.toLowerCase())) out.push(`Title doesn't mention the brand (${brand}).`);
+  if (opts.subject && !titleHasSubject(title, opts.subject)) out.push(`Title tip: buyers search for “${subjectKey(opts.subject)}” (printed on the item) — put it first in the title.`);
   const size = first(a, "Size");
-  if (size && !new RegExp(`(^|\\s|size\\s)${size.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`).test(t)) out.push(`Title doesn't show the size (${size}).`);
+  const sizeWord = size ? LETTER_SIZE_WORD[size.replace(/^size\s*/i, "").trim().toUpperCase()] : undefined;
+  if (size && !(sizeWord && t.includes(sizeWord.toLowerCase())) && !new RegExp(`(^|\\s|size\\s)${size.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`).test(t)) out.push(`Title doesn't show the size (${size}).`);
   if (/\b([A-Z]{5,})\b/.test(title.replace(/\b(NFL|NBA|MLB|NHL|NCAA|WNBA|NASA|UCLA)\b/g, ""))) out.push("Title has ALL-CAPS words.");
   if (/\b(l@@k|wow|rare|must see)\b/i.test(title)) out.push("Title has filler/spam words.");
   return out;
+}
+
+/**
+ * Quality check for any title (the AI's own, a fallback, an old draft): if
+ * the printed subject is missing, put it first and drop a blank-tee brand to
+ * make room. Titles that already have it come back unchanged.
+ */
+export function ensureSubjectInTitle(title: string, subject: string | null | undefined, brand?: string | null): string {
+  const subj = (subject ?? "").trim();
+  if (!subj || titleHasSubject(title, subj)) return title;
+  let rest = title;
+  if (brand && isBlankBrand(brand)) rest = rest.replace(new RegExp(brand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig"), " ");
+  return fitTitle(deCaps(`${subj} ${rest}`.replace(/\s+/g, " ").trim()));
 }
