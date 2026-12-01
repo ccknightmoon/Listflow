@@ -1,5 +1,27 @@
 # Listflow — change notes
 
+## Dec 1, 2026 — `fix/listed-leaves-drafts` (a listed item must never look like a draft)
+
+### Sel's report
+Listed an item; the card stayed open as if it were still a draft; after closing and reopening the app it offered to continue the drafts and showed that item, though it was live on eBay.
+
+### What actually happened (Supabase API logs; Vercel keeps only 1 h)
+- Nov 26 13:25–13:27 UTC, Batch upload, a recovered 7-item batch from Nov 25. Item "Vtg Lacoste … 4XL" (draft 5b77e243…, SKU 1747) was saved 3× then published at 13:27:16; the server saved the link correctly (ebay_listing_id 168888305919 + ebay_listed_at). No server bug, no duplicate.
+- Batch upload then kept the card fully open (only the button said "Listed!"), and its on-phone recovery copy (IndexedDB) never recorded which items were listed; it's only cleared when *every* item is listed.
+- Nov 27 00:03 the app reopened Batch upload: "Recovered an unfinished batch" with all 7 items, including the listed one, and the recovery auto-save PATCHed all 7 rows again — including the listed one (stale copy saved over a live item; it also made the two-way sync think the item had local edits).
+
+### Fix
+- **Batch upload**: listed card collapses to "Listed ✓ — View on eBay" (warnings kept). Listed items are never saved again (`listedRef` guard + server guard). The recovery copy now records listed items, and on open it's re-checked with the server (`GET /api/drafts/status?ids=`): items on eBay come back as Listed, rows that already exist aren't auto-saved again, and a batch with nothing left to list isn't offered at all (banner shows the live count).
+- **Server**: `PATCH /api/drafts/[id]` with `onlyIfDraft: true` (Batch upload sends it) only updates rows with `ebay_listing_id is null`; on a listed row it changes nothing and returns `200 {alreadyListed, listingId, url}`. The draft editor (no flag) can still edit live items.
+- **Every publish path** (Batch upload, New listing, draft editor List/Finish-on-eBay, Drafts bulk list, the background publish queue) runs `afterListedOnEbay()` (`src/lib/listed-local.ts`): remembers the id, prunes it from the instant-paint Drafts copy, drops the Live/Home copies and the in-tab page cache, fires counts-changed + ebay-changed so open screens reload. Drafts' saved copy also hides anything listed after it was saved.
+- **Auto-import reconcile** (`importOne`): besides the SKU match it now links a draft by Listflow's older auto-SKUs (`listflow-<uuid>` / `listflow<hex>`) and, with no SKU, by exact title + saved within 24 h before eBay's start time (only when exactly one draft fits). Never a second row (unique index unchanged).
+- Tests: `src/lib/listed-leaves-drafts.test.ts` (18). Full suite 1,119 passing, `tsc` clean, `eslint` 0 errors (16 warnings = main), `next build` clean (Google fonts stubbed only in the sandbox build).
+- No migration.
+
+### Live data repaired (Dec 1, 09:13 UTC)
+- drafts 5b77e243-5e88-4345-a691-426b0398340b (Lacoste, eBay 168888305919): already linked/Live; only `ebay_synced_at` re-set to now (was 2026-11-26 23:45:48) so the stale 00:03 re-save no longer counts as a local edit — eBay's version wins on the next eBay-side change. No other rows touched. The other 6 Nov 25 batch items were never published from Listflow (logs) and none shows in the latest sync's not-in-Listflow list, so they stay drafts; if any was listed in the eBay app, auto-import now links it.
+- Sel's phone still has the old recovery copy; with this deploy, opening Batch upload re-checks it and shows the Lacoste item as Listed (or tap "Start fresh").
+
 ## Dec 1, 2026 — eBay legacy-API email, go-live prep, compliance, migration start
 
 ### The eBay email

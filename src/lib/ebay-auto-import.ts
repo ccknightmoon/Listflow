@@ -28,6 +28,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { draftFieldsFromLiveItem, getLiveItem, isEndedStatus, liveItemHash, type LiveItem } from "@/lib/ebay-item";
 import { fetchAllOfListType, isListTypeError, toListing } from "@/lib/ebay-listings";
 import { selectAllRows } from "@/lib/db-pages";
+import { titleWords } from "@/lib/draft-reconcile";
 import {
   CONCURRENCY, DAILY_GETITEM_LIMIT, DISABLED_STATUS, LEASE_MS, MAX_ATTEMPTS, MAX_FAILURES, STEP_BUDGET_MS, STEP_MAX_ITEMS, VERIFY_EVERY_MS,
   importStatusView, isItemId, pickMissing, readImportSettings, saveImportState,
@@ -79,12 +80,57 @@ async function insertImported(db: Db, row: Record<string, unknown>): Promise<{ i
   return { id: null, conflict: false, error: up.error };
 }
 
+/** A draft id hidden in one of Listflow's older automatic SKUs (listflow-<uuid> / listflow<32 hex>). */
+export function draftIdFromListflowSku(sku: string | null | undefined): string | null {
+  const m = /^listflow-?([0-9a-f]{8})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{12})$/i.exec((sku ?? "").trim());
+  return m ? `${m[1]}-${m[2]}-${m[3]}-${m[4]}-${m[5]}`.toLowerCase() : null;
+}
+
+/** How close (before/after eBay's start time) a draft's last save must be to count as "this listing". */
+export const TITLE_LINK_BEFORE_MS = 24 * 3600_000;
+export const TITLE_LINK_AFTER_MS = 15 * 60_000;
+
+/**
+ * Pure: the one unlinked draft that is clearly this listing by title + time
+ * (every title word the same, saved within a day before eBay's start time).
+ * null when none, or when more than one would fit (never guess).
+ */
+export function draftByTitleAndTime(
+  drafts: Array<{ id: string; title: string | null; updated_at: string | null; created_at?: string | null }>,
+  live: Pick<LiveItem, "title" | "startTime">,
+): string | null {
+  const start = live.startTime ? Date.parse(live.startTime) : NaN;
+  const want = titleWords(live.title).join(" ");
+  if (!want || !Number.isFinite(start)) return null;
+  const hits = drafts.filter((d) => {
+    if (titleWords(d.title).join(" ") !== want) return false;
+    const t = Date.parse(d.updated_at ?? d.created_at ?? "");
+    return Number.isFinite(t) && t >= start - TITLE_LINK_BEFORE_MS && t <= start + TITLE_LINK_AFTER_MS;
+  });
+  return hits.length === 1 ? hits[0].id : null;
+}
+
+/** Link an existing unlinked draft to this listing (only if it's still unlinked). */
+async function linkDraft(db: Db, userId: string, draftId: string, live: LiveItem, nowIso: string): Promise<Outcome | null> {
+  const upd = await db.from("drafts").update({ ebay_listing_id: live.itemId, ebay_listed_at: live.startTime ?? nowIso }).eq("id", draftId).eq("user_id", userId).is("ebay_listing_id", null).select("id");
+  if (!upd.error && (upd.data as unknown[] | null)?.length) return { kind: "linked", draftId };
+  if (listingConflict(upd.error)) return { kind: "exists" };
+  return null;
+}
+
 /** Import (or link) one live listing. Idempotent. */
 export async function importOne(db: Db, userId: string, live: LiveItem, nowIso: string): Promise<Outcome> {
   const itemId = live.itemId;
   const existing = await db.from("drafts").select("id").eq("user_id", userId).eq("ebay_listing_id", itemId).limit(1).maybeSingle();
   if (existing.error) return { kind: "error", error: existing.error.message };
   if (existing.data?.id) return { kind: "exists", draftId: existing.data.id as string };
+
+  // Listflow's older automatic SKUs carry the draft id itself.
+  const skuDraftId = draftIdFromListflowSku(live.sku);
+  if (skuDraftId) {
+    const linked = await linkDraft(db, userId, skuDraftId, live, nowIso);
+    if (linked) return linked;
+  }
 
   let sku = live.sku && SKU_RE.test(live.sku) ? live.sku : null;
   if (sku) {
@@ -104,6 +150,19 @@ export async function importOne(db: Db, userId: string, live: LiveItem, nowIso: 
       return { kind: "exists", draftId: row.id };
     } else if (row) {
       sku = null; // that SKU is on another of your items already
+    }
+  }
+
+  // Published from Listflow but the link was never saved, and eBay has no
+  // SKU we recognise: the one unlinked draft with exactly this title, saved
+  // shortly before the listing started, is this item -> link it instead of
+  // making a second copy (Dec 1, 2026).
+  const unlinked = await db.from("drafts").select("id, title, updated_at, created_at").eq("user_id", userId).is("ebay_listing_id", null).is("imported_from_ebay_at", null).limit(1000);
+  if (!unlinked.error) {
+    const hit = draftByTitleAndTime((unlinked.data ?? []) as Array<{ id: string; title: string | null; updated_at: string | null; created_at: string | null }>, live);
+    if (hit) {
+      const linked = await linkDraft(db, userId, hit, live, nowIso);
+      if (linked) return linked;
     }
   }
 

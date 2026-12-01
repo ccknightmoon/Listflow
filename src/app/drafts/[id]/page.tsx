@@ -36,6 +36,7 @@ import AIDisclaimer from "@/components/AIDisclaimer";
 import FinishOnEbaySheet from "@/components/FinishOnEbaySheet";
 import { FINISH_SCHEDULE_DAYS, FEE_NOTE, hasSeenFinishExplainer, markFinishExplainerSeen } from "@/lib/finish-on-ebay";
 import { getListingReadiness } from "@/lib/listing-readiness";
+import { afterListedOnEbay } from "@/lib/listed-local";
 
 const CONDITIONS = [
   "New with tags",
@@ -565,6 +566,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       if (!data.success || !data.listingId) throw new Error(data.error ?? "eBay didn't schedule it");
       await saveDraft({ ebayListingId: String(data.listingId) });
       setListingUrl(data.url ?? null);
+      afterListedOnEbay([id]);
       setCheckResult({ ok: true, text: `Scheduled on eBay${data.scheduledFor ? ` for ${new Date(data.scheduledFor).toLocaleDateString([], { month: "short", day: "numeric" })}` : ""}. Finish it in the eBay app (Selling → Scheduled) or here.` });
       window.dispatchEvent(new Event("listflow:counts-changed"));
     } catch (err) {
@@ -663,7 +665,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       localStorage.removeItem(`heavy-${id}`);
       localStorage.removeItem(`shippingCost-${id}`);
       localStorage.removeItem(`shippingMode-${id}`);
-      window.dispatchEvent(new Event("listflow:counts-changed"));
+      afterListedOnEbay([id]);
       setTimeout(() => router.push("/inventory?status=live"), 1500);
     } catch (err) {
       setError((err as Error).message);

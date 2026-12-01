@@ -40,6 +40,7 @@ import { matchStoreCategoryByKeyword, StoreCategoryLite } from "@/lib/store-cate
 import { estimateShipping, type ShippingMode } from "@/lib/shipping";
 import AIDisclaimer from "@/components/AIDisclaimer";
 import { getListingReadiness } from "@/lib/listing-readiness";
+import { afterListedOnEbay } from "@/lib/listed-local";
 
 const CONDITIONS: Condition[] = [
   "New with tags",
@@ -685,7 +686,7 @@ export default function NewListingPage() {
       setMissingAspectsWarning(missingRequiredAspects.length > 0 ? missingRequiredAspects : null);
       setStoreCategoryWarning(data.storeCategoryWarning ?? null);
       setListedUrl(data.url ?? null);
-      window.dispatchEvent(new Event("listflow:counts-changed"));
+      afterListedOnEbay([draftId]);
       // No auto-redirect here anymore — a seller doing several items in a
       // row in this single-item flow needs a way to stay put and start the
       // next one instead of being bounced to /store after every listing.

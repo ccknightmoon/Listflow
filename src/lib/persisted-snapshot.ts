@@ -43,3 +43,12 @@ export function clearSnapshots(): void {
     // ignore
   }
 }
+
+/** Drop one saved screen copy (the next open loads live). */
+export function dropSnapshot(name: string): void {
+  try {
+    localStorage.removeItem(PREFIX + name);
+  } catch {
+    // ignore
+  }
+}

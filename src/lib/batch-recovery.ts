@@ -21,6 +21,64 @@ export interface BatchRecoverySnapshot {
   shippingCosts?: Record<number, string>;
   shippingModes?: Record<number, string>;
   storeCategoryChoice?: Record<number, StoreCategoryLite | null>;
+  /** Items already on eBay: index -> listing link (absent in older snapshots). */
+  listedUrls?: Record<number, string>;
+}
+
+// ---- Re-checking a recovered batch against the server (Dec 1, 2026) ----
+// A batch saved on the phone is only a hint. Before offering "continue",
+// every item that already has a draft row is looked up on the server: an
+// item that went live (from here, another screen or the eBay app via
+// auto-import) is shown as Listed and never saved over again; a batch with
+// nothing left to list is not offered at all.
+
+export interface DraftServerStatus {
+  id: string;
+  exists: boolean;
+  ebayListingId: string | null;
+}
+
+export interface CheckedRecovery {
+  snapshot: BatchRecoverySnapshot;
+  /** index -> eBay link, for every item that is on eBay. */
+  listed: Record<number, string>;
+  /** Items still to finish (analyzed, not on eBay). */
+  unfinished: number;
+}
+
+/** Pure: which recovered items are on eBay, per the server (plus what the snapshot already knew). */
+export function listedFromServer(draftIds: Record<number, string>, statuses: DraftServerStatus[], known: Record<number, string> = {}): Record<number, string> {
+  const byId = new Map(statuses.map((s) => [s.id, s]));
+  const out: Record<number, string> = {};
+  for (const [k, id] of Object.entries(draftIds ?? {})) {
+    const i = Number(k);
+    const st = byId.get(id);
+    if (st?.ebayListingId) out[i] = `https://www.ebay.com/itm/${st.ebayListingId}`;
+    else if (!st && known[i]) out[i] = known[i]; // not checked (offline): keep what we knew
+  }
+  return out;
+}
+
+/** Pure: analyzed items not on eBay yet. */
+export function unfinishedCount(results: unknown[], listed: Record<number, unknown>): number {
+  return results.filter((r, i) => {
+    const x = (r ?? {}) as { error?: unknown; pending?: unknown };
+    return !x.error && !x.pending && !(i in listed);
+  }).length;
+}
+
+/**
+ * Pure decision: what to restore. null = nothing worth offering (clear it).
+ * A batch still at the upload/grouping step (no results yet) is kept as is.
+ */
+export function checkRecovery(snapshot: BatchRecoverySnapshot | null, statuses: DraftServerStatus[] | null): CheckedRecovery | null {
+  if (!snapshot?.photos?.length) return null;
+  const results = Array.isArray(snapshot.results) ? snapshot.results : [];
+  const listed = statuses ? listedFromServer(snapshot.draftIds ?? {}, statuses, snapshot.listedUrls ?? {}) : { ...(snapshot.listedUrls ?? {}) };
+  if (results.length === 0) return { snapshot, listed, unfinished: 0 };
+  const unfinished = unfinishedCount(results, listed);
+  if (unfinished === 0) return null;
+  return { snapshot, listed, unfinished };
 }
 
 const DB_NAME = "listflow-recovery";

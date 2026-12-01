@@ -61,3 +61,8 @@ export function getPageCache<T>(key: string, maxAgeMs: number = MAX_AGE_MS): T |
 export function setPageCache<T>(key: string, value: T): void {
   cache.set(key, { value, savedAt: Date.now() });
 }
+
+/** Forget everything (e.g. right after a publish, so no screen paints an old draft list). */
+export function clearPageCache(): void {
+  cache.clear();
+}

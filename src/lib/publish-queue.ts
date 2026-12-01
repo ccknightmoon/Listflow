@@ -7,6 +7,8 @@
 // Publishing reuses POST /api/ebay/list, which is idempotent (a draft that
 // already has a live listing returns it instead of listing twice).
 
+import { afterListedOnEbay } from "@/lib/listed-local";
+
 export type PublishStatus = "queued" | "listing" | "listed" | "failed";
 
 export type QueueKind = "publish" | "price";
@@ -63,7 +65,11 @@ export function createPublishQueue(publish: Publisher, concurrency = PUBLISH_CON
         update(item.draftId, { status: "failed", error: r.error ?? "eBay didn't accept this listing.", needsConnect: !!r.connect, needsReconnect: !!r.reconnect, finishedAt: Date.now() });
       } else {
         update(item.draftId, { status: "listed", url: r.url ?? null, finishedAt: Date.now() });
-        if (typeof window !== "undefined") window.dispatchEvent(new Event("listflow:counts-changed"));
+        if (typeof window !== "undefined") {
+          // A publish takes the draft out of every saved copy on the device.
+          if ((item.kind ?? "publish") === "publish") afterListedOnEbay([item.draftId]);
+          else window.dispatchEvent(new Event("listflow:counts-changed"));
+        }
       }
     } catch (e) {
       update(item.draftId, { status: "failed", error: (e as Error).message || "Network error — tap retry.", finishedAt: Date.now() });

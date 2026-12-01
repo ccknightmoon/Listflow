@@ -96,6 +96,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
   }
   const expectedUpdatedAt = body.expectedUpdatedAt;
+  const onlyIfDraft = body.onlyIfDraft === true;
   if (expectedUpdatedAt !== undefined && (typeof expectedUpdatedAt !== "string" || !expectedUpdatedAt)) {
     return NextResponse.json({ error: "Invalid draft version." }, { status: 400 });
   }
@@ -154,6 +155,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const run = (values: Record<string, unknown>) => {
     let q = auth.supabase.from("drafts").update(values).eq("id", id).eq("user_id", auth.user!.id);
     if (expectedUpdatedAt) q = q.eq("updated_at", expectedUpdatedAt);
+    // Draft-only saves (Batch upload's auto/explicit saves) must never touch
+    // an item that is already on eBay: a stale copy of the batch reopened on
+    // the phone used to overwrite the listed item's row (Dec 1, 2026).
+    if (onlyIfDraft) q = q.is("ebay_listing_id", null);
     return q.select().maybeSingle();
   };
   let values: Record<string, unknown> = patch;
@@ -171,6 +176,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ error: "That SKU is already used by another draft. Choose a different SKU." }, { status: 409 });
     }
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+  if (!data && onlyIfDraft) {
+    // Nothing saved. Already listed? Say so (200 + flag, like the eBay
+    // routes, so the caller can mark it listed instead of showing an error).
+    const { data: cur } = await auth.supabase.from("drafts").select("id, ebay_listing_id").eq("id", id).eq("user_id", auth.user.id).maybeSingle();
+    const listingId = (cur as { ebay_listing_id?: string | null } | null)?.ebay_listing_id;
+    if (listingId) {
+      return NextResponse.json({ alreadyListed: true, listingId: String(listingId), url: `https://www.ebay.com/itm/${listingId}` });
+    }
+    if (!cur) return NextResponse.json({ error: "Draft not found" }, { status: 404 });
   }
   if (!data) {
     return NextResponse.json(

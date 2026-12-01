@@ -20,6 +20,7 @@ import { apiFetch } from "@/lib/api";
 import { morphNavigate } from "@/lib/view-transition";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
 import { forgetDeleted, readTombstones, rememberDeleted, withoutDeleted } from "@/lib/deleted-drafts";
+import { afterListedOnEbay, readListed, withoutListed } from "@/lib/listed-local";
 import UndoBar from "@/components/UndoBar";
 import RecycleBinPanel from "@/components/RecycleBinPanel";
 import DraftsOnEbayPanel from "@/components/DraftsOnEbayPanel";
@@ -178,7 +179,8 @@ export default function DraftsView() {
     const snap = loadSnapshot<{ drafts: Draft[]; total: number }>("drafts", 3 * 86_400_000);
     if (!snap || !Array.isArray(snap.value?.drafts) || snap.value.drafts.length === 0) return;
     // A saved copy never brings back a draft deleted on this device.
-    const saved = withoutDeleted(snap.value.drafts, readTombstones());
+    // ...nor one that went live on eBay after this copy was saved.
+    const saved = withoutListed(withoutDeleted(snap.value.drafts, readTombstones()), readListed(), snap.savedAt);
     const hidden = snap.value.drafts.length - saved.length;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- restores the device's saved copy before first paint (localStorage can't be read during server rendering)
     setDrafts(saved);
@@ -468,6 +470,7 @@ export default function DraftsView() {
     // though several items could fail independently in the same batch.
     const failures: { title: string; error: string }[] = [];
     let successCount = 0;
+    const listedIds: string[] = [];
     let doneCount = 0;
 
     // A couple of listings at a time instead of strictly one at a time with
@@ -505,6 +508,9 @@ export default function DraftsView() {
             failures.push({ title: draftTitle, error: data.error ?? "Unknown error" });
           } else {
             successCount++;
+            listedIds.push(id);
+            // Off the screen right away; the reload below confirms it.
+            setDrafts((prev) => prev.filter((d) => d.id !== id));
           }
         } catch {
           failures.push({ title: draftTitle, error: "Network error" });
@@ -532,7 +538,8 @@ export default function DraftsView() {
     }
 
     setListStatus("done");
-    window.dispatchEvent(new Event("listflow:counts-changed"));
+    if (listedIds.length) afterListedOnEbay(listedIds);
+    else window.dispatchEvent(new Event("listflow:counts-changed"));
     await loadDrafts();
     loadNoPriceTotal();
     setTimeout(() => {

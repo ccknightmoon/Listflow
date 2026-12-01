@@ -62,7 +62,8 @@ import { useAiUsageWarning } from "@/lib/use-ai-usage-warning";
 import { getListingReadiness } from "@/lib/listing-readiness";
 import { parseEbayFieldErrors, problemAspectNames } from "@/lib/listing-problems";
 import { isCardLocked, sameGroups, statusAfterEdit, statusAfterListFailure } from "@/lib/batch-card-state";
-import { clearBatchRecovery, loadBatchRecovery, saveBatchRecovery } from "@/lib/batch-recovery";
+import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery, type DraftServerStatus } from "@/lib/batch-recovery";
+import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
 
 interface SlotImage {
@@ -332,7 +333,10 @@ export default function BatchUploadPage() {
   const [listingAll, setListingAll] = useState(false);
   const [batchPaused, setBatchPaused] = useState(false);
   const [batchCancelled, setBatchCancelled] = useState(false);
-  const [recoveredBatch, setRecoveredBatch] = useState(false);
+  // Recovered batch banner: how many items are still to list (0 = none shown).
+  const [recoveredBatch, setRecoveredBatch] = useState<number | false>(false);
+  // Items on eBay, readable synchronously by saves/auto-saves (state can lag a render).
+  const listedRef = useRef<Record<number, true>>({});
   const recoveryHydrated = useRef(false);
   const recoveryWriteTimer = useRef<number | null>(null);
   const [listingAllProgress, setListingAllProgress] = useState<{ done: number; total: number } | null>(null);
@@ -459,8 +463,24 @@ export default function BatchUploadPage() {
 
   useEffect(() => {
     let cancelled = false;
-    void loadBatchRecovery().then((snapshot) => {
+    void loadBatchRecovery().then(async (raw) => {
       if (cancelled) return;
+      // Re-check with the server before offering anything (Dec 1, 2026 bug:
+      // an item listed from here came back as "unfinished" after reopening,
+      // and the stale copy was saved over the listed item's row).
+      const ids = Object.values(raw?.draftIds ?? {}).filter(Boolean);
+      let statuses: DraftServerStatus[] | null = null;
+      if (raw && ids.length) {
+        try {
+          statuses = (await apiFetch<{ items?: DraftServerStatus[] }>(`/api/drafts/status?ids=${encodeURIComponent(ids.join(","))}`)).items ?? null;
+        } catch {
+          statuses = null; // offline: fall back to what this phone knew
+        }
+      }
+      if (cancelled) return;
+      const checked = checkRecovery(raw, statuses);
+      if (raw && !checked) void clearBatchRecovery().catch(() => {});
+      const snapshot = checked?.snapshot ?? null;
       // Only required photos.length to be truthy -- previously this also
       // required snapshot.groups.length, so a crash/close any time
       // between selecting photos and grouping finishing (which the
@@ -493,7 +513,15 @@ export default function BatchUploadPage() {
         if (snapshot.shippingCosts) setShippingCosts(snapshot.shippingCosts);
         // Recovered per-item shipping modes are ignored: calculated-only.
         if (snapshot.storeCategoryChoice) setStoreCategoryChoice(snapshot.storeCategoryChoice);
-        setRecoveredBatch(true);
+        // Items already on eBay come back as Listed (collapsed, never saved
+        // over). Items that already have a draft row aren't auto-saved again
+        // either: the row is the real copy; the seller's next Save/List syncs it.
+        const listed = checked?.listed ?? {};
+        listedRef.current = Object.fromEntries(Object.keys(listed).map((k) => [Number(k), true as const]));
+        setListedUrls(listed);
+        setListStatus(Object.fromEntries(Object.keys(listed).map((k) => [Number(k), "listed" as const])));
+        for (const k of Object.keys(snapshot.draftIds ?? {})) autoSavedForIndex.current.add(Number(k));
+        if (checked && checked.unfinished > 0) setRecoveredBatch(checked.unfinished);
       }
       recoveryHydrated.current = true;
     }).catch(() => {
@@ -520,6 +548,7 @@ export default function BatchUploadPage() {
         shippingCosts,
         shippingModes,
         storeCategoryChoice,
+        listedUrls: Object.fromEntries(Object.entries(listedUrls).filter(([k]) => listStatus[Number(k)] === "listed")),
       }).catch(() => {
         // Draft rows remain the durable fallback if browser recovery storage fails.
       });
@@ -527,7 +556,7 @@ export default function BatchUploadPage() {
     return () => {
       if (recoveryWriteTimer.current !== null) window.clearTimeout(recoveryWriteTimer.current);
     };
-  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, shippingCosts, shippingModes, storeCategoryChoice]);
+  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, shippingCosts, shippingModes, storeCategoryChoice, listedUrls, listStatus]);
 
   // The AI's price for item i (live comps, else the built-in estimate).
   function suggestionFor(i: number): PriceSuggestion {
@@ -577,6 +606,7 @@ export default function BatchUploadPage() {
     setRetryingPricing({});
     autoSavedForIndex.current = new Set();
     autoSavingForIndex.current = new Set();
+    listedRef.current = {};
     draftUpdatedAt.current = {};
     analyzedGroups.current = null;
   }
@@ -1922,6 +1952,8 @@ export default function BatchUploadPage() {
     // PATCH every time after — and handleListOnEbay always calls this
     // first so a listing attempt is always built from what's on screen.
     const silent = opts?.silent ?? false;
+    // Already on eBay: nothing here may overwrite it (edit it from Inventory).
+    if (listedRef.current[index]) return draftIds[index] ?? null;
     if (!silent) {
       setSaveStatus((prev) => ({ ...prev, [index]: "saving" }));
     }
@@ -2037,11 +2069,18 @@ export default function BatchUploadPage() {
 
       let id: string = existingId ?? "";
       if (id) {
-        const data = await apiFetch<{ draft?: { updated_at?: string } }>(`/api/drafts/${id}`, {
+        const data = await apiFetch<{ draft?: { updated_at?: string }; alreadyListed?: boolean; url?: string }>(`/api/drafts/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...payload, expectedUpdatedAt: draftUpdatedAt.current[index] }),
+          body: JSON.stringify({ ...payload, expectedUpdatedAt: draftUpdatedAt.current[index], onlyIfDraft: true }),
         });
+        if (data.alreadyListed) {
+          // It went live (another screen, a lost response, the eBay app):
+          // show it as Listed instead of saving a stale copy over it.
+          markListed(index, id, data.url ?? null);
+          if (!silent) setSaveStatus((prev) => ({ ...prev, [index]: "saved" }));
+          return id;
+        }
         if (data.draft?.updated_at) draftUpdatedAt.current[index] = data.draft.updated_at;
       } else {
         const data = await apiFetch<{ draft?: { id?: string; updated_at?: string } }>("/api/drafts", {
@@ -2097,7 +2136,7 @@ export default function BatchUploadPage() {
   // the draft row; it never lists anything on eBay.
   useEffect(() => {
     results.forEach((r, i) => {
-      if (r.pending || r.error) return;
+      if (r.pending || r.error || listedRef.current[i]) return;
       if (autoSavedForIndex.current.has(i) || autoSavingForIndex.current.has(i)) return;
       autoSavingForIndex.current.add(i);
       void handleSaveDraft(i, { silent: true }).then((draftId) => {
@@ -2119,6 +2158,17 @@ export default function BatchUploadPage() {
     // saved, not a snapshot frozen at some earlier dependency list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [results]);
+
+  // One place that turns an item into "Listed": collapses its card, keeps it
+  // out of every later save, drops it from the device's saved draft copies
+  // and refreshes Home / Inventory.
+  function markListed(index: number, draftId: string, url: string | null) {
+    listedRef.current[index] = true;
+    setListStatus((prev) => ({ ...prev, [index]: "listed" }));
+    if (url) setListedUrls((prev) => ({ ...prev, [index]: url }));
+    setSelected((prev) => { if (!prev[index]) return prev; const n = { ...prev }; delete n[index]; return n; });
+    afterListedOnEbay([draftId]);
+  }
 
   // prepareOnly: run the readiness checks + save the draft and return its
   // id, without publishing (used by the background "List all").
@@ -2197,7 +2247,8 @@ export default function BatchUploadPage() {
       });
       if (data.connect) { setNeedsEbayConnect(true); throw new Error(data.error ?? "Listing failed"); }
       if (data.reconnect) { setNeedsEbayReconnect(true); throw new Error(data.error ?? "Listing failed"); }
-      setListStatus((prev) => ({ ...prev, [index]: "listed" }));
+      if (data.error) throw new Error(data.error);
+      markListed(index, id, data.url ?? null);
       const missingRequiredAspects = data.missingRequiredAspects ?? [];
       if (missingRequiredAspects.length > 0) {
         setListMissingAspects((prev) => ({
@@ -2205,13 +2256,9 @@ export default function BatchUploadPage() {
           [index]: [...missingRequiredAspects],
         }));
       }
-      if (data.url) {
-        setListedUrls((prev) => ({ ...prev, [index]: data.url as string }));
-      }
       if (data.storeCategoryWarning) {
         setListStoreCategoryWarnings((prev) => ({ ...prev, [index]: data.storeCategoryWarning as string }));
       }
-      window.dispatchEvent(new Event("listflow:counts-changed"));
       if (batchJobId && batchJobItemId) {
         void apiFetch(`/api/batch-jobs/${batchJobId}/items/${batchJobItemId}`, {
           method: "PATCH",
@@ -2369,6 +2416,7 @@ export default function BatchUploadPage() {
           const idx = Number(idxStr);
           if (!it) continue;
           const st = it.status === "listed" ? "listed" : it.status === "failed" ? "error" : "listing";
+          if (st === "listed") listedRef.current[idx] = true;
           if (next[idx] !== st) { next[idx] = st; changed = true; }
         }
         return changed ? next : prev;
@@ -2383,6 +2431,18 @@ export default function BatchUploadPage() {
         return changed ? next : prev;
       });
     };
+    const syncUrls = () => {
+      const byDraft = new Map(queue.getItems().map((it) => [it.draftId, it]));
+      setListedUrls((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const [idxStr, draftId] of Object.entries(draftIds)) {
+          const it = byDraft.get(draftId);
+          if (it?.status === "listed" && it.url && next[Number(idxStr)] !== it.url) { next[Number(idxStr)] = it.url; changed = true; }
+        }
+        return changed ? next : prev;
+      });
+    };
     const syncSpans = () => {
       const mine = new Set(Object.values(draftIds));
       const spans = queue
@@ -2392,12 +2452,15 @@ export default function BatchUploadPage() {
       setPublishSpans((prev) => (prev.length === spans.length && prev.every((p, k) => p.end === spans[k].end) ? prev : spans));
     };
     sync();
+    syncUrls();
     syncSpans();
     const unsubA = queue.subscribe(sync);
     const unsubB = queue.subscribe(syncSpans);
+    const unsubC = queue.subscribe(syncUrls);
     return () => {
       unsubA();
       unsubB();
+      unsubC();
     };
   }, [draftIds]);
 
@@ -2553,9 +2616,11 @@ export default function BatchUploadPage() {
         </div>
       )}
 
-      {recoveredBatch && (
+      {recoveredBatch !== false && recoveredBatch > 0 && results.some((r, i) => !r.error && !r.pending && listStatus[i] !== "listed") && (
         <div className="card p-3 mb-4 text-sm flex items-center justify-between gap-3" style={{ background: "var(--warning-bg)", borderColor: "var(--warning-border)" }}>
-          <span>Recovered an unfinished batch from this browser.</span>
+          <span>
+            {(() => { const n = results.filter((r, i) => !r.error && !r.pending && listStatus[i] !== "listed").length; return `${n} item${n === 1 ? "" : "s"}`; })()} from your last batch still to list (checked with Listflow — items already on eBay show as Listed).
+          </span>
           <button type="button" onClick={discardRecoveredBatch} className="underline font-medium whitespace-nowrap">
             Start fresh
           </button>
@@ -3297,6 +3362,40 @@ export default function BatchUploadPage() {
             const groupPhotos = group.map((idx) => photos[idx]?.previewUrl).filter(Boolean) as string[];
             const status = saveStatus[i] ?? "idle";
 
+            // Listed: the card closes to one line. It's no longer a draft and
+            // can't be edited or saved from here (edit it from Inventory → Live).
+            if (listStatus[i] === "listed") {
+              return (
+                <div key={i} id={`result-item-${i}`} className="card p-3" data-listed="true">
+                  <div className="flex items-center gap-3">
+                    {groupPhotos[0] && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={groupPhotos[0]} alt="" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold flex items-center gap-1" style={{ color: "var(--success)" }}>
+                        <Check className="w-4 h-4" /> Listed ✓
+                      </p>
+                      <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>{result.suggestedTitle || `Item ${i + 1}`}</p>
+                    </div>
+                    {listedUrls[i] && (
+                      <a href={listedUrls[i]} target="_blank" rel="noopener noreferrer" className="text-xs underline font-medium whitespace-nowrap">
+                        View on eBay
+                      </a>
+                    )}
+                  </div>
+                  {listMissingAspects[i]?.length > 0 && (
+                    <p className="text-xs mt-2" style={{ color: "var(--warning-border)" }}>
+                      eBay wants these fields for this category: <strong>{listMissingAspects[i].join(", ")}</strong>. Add them on eBay.
+                    </p>
+                  )}
+                  {listStoreCategoryWarnings[i] && (
+                    <p className="text-xs mt-2" style={{ color: "var(--warning-border)" }}>{listStoreCategoryWarnings[i]}</p>
+                  )}
+                </div>
+              );
+            }
+
             if (result.pending) {
               return (
                 <div key={i} id={`result-item-${i}`} className="card overflow-hidden">
@@ -3760,40 +3859,20 @@ export default function BatchUploadPage() {
                       )}
                     </p>
                   )}
-                  {listStatus[i] === "listed" && listMissingAspects[i]?.length > 0 && (
-                    <p className="text-xs mb-2" style={{ color: "var(--warning-border)" }}>
-                      Listed, but eBay wants these fields for this category and the AI
-                      couldn&apos;t tell: <strong>{listMissingAspects[i].join(", ")}</strong>.
-                      {listedUrls[i] && (
-                        <>
-                          {" "}
-                          <a href={listedUrls[i]} target="_blank" rel="noopener noreferrer" className="underline font-medium">
-                            Open the listing on eBay to add them →
-                          </a>
-                        </>
-                      )}
-                    </p>
-                  )}
-                  {listStatus[i] === "listed" && listStoreCategoryWarnings[i] && (
-                    <p className="text-xs mb-2" style={{ color: "var(--warning-border)" }}>{listStoreCategoryWarnings[i]}</p>
-                  )}
-
                   {checkStatus[i] && (
                     <p className="text-xs mb-2" role="status" style={{ color: checkStatus[i].state === "error" ? "var(--danger)" : checkStatus[i].state === "ok" ? "var(--success)" : "var(--text-secondary)" }}>
                       {checkStatus[i].state === "checking" ? "Checking with eBay (nothing is listed)…" : checkStatus[i].message}
                     </p>
                   )}
-                  {listStatus[i] !== "listed" && (
-                    <button
-                      type="button"
-                      onClick={() => void handleCheckWithEbay(i)}
-                      disabled={locked || listingAll || checkStatus[i]?.state === "checking"}
-                      className="btn w-full mb-2 text-xs"
-                    >
-                      {checkStatus[i]?.state === "checking" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                      Check with eBay
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleCheckWithEbay(i)}
+                    disabled={locked || listingAll || checkStatus[i]?.state === "checking"}
+                    className="btn w-full mb-2 text-xs"
+                  >
+                    {checkStatus[i]?.state === "checking" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                    Check with eBay
+                  </button>
                   <div className="flex gap-2">
                     <button
                       onClick={() => handleSaveDraft(i)}
@@ -3811,17 +3890,15 @@ export default function BatchUploadPage() {
                     </button>
                     <button
                       onClick={() => handleListOnEbay(i)}
-                      disabled={listStatus[i] === "saving" || listStatus[i] === "listing" || listStatus[i] === "listed" || listingAll}
+                      disabled={listStatus[i] === "saving" || listStatus[i] === "listing" || listingAll}
                       className="btn btn-primary flex-1"
                     >
                       {(listStatus[i] === "saving" || listStatus[i] === "listing") ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : listStatus[i] === "listed" ? (
-                        <Check className="w-4 h-4" />
                       ) : (
                         <Upload className="w-4 h-4" />
                       )}
-                      {listStatus[i] === "saving" ? "Saving..." : listStatus[i] === "listing" ? "Listing..." : listStatus[i] === "listed" ? "Listed!" : "List on eBay"}
+                      {listStatus[i] === "saving" ? "Saving..." : listStatus[i] === "listing" ? "Listing..." : "List on eBay"}
                     </button>
                   </div>
                 </div>
