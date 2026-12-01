@@ -177,3 +177,89 @@ export function SmartRelistSettings() {
     </>
   );
 }
+
+type BundlePreview = {
+  live?: boolean;
+  reason?: string;
+  plan?: { offers: Array<{ buyer: string; items: Array<{ listingId: string; title: string; price: number }>; listTotal: number; bundlePrice: number; percentOff: number; message: string }>; skipped: Array<{ buyer: string; reason: string }> };
+  labels?: Record<string, string>;
+};
+
+export function BundleOffersView({ enabled, percentOff, onEnabled, onPercent, preview, onPreview, onSend, busy, note }: {
+  enabled: boolean; percentOff: number; onEnabled: (v: boolean) => void; onPercent: (p: number) => void;
+  preview: BundlePreview | null; onPreview: () => void; onSend: (buyers: string[]) => void; busy: boolean; note: string | null;
+}) {
+  const offers = preview?.plan?.offers ?? [];
+  return (
+    <div>
+      <Row
+        title="Bundle offers to recent buyers"
+        sub="Once per buyer (at most every 30 days), a friendly eBay message suggesting up to 3 of your live items like what they bought, at a bundle price via eBay's “Request total”. Never below each item's offer floor or cost; items with neither are left out. Off by default."
+        checked={enabled}
+        onChange={onEnabled}
+      />
+      <label className="text-xs flex items-center gap-2 py-1">
+        Bundle discount
+        <select className="input py-1 w-20" value={percentOff} onChange={(e) => onPercent(Number(e.target.value))} aria-label="Bundle discount">
+          {[5, 10, 15, 20].map((p) => <option key={p} value={p}>{p}%</option>)}
+        </select>
+      </label>
+      <button type="button" className="btn text-xs px-3 py-1.5 mt-1" onClick={onPreview} disabled={busy}>Preview bundle offers</button>
+      {preview?.reason && <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>{preview.reason}</p>}
+      {preview?.plan && (
+        <div className="mt-2 text-xs flex flex-col gap-2" data-testid="bundle-preview">
+          <p className="font-medium">{offers.length} buyer(s) would get an offer now.</p>
+          {offers.slice(0, 10).map((o) => (
+            <div key={o.buyer} className="card p-2">
+              <p className="font-medium">{o.buyer}: {o.items.length} items, ${o.listTotal.toFixed(2)} → ${o.bundlePrice.toFixed(2)} ({o.percentOff}% off)</p>
+              <p className="whitespace-pre-line" style={{ color: "var(--text-secondary)" }}>{o.message}</p>
+            </div>
+          ))}
+          {preview.plan.skipped.slice(0, 8).map((x) => <p key={x.buyer} style={{ color: "var(--text-secondary)" }}>Skipped {x.buyer}: {preview.labels?.[x.reason] ?? x.reason}</p>)}
+          {offers.length > 0 && (
+            <button type="button" className="btn btn-primary text-xs px-3 py-1.5 self-start" disabled={busy || !enabled || !preview.live} onClick={() => onSend(offers.map((o) => o.buyer))}>
+              Send these {offers.length} now
+            </button>
+          )}
+          {offers.length > 0 && (!enabled || !preview.live) && <p style={{ color: "var(--text-secondary)" }}>{!enabled ? "Turn the switch on to send." : "The server switch BUNDLE_OFFERS_ENABLED isn't on yet (Vercel)."}</p>}
+        </div>
+      )}
+      {note && <p className="text-xs mt-1">{note}</p>}
+    </div>
+  );
+}
+
+export function BundleOffersSettings() {
+  const { s, save, msg } = useV3Settings();
+  const [preview, setPreview] = useState<BundlePreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const load = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      setPreview(await (await fetch("/api/automation/bundle-offers")).json());
+    } catch {
+      setNote("Couldn't load the preview.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const send = async (buyers: string[]) => {
+    if (!(await confirmAction({ title: `Send ${buyers.length} bundle offer message(s) on eBay?`, message: "Each buyer gets the message shown in the preview, once.", confirmLabel: "Send" }))) return;
+    setBusy(true);
+    try {
+      const j = await (await fetch("/api/automation/bundle-offers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ buyers }) })).json();
+      setNote(j.reason ?? `Sent ${j.sent ?? 0}${j.failed ? `, ${j.failed} failed` : ""}.`);
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <BundleOffersView enabled={s.bundleOffers.enabled} percentOff={s.bundleOffers.percentOff} onEnabled={(v) => save("bundleOffers", { ...s.bundleOffers, enabled: v })} onPercent={(p) => save("bundleOffers", { ...s.bundleOffers, percentOff: p })} preview={preview} onPreview={load} onSend={send} busy={busy} note={note} />
+      {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
+    </>
+  );
+}

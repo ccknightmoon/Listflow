@@ -41,3 +41,15 @@ describe("Smart relisting card", () => {
     expect(html).toContain("SMART_RELIST_ENABLED");
   });
 });
+
+import { BundleOffersView } from "./V3Settings";
+describe("Bundle offers card", () => {
+  it("off by default, says floors/costs are respected, shows the exact message in preview", () => {
+    const preview = { live: true, plan: { offers: [{ buyer: "anna", items: [], listTotal: 60, bundlePrice: 54, percentOff: 10, message: "Hi anna, thank you" }], skipped: [] } };
+    const html = renderToString(createElement(BundleOffersView, { enabled: false, percentOff: 10, onEnabled: () => {}, onPercent: () => {}, preview, onPreview: () => {}, onSend: () => {}, busy: false, note: null }));
+    expect(html).toContain('aria-checked="false"');
+    expect(html).toContain("Never below each item");
+    expect(html).toContain("Hi anna, thank you");
+    expect(html).toContain("Turn the switch on to send.");
+  });
+});

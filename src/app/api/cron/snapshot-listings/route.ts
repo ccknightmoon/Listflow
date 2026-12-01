@@ -13,6 +13,7 @@ import { autoOffersLive } from "@/lib/auto-offers";
 import { runAutoOffers } from "@/lib/auto-offers-server";
 import { envOn, runAging } from "@/lib/aging-server";
 import { runSmartRelist, smartRelistLive } from "@/lib/smart-relist-server";
+import { runBundleOffers, bundleOffersLive } from "@/lib/bundle-offers-server";
 import { runSelfCheck } from "@/lib/self-check";
 import { logAppEvent, purgeOldEvents } from "@/lib/app-events";
 
@@ -164,6 +165,20 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Bundle offers to recent buyers (release/v3): setting + BUNDLE_OFFERS_ENABLED=1 (re-checked inside).
+  const bundles: Array<{ userId: string; sent?: number; failed?: number; reason?: string }> = [];
+  if (bundleOffersLive()) {
+    for (const row of rows) {
+      try {
+        const connection = { userId: row.user_id, ebayUserId: row.ebay_user_id, refreshToken: decryptToken(row.encrypted_refresh_token), grantedScopes: (row as { granted_scopes?: string | null }).granted_scopes ?? null, policies: {} };
+        const r = await runBundleOffers({ db: supabase, connection }, row.user_id, { send: true });
+        bundles.push({ userId: row.user_id, sent: r.sent, failed: r.failed, reason: r.reason });
+      } catch (e) {
+        bundles.push({ userId: row.user_id, reason: (e as Error).message });
+      }
+    }
+  }
+
   // Weekly backup piggybacks on this daily cron (the free plan's two cron
   // slots are both used). Runs only when the last backup is ~a week old.
   const backup = await maybeRunWeeklyBackup(supabase, {
@@ -175,5 +190,5 @@ export async function GET(req: NextRequest) {
     },
   }).catch((e) => ({ ran: false, reason: (e as Error).message }));
 
-  return NextResponse.json({ date: today, results, selfCheck, autoOffers, aging, relists, backup });
+  return NextResponse.json({ date: today, results, selfCheck, autoOffers, aging, relists, bundles, backup });
 }

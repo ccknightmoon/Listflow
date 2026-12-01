@@ -38,7 +38,7 @@ import AppHealth from "@/components/AppHealth";
 import StorageSettingsCard from "@/components/StorageSettings";
 import ShippingPresetsCard from "@/components/ShippingPresets";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
-import { PhotoFixSettings, AiHistorySettings, SmartRelistSettings } from "@/components/V3Settings";
+import { PhotoFixSettings, AiHistorySettings, SmartRelistSettings, BundleOffersSettings } from "@/components/V3Settings";
 import AutoImportSettings from "@/components/AutoImportSettings";
 import PhotoCleanupSettings from "@/components/PhotoCleanupSettings";
 import { setStoreIntroCache } from "@/components/StoreIntroHint";
@@ -1148,6 +1148,9 @@ export default function SettingsPage() {
         <AutomationSettings />
         <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
           <SmartRelistSettings />
+        </div>
+        <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
+          <BundleOffersSettings />
         </div>
       </SettingsSection>
 
