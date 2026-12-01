@@ -24,11 +24,17 @@ export function isValidSubscription(s: unknown): s is { endpoint: string; keys: 
 }
 
 export async function sendSaleAlerts(db: SupabaseClient, userId: string, items: SaleAlertItem[], send = webpush.sendNotification): Promise<number> {
-  if (!items.length || !pushConfigured()) return 0;
+  if (!items.length) return 0;
+  return sendPush(db, userId, saleAlertPayload(items), send);
+}
+
+/** Any notification to every device the seller turned alerts on for. Returns how many got it. */
+export async function sendPush(db: SupabaseClient, userId: string, message: { title: string; body: string; url: string }, send = webpush.sendNotification): Promise<number> {
+  if (!pushConfigured()) return 0;
   const { data, error } = await db.from("push_subscriptions").select("id, endpoint, p256dh, auth").eq("user_id", userId).limit(20);
   if (error || !data?.length) return 0;
   webpush.setVapidDetails(process.env.VAPID_SUBJECT || "mailto:support@listflow.app", process.env.VAPID_PUBLIC_KEY!, process.env.VAPID_PRIVATE_KEY!);
-  const payload = JSON.stringify(saleAlertPayload(items));
+  const payload = JSON.stringify(message);
   let sent = 0;
   for (const s of data) {
     try {

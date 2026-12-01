@@ -89,3 +89,16 @@ export async function sendBackupEmail(args: { to: string; filename: string; cont
     return { success: false, error: (err as Error).message };
   }
 }
+
+/** Weekly summary (release/v3), only when the seller turned the email on. */
+export async function sendWeeklyEmail(args: { to: string; subject: string; text: string }): Promise<{ success: boolean; error?: string }> {
+  const resend = getClient();
+  if (!resend) return { success: false, error: "RESEND_API_KEY is not configured." };
+  try {
+    const { error } = await resend.emails.send({ from: "Listflow <onboarding@resend.dev>", to: args.to, subject: args.subject, text: args.text });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: (err as Error).message };
+  }
+}

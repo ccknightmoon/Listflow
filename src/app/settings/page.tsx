@@ -38,7 +38,7 @@ import AppHealth from "@/components/AppHealth";
 import StorageSettingsCard from "@/components/StorageSettings";
 import ShippingPresetsCard from "@/components/ShippingPresets";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
-import { PhotoFixSettings, AiHistorySettings, SmartRelistSettings, BundleOffersSettings } from "@/components/V3Settings";
+import { PhotoFixSettings, AiHistorySettings, SmartRelistSettings, BundleOffersSettings, WeeklySummarySettings } from "@/components/V3Settings";
 import AutoImportSettings from "@/components/AutoImportSettings";
 import PhotoCleanupSettings from "@/components/PhotoCleanupSettings";
 import { setStoreIntroCache } from "@/components/StoreIntroHint";
@@ -1152,6 +1152,10 @@ export default function SettingsPage() {
         <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
           <BundleOffersSettings />
         </div>
+      </SettingsSection>
+
+      <SettingsSection delay="d8" title="Weekly summary" description="Your week in one look." icon={Activity}>
+        <WeeklySummarySettings />
       </SettingsSection>
 
       <SettingsSection delay="d8" title="AI" description="How the AI fills new items." icon={Sparkles}>

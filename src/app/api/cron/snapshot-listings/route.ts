@@ -14,6 +14,7 @@ import { runAutoOffers } from "@/lib/auto-offers-server";
 import { envOn, runAging } from "@/lib/aging-server";
 import { runSmartRelist, smartRelistLive } from "@/lib/smart-relist-server";
 import { runBundleOffers, bundleOffersLive } from "@/lib/bundle-offers-server";
+import { maybeSendWeekly } from "@/lib/weekly-summary-server";
 import { runSelfCheck } from "@/lib/self-check";
 import { logAppEvent, purgeOldEvents } from "@/lib/app-events";
 
@@ -179,6 +180,17 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Weekly summary email/push (release/v3): only sellers who turned it on, Mondays.
+  const weekly: Array<{ userId: string; email?: boolean; push?: number; skipped?: string }> = [];
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || `https://${req.headers.get("host") ?? "listflow.app"}`;
+  for (const row of rows) {
+    try {
+      weekly.push({ userId: row.user_id, ...(await maybeSendWeekly(supabase, row.user_id, appUrl)) });
+    } catch (e) {
+      weekly.push({ userId: row.user_id, skipped: (e as Error).message });
+    }
+  }
+
   // Weekly backup piggybacks on this daily cron (the free plan's two cron
   // slots are both used). Runs only when the last backup is ~a week old.
   const backup = await maybeRunWeeklyBackup(supabase, {
@@ -190,5 +202,5 @@ export async function GET(req: NextRequest) {
     },
   }).catch((e) => ({ ran: false, reason: (e as Error).message }));
 
-  return NextResponse.json({ date: today, results, selfCheck, autoOffers, aging, relists, bundles, backup });
+  return NextResponse.json({ date: today, results, selfCheck, autoOffers, aging, relists, bundles, weekly, backup });
 }

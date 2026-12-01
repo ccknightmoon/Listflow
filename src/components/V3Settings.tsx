@@ -263,3 +263,15 @@ export function BundleOffersSettings() {
     </>
   );
 }
+
+export function WeeklySummarySettings() {
+  const { s, save, msg } = useV3Settings();
+  return (
+    <div>
+      <p className="text-xs mb-1" style={{ color: "var(--text-secondary)" }}>Always in the app: Business → This week. Optional on Mondays:</p>
+      <Row title="Email me the weekly summary" sub="What sold, profit, what's stuck and what to source more of, to your account email. Off by default." checked={s.weeklySummary.email} onChange={(v) => save("weeklySummary", { ...s.weeklySummary, email: v })} />
+      <Row title="Phone notification" sub="A one-line summary on the devices where you turned on Sold! alerts. Off by default." checked={s.weeklySummary.push} onChange={(v) => save("weeklySummary", { ...s.weeklySummary, push: v })} />
+      {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
+    </div>
+  );
+}

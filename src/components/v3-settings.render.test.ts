@@ -65,3 +65,16 @@ describe("Pricing coach list", () => {
     expect(renderToString(createElement(CoachList, { flags: [], onAdjust: () => {}, onDismiss: () => {}, busyId: null }))).toContain("Nothing stands out");
   });
 });
+
+import { WeeklyView } from "./business/WeeklyPanel";
+import { buildWeeklySummary } from "@/lib/weekly-summary";
+describe("This week panel", () => {
+  it("shows sold/profit, says which costs are missing, stuck and source-more lists", () => {
+    const now = Date.parse("2026-12-07T12:00:00Z");
+    const s = buildWeeklySummary([{ title: "Nike Hoodie", price: 40, fee: 5, cost: null, brand: "Nike", itemType: "Hoodie", soldAt: "2026-12-05T00:00:00Z" }], [{ title: "Old tee", price: 20, listedAt: "2026-09-01T00:00:00Z", brand: null, itemType: null }], now);
+    const html = renderToString(createElement(WeeklyView, { s }));
+    expect(html).toContain("Nike Hoodie");
+    expect(html).toContain("no cost entered");
+    expect(html).toContain("Old tee");
+  });
+});
