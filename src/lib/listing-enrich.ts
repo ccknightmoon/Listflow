@@ -13,6 +13,7 @@ import { buildAspectSchema, parseSchemaAnswer } from "@/lib/aspect-schema";
 import { ensureSubjectInTitle, seoTitle, titleIssues } from "@/lib/seo-title";
 import { isBlankBrand, titleSubject } from "@/lib/title-subject";
 import { tightenSummary } from "@/lib/description-tighten";
+import { readTapeMeasurements, measurementFlagIssues, type MeasurementFlag, type TapeResult } from "@/lib/tape-measurements";
 import { assessConfidence, type Confidence } from "@/lib/confidence";
 import { chooseCategory } from "@/lib/ebay-category";
 import { classifyGarment, consistencyIssues, dedupeAspects, defsForKind, measurementKeysFor, PHOTO_ONLY_ASPECTS, sanitizeForItem, type GarmentKind } from "@/lib/garment";
@@ -37,7 +38,20 @@ export interface EnrichedListing {
   missingRequired: string[];
   aspectDefs: AspectDef[];
   measurementsList: Measurement[];
+  /** Tape-measure reading: 0–1 per filled value; flagged ones were left blank. */
+  measurementConfidence?: TapeResult["confidence"];
+  measurementFlags?: MeasurementFlag[];
+  tapeDetected?: boolean;
   suggestedTitle: string;
+}
+
+/** The old top-level fields (pitToPit/length/waist/inseam) follow the trusted values only. */
+function withTrustedTopLevel(v: Vision, ms: Measurement[]): Vision {
+  const fmt = (k: Measurement["key"]) => {
+    const m = ms.find((x) => x.key === k);
+    return m ? `${m.inches}${m.approx ? " approx" : ""}` : "";
+  };
+  return { ...v, pitToPit: fmt("pitToPit"), length: fmt("length"), waist: fmt("waist"), inseam: fmt("inseam") };
 }
 
 type Vision = Record<string, unknown>;
@@ -228,7 +242,9 @@ export async function enrichListing(apiKey: string, v: Vision): Promise<Enriched
 
   // Measurements only for this kind of garment (no inseam on a top).
   const allowedKeys = measurementKeysFor(kind);
-  const ms = visionMeasurements(v).filter((m) => allowedKeys.size === 0 || allowedKeys.has(m.key));
+  // Tape-measure photos: only confident, plausible values are filled; the rest is left blank and flagged.
+  const tape = readTapeMeasurements(v, allowedKeys);
+  const ms = tape.measurements;
   const evidence = vintageEvidence(v);
 
   const photoFeatures = [...(visionSpecifics(v)["Features"] ?? []), ...(visionSpecifics(v)["Accents"] ?? [])];
@@ -272,7 +288,7 @@ export async function enrichListing(apiKey: string, v: Vision): Promise<Enriched
   const rejected = [...baseMerge.dropped, ...merged0.dropped]
     .filter((d) => defs.some((x) => x.name === d.name && x.mode === "SELECTION_ONLY"))
     .map((d) => `${d.name}: "${d.value}" isn't one of eBay's values — pick one from the list.`);
-  const issues = [...consistencyIssues({ title: titleForCategory, kind, categoryPath: cat?.categoryPath ?? null, aspects: merged.aspects, measurementKeys: ms.map((m) => m.key) }), ...new Set(rejected)];
+  const issues = [...measurementFlagIssues(tape), ...consistencyIssues({ title: titleForCategory, kind, categoryPath: cat?.categoryPath ?? null, aspects: merged.aspects, measurementKeys: ms.map((m) => m.key) }), ...new Set(rejected)];
   if (cat?.needsReview) issues.unshift("Couldn't find an eBay category that clearly fits this item — please choose one.");
   // SEO title from the validated specifics (never contradicts them); the
   // AI's own title only if the specifics are too thin to build one.
@@ -291,6 +307,9 @@ export async function enrichListing(apiKey: string, v: Vision): Promise<Enriched
     missingRequired: merged.missingRequired,
     aspectDefs: defsForClient(defs),
     measurementsList: ms,
+    measurementConfidence: tape.confidence,
+    measurementFlags: tape.flags,
+    tapeDetected: tape.tapeDetected,
     suggestedTitle: finalTitle,
     evidence: evWithSubject,
     confidence: assessConfidence({
@@ -339,13 +358,23 @@ export async function enrichVisionResult(
       vintageEvidence: vintageEvidence(v0),
     }),
   };
-  const lines = measurementLines(visionMeasurements(v));
-  if (!runWithEbay) return { ...v, suggestedTitle: visionOnlyTitle(v), measurementLines: lines };
+  // Without eBay (no garment kind yet) the same confidence rules apply to every measurement.
+  const tape = readTapeMeasurements(v, new Set());
+  const plain = () => ({
+    ...withTrustedTopLevel(v, tape.measurements),
+    suggestedTitle: visionOnlyTitle(v),
+    measurementsList: tape.measurements,
+    measurementLines: measurementLines(tape.measurements),
+    measurementConfidence: tape.confidence,
+    measurementFlags: tape.flags,
+    tapeDetected: tape.tapeDetected,
+  });
+  if (!runWithEbay) return plain();
   try {
     const e = await runWithEbay(() => enrichListing(apiKey, v));
-    return { ...v, ...e, measurementLines: measurementLines(e.measurementsList) };
+    return { ...withTrustedTopLevel(v, e.measurementsList), ...e, measurementLines: measurementLines(e.measurementsList) };
   } catch {
-    return { ...v, suggestedTitle: visionOnlyTitle(v), measurementLines: lines };
+    return plain();
   }
 }
 

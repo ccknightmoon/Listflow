@@ -51,6 +51,11 @@ export interface AiResult {
   aspectDefs?: import("./item-specifics").AspectDef[];
   measurementsList?: import("./item-specifics").Measurement[];
   measurementLines?: string[];
+  /** Tape-measure reading (src/lib/tape-measurements.ts): 0–1 per filled value. */
+  measurementConfidence?: Partial<Record<import("./item-specifics").Measurement["key"], number>>;
+  /** Values left blank on purpose (tape unclear / implausible / no tape photo). */
+  measurementFlags?: import("./tape-measurements").MeasurementFlag[];
+  tapeDetected?: boolean;
 }
 
 /** What's stored in drafts.item_specifics (migration 027). */

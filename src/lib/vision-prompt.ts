@@ -68,6 +68,7 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
   "characterFamily": "that character's franchise, e.g. 'Disney', 'Marvel'. Never a sports team. Empty if none.",
   "yearManufactured": "decade range only if a date/copyright/date code is visible — one of: Pre-1960, 1960-1969, 1970-1979, 1980-1989, 1990-1999, 2000-2009, 2010-2019, 2020-2029. Else empty.",
   "season": "comma-separated, each one of: Fall, Winter, Spring, Summer, All Seasons — e.g. 'Fall, Winter' for outerwear. Never combine with a slash.",
+  "tapePhotos": "array of the photo numbers (0-based, in order) that show a measuring tape laid on the item; [] if none",
   "measurements": {
     "pitToPit": "TOPS — armpit to armpit from the tape, e.g. '22' (inches). Add ' approx' if the tape is hard to read. Empty if no tape photo.",
     "length": "TOPS — top of shoulder/collar seam to bottom hem",
@@ -78,6 +79,7 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
     "rise": "BOTTOMS — crotch seam to top of waistband",
     "legOpening": "BOTTOMS — hem width laid flat"
   },
+  "measurementConfidence": "object with the SAME keys you filled in 'measurements', each a number 0-1: how sure you are of the number where the tape meets the garment edge. 0.9+ = tape numbers clearly legible at the edge; 0.6-0.9 = readable but angled/blurry or the tape isn't quite at the seam; below 0.6 = guessed. Read the inch mark AT the garment's edge (not where the tape ends); halves/quarters count (e.g. 21.5). Pants waist laid flat: report the DOUBLED (full) waist. Rise = crotch seam to top of waistband; inseam = crotch seam to hem.",
   "specifics": {
     "Closure": "e.g. Zip, Button, Snap, Pullover, Hook & Loop — if visible",
     "Features": "comma-separated visible features, e.g. 'Pockets, Hood, Lined, Adjustable Cuffs, Embroidered Logo'",
