@@ -53,3 +53,15 @@ describe("Bundle offers card", () => {
     expect(html).toContain("Turn the switch on to send.");
   });
 });
+
+import { CoachList } from "./business/PricingCoachPanel";
+describe("Pricing coach list", () => {
+  it("shows the reason, the suggestion and one-tap Adjust; empty = reassuring line", () => {
+    const f = { listingId: "1", draftId: "d", title: "Nike Hoodie", price: 59, suggested: 37.99, soldCount: 3, soldMedian: 34, soldLow: 30, soldHigh: 38, overBy: 74, reason: "You sold 3 like this" };
+    const html = renderToString(createElement(CoachList, { flags: [f], onAdjust: () => {}, onDismiss: () => {}, busyId: null }));
+    expect(html).toContain("You sold 3 like this");
+    expect(html).toContain("37.99");
+    expect(html).toContain("Adjust");
+    expect(renderToString(createElement(CoachList, { flags: [], onAdjust: () => {}, onDismiss: () => {}, busyId: null }))).toContain("Nothing stands out");
+  });
+});
