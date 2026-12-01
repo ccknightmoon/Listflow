@@ -1,5 +1,32 @@
 # Listflow — change notes
 
+## Dec 1, 2026 — eBay legacy-API email, go-live prep, compliance, migration start
+
+### The eBay email
+eBay is shutting down all Traditional (XML/SOAP) APIs, including the whole **Trading API**, plus Auth'n'Auth, on **June 30, 2027** (no extensions). Listflow uses OAuth everywhere (never Auth'n'Auth), but 15 Trading calls run publishing, editing, ending, relisting, listings sync, sales/ship, offers and buyer questions. Full plan: **MIGRATION-EBAY-2027.md**. Short version: move to eBay's GraphQL **Listing API** (it manages Trading-made listings; it is NOT the Inventory API, so listings should stay editable in the eBay app), never use `bulkMigrateListing`, and finish by the end of March 2027.
+
+### Go-live (one push): `fix/compliance-2026-12` = `feat/phase-3` (contains `feat/phase-2` and `fix/auto-import`) + one compliance commit
+- Checked again today: fix/auto-import 1,021 tests, phase-2 1,062, phase-3 1,090, compliance branch 1,101. `tsc` clean, `eslint` 0 errors (16 warnings = main), `next build` clean (Google fonts stubbed only for the sandbox build, not committed).
+- Live DB: migrations 040–049 are applied (verified today: tables, the 9 newest columns, and `drafts_user_listing_unique`). **No new migration** in this round.
+- Vercel production env has **none** of the automation switches set (AUTO_OFFERS / PRICE_DROPS / MARKDOWN_SALES / PROMOTED_LISTINGS / AI_ESCALATION_MODEL / PHOTO_LEGACY_OWNER_ID / VAPID / BILLING / EBAY_API_MODE). So everything that writes to eBay stays off after the push. The guard test still checks that an empty env means all off.
+- Auto-import of eBay-app listings is the one thing ON by default (Sel asked for it). It only reads from eBay and writes to Listflow; turn it off in Settings → eBay.
+
+### Compliance pass (on the go-live branch)
+- **Descriptions:** `src/lib/listing-policy.ts` `sanitizeListingDescription` runs last in `finalizeListingDescription`, so it covers every send path (Verify, Add, Revise, Inventory fallback). It strips active content (script/iframe/object/embed/form/meta/link/base, on* handlers, javascript:/data: URLs, CSS @import/expression) and unlinks off-eBay links (the text stays; eBay links and images stay). Listflow's own template passes through unchanged, and running it twice gives the same result (tested).
+- **Titles:** `titlePolicyIssues` adds warnings (never blocks) to the review self-check for L@@K/WOW!!/repeated symbols, another brand used as a comparison ("not Supreme", "similar to Coach"), and long ALL-CAPS titles.
+- **eBay account deletion** now also clears `auto_offer_log` and `price_drop_log` (eBay-derived activity).
+- **Cross-list helper:** doesn't offer eBay-hosted photo links (i.ebayimg.com), because the eBay API License Agreement forbids using eBay Content to "promote or augment any service competitive to eBay". It still prepares text only and never posts.
+- **Privacy:** new "eBay data" section (what's stored and that it's encrypted, buyer addresses shown live and not stored, how to revoke on eBay, deletion on eBay's notice, not affiliated). Every processor is now listed (Sentry, Upstash when on, Resend, OpenAI voice notes, browser push, Stripe if subscribed). Cookies wording fixed. **Terms:** "eBay and other marketplaces" section (not affiliated or endorsed; follow each site's rules). Both effective Dec 1, 2026.
+- Already OK (re-checked): account-deletion endpoint (signature verified), refresh tokens AES-256-GCM, OAuth-only (IAF token on Trading), scopes minimal and extras opt-in, rate limits (auto-import 2,000 GetItem/seller/day, paced), no scraping (only eBay APIs; other marketplaces are links only), Item Specifics / category / business-policy return terms enforced by readiness.
+- **Bigger items (not done):** (1) Settings "Disconnect eBay" button (today: delete account, or revoke in eBay; Listflow then shows Reconnect). (2) Check the app's daily Trading call limit (Developer Analytics `getRateLimits`) or ask for an Application Growth Check before more sellers join. Auto-import backfill + sync can come close to the default 5,000/day. (3) Delete the unused Vercel env vars (EBAY_USER_TOKEN, EBAY_DEV_ID, EBAY_OAUTH_REFRESH_TOKEN, EBAY_SHIPPING_*_ID, EBAY_RETURN_POLICY_ID). (4) Have a lawyer review Privacy/Terms before opening to other sellers.
+
+### Migration started: `feat/ebay-modern-apis` (based on the go-live branch)
+- `EBAY_API_MODE=legacy|modern` (unset = legacy) plus per-call `EBAY_API_MODE_<CALL>`. Writes are locked (also need `EBAY_MODERN_WRITES=1`, and none is built). Paired calls switch together. Modern **reads** fall back to legacy on any error until 2027-06-30.
+- Built and tested: GetMyeBaySelling → `sellerListingSearch` (rendered as the same `<Item>` blocks, so all 14 readers are unchanged), GetItem → `sellerListings` (LiveItem), Ship list → Fulfillment `getOrders`, buyer questions → Message API (stays off until replies move).
+- `/api/ebay/connect?scopes=modern` asks for `sell.listing.read` + `commerce.message` (first check the Application Keys page).
+- `ebay-api-inventory.ts`: every Trading call is marked deprecated with 2027-06-30. A test fails from April 1, 2027 for any call with no modern version.
+- 1,135 tests, `tsc`/`eslint`/`next build` clean. GraphQL field names follow eBay's reference but haven't been run against eBay (no live calls from the sandbox). Verify them in a Preview deployment (reads only) before turning on.
+
 ## Nov 26, 2026 — `feat/phase-3` (scale and open the doors) — based on `feat/phase-2`
 
 **Nothing applied to the live database; nothing sent to eBay or any other site.**
