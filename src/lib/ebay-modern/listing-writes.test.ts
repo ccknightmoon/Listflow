@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- loose test doubles for GraphQL answers */
 import { describe, it, expect } from "vitest";
 import { createListingInput, updateListingInput, endListingInput, toTradingResult, errorToTradingResult, listingItemCallModern, endListingModern, relistListingModern, bestOfferInput, CREATE_LISTING, UPDATE_LISTING } from "./listing-writes";
 import { ModernApiError } from "./graphql";

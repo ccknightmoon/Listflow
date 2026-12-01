@@ -124,3 +124,77 @@ export function sampleIds(ids: string[], n: number): string[] {
   const step = ids.length / n;
   return Array.from({ length: n }, (_, i) => ids[Math.floor(i * step)]);
 }
+
+// ---------------------------------------------------------------- model comparison --
+
+export interface RunRow {
+  itemId: string;
+  model?: string;
+  ms?: number;
+  visionMs?: number;
+  costUsd?: number | null;
+  score?: ItemScore;
+  error?: string;
+  skipped?: string;
+}
+
+export interface ModelStats {
+  model: string;
+  items: number;
+  errors: number;
+  report: BenchmarkReport | null;
+  /** Average dollars per item (vision + text pass); null if a price is unknown. */
+  costPerItem: number | null;
+  /** Dollars per 1,000 items, for the monthly picture. */
+  costPer1000: number | null;
+  avgMs: number | null;
+  p90Ms: number | null;
+}
+
+function percentile(xs: number[], p: number): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.ceil((p / 100) * s.length) - 1)];
+}
+
+export function modelStats(model: string, rows: RunRow[]): ModelStats {
+  const scored = rows.filter((r) => r.score);
+  const costs = scored.map((r) => r.costUsd);
+  const knownCost = costs.length > 0 && costs.every((c) => typeof c === "number");
+  const costPerItem = knownCost ? Math.round(((costs as number[]).reduce((a, b) => a + b, 0) / costs.length) * 1_000_000) / 1_000_000 : null;
+  const ms = scored.map((r) => r.ms).filter((x): x is number => typeof x === "number");
+  return {
+    model,
+    items: scored.length,
+    errors: rows.filter((r) => r.error).length,
+    report: scored.length ? aggregate(scored.map((r) => r.score!)) : null,
+    costPerItem,
+    costPer1000: costPerItem == null ? null : Math.round(costPerItem * 1000 * 100) / 100,
+    avgMs: ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : null,
+    p90Ms: percentile(ms, 90),
+  };
+}
+
+/** Side-by-side verdict lines (B vs A, A = the current model). Only compares items both models finished. */
+export function compareModelStats(rowsA: RunRow[], rowsB: RunRow[], modelA: string, modelB: string): { a: ModelStats; b: ModelStats; lines: string[] } {
+  const okA = new Set(rowsA.filter((r) => r.score).map((r) => r.itemId));
+  const okB = new Set(rowsB.filter((r) => r.score).map((r) => r.itemId));
+  const both = (r: RunRow) => okA.has(r.itemId) && okB.has(r.itemId);
+  const a = modelStats(modelA, rowsA.filter(both));
+  const b = modelStats(modelB, rowsB.filter(both));
+  const lines: string[] = [];
+  if (a.report && b.report) {
+    const d = (x: number | null, y: number | null) => (x == null || y == null ? null : Math.round((y - x) * 10) / 10);
+    const field = d(a.report.overallFieldAccuracy, b.report.overallFieldAccuracy);
+    if (field != null) lines.push(`Field accuracy: ${field >= 0 ? "+" : ""}${field} points with ${modelB}.`);
+    const cat = d(a.report.categoryExact, b.report.categoryExact);
+    if (cat != null) lines.push(`Exact category: ${cat >= 0 ? "+" : ""}${cat} points.`);
+    lines.push(`Title quality: ${a.report.titleScore} → ${b.report.titleScore}.`);
+  }
+  if (a.costPerItem != null && b.costPerItem != null && a.costPerItem > 0) {
+    const x = b.costPerItem / a.costPerItem;
+    lines.push(`Cost per item: $${a.costPerItem.toFixed(4)} → $${b.costPerItem.toFixed(4)} (${x >= 1 ? `${x.toFixed(1)}× more` : `${Math.round((1 - x) * 100)}% less`}).`);
+  }
+  if (a.avgMs != null && b.avgMs != null) lines.push(`Time per item: ${(a.avgMs / 1000).toFixed(1)}s → ${(b.avgMs / 1000).toFixed(1)}s.`);
+  return { a, b, lines };
+}

@@ -3,9 +3,9 @@ import { requireUser } from "@/lib/auth";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { tradingRequest, isValidEbayItemId } from "@/lib/ebay-inventory";
-import { openAIPost } from "@/lib/openai-request";
+import { openAIPost, collectOpenAIUsage } from "@/lib/openai-request";
 import { ITEM_VISION_PROMPT } from "@/lib/vision-prompt";
-import { visionModel } from "@/lib/ai-models";
+import { visionModel, costOf } from "@/lib/ai-models";
 import { enrichVisionResult } from "@/lib/listing-enrich";
 import { scoreItem } from "@/lib/benchmark";
 import { parseGetItem } from "@/lib/benchmark-gold";
@@ -38,15 +38,19 @@ export async function POST(req: NextRequest) {
     if (!gold || gold.pictures.length === 0) return NextResponse.json({ itemId, skipped: "no photos or unreadable listing" });
 
     const started = Date.now();
+    let visionMs = 0;
     try {
-      const data = (await openAIPost(apiKey, {
-        model,
-        max_tokens: 2000,
-        response_format: { type: "json_object" },
-        messages: [{ role: "user", content: [{ type: "text", text: ITEM_VISION_PROMPT }, ...gold.pictures.slice(0, 6).map((url) => ({ type: "image_url", image_url: { url } }))] }],
-      })) as { choices?: { message?: { content?: string } }[] };
-      const vision = JSON.parse((data.choices?.[0]?.message?.content ?? "{}").replace(/```json|```/g, "").trim());
-      const e = await enrichVisionResult(apiKey, vision, (fn) => ebayContext.run(connection, fn));
+      const { result: e, usage } = await collectOpenAIUsage(async () => {
+        const data = (await openAIPost(apiKey, {
+          model,
+          max_tokens: 2000,
+          response_format: { type: "json_object" },
+          messages: [{ role: "user", content: [{ type: "text", text: ITEM_VISION_PROMPT }, ...gold.pictures.slice(0, 6).map((url) => ({ type: "image_url", image_url: { url } }))] }],
+        })) as { choices?: { message?: { content?: string } }[] };
+        visionMs = Date.now() - started;
+        const vision = JSON.parse((data.choices?.[0]?.message?.content ?? "{}").replace(/```json|```/g, "").trim());
+        return enrichVisionResult(apiKey, vision, (fn) => ebayContext.run(connection, fn));
+      });
       const pred = {
         categoryId: (e.categoryId as string | null) ?? null,
         categoryPath: (e.categoryPath as string | null) ?? null,
@@ -56,7 +60,9 @@ export async function POST(req: NextRequest) {
         ready: !!(e.confidence as { ready?: boolean } | undefined)?.ready,
       };
       return NextResponse.json({
-        itemId, model, ms: Date.now() - started,
+        itemId, model, ms: Date.now() - started, visionMs,
+        // every OpenAI call for this item (vision + the text pass), and its dollar cost
+        usage, costUsd: costOf(usage),
         gold: { title: gold.title, categoryPath: gold.categoryPath, specifics: gold.specifics },
         pred,
         reasons: (e.confidence as { reasons?: unknown } | undefined)?.reasons ?? [],

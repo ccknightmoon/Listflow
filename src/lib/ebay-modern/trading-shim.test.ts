@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- loose test doubles for GraphQL answers */
 import { describe, it, expect } from "vitest";
 import { modernTradingCall, compatTransactionsFromOrder, parseSimpleRevise, ordersByModTimePath, shimHandles, type RestDeps } from "./trading-shim";
 import { parseTransactions } from "@/lib/sales-parse";

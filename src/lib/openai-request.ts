@@ -1,4 +1,16 @@
 import { request } from "node:https";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { adaptBodyForModel } from "@/lib/ai-models";
+
+/** Token usage of every OpenAI call made inside collectOpenAIUsage() (benchmark cost per item). */
+export interface UsageEntry { model: string; promptTokens: number; completionTokens: number }
+const usageStore = new AsyncLocalStorage<UsageEntry[]>();
+
+export async function collectOpenAIUsage<T>(fn: () => Promise<T>): Promise<{ result: T; usage: UsageEntry[] }> {
+  const usage: UsageEntry[] = [];
+  const result = await usageStore.run(usage, fn);
+  return { result, usage };
+}
 
 interface OpenAIError extends Error {
   status?: number;
@@ -13,7 +25,10 @@ interface OpenAIError extends Error {
 // own function timeout eventually killed the whole request.
 const REQUEST_TIMEOUT_MS = 45_000;
 
-export function openAIPost(apiKey: string, body: object): Promise<object> {
+export function openAIPost(apiKey: string, bodyIn: object): Promise<object> {
+  // Newer reasoning models (gpt-5 family, o-series) take different limits; the default model passes through unchanged.
+  const body = adaptBodyForModel(bodyIn as Record<string, unknown>);
+  const sink = usageStore.getStore();
   return new Promise((resolve, reject) => {
     const bodyStr = JSON.stringify(body);
 
@@ -35,6 +50,7 @@ export function openAIPost(apiKey: string, body: object): Promise<object> {
           try {
             const parsed = JSON.parse(data);
             if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+              if (sink && parsed?.usage) sink.push({ model: String(parsed.model ?? (body as { model?: string }).model ?? ""), promptTokens: Number(parsed.usage.prompt_tokens) || 0, completionTokens: Number(parsed.usage.completion_tokens) || 0 });
               resolve(parsed);
             } else {
               const err: OpenAIError = new Error(
