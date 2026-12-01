@@ -12,6 +12,7 @@ import { sendBackupEmail } from "@/lib/email";
 import { autoOffersLive } from "@/lib/auto-offers";
 import { runAutoOffers } from "@/lib/auto-offers-server";
 import { envOn, runAging } from "@/lib/aging-server";
+import { runSmartRelist, smartRelistLive } from "@/lib/smart-relist-server";
 import { runSelfCheck } from "@/lib/self-check";
 import { logAppEvent, purgeOldEvents } from "@/lib/app-events";
 
@@ -148,6 +149,21 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Smart relisting (release/v3): setting + SMART_RELIST_ENABLED=1 (runSmartRelist re-checks both).
+  const relists: Array<{ userId: string; done?: number; failed?: number; reason?: string }> = [];
+  if (smartRelistLive()) {
+    for (const row of rows) {
+      try {
+        const connection = { userId: row.user_id, ebayUserId: row.ebay_user_id, refreshToken: decryptToken(row.encrypted_refresh_token), grantedScopes: (row as { granted_scopes?: string | null }).granted_scopes ?? null, policies: {} };
+        const r = await runSmartRelist({ db: supabase, connection }, row.user_id, { send: true });
+        relists.push({ userId: row.user_id, done: r.done, failed: r.failed, reason: r.reason });
+        if (r.failed) await logAppEvent(supabase, row.user_id, { source: "cron", level: "warning", code: "relist.failed", message: `Smart relisting: ${r.failed} listing(s) couldn't be relisted — see Settings → Automation.` });
+      } catch (e) {
+        relists.push({ userId: row.user_id, reason: (e as Error).message });
+      }
+    }
+  }
+
   // Weekly backup piggybacks on this daily cron (the free plan's two cron
   // slots are both used). Runs only when the last backup is ~a week old.
   const backup = await maybeRunWeeklyBackup(supabase, {
@@ -159,5 +175,5 @@ export async function GET(req: NextRequest) {
     },
   }).catch((e) => ({ ran: false, reason: (e as Error).message }));
 
-  return NextResponse.json({ date: today, results, selfCheck, autoOffers, aging, backup });
+  return NextResponse.json({ date: today, results, selfCheck, autoOffers, aging, relists, backup });
 }

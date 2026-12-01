@@ -4,6 +4,7 @@
 import { useEffect, useState, useCallback } from "react";
 import Switch from "@/components/Switch";
 import { v3FromRow, type V3Settings, type V3Key } from "@/lib/v3-settings";
+import { confirmAction } from "@/lib/confirm";
 
 export function useV3Settings() {
   const [s, setS] = useState<V3Settings>(v3FromRow(null));
@@ -73,5 +74,106 @@ export function AiHistorySettings() {
       />
       {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
     </div>
+  );
+}
+
+type RelistPreview = {
+  available?: boolean;
+  live?: boolean;
+  reason?: string;
+  plan?: { relist: Array<{ listingId: string; title: string; price: number | null; ageDays: number }>; skipped: Array<{ listingId: string; title: string; reason: string }> };
+  labels?: Record<string, string>;
+};
+
+export function SmartRelistView({ enabled, minDays, onEnabled, onMinDays, preview, onPreview, onRelist, busy, note }: {
+  enabled: boolean; minDays: number; onEnabled: (v: boolean) => void; onMinDays: (d: number) => void;
+  preview: RelistPreview | null; onPreview: () => void; onRelist: (ids: string[]) => void; busy: boolean; note: string | null;
+}) {
+  const rows = preview?.plan?.relist ?? [];
+  return (
+    <div>
+      <Row
+        title="Smart relisting"
+        sub="Listings with no sale after the days below are ended and relisted as fresh listings (same title, photos, price and offer floor; new item number). Skips items with watchers or offers, and anything priced under its floor or cost. Off by default."
+        checked={enabled}
+        onChange={onEnabled}
+      />
+      <label className="text-xs flex items-center gap-2 py-1">
+        After
+        <select className="input py-1 w-20" value={minDays} onChange={(e) => onMinDays(Number(e.target.value))} aria-label="Relist after days">
+          {[60, 75, 90, 120, 180].map((d) => <option key={d} value={d}>{d} days</option>)}
+        </select>
+        with no sale
+      </label>
+      <button type="button" className="btn text-xs px-3 py-1.5 mt-1" onClick={onPreview} disabled={busy}>Preview what would be relisted</button>
+      {preview?.reason && <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>{preview.reason}</p>}
+      {preview?.plan && (
+        <div className="mt-2 text-xs" data-testid="relist-preview">
+          <p className="font-medium">{rows.length} would be relisted now{preview.plan.skipped.length ? `, ${preview.plan.skipped.filter((x) => x.reason !== "too_new").length} skipped` : ""}.</p>
+          <ul className="mt-1 flex flex-col gap-0.5">
+            {rows.slice(0, 25).map((r) => <li key={r.listingId} className="truncate">{r.title} — ${r.price?.toFixed(2)} · {r.ageDays} days</li>)}
+          </ul>
+          {preview.plan.skipped.filter((x) => x.reason !== "too_new").slice(0, 10).map((x) => (
+            <p key={x.listingId} className="truncate" style={{ color: "var(--text-secondary)" }}>Skipped: {x.title} — {preview.labels?.[x.reason] ?? x.reason}</p>
+          ))}
+          {rows.length > 0 && (
+            <button type="button" className="btn btn-primary text-xs px-3 py-1.5 mt-2" disabled={busy || !enabled || !preview.live} onClick={() => onRelist(rows.map((r) => r.listingId))}>
+              Relist these {rows.length} now
+            </button>
+          )}
+          {rows.length > 0 && (!enabled || !preview.live) && (
+            <p className="mt-1" style={{ color: "var(--text-secondary)" }}>{!enabled ? "Turn the switch on to relist." : "The server switch SMART_RELIST_ENABLED isn't on yet (Vercel)."}</p>
+          )}
+        </div>
+      )}
+      {note && <p className="text-xs mt-1">{note}</p>}
+    </div>
+  );
+}
+
+export function SmartRelistSettings() {
+  const { s, save, msg } = useV3Settings();
+  const [preview, setPreview] = useState<RelistPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const load = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const r = await fetch("/api/automation/smart-relist");
+      setPreview(await r.json());
+    } catch {
+      setNote("Couldn't load the preview.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const relist = async (ids: string[]) => {
+    if (!(await confirmAction({ title: `End and relist ${ids.length} listing(s) on eBay now?`, message: "Prices and offer floors stay the same; each gets a new item number. Watchers are not carried over.", confirmLabel: "Relist" }))) return;
+    setBusy(true);
+    try {
+      const r = await fetch("/api/automation/smart-relist", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listingIds: ids }) });
+      const j = await r.json();
+      setNote(j.reason ?? `Relisted ${j.done ?? 0}${j.failed ? `, ${j.failed} failed` : ""}.`);
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <SmartRelistView
+        enabled={s.smartRelist.enabled}
+        minDays={s.smartRelist.minDays}
+        onEnabled={(v) => save("smartRelist", { ...s.smartRelist, enabled: v })}
+        onMinDays={(d) => save("smartRelist", { ...s.smartRelist, minDays: d })}
+        preview={preview}
+        onPreview={load}
+        onRelist={relist}
+        busy={busy}
+        note={note}
+      />
+      {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
+    </>
   );
 }

@@ -38,7 +38,7 @@ import AppHealth from "@/components/AppHealth";
 import StorageSettingsCard from "@/components/StorageSettings";
 import ShippingPresetsCard from "@/components/ShippingPresets";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
-import { PhotoFixSettings, AiHistorySettings } from "@/components/V3Settings";
+import { PhotoFixSettings, AiHistorySettings, SmartRelistSettings } from "@/components/V3Settings";
 import AutoImportSettings from "@/components/AutoImportSettings";
 import PhotoCleanupSettings from "@/components/PhotoCleanupSettings";
 import { setStoreIntroCache } from "@/components/StoreIntroHint";
@@ -1146,6 +1146,9 @@ export default function SettingsPage() {
 
       <SettingsSection delay="d8" title="Automation" description="Things Listflow can do for you on a schedule. All off until you turn them on." icon={Sparkles}>
         <AutomationSettings />
+        <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
+          <SmartRelistSettings />
+        </div>
       </SettingsSection>
 
       <SettingsSection delay="d8" title="AI" description="How the AI fills new items." icon={Sparkles}>
