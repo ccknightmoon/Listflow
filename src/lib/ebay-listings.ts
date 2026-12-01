@@ -3,6 +3,8 @@ import { decodeEntities } from "@/lib/html-entities";
 import { getEbayContext } from "@/lib/ebay-request-context";
 import { createSwrCache } from "@/lib/swr-cache";
 import { after } from "next/server";
+import { readWithFallback } from "@/lib/ebay-modern/fallback";
+import { fetchAllOfListTypeModern } from "@/lib/ebay-modern/listings";
 
 // Shared XML helpers + eBay "My eBay Selling" listing-fetch logic, used by
 // both /api/ebay/store (all active/unsold listings) and /api/ebay/offers
@@ -72,6 +74,11 @@ export function isListTypeError(r: unknown): r is ListTypeError {
 // without selling (eBay only retains a recent window of these, not full
 // history — there's no way to widen that from our side).
 async function fetchAllOfListTypeUncached(listType: ListType): Promise<{ items: string[]; total: number } | ListTypeError> {
+  // EBAY_API_MODE (2027 migration): GraphQL sellerListingSearch, legacy on any failure.
+  return readWithFallback("GetMyeBaySelling", () => fetchAllOfListTypeModern(listType), () => fetchAllOfListTypeLegacy(listType));
+}
+
+async function fetchAllOfListTypeLegacy(listType: ListType): Promise<{ items: string[]; total: number } | ListTypeError> {
   const { status, body } = await fetchListPage(listType, 1);
 
   if (status >= 400) {

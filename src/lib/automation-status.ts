@@ -17,6 +17,7 @@ export function automationSwitches(env: Env = process.env): Switch[] {
     { env: "AI_ESCALATION_MODEL", label: "Stronger AI model for hard items", on: set("AI_ESCALATION_MODEL") },
     { env: "PHOTO_LEGACY_OWNER_ID", label: "Old shared photo folder can be cleaned", on: set("PHOTO_LEGACY_OWNER_ID") },
     { env: "VAPID_PUBLIC_KEY", label: "Sold! phone alerts can be sent", on: set("VAPID_PUBLIC_KEY") && set("VAPID_PRIVATE_KEY") },
+    { env: "EBAY_API_MODE", label: "Modern eBay APIs for reads (2027 migration; falls back to the old API on errors)", on: env.EBAY_API_MODE?.trim().toLowerCase() === "modern" || Object.keys(env).some((k) => k.startsWith("EBAY_API_MODE_") && env[k]?.trim().toLowerCase() === "modern") },
     { env: "BILLING_ENABLED", label: "Billing (Stripe test mode)", on: one("BILLING_ENABLED") || env.BILLING_ENABLED === "true" },
   ];
 }

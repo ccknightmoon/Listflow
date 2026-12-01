@@ -50,7 +50,25 @@ export const EBAY_EXTENDED_SCOPE_LIST = [...EBAY_BASE_SCOPE_LIST, ...Object.valu
 export const EBAY_EXTENDED_SCOPES = EBAY_EXTENDED_SCOPE_LIST.join(" ");
 export const EBAY_OAUTH_SCOPES_COOKIE = "ebay_oauth_scopes";
 
-const KNOWN_SCOPES = new Set<string>(EBAY_EXTENDED_SCOPE_LIST);
+// 2027 migration (MIGRATION-EBAY-2027.md): permissions the modern APIs need.
+// Asked for ONLY via /api/ebay/connect?scopes=modern, which Sel uses once
+// after checking they're listed on the app's Application Keys page (asking
+// for a scope the keyset doesn't have makes eBay's consent screen fail).
+// sell.listing.read -> GraphQL Listing API reads; commerce.message ->
+// Message API. (Orders use sell.fulfillment from the extended set.)
+export const EBAY_MODERN_SCOPES = {
+  listingRead: "https://api.ebay.com/oauth/api_scope/sell.listing.read",
+  messages: "https://api.ebay.com/oauth/api_scope/commerce.message",
+} as const;
+export const EBAY_MODERN_SCOPE_LIST = [...EBAY_EXTENDED_SCOPE_LIST, ...Object.values(EBAY_MODERN_SCOPES)];
+export const EBAY_MODERN_SCOPE_STRING = EBAY_MODERN_SCOPE_LIST.join(" ");
+
+/** Which scope set a connect/callback round trip asked for (cookie value). */
+export function scopeSetFor(kind: string | null | undefined): string {
+  return kind === "modern" ? EBAY_MODERN_SCOPE_STRING : kind === "extended" ? EBAY_EXTENDED_SCOPES : EBAY_SCOPES;
+}
+
+const KNOWN_SCOPES = new Set<string>(EBAY_MODERN_SCOPE_LIST);
 
 /**
  * Scopes to ask for on refresh: what the seller granted (stored in
@@ -61,7 +79,7 @@ export function scopesForRefresh(granted: string | null | undefined): string {
   if (!granted) return EBAY_SCOPES;
   const list = granted.split(/\s+/).filter((x) => KNOWN_SCOPES.has(x));
   if (!EBAY_BASE_SCOPE_LIST.every((b) => list.includes(b))) return EBAY_SCOPES;
-  return EBAY_EXTENDED_SCOPE_LIST.filter((x) => list.includes(x)).join(" ");
+  return EBAY_MODERN_SCOPE_LIST.filter((x) => list.includes(x)).join(" ");
 }
 
 /** Has the seller granted this permission? (null granted = base set only) */

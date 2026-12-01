@@ -3,7 +3,7 @@ import { ebayContext } from "@/lib/ebay-request-context";
 import { fetchEbayIdentity, storeEbayIdentity } from "@/lib/ebay-identity";
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { exchangeCodeForTokens, EBAY_OAUTH_SCOPES_COOKIE, EBAY_OAUTH_STATE_COOKIE, EBAY_EXTENDED_SCOPES, EBAY_SCOPES } from "@/lib/ebay-oauth";
+import { exchangeCodeForTokens, EBAY_OAUTH_SCOPES_COOKIE, EBAY_OAUTH_STATE_COOKIE, scopeSetFor } from "@/lib/ebay-oauth";
 import { isMissingRelation } from "@/lib/db-errors";
 import { encryptToken } from "@/lib/ebay-token-crypto";
 import { requireUser } from "@/lib/auth";
@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
   const cookieStore = await cookies();
   const expectedState = cookieStore.get(EBAY_OAUTH_STATE_COOKIE)?.value;
   cookieStore.delete(EBAY_OAUTH_STATE_COOKIE);
-  const scopeSet = cookieStore.get(EBAY_OAUTH_SCOPES_COOKIE)?.value === "extended" ? EBAY_EXTENDED_SCOPES : EBAY_SCOPES;
+  const scopeSet = scopeSetFor(cookieStore.get(EBAY_OAUTH_SCOPES_COOKIE)?.value);
   cookieStore.delete(EBAY_OAUTH_SCOPES_COOKIE);
 
   if (!code) {

@@ -5,11 +5,11 @@
 // or if a listed call's decommission date gets close -- so a shutdown can't
 // sneak up on the app.
 //
-// As of 2026-11-25 NONE of the calls below is deprecated. GetMyeBaySelling
-// is not on eBay's deprecation list; eBay's Modern APIs Migration Guide
-// names the GraphQL Listing API `sellerListingSearch` as its eventual
-// replacement (see NOTES.md, "eBay API migration" for the plan and why it
-// isn't switched yet).
+// Dec 1, 2026: eBay emailed every developer that ALL Traditional (SOAP/XML)
+// APIs, including the whole Trading API, and Auth'n'Auth shut down on
+// June 30, 2027 ("no extensions or exceptions"). Every call below is now
+// deprecated with that date. The plan is MIGRATION-EBAY-2027.md; modern
+// versions live in src/lib/ebay-modern/ behind EBAY_API_MODE.
 export type CallStatus = "supported" | "deprecated";
 
 export interface TradingCallInfo {
@@ -21,24 +21,26 @@ export interface TradingCallInfo {
   usedFor: string;
 }
 
-export const CHECKED_ON = "2026-11-25";
+export const CHECKED_ON = "2026-12-01";
+/** eBay developer email, Dec 1, 2026. */
+export const TRADING_SHUTDOWN = "2027-06-30";
 
 export const TRADING_CALLS: Record<string, TradingCallInfo> = {
-  AddFixedPriceItem: { status: "supported", decommission: null, replacement: "Listing API createListing (GraphQL)", usedFor: "publish" },
-  VerifyAddFixedPriceItem: { status: "supported", decommission: null, replacement: "Listing API createListing with options VALIDATE", usedFor: "Check with eBay (dry run)" },
-  ReviseFixedPriceItem: { status: "supported", decommission: null, replacement: "Listing API updateListing", usedFor: "edit in place, price changes, store category" },
-  RelistFixedPriceItem: { status: "supported", decommission: null, replacement: "Listing API relistListing", usedFor: "relist ended" },
-  EndItem: { status: "supported", decommission: null, replacement: "Listing API endListing", usedFor: "delist" },
-  GetItem: { status: "supported", decommission: null, replacement: "Listing API sellerListings", usedFor: "two-way sync, import, thumbnails" },
-  GetMyeBaySelling: { status: "supported", decommission: null, replacement: "Listing API sellerListingSearch", usedFor: "Live / Ended / Scheduled lists, Home counts" },
-  GetSellerEvents: { status: "supported", decommission: null, replacement: "Listing API sellerListingSearch (modifiedAtRange)", usedFor: "background sync" },
-  GetSellerTransactions: { status: "supported", decommission: null, replacement: "Fulfillment API getOrders / Order API orders", usedFor: "Sales, Ship, Home" },
-  GetBestOffers: { status: "supported", decommission: null, replacement: "Offer API sellerNegotiationHistory", usedFor: "Offers" },
-  RespondToBestOffer: { status: "supported", decommission: null, replacement: "Offer API acceptOffer / counterOffer / declineOffer", usedFor: "Offers" },
-  GetMemberMessages: { status: "supported", decommission: null, replacement: "Message API getConversations", usedFor: "Buyer questions" },
-  AddMemberMessageRTQ: { status: "supported", decommission: null, replacement: "Message API sendMessage", usedFor: "Reply to buyer questions" },
-  GetUser: { status: "supported", decommission: null, replacement: "Identity API getUser", usedFor: "account-deletion matching" },
-  GetStore: { status: "supported", decommission: null, replacement: "Stores API getStore", usedFor: "store categories" },
+  AddFixedPriceItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API createListing (GraphQL)", usedFor: "publish" },
+  VerifyAddFixedPriceItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API createListing with options VALIDATE", usedFor: "Check with eBay (dry run)" },
+  ReviseFixedPriceItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API updateListing", usedFor: "edit in place, price changes, store category" },
+  RelistFixedPriceItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API relistListing", usedFor: "relist ended" },
+  EndItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API endListing", usedFor: "delist" },
+  GetItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API sellerListings", usedFor: "two-way sync, import, thumbnails" },
+  GetMyeBaySelling: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API sellerListingSearch", usedFor: "Live / Ended / Scheduled lists, Home counts" },
+  GetSellerEvents: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API sellerListingSearch (modifiedAtRange)", usedFor: "background sync" },
+  GetSellerTransactions: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Fulfillment API getOrders (REST) / Order API orders (GraphQL)", usedFor: "Sales, Ship, Home" },
+  GetBestOffers: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Offer API sellerNegotiationHistory (GraphQL)", usedFor: "Offers" },
+  RespondToBestOffer: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Offer API acceptOffer / counterOffer / declineOffer (GraphQL)", usedFor: "Offers" },
+  GetMemberMessages: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Message API getConversations (REST)", usedFor: "Buyer questions" },
+  AddMemberMessageRTQ: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Message API sendMessage (REST)", usedFor: "Reply to buyer questions" },
+  GetUser: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Identity API getUser (REST)", usedFor: "account-deletion matching" },
+  GetStore: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Stores API getStore / getStoreCategories (REST)", usedFor: "store categories" },
 };
 
 /** Trading calls eBay has deprecated that Listflow must never start using. */

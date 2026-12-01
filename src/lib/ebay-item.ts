@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { tradingRequest } from "@/lib/ebay-inventory";
 import { decodeEntities } from "@/lib/html-entities";
 import { TRADING_COMPAT_LEVEL } from "@/lib/trading-listing";
+import { readWithFallback } from "@/lib/ebay-modern/fallback";
+import { getLiveItemModern } from "@/lib/ebay-modern/listings";
 
 export interface LiveItem {
   itemId: string;
@@ -96,6 +98,11 @@ export function liveItemHash(i: LiveItem): string {
 
 export async function getLiveItem(itemId: string): Promise<LiveItem | { error: string }> {
   if (!/^\d{9,15}$/.test(itemId)) return { error: "Invalid eBay item number." };
+  // EBAY_API_MODE (2027 migration): GraphQL sellerListings, legacy on any failure.
+  return readWithFallback("GetItem", () => getLiveItemModern(itemId), () => getLiveItemLegacy(itemId));
+}
+
+async function getLiveItemLegacy(itemId: string): Promise<LiveItem | { error: string }> {
   const { body } = await tradingRequest(
     "GetItem",
     `<?xml version="1.0" encoding="utf-8"?><GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><ItemID>${itemId}</ItemID><DetailLevel>ReturnAll</DetailLevel><IncludeItemSpecifics>true</IncludeItemSpecifics><IncludeWatchCount>true</IncludeWatchCount></GetItemRequest>`,

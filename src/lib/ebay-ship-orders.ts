@@ -3,6 +3,8 @@ import { xmlFind, xmlFindAll } from "@/lib/ebay-listings";
 import { decodeEntities } from "@/lib/html-entities";
 import { fetchFinanceTransactions } from "@/lib/ebay-finances";
 import { orderIdOf, shipState } from "@/lib/ship-status";
+import { readWithFallback } from "@/lib/ebay-modern/fallback";
+import { fetchUnshippedOrdersModern } from "@/lib/ebay-modern/orders";
 
 // Moved out of api/ebay/ship/route.ts so the daily-digest cron
 // (src/app/api/cron/daily-digest/route.ts) can get an unshipped-orders
@@ -68,6 +70,11 @@ async function ordersWithEbayLabels(): Promise<Set<string>> {
 }
 
 export async function fetchUnshippedOrders(): Promise<FetchUnshippedOrdersResult> {
+  // EBAY_API_MODE (2027 migration): Fulfillment getOrders, legacy on any failure.
+  return readWithFallback("GetSellerTransactions", () => fetchUnshippedOrdersModern(), fetchUnshippedOrdersLegacy);
+}
+
+async function fetchUnshippedOrdersLegacy(): Promise<FetchUnshippedOrdersResult> {
   const from = new Date(Date.now() - SHIP_WINDOW_DAYS * 86_400_000).toISOString();
   const to = new Date().toISOString();
 

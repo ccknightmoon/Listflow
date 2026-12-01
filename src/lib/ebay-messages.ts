@@ -1,6 +1,9 @@
 import { tradingRequest } from "@/lib/ebay-inventory";
 import { xmlFind, xmlFindAll } from "@/lib/ebay-listings";
 import { decodeEntities } from "@/lib/html-entities";
+import { getEbayContext } from "@/lib/ebay-request-context";
+import { readWithFallback } from "@/lib/ebay-modern/fallback";
+import { fetchUnansweredQuestionsModern } from "@/lib/ebay-modern/messages";
 
 // Buyer questions come in through eBay's "Ask seller a question" flow on a
 // listing. Confirmed against eBay's Trading API reference before writing
@@ -68,6 +71,12 @@ export function parseMemberMessages(body: string): BuyerQuestion[] {
 }
 
 export async function fetchUnansweredQuestions(): Promise<{ questions: BuyerQuestion[]; error?: string; reconnect?: boolean }> {
+  // EBAY_API_MODE (2027 migration): Message API, only together with the
+  // modern reply call (ids differ) -- see ebay-modern/mode.ts.
+  return readWithFallback("GetMemberMessages", () => fetchUnansweredQuestionsModern(getEbayContext().ebayUserId), fetchUnansweredQuestionsLegacy);
+}
+
+async function fetchUnansweredQuestionsLegacy(): Promise<{ questions: BuyerQuestion[]; error?: string; reconnect?: boolean }> {
   const now = new Date();
   const { body } = await tradingRequest("GetMemberMessages", makeGetMemberMessagesXml(1, now));
 

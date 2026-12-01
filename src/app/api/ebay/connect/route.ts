@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { EBAY_SCOPES, EBAY_EXTENDED_SCOPES, EBAY_OAUTH_SCOPES_COOKIE, EBAY_OAUTH_STATE_COOKIE, generateOAuthState } from "@/lib/ebay-oauth";
+import { EBAY_OAUTH_SCOPES_COOKIE, EBAY_OAUTH_STATE_COOKIE, generateOAuthState, scopeSetFor } from "@/lib/ebay-oauth";
 import { requireUser } from "@/lib/auth";
 
 export const runtime = "nodejs";
@@ -26,8 +26,10 @@ export async function GET(req: Request) {
     path: "/",
   });
 
-  const extended = new URL(req.url).searchParams.get("scopes") === "extended";
-  cookieStore.set(EBAY_OAUTH_SCOPES_COOKIE, extended ? "extended" : "base", {
+  // ?scopes=modern (2027 migration) = extended + Listing/Message API reads.
+  const asked = new URL(req.url).searchParams.get("scopes");
+  const kind = asked === "modern" || asked === "extended" ? asked : "base";
+  cookieStore.set(EBAY_OAUTH_SCOPES_COOKIE, kind, {
     httpOnly: true,
     secure: true,
     sameSite: "lax",
@@ -39,7 +41,7 @@ export async function GET(req: Request) {
     client_id: process.env.EBAY_CLIENT_ID!,
     redirect_uri: process.env.EBAY_RUNAME!,
     response_type: "code",
-    scope: extended ? EBAY_EXTENDED_SCOPES : EBAY_SCOPES,
+    scope: scopeSetFor(kind),
     state,
   });
   return NextResponse.redirect(`https://auth.ebay.com/oauth2/authorize?${params}`);
