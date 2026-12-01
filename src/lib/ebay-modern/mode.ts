@@ -10,8 +10,9 @@
 // Safety rules (tested in mode.test.ts):
 //  * Anything but the exact word "modern" means legacy.
 //  * A call only goes modern if its modern version exists (MODERN_READY).
-//  * Calls that WRITE to eBay never go modern from this switch alone: they
-//    also need EBAY_MODERN_WRITES=1, and none is implemented yet.
+//  * Calls that WRITE to eBay never go modern from the global switch: each
+//    write needs its OWN per-call override (EBAY_API_MODE_ENDITEM=modern)
+//    AND EBAY_MODERN_WRITES=1, so writes move one call at a time.
 //  * Paired calls switch together: buyer-question replies need the same
 //    message ids the list returned, so GetMemberMessages only goes modern
 //    when AddMemberMessageRTQ does too.
@@ -28,7 +29,16 @@ export const WRITE_CALLS = ["AddFixedPriceItem", "VerifyAddFixedPriceItem", "Rev
 export type TradingCallName = (typeof READ_CALLS)[number] | (typeof WRITE_CALLS)[number];
 
 /** Calls whose modern version is written and tested (read-only first). */
-export const MODERN_READY: ReadonlySet<TradingCallName> = new Set<TradingCallName>(["GetMyeBaySelling", "GetItem", "GetSellerTransactions", "GetMemberMessages"]);
+export const MODERN_READY: ReadonlySet<TradingCallName> = new Set<TradingCallName>([
+  // reads (fall back to legacy on any error until 2027-06-30)
+  "GetMyeBaySelling", "GetItem", "GetSellerTransactions", "GetSellerEvents", "GetMemberMessages", "GetUser", "GetStore",
+  // writes (never fall back; per-call override + EBAY_MODERN_WRITES=1)
+  "AddFixedPriceItem", "VerifyAddFixedPriceItem", "ReviseFixedPriceItem", "RelistFixedPriceItem", "EndItem", "AddMemberMessageRTQ",
+]);
+// Not built: GetBestOffers / RespondToBestOffer. eBay's guide maps the seller
+// side to the GraphQL Offer API (acceptOffer / counterOffer / declineOffer
+// with offerId + itemId), but the seller-side offer LIST query isn't
+// documented yet (Dec 2026). They stay legacy (paired) until it is.
 
 /** Calls that must switch together (ids from one are used by the other). */
 const PAIRED: Partial<Record<TradingCallName, TradingCallName>> = {
@@ -43,6 +53,8 @@ const isWrite = (c: TradingCallName) => (WRITE_CALLS as readonly string[]).inclu
 function requested(call: TradingCallName, env: Env): ApiMode {
   const own = env[`EBAY_API_MODE_${call.toUpperCase()}`]?.trim().toLowerCase();
   if (own === "modern" || own === "legacy") return own;
+  // The global switch only moves READS; a write needs its own override.
+  if (isWrite(call)) return "legacy";
   return env.EBAY_API_MODE?.trim().toLowerCase() === "modern" ? "modern" : "legacy";
 }
 

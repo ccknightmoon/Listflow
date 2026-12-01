@@ -78,7 +78,7 @@ async function fetchAllOfListTypeUncached(listType: ListType): Promise<{ items: 
   return readWithFallback("GetMyeBaySelling", () => fetchAllOfListTypeModern(listType), () => fetchAllOfListTypeLegacy(listType));
 }
 
-async function fetchAllOfListTypeLegacy(listType: ListType): Promise<{ items: string[]; total: number } | ListTypeError> {
+export async function fetchAllOfListTypeLegacy(listType: ListType): Promise<{ items: string[]; total: number } | ListTypeError> {
   const { status, body } = await fetchListPage(listType, 1);
 
   if (status >= 400) {

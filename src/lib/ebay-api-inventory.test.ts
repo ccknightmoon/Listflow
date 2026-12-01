@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { TRADING_CALLS, KNOWN_DEPRECATED, callsNearShutdown } from "./ebay-api-inventory";
-import { apiModeFor, READ_CALLS, WRITE_CALLS, type TradingCallName } from "./ebay-modern/mode";
+import { MODERN_READY, READ_CALLS, WRITE_CALLS, type TradingCallName } from "./ebay-modern/mode";
 
 // Every Trading call the code sends: the XML request root (<XRequest xmlns=...>),
 // tradingRequest("X", ...) and the publish path's TradingCall type.
@@ -37,10 +37,10 @@ describe("eBay API deprecation watch", () => {
     for (const c of used) expect(KNOWN_DEPRECATED, c).not.toHaveProperty(c);
   });
   // eBay shuts the whole Trading API down on 2027-06-30. This fails from
-  // April 1, 2027 for any call whose default is still legacy -- the
+  // April 1, 2027 for any call that still has no modern version -- the
   // migration target (MIGRATION-EBAY-2027.md) is all calls modern by March.
   it("no call still on the legacy API by default is within 90 days of eBay's shutdown", () => {
-    const legacyDefault = callsNearShutdown(Date.now(), 90).filter((c) => c in TRADING_CALLS && apiModeFor(c as TradingCallName, { EBAY_API_MODE: "modern" }) === "legacy");
+    const legacyDefault = callsNearShutdown(Date.now(), 90).filter((c) => c in TRADING_CALLS && !MODERN_READY.has(c as TradingCallName));
     expect(legacyDefault).toEqual([]);
   });
   it("every Trading call is in the migration adapter's read/write lists", () => {

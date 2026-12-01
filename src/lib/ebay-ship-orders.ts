@@ -1,4 +1,4 @@
-import { tradingRequest } from "@/lib/ebay-inventory";
+import { legacyTradingRequest } from "@/lib/ebay-inventory";
 import { xmlFind, xmlFindAll } from "@/lib/ebay-listings";
 import { decodeEntities } from "@/lib/html-entities";
 import { fetchFinanceTransactions } from "@/lib/ebay-finances";
@@ -74,14 +74,14 @@ export async function fetchUnshippedOrders(): Promise<FetchUnshippedOrdersResult
   return readWithFallback("GetSellerTransactions", () => fetchUnshippedOrdersModern(), fetchUnshippedOrdersLegacy);
 }
 
-async function fetchUnshippedOrdersLegacy(): Promise<FetchUnshippedOrdersResult> {
+export async function fetchUnshippedOrdersLegacy(): Promise<FetchUnshippedOrdersResult> {
   const from = new Date(Date.now() - SHIP_WINDOW_DAYS * 86_400_000).toISOString();
   const to = new Date().toISOString();
 
   // Newer schema (1225) so OrderID/ShippedTime/tracking come back on the
   // containing order too, plus every page (not just the first 200).
   const [first, labelled] = await Promise.all([
-    tradingRequest("GetSellerTransactions", txXml(from, to, 1), "1225"),
+    legacyTradingRequest("GetSellerTransactions", txXml(from, to, 1), "1225"),
     ordersWithEbayLabels(),
   ]);
   if (!first.body.includes("<Ack>Success</Ack>") && !first.body.includes("<Ack>Warning</Ack>")) {
@@ -92,7 +92,7 @@ async function fetchUnshippedOrdersLegacy(): Promise<FetchUnshippedOrdersResult>
   const pages = Math.min(parseInt(xmlFind(xmlFind(first.body, "PaginationResult"), "TotalNumberOfPages") || "1", 10) || 1, MAX_PAGES);
   const bodies = [first.body];
   if (pages > 1) {
-    const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => tradingRequest("GetSellerTransactions", txXml(from, to, i + 2), "1225")));
+    const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => legacyTradingRequest("GetSellerTransactions", txXml(from, to, i + 2), "1225")));
     for (const r of rest) bodies.push(r.body);
   }
 

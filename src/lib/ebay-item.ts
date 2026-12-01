@@ -102,7 +102,7 @@ export async function getLiveItem(itemId: string): Promise<LiveItem | { error: s
   return readWithFallback("GetItem", () => getLiveItemModern(itemId), () => getLiveItemLegacy(itemId));
 }
 
-async function getLiveItemLegacy(itemId: string): Promise<LiveItem | { error: string }> {
+export async function getLiveItemLegacy(itemId: string): Promise<LiveItem | { error: string }> {
   const { body } = await tradingRequest(
     "GetItem",
     `<?xml version="1.0" encoding="utf-8"?><GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><ItemID>${itemId}</ItemID><DetailLevel>ReturnAll</DetailLevel><IncludeItemSpecifics>true</IncludeItemSpecifics><IncludeWatchCount>true</IncludeWatchCount></GetItemRequest>`,

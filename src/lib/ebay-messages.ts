@@ -76,7 +76,7 @@ export async function fetchUnansweredQuestions(): Promise<{ questions: BuyerQues
   return readWithFallback("GetMemberMessages", () => fetchUnansweredQuestionsModern(getEbayContext().ebayUserId), fetchUnansweredQuestionsLegacy);
 }
 
-async function fetchUnansweredQuestionsLegacy(): Promise<{ questions: BuyerQuestion[]; error?: string; reconnect?: boolean }> {
+export async function fetchUnansweredQuestionsLegacy(): Promise<{ questions: BuyerQuestion[]; error?: string; reconnect?: boolean }> {
   const now = new Date();
   const { body } = await tradingRequest("GetMemberMessages", makeGetMemberMessagesXml(1, now));
 

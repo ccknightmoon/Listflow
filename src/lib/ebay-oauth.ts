@@ -59,6 +59,11 @@ export const EBAY_OAUTH_SCOPES_COOKIE = "ebay_oauth_scopes";
 export const EBAY_MODERN_SCOPES = {
   listingRead: "https://api.ebay.com/oauth/api_scope/sell.listing.read",
   messages: "https://api.ebay.com/oauth/api_scope/commerce.message",
+  // Dec 2026 (write side + remaining reads). Check each is on the keyset's
+  // Application Keys page before reconnecting with ?scopes=modern.
+  listing: "https://api.ebay.com/oauth/api_scope/sell.listing",
+  identity: "https://api.ebay.com/oauth/api_scope/commerce.identity.readonly",
+  stores: "https://api.ebay.com/oauth/api_scope/sell.stores.readonly",
 } as const;
 export const EBAY_MODERN_SCOPE_LIST = [...EBAY_EXTENDED_SCOPE_LIST, ...Object.values(EBAY_MODERN_SCOPES)];
 export const EBAY_MODERN_SCOPE_STRING = EBAY_MODERN_SCOPE_LIST.join(" ");

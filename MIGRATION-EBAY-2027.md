@@ -35,20 +35,20 @@ Status/date from eBay's email (all Trading → June 30, 2027) and the API Deprec
 |---|---|---|---|---|---|---|
 | 1 | GetMyeBaySelling | Live / Ended / Scheduled lists, Home counts, aging, offers, sync | Listing API `sellerListingSearch` (GraphQL) | 2027-06-30 | Medium: no WatchCount in the new API (watchers come from Negotiation API); field names need one check | ✅ read, flag |
 | 2 | GetItem | import, two-way sync, Edit in Listflow, thumbnails | Listing API `sellerListings` (GraphQL) | 2027-06-30 | Low–medium: one listing per call (same as today) | ✅ read, flag |
-| 3 | GetSellerEvents | background sync ("what changed") | `sellerListingSearch` with `modifiedAtRange` | 2027-06-30 | Low | next |
+| 3 | GetSellerEvents | background sync ("what changed") | `sellerListingSearch` with `modifiedAtRange` | 2027-06-30 | Low | ✅ read, flag (shim) |
 | 4 | GetSellerTransactions | Ship (to-ship list) | Fulfillment API `getOrders` (REST) | 2027-06-30 | Low (stable, documented API) | ✅ Ship list, flag |
-| 4b | GetSellerTransactions | Sales, Home "last 7 days", dashboard | Fulfillment `getOrders` + Finances (already used) | 2027-06-30 | Medium: sales history beyond 90 days comes from Finances | next |
+| 4b | GetSellerTransactions | Sales, Home "last 7 days", dashboard | Fulfillment `getOrders` (`lastmodifieddate` = ModTime window) | 2027-06-30 | Medium: no Trading TransactionID on multi-line orders (line item id instead; parity check shows it) | ✅ read, flag (shim) |
 | 5 | GetMemberMessages | Buyer questions | Message API `getConversations` (REST, `commerce.message`) | 2027-06-30 | Medium: ids differ from Trading, so it switches together with #13 | ✅ read (stays off until #13) |
-| 6 | GetBestOffers | Offers page | Offer API `sellerNegotiationHistory` (GraphQL) | 2027-06-30 | Medium | next |
-| 7 | GetUser | account-deletion matching, eBay user id | Identity API `getUser` (REST) | 2027-06-30 | Low | next |
-| 8 | GetStore | store categories (shelves) | Stores API `getStoreCategories` (REST) | 2027-06-30 | Low | next |
-| 9 | VerifyAddFixedPriceItem | "Check with eBay" dry run | `createListing` with `options: VALIDATE` | 2027-06-30 | Low (no listing made) | write — later |
-| 10 | AddFixedPriceItem | publish | `createListing` | 2027-06-30 | **High**: every new listing; must confirm eBay-app editing first | write — later |
-| 11 | ReviseFixedPriceItem | price edits, Update on eBay, store category, price drops | `updateListing` (+ `bulkUpdateInventory` for price/qty, 4 at a time) | 2027-06-30 | **High**: arrays (photos, specifics) are full replacements | write — later |
-| 12 | RelistFixedPriceItem | relist ended | `relistListing` | 2027-06-30 | Medium | write — later |
-| 13 | EndItem | delist / sold elsewhere | `endListing` (needs `endListingReason`) | 2027-06-30 | Medium | write — later |
-| 14 | RespondToBestOffer | accept/counter/decline | Offer API `acceptOffer` / `counterOffer` / `declineOffer` | 2027-06-30 | Medium (with #6) | write — later |
-| 15 | AddMemberMessageRTQ | reply to buyer | Message API `sendMessage` | 2027-06-30 | Medium (with #5) | write — later |
+| 6 | GetBestOffers | Offers page | GraphQL Offer API (seller list query not documented yet, Dec 2026) | 2027-06-30 | Medium | waiting on eBay docs |
+| 7 | GetUser | account-deletion matching, eBay user id | Identity API `getUser` (REST, apiz) | 2027-06-30 | Low: no EIAS token (the saved one is kept) | ✅ read, flag (shim) |
+| 8 | GetStore | store categories (shelves) | Stores API `getStoreCategories` (REST) | 2027-06-30 | Low | ✅ read, flag (shim) |
+| 9 | VerifyAddFixedPriceItem | "Check with eBay" dry run | `createListing` with `options.operationMode: VALIDATE` | 2027-06-30 | Low (no listing made) | ✅ write, own flag |
+| 10 | AddFixedPriceItem | publish | `createListing` (idempotencyKey = the draft's UUID) | 2027-06-30 | **High**: every new listing; must confirm eBay-app editing first | ✅ write, own flag |
+| 11 | ReviseFixedPriceItem | price edits, Update on eBay, store category, price drops | `updateListing` | 2027-06-30 | **High**: arrays (photos, specifics) are full replacements (Listflow always sends full lists) | ✅ write, own flag |
+| 12 | RelistFixedPriceItem | relist ended | `relistListing` | 2027-06-30 | Medium | ✅ write, own flag |
+| 13 | EndItem | delist / sold elsewhere | `endListing` (`endListingReason: NOT_AVAILABLE`) | 2027-06-30 | Medium | ✅ write, own flag |
+| 14 | RespondToBestOffer | accept/counter/decline | Offer API `acceptOffer` / `counterOffer` / `declineOffer` (offerId + itemId) | 2027-06-30 | Medium (with #6) | waiting on #6 |
+| 15 | AddMemberMessageRTQ | reply to buyer | Message API `sendMessage` (conversationId) | 2027-06-30 | Medium (with #5) | ✅ write, own flag (pairs with #5) |
 
 Not affected (already modern REST): Browse, Taxonomy, Account v1, Finances, Analytics, Negotiation, Marketing, Notification `getPublicKey`, Inventory (`bulk_update_price_quantity`, location). Not used at all: Shopping, Finding, Merchandising, Post-Order, Auth'n'Auth.
 
@@ -110,3 +110,44 @@ Before reconnecting with `?scopes=modern`, Sel checks that `sell.listing.read` a
 - [API Deprecation Status](https://developer.ebay.com/develop/get-started/api-deprecation-status)
 - [Message API OpenAPI spec](https://developer.ebay.com/api-docs/master/commerce/message/openapi/3/commerce_message_v1_oas3.json)
 - eBay Connect 2026 decks (AI migration "Agent Skills" and the public MCP, read-only for now): [developer program updates](https://developer.ebay.com/cms/files/connect-2026/developer_program_updates_2026_connect.pdf), [npm-public-api-mcp](https://github.com/eBay/npm-public-api-mcp)
+
+## Dec 1, 2026 (later) — write side, remaining reads, parity check (`feat/next-improvements`)
+
+### How the switches work now
+- **Reads:** `EBAY_API_MODE=modern` (all reads) or `EBAY_API_MODE_<CALL>=modern` (one). A failed modern read quietly uses Trading until 2027-06-30.
+- **Writes:** the global switch NEVER moves a write. Each write needs its own `EBAY_API_MODE_<CALL>=modern` **and** `EBAY_MODERN_WRITES=1` (exactly `1`). A failed modern write is shown as an error; it is never retried through Trading.
+- Pairs: `GetMemberMessages` + `AddMemberMessageRTQ` switch together (Message API ids). Offers stay legacy.
+- Code: `listing-writes.ts` (createListing / VALIDATE / updateListing / endListing / relistListing, answers in the Trading result shape so publish/retry/link code is unchanged), `trading-shim.ts` (the small calls: `tradingRequest()` answers them from the modern API in Trading XML shape, so ~25 callers are unchanged), `parity.ts` + `GET /api/admin/ebay-parity`.
+- Still direct Trading (no flag yet): `GetItem` in the Sales/Ship thumbnail lookups and benchmark, the sorted `GetMyeBaySelling` in the Home stale counter, `GetBestOffers`/`RespondToBestOffer`. Move them in Jan 2027.
+- New scopes in `?scopes=modern`: `sell.listing` (writes), `commerce.identity.readonly` (GetUser), `sell.stores.readonly` (GetStore), plus `sell.listing.read`, `commerce.message`. Check all five on the Application Keys page first.
+
+### Parity check (read-only)
+1. Vercel → listflow → Settings → Environment Variables: `ADMIN_USER_IDS` = `6c0e7bd3-3668-4990-b8a4-70d9f6a1ac61` (Production). No other switch is needed: the check calls both APIs directly, whatever `EBAY_API_MODE` says.
+2. Reconnect eBay once with `/api/ebay/connect?scopes=modern` (after the Application Keys check).
+3. Signed in on the phone/Mac, open `https://<your-domain>/api/admin/ebay-parity` (add `?items=10` for a bigger sample). It makes ~15–30 READ calls and returns JSON: per section the counts, ids only one side has, and `mismatches: [{id, field, legacy, modern}]`; `modernError` shows eBay's exact words for a wrong field name or a missing permission.
+4. Expected differences (not bugs): watchers and gallery thumbnails on Active listings, the EIAS token, and the key of a multi-item order (line item id instead of TransactionID). Anything else: fix the field name, re-run, until each section is clean. Then turn reads on in Production one call at a time.
+
+### Test plan: the ONE real test listing (do not run until all parity sections are clean)
+Goal: prove that a listing created through the new API is a normal listing you can edit in the eBay app, and that update / end / relist work. Everything else stays on Trading.
+
+**Before (Preview deployment only, never Production for this):**
+- Preview env: `EBAY_MODERN_WRITES=1`, `EBAY_API_MODE_VERIFYADDFIXEDPRICEITEM=modern`. Nothing else.
+- Make one draft: an item you'd sell anyway but don't mind ending, e.g. a plain tee. Title starts with **"TEST LISTING – DO NOT BUY"**, price **$199.00**, quantity 1, Best Offer off, your normal shipping/return/payment policies, 2 photos, SKU `TEST-MODERN-1`.
+
+**Step 1 — dry run (no listing):** tap **Check with eBay**. Pass = "Looks good" (same as today). A schema error shows eBay's message: fix the field, repeat. Nothing is listed in this step.
+
+**Step 2 — create:** add `EBAY_API_MODE_ADDFIXEDPRICEITEM=modern` (Preview), redeploy, tap **List on eBay** once. Check:
+- Listflow shows Listed with an item number and "View on eBay" works.
+- **eBay app → Selling → Active:** the listing is there with the right title, price, photos, category, item specifics, condition, shipping/return policies, package weight.
+- **eBay app: open the listing → Edit → change the price to $198.00 → Save.** It must save with no "can't be edited" message. (This is the key check.) Change it back to $199.00.
+- In Listflow the next sync shows the eBay-app edit (two-way sync still works).
+
+**Step 3 — update from Listflow:** add `EBAY_API_MODE_REVISEFIXEDPRICEITEM=modern`. In the draft editor change the title ending to "… v2" and tap **Update on eBay**. Check in the eBay app that the title changed and photos/specifics are all still there (arrays are full replacements). Use the price editor once (→ $197.00) and check it.
+
+**Step 4 — end:** add `EBAY_API_MODE_ENDITEM=modern`. In Listflow: Inventory → the test item → **End listing**. Check eBay app → Selling → Unsold/Ended.
+
+**Step 5 — relist (optional):** add `EBAY_API_MODE_RELISTFIXEDPRICEITEM=modern`, Inventory → Ended → **Relist**. Check the new item number in the eBay app, then **end it again** (Step 4). Final state: no active test listing.
+
+**Afterwards:** remove all the `EBAY_API_MODE_*` write variables and `EBAY_MODERN_WRITES` from Preview. Write down what failed and the fixes. If Step 2's eBay-app edit failed in any way, STOP: modern publishing must not be turned on (Trading keeps working until June 30, 2027) and we ask eBay developer support.
+
+If eBay sandbox keys are provided (sandbox App ID / Cert ID / RuName + a sandbox seller login), Steps 1–5 can run there first; eBay hasn't documented Listing API sandbox support, so the real test listing above is still the deciding check.

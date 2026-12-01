@@ -36,6 +36,11 @@ export async function fetchEbayIdentity(): Promise<EbayIdentity> {
  */
 export async function storeEbayIdentity(db: SupabaseClient, userId: string, id: EbayIdentity): Promise<void> {
   if (!id.username && !id.eiasToken) return;
+  // The modern Identity API has no EIAS token: keep the saved one (account-deletion matching needs it).
+  if (!id.eiasToken) {
+    await db.from("ebay_connections").update({ ebay_user_id: id.username }).eq("user_id", userId);
+    return;
+  }
   const full = await db.from("ebay_connections").update({ ebay_user_id: id.username, ebay_eias_token: id.eiasToken }).eq("user_id", userId);
   if (!full.error) return;
   if (/ebay_eias_token/.test(full.error.message)) {

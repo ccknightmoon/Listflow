@@ -1,3 +1,4 @@
+import { apiModeFor, READ_CALLS, type TradingCallName } from "@/lib/ebay-modern/mode";
 import https from "node:https";
 import { getAccessToken } from "./ebay-oauth";
 import { getEbayContext } from "./ebay-request-context";
@@ -467,7 +468,32 @@ export async function getAllOffers() {
 // compatLevel: the Trading API schema version to answer in. 967 stays the
 // default for every existing caller; the Sales analytics feed asks for a
 // newer level so OrderID comes back in the same format eBay Finances uses.
+// 2027 migration: calls switched to modern (EBAY_API_MODE*, see
+// src/lib/ebay-modern/mode.ts) are answered by the modern API through
+// trading-shim.ts in the same Trading XML shape. Unset env = always legacy.
+const SHIMMED_CALLS = new Set(["GetSellerTransactions", "GetSellerEvents", "GetUser", "GetStore", "ReviseFixedPriceItem", "EndItem", "RelistFixedPriceItem", "AddMemberMessageRTQ"]);
+
 export async function tradingRequest(callName: string, xmlBody: string, compatLevel = "967"): Promise<{ status: number; body: string }> {
+  if (!SHIMMED_CALLS.has(callName) || apiModeFor(callName as TradingCallName) !== "modern") return legacyTradingRequest(callName, xmlBody, compatLevel);
+  const { modernTradingCall } = await import("@/lib/ebay-modern/trading-shim");
+  const call = callName as TradingCallName;
+  const legacy = () => legacyTradingRequest(callName, xmlBody, compatLevel);
+  if ((READ_CALLS as readonly string[]).includes(callName)) {
+    const { readWithFallback } = await import("@/lib/ebay-modern/fallback");
+    return readWithFallback(call, () => modernTradingCall(call, xmlBody), legacy);
+  }
+  // Writes: never retried through the other API. A refused/unknown request
+  // comes back as a Trading-style failure the caller already knows how to show.
+  try {
+    return await modernTradingCall(call, xmlBody);
+  } catch (e) {
+    const msg = ((e as Error)?.message ?? "eBay (new API) failed").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    return { status: 200, body: `<${callName}Response><Ack>Failure</Ack><Errors><ShortMessage>${msg.slice(0, 200)}</ShortMessage><LongMessage>eBay (new API): ${msg}</LongMessage><ErrorCode>MODERN</ErrorCode><SeverityCode>Error</SeverityCode></Errors></${callName}Response>` };
+  }
+}
+
+/** The Trading XML call itself (always legacy; used directly by modern read fallbacks). */
+export async function legacyTradingRequest(callName: string, xmlBody: string, compatLevel = "967"): Promise<{ status: number; body: string }> {
   const token = await getAccessToken();
   return new Promise((resolve, reject) => {
     const buf = Buffer.from(xmlBody, "utf-8");

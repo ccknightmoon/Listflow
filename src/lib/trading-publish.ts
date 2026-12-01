@@ -2,8 +2,9 @@
 // Builds on src/lib/trading-listing.ts (pure XML). Used by publishDraft()
 // when PUBLISH_API is "trading" (the default).
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { apiModeFor } from "@/lib/ebay-modern/mode";
 import { NextResponse } from "next/server";
-import { tradingRequest, inventoryRequest, getConditionCandidates, getSafeFallbackCategory } from "@/lib/ebay-inventory";
+import { legacyTradingRequest, inventoryRequest, getConditionCandidates, getSafeFallbackCategory } from "@/lib/ebay-inventory";
 import { fetchAspectDefs, fetchAllowedConditions } from "@/lib/ebay-aspects";
 import { buildPublishAspects } from "@/lib/publish-aspects";
 import { conditionNote, fitTitle, isTemplateHtml, listingDescriptionHtml, pickCondition, sanitizeStoredSpecifics } from "@/lib/item-specifics";
@@ -22,7 +23,13 @@ import {
 export type TradingCall = "AddFixedPriceItem" | "VerifyAddFixedPriceItem" | "ReviseFixedPriceItem";
 
 export async function tradingItemCall(call: TradingCall, item: TradingItemInput): Promise<TradingResult> {
-  const { body } = await tradingRequest(call, tradingRequestXml(call, buildTradingItemXml(item)), TRADING_COMPAT_LEVEL);
+  // 2027 migration: per-call switch (EBAY_API_MODE_<CALL>=modern + EBAY_MODERN_WRITES=1).
+  // Unset env = Trading, exactly as before. Never retried the other way.
+  if (apiModeFor(call) === "modern") {
+    const { listingItemCallModern } = await import("@/lib/ebay-modern/listing-writes");
+    return listingItemCallModern(call, item);
+  }
+  const { body } = await legacyTradingRequest(call, tradingRequestXml(call, buildTradingItemXml(item)), TRADING_COMPAT_LEVEL);
   return parseTradingResponse(body);
 }
 
