@@ -11,12 +11,16 @@ import LoadFailed from "@/components/LoadFailed";
 import { apiFetch } from "@/lib/api";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
 import { usePullToRefresh } from "@/components/usePullToRefresh";
+import { ebayOrderUrl, signedInAsNote } from "@/lib/ebay-links";
+import { useEbayUsername } from "@/lib/use-ebay-username";
 
 const SHIP_CACHE_KEY = "ship:items";
 
 interface ShipItem {
   listingId: string;
   transactionId: string;
+  /** eBay order number (Trading OrderID/ExtendedOrderID), when eBay sent one. */
+  orderId?: string | null;
   title: string;
   price: number;
   qty: number;
@@ -53,6 +57,7 @@ export default function ShipPage() {
   const [items, setItems] = useState<ShipItem[]>(() => getPageCache<ShipItem[]>(SHIP_CACHE_KEY) ?? []);
   const [loading, setLoading] = useState(() => getPageCache<ShipItem[]>(SHIP_CACHE_KEY) === undefined);
   const [error, setError] = useState<string | null>(null);
+  const ebayNote = signedInAsNote(useEbayUsername());
   // Load failed (not an empty list): keeps a Retry card up after the toast closes.
   const [loadFailed, setLoadFailed] = useState<string | null>(null);
   // True during EVERY check with eBay (cached rows can show meanwhile, but
@@ -223,11 +228,17 @@ export default function ShipPage() {
         </div>
       )}
 
+      {!loading && items.length > 0 && ebayNote && (
+        <p className="text-[11px] mb-2" style={{ color: "var(--text-tertiary)" }} data-testid="ebay-signed-in-note">
+          Print label: {ebayNote}.
+        </p>
+      )}
+
       {!loading && items.length > 0 && (
         <div className="flex flex-col gap-2 lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:gap-3 lg:items-start">
           {(pickMode ? sortPickList(items.map((it, i) => ({ ...it, key: String(i), location: it.location ?? null, sku: it.sku ?? null, title: it.title ?? "" })), storageFull) : items).map((item, i) => {
             const days = daysSince(item.paidAt);
-            const ebayOrderUrl = `https://www.ebay.com/sh/ord/details?orderid=${item.listingId}-${item.transactionId}`;
+            const orderUrl = ebayOrderUrl(item);
             const isUrgent = days >= 3;
 
             return (
@@ -286,8 +297,8 @@ export default function ShipPage() {
                   </div>
                 </div>
 
-                <a
-                  href={ebayOrderUrl}
+                {orderUrl && <a
+                  href={orderUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
@@ -297,7 +308,7 @@ export default function ShipPage() {
                 >
                   Print label
                   <ExternalLink className="w-3 h-3" />
-                </a>
+                </a>}
               </div>
             );
           })}

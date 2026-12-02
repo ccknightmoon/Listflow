@@ -16,6 +16,8 @@ export interface RowAction {
   href?: string;
   external?: boolean;
   disabled?: boolean;
+  /** Small second line under the label (e.g. "make sure you're signed in as …"). */
+  hint?: string;
 }
 
 const TONE = { accent: "var(--accent)", danger: "var(--danger)", neutral: "var(--text-primary)" };
@@ -76,10 +78,12 @@ export function RowMenu({ actions, at, onClose, label = "Actions" }: { actions: 
       style={{ left: p.x, top: p.y, zIndex: Z.menu, background: "var(--bg-surface)", border: "1px solid var(--glass-line)", boxShadow: "var(--shadow-card)" }}
     >
       {actions.map((a) => {
-        const content = (<>{a.icon && <span className="w-4 h-4 flex items-center justify-center">{a.icon}</span>}<span>{a.label}</span></>);
+        const content = (<>{a.icon && <span className="w-4 h-4 flex items-center justify-center">{a.icon}</span>}{a.hint ? (
+          <span className="flex flex-col py-1.5 leading-tight"><span>{a.label}</span><span className="text-[11px] max-w-[240px]" style={{ color: "var(--text-tertiary)" }}>{a.hint}</span></span>
+        ) : <span>{a.label}</span>}</>);
         const style = { color: TONE[a.tone ?? "neutral"] };
         return a.href ? (
-          <a key={a.label} role="menuitem" tabIndex={-1} href={a.href} target={a.external ? "_blank" : undefined} rel={a.external ? "noopener noreferrer" : undefined} className={item} style={style} onClick={() => onClose()}>
+          <a key={a.label} role="menuitem" tabIndex={-1} href={a.href} target={a.external ? "_blank" : undefined} rel={a.external ? "noopener noreferrer" : undefined} className={a.hint ? item.replace("h-9", "min-h-9") : item} style={style} onClick={() => onClose()}>
             {content}
           </a>
         ) : (

@@ -24,6 +24,8 @@ import { getPageCache, setPageCache } from "@/lib/page-cache";
 import { STALE_DAYS_THRESHOLD, isStale } from "@/lib/stale-listings";
 import { useInventoryEmbed } from "@/components/inventory/InventoryEmbed";
 import { onEbayChanged } from "@/lib/ebay-sync-client";
+import { ebayItemUrl, ebayReviseUrl, signedInAsNote } from "@/lib/ebay-links";
+import { useEbayUsername } from "@/lib/use-ebay-username";
 
 // See src/lib/page-cache.ts — shows the last merged Supabase+eBay listing
 // set instantly on revisit while both phases below quietly refresh it.
@@ -62,6 +64,8 @@ export default function ListingsView() {
   const [listings, setListings] = useState<StoreListing[]>(() => getPageCache<StoreListing[]>(STORE_CACHE_KEY) ?? []);
   const [loading, setLoading] = useState(() => getPageCache<StoreListing[]>(STORE_CACHE_KEY) === undefined);
   const [error, setError] = useState<string | null>(null);
+  // "Opens eBay — make sure you're signed in as <username>" under Edit on eBay.
+  const ebayNote = signedInAsNote(useEbayUsername());
   const [needsConnect, setNeedsConnect] = useState(false);
   const [needsReconnect, setNeedsReconnect] = useState(false);
   const [deleting, setDeleting] = useState<Set<string>>(new Set());
@@ -413,15 +417,19 @@ export default function ListingsView() {
       : [{ label: "Price", tone: "accent", icon: <TrendingDown className="w-3.5 h-3.5" />, onAction: () => setPriceFor([l]) }];
   }
   function listingMenuActions(l: StoreListing): RowAction[] {
-    const view: RowAction = { label: "View on eBay", icon: <ExternalLink className="w-3.5 h-3.5" />, href: `https://www.ebay.com/itm/${l.listingId}`, external: true };
+    // eBay links are hidden when the item number is missing/malformed
+    // (src/lib/ebay-links.ts) instead of opening eBay's 404.
+    const viewUrl = ebayItemUrl(l.listingId);
+    const editUrl = ebayReviseUrl(l.listingId);
+    const view: RowAction[] = viewUrl ? [{ label: "View on eBay", icon: <ExternalLink className="w-3.5 h-3.5" />, href: viewUrl, external: true }] : [];
     if (l.status === "ended") {
-      return [{ label: "Relist", tone: "accent", icon: <RotateCcw className="w-3.5 h-3.5" />, disabled: relisting.has(l.listingId), onAction: () => void handleRelist(l) }, view];
+      return [{ label: "Relist", tone: "accent", icon: <RotateCcw className="w-3.5 h-3.5" />, disabled: relisting.has(l.listingId), onAction: () => void handleRelist(l) }, ...view];
     }
     return [
       { label: "Change price…", tone: "accent", icon: <TrendingDown className="w-3.5 h-3.5" />, onAction: () => setPriceFor([l]) },
       { label: "Edit in Listflow", icon: <ChevronRight className="w-3.5 h-3.5" />, href: l.draftId ? `/drafts/${l.draftId}` : `/store/edit/${l.listingId}` } as RowAction,
-      { label: "Edit on eBay", icon: <Pencil className="w-3.5 h-3.5" />, href: `https://www.ebay.com/sh/edit-item/${l.listingId}`, external: true },
-      view,
+      ...(editUrl ? [{ label: "Edit on eBay", icon: <Pencil className="w-3.5 h-3.5" />, href: editUrl, external: true, hint: ebayNote ?? undefined } as RowAction] : []),
+      ...view,
       { label: "End listing", tone: "danger", icon: <Trash2 className="w-3.5 h-3.5" />, disabled: deleting.has(l.listingId), onAction: () => void handleDelist(l) },
     ];
   }
@@ -837,16 +845,20 @@ export default function ListingsView() {
               <div className="flex items-center gap-2 mt-2 pt-2 border-t border-[var(--border)]">
                 {l.status === "ended" ? (
                   <>
-                    <a
-                      href={`https://www.ebay.com/itm/${l.listingId}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="tap flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-1 justify-center py-1"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      View
-                    </a>
-                    <div className="w-px h-4 bg-[var(--border)]" />
+                    {ebayItemUrl(l.listingId) && (
+                      <>
+                        <a
+                          href={ebayItemUrl(l.listingId)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="tap flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-1 justify-center py-1"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          View
+                        </a>
+                        <div className="w-px h-4 bg-[var(--border)]" />
+                      </>
+                    )}
                     <button
                       onClick={() => handleRelist(l)}
                       disabled={relisting.has(l.listingId)}
@@ -863,28 +875,35 @@ export default function ListingsView() {
                   </>
                 ) : (
                   <>
-                    <a
-                      href={`https://www.ebay.com/sh/edit-item/${l.listingId}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="tap flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-1 justify-center py-1"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                      Edit on eBay
-                    </a>
-                    <div className="w-px h-4 bg-[var(--border)]" />
-                    <a
-                      href={`https://www.ebay.com/itm/${l.listingId}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="tap flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-1 justify-center py-1"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      View
-                    </a>
+                    {ebayReviseUrl(l.listingId) && (
+                      <>
+                        <a
+                          href={ebayReviseUrl(l.listingId)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={ebayNote ?? undefined}
+                          className="tap flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-1 justify-center py-1"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Edit on eBay
+                        </a>
+                        <div className="w-px h-4 bg-[var(--border)]" />
+                      </>
+                    )}
+                    {ebayItemUrl(l.listingId) && (
+                      <a
+                        href={ebayItemUrl(l.listingId)!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="tap flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-1 justify-center py-1"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        View
+                      </a>
+                    )}
                     {(
                       <>
-                        <div className="w-px h-4 bg-[var(--border)]" />
+                        {ebayItemUrl(l.listingId) && <div className="w-px h-4 bg-[var(--border)]" />}
                         <Link
                           href={l.draftId ? `/drafts/${l.draftId}` : `/store/edit/${l.listingId}`}
                           className="tap flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-1 justify-center py-1"
@@ -911,6 +930,11 @@ export default function ListingsView() {
                   </>
                 )}
               </div>
+              {l.status !== "ended" && ebayNote && ebayReviseUrl(l.listingId) && (
+                <p className="text-[10px] mt-1 text-center" style={{ color: "var(--text-tertiary)" }} data-testid="ebay-signed-in-note">
+                  {ebayNote}
+                </p>
+              )}
             </div>
             </SwipeRow>
           ))}

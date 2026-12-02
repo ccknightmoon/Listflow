@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, CalendarClock, ChevronRight, ExternalLink, Loader2 } from "lucide-react";
+import { ArrowLeft, CalendarClock, ChevronRight, ExternalLink, Loader2, Pencil } from "lucide-react";
+import { ebayItemUrl, ebayReviseUrl, signedInAsNote } from "@/lib/ebay-links";
+import { useEbayUsername } from "@/lib/use-ebay-username";
 import { apiFetch } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
 import { useInventoryEmbed } from "@/components/inventory/InventoryEmbed";
@@ -16,6 +18,7 @@ export default function ScheduledView() {
   const embed = useInventoryEmbed();
   const [items, setItems] = useState<Scheduled[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const ebayNote = signedInAsNote(useEbayUsername());
 
   const [rev, setRev] = useState(0);
   useEffect(() => {
@@ -36,6 +39,7 @@ export default function ScheduledView() {
       )}
       <p className="text-xs mb-4" style={{ color: "var(--text-tertiary)" }}>
         Listings waiting to go live. Finish one here, or in the eBay app under Selling → Scheduled (&quot;List it now&quot; starts it right away).
+        {ebayNote && <><br />{ebayNote}.</>}
       </p>
       {error && (
         <div className="card p-4 text-sm" role="alert">
@@ -60,7 +64,13 @@ export default function ScheduledView() {
                 {i.price != null ? ` · ${formatMoney(i.price)}` : ""}
               </p>
             </div>
-            <a href={`https://www.ebay.com/itm/${i.listingId}`} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
+            {/* A scheduled listing's /itm page isn't public yet, so the eBay
+                button opens eBay's edit page (works for scheduled listings). */}
+            {ebayReviseUrl(i.listingId) ? (
+              <a href={ebayReviseUrl(i.listingId)!} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="Edit on eBay" title={ebayNote ?? "Edit on eBay"}><Pencil className="w-3.5 h-3.5" /></a>
+            ) : ebayItemUrl(i.listingId) ? (
+              <a href={ebayItemUrl(i.listingId)!} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
+            ) : null}
             <Link href={i.draftId ? `/drafts/${i.draftId}` : `/store/edit/${i.listingId}`} className="btn text-xs">Finish <ChevronRight className="w-3.5 h-3.5" /></Link>
           </li>
         ))}

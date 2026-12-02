@@ -40,6 +40,8 @@ import { afterListedOnEbay } from "@/lib/listed-local";
 import TitleCounter from "@/components/TitleCounter";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
 import { fillFromPreset, presetFor, type PackageFields } from "@/lib/shipping-presets";
+import { ebayItemUrl, ebayReviseUrl, signedInAsNote } from "@/lib/ebay-links";
+import { useEbayUsername } from "@/lib/use-ebay-username";
 
 const CONDITIONS = [
   "New with tags",
@@ -123,6 +125,9 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const [checkResult, setCheckResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [showPublishReview, setShowPublishReview] = useState(false);
   const [listingUrl, setListingUrl] = useState<string | null>(null);
+  // eBay's edit page for the same item (adding missing specifics happens there).
+  const ebayEditUrl = ebayReviseUrl(listingUrl?.match(/\/itm\/(\d+)/)?.[1]);
+  const ebayNote = signedInAsNote(useEbayUsername());
   const [justListed, setJustListed] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -303,7 +308,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         setStoreCategoryId(d.store_category_id ?? null);
         setStoreCategoryName(d.store_category_name ?? null);
         if (d.ebay_listing_id) {
-          setListingUrl(`https://www.ebay.com/itm/${d.ebay_listing_id}`);
+          setListingUrl(ebayItemUrl(d.ebay_listing_id));
           // Re-read the live listing in the background (eBay-app edits).
           void syncWithEbay(false);
         }
@@ -1126,10 +1131,13 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         <div className="card p-3 mb-4 text-sm" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-border)" }}>
           Listed, but eBay lists these as required for this category and the
           AI couldn&apos;t determine them: <strong>{missingAspectsWarning.join(", ")}</strong>.{" "}
-          {listingUrl ? (
-            <a href={listingUrl} target="_blank" rel="noopener noreferrer" className="underline font-medium">
-              Open the listing on eBay to add them →
-            </a>
+          {ebayEditUrl ? (
+            <>
+              <a href={ebayEditUrl} target="_blank" rel="noopener noreferrer" className="underline font-medium">
+                Edit the listing on eBay to add them →
+              </a>
+              {ebayNote && <span className="block text-[11px] mt-1 opacity-80">{ebayNote}</span>}
+            </>
           ) : (
             "Consider editing the listing on eBay to fill them in for better search placement."
           )}

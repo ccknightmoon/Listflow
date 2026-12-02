@@ -1,5 +1,14 @@
 # Listflow — change notes
 
+## Dec 1, 2026 (late) — `fix/ebay-links` — based on `main` (= release/v3)
+
+**Bug:** Inventory → Live → "Edit on eBay" opened eBay's 404 ("We looked everywhere!"). Cause: the link was `https://www.ebay.com/sh/edit-item/<id>`, which is not an eBay page (always 404, for any account). Separately, eBay's real edit page also 404s when the phone browser is signed in to a different eBay account than the seller (Sel's screenshot said "Hi Brenda!", seller = funkyvau_31).
+- All eBay web links now come from `src/lib/ebay-links.ts` (tested): view `/itm/<id>`, edit `/sl/list?mode=ReviseItem&itemId=<id>` (eBay's Revise page; works for live and scheduled), order/label `/sh/ord/details?orderid=<order number>` (real OrderID now, legacy `<itemId>-<transactionId>` only as fallback). Each returns null for a missing/malformed id → the button is hidden.
+- Note under Edit on eBay / Print label / Scheduled: "Opens eBay — make sure you're signed in as <username>" (from `ebay_connections.ebay_user_id`, now returned by `/api/ebay/connection-status` as `ebayUsername`; hidden if unknown). Desktop ⋯ menu shows it as a second line (`RowAction.hint`).
+- Scheduled view: the eBay button now opens the edit page (a scheduled listing's /itm page isn't public yet). Draft editor's "missing specifics" link → edit page.
+- Not verified from the sandbox (eBay pages need sign-in): whether the eBay iPhone app claims `/sl/list` as a universal link (`/itm/` it does). If it opens in Safari instead, it's the same page — just check the "Hi <name>" at the top.
+- Checks: tsc clean, 1,399 tests (190 files) green, eslint 0 errors (16 warnings = main), `next build` clean (Google fonts stubbed in the sandbox only, not committed).
+
 ## Dec 1, 2026 (evening) — `release/v3` (eBay switch prep + improvements) — based on `feat/next-improvements`
 
 _Progress log; resume from the last item marked done. Built in a sandbox clone (`/tmp/v3`), fetched back to `~/Downloads/listflow`._

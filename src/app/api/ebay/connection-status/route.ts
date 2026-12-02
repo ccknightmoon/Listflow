@@ -23,6 +23,10 @@ export async function GET() {
   // offers "Reconnect eBay to unlock" for them; nothing else changes.
   return NextResponse.json({
     connected: !!connection,
+    // eBay username of the connected account (Identity getUser / GetUser,
+    // stored as ebay_connections.ebay_user_id). Shown under "Edit on eBay"
+    // links: eBay 404s the edit page if the browser is signed in as someone else.
+    ebayUsername: connection?.ebayUserId ?? null,
     missingPermissions: connection ? missingExtraScopes(connection.grantedScopes) : [],
     // eBay's 2027 switch: the new-API permissions, asked for automatically once
     // the migration is on (EBAY_API_MODE*). One tap: /api/ebay/connect?scopes=modern

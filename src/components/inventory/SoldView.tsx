@@ -9,6 +9,7 @@ import { ListSkeleton } from "@/components/ui";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
 import { useInventoryEmbed } from "@/components/inventory/InventoryEmbed";
 import { onEbayChanged } from "@/lib/ebay-sync-client";
+import { ebayItemUrl } from "@/lib/ebay-links";
 
 // Inventory → Sold: what sold on eBay in the last 90 days, newest first.
 // Money detail (fees, profit, payouts) stays on the Sales page; this is
@@ -75,8 +76,8 @@ export default function SoldView() {
                 {" · "}{new Date(i.soldAt).toLocaleDateString([], { month: "short", day: "numeric" })}
               </p>
             </div>
-            {i.listingId && (
-              <a href={`https://www.ebay.com/itm/${i.listingId}`} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
+            {ebayItemUrl(i.listingId) && (
+              <a href={ebayItemUrl(i.listingId)!} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
             )}
           </li>
         ))}
