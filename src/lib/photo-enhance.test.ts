@@ -104,4 +104,9 @@ describe("draft photo extras", () => {
     expect(photoExtrasError(undefined, { "javascript:x": "https://a" })).toMatch(/photo URLs/);
     expect(photoOriginalsValue({})).toBeNull();
   });
+  it("accepts private draft photo links (/api/photos/<user>/...), which aren't https", () => {
+    const u = "6c0e7bd3-3668-4990-b8a4-70d9f6a1ac61";
+    expect(photoExtrasError(undefined, { [`/api/photos/${u}/fixed.jpg`]: `/api/photos/${u}/orig.jpg` })).toBeNull();
+    expect(photoExtrasError(undefined, { "/api/photos/../x.jpg": "https://a" })).toMatch(/photo URLs/);
+  });
 });

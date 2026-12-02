@@ -22,6 +22,8 @@ describe("rate limit policy", () => {
   });
 
   it("puts each path in the right tier", () => {
+    expect(rateTier("/api/listings/refresh/plan")).toBe("ai");
+    expect(rateTier("/api/listings/refresh/apply")).toBe("bulk");
     expect(rateTier("/dashboard")).toBe("skip");
     expect(rateTier("/api/cron/ebay-sync")).toBe("skip");
     expect(rateTier("/api/jobs/worker")).toBe("skip");

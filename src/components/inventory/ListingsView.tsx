@@ -26,6 +26,7 @@ import { useInventoryEmbed } from "@/components/inventory/InventoryEmbed";
 import { onEbayChanged } from "@/lib/ebay-sync-client";
 import { ebayItemUrl, ebayReviseUrl, signedInAsNote } from "@/lib/ebay-links";
 import { useEbayUsername } from "@/lib/use-ebay-username";
+import RefreshListingsBulk from "@/components/RefreshListingsBulk";
 
 // See src/lib/page-cache.ts — shows the last merged Supabase+eBay listing
 // set instantly on revisit while both phases below quietly refresh it.
@@ -489,6 +490,12 @@ export default function ListingsView() {
           )
         )}
       </div>
+
+      {!loading && !error && tab === "active" && (
+        <div className="flex justify-end mb-2">
+          <RefreshListingsBulk />
+        </div>
+      )}
 
       <div className="lg:grid lg:grid-cols-2 lg:gap-3">
       {!loading && !error && (

@@ -2,10 +2,9 @@
 // seller) and the background queue worker (Volume Phase 3), which runs it
 // with the service-role client -- so EVERY drafts query below is scoped to
 // ctx.userId explicitly, not left to RLS.
-import { footerIncluded } from "@/lib/store-intro";
+import { loadDescriptionSettings } from "@/lib/description-settings-server";
 import { logStepTiming } from "@/lib/step-timing";
 import { packageOverrideFor, presetsFromRow } from "@/lib/shipping-presets";
-import { descriptionPrefsFrom } from "@/lib/store-intro";
 import { storedFloorError } from "@/lib/offer-floor";
 import { isPrivatePhotoRef } from "@/lib/private-photos";
 import { externalPhotoUrls, EBAY_URL_TTL_S } from "@/lib/private-photos-server";
@@ -144,23 +143,8 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
   void rawShippingMode; void rawIsHeavy; void rawShippingCost;
   const shippingMode = LISTING_SHIPPING_MODE;
   const shippingCost: number | undefined = undefined;
-  const { data: settingsRow } = await supabase
-    .from("app_settings")
-    .select("store_description_footer")
-    .eq("user_id", userId)
-    .maybeSingle();
-  // Settings → Shipping & returns notes → "Include in listings" (migration 051,
-  // read on its own: a database without the column keeps including the notes).
-  const { data: footerFlag } = await supabase.from("app_settings").select("store_footer_enabled").eq("user_id", userId).maybeSingle();
-  const storeFooter = footerIncluded((footerFlag as { store_footer_enabled?: boolean | null } | null)?.store_footer_enabled) ? settingsRow?.store_description_footer || null : null;
-  // Store intro + "Measurements: see photos" (migration 036). Read on its own
-  // so a database without those columns yet still publishes normally.
-  const { data: introRow } = await supabase
-    .from("app_settings")
-    .select("store_intro_enabled, store_intro_text, measurements_see_photos")
-    .eq("user_id", userId)
-    .maybeSingle();
-  const descPrefs = descriptionPrefsFrom(introRow as Record<string, unknown> | null);
+  // Shipping & returns notes, Store intro, "Measurements: see photos" (shared reader).
+  const { storeFooter, descPrefs } = await loadDescriptionSettings(supabase, userId);
 
   const connection = ctx.connection;
   if (!connection) {

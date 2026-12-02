@@ -81,6 +81,9 @@ Environment variables required:
 - `POST /api/ebay/relist` — brings an ended, unsold listing back as a new active one (Trading API `RelistFixedPriceItem`)
 - `GET /api/ebay/messages` — unanswered buyer questions across active listings (Trading API `GetMemberMessages`, single call, title/thumbnail joined from `ActiveList`) — added Sept 9, 2026
 - `POST /api/ebay/messages/respond` — reply to a buyer question (`AddMemberMessageRTQ`) — added Sept 9, 2026
+- `POST /api/listings/refresh/plan` — "Refresh listing" preview for one live item: re-runs the current pipeline (title/description rules, photo read for print + missing tape measurements, category specifics refill + size mapping, shipping preset, condition text, store shelf, category check, pricing coach) and returns a per-field plan. Changes nothing — added Dec 2, 2026 (`src/lib/listing-refresh*.ts`, NOTES)
+- `POST /api/listings/refresh/apply` — sends ONLY the ticked changes with `ReviseFixedPriceItem` (same item number/watchers/sales; quantity and policies never sent; price only when ticked); refuses eBay-side edits since the preview unless confirmed; one update per item at a time; 429 on eBay's call limit
+- `GET /api/listings/refresh/candidates?before=&imported=1` — live items listed before a date (default: when the title-quality rules went live) for the bulk "Refresh listings" sheet; eBay-app imports only with `imported=1`, never pre-selected
 
 ### Notable Implementation Details
 - **node:https for all eBay + OpenAI calls** — Next.js 14 patches `globalThis.fetch` which breaks repeated outbound HTTPS. All external API calls use `node:https` directly. Every route using it must export `runtime = "nodejs"`.

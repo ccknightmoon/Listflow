@@ -40,6 +40,7 @@ const AI_PREFIXES = [
   "/api/ai/suggest-specifics",
   "/api/pricing/suggest",
   "/api/pricing/comps",
+  "/api/listings/refresh/plan", // photo read + specifics fill, one item per call
 ];
 
 const BULK_PREFIXES = [
@@ -53,6 +54,7 @@ const BULK_PREFIXES = [
   "/api/ebay/relist",
   "/api/ebay/delist",
   "/api/ebay/specifics-refill",
+  "/api/listings/refresh/apply",
 ];
 
 export function rateTier(pathname: string): RateTier {

@@ -1,6 +1,7 @@
 // Draft row building/validation shared by POST /api/drafts and the
 // background queue worker (Volume Phase 3).
 import { draftFieldsError } from "@/lib/input-validation";
+import { isPrivatePhotoRef } from "@/lib/private-photos";
 import { sanitizeStoredSpecifics, isMissingColumnError } from "@/lib/item-specifics";
 import { isValidCostBasis } from "@/lib/profit";
 import { storedFloorError } from "@/lib/offer-floor";
@@ -155,7 +156,9 @@ export function photoExtrasError(hash: unknown, originals: unknown): string | nu
   if (typeof originals !== "object" || Array.isArray(originals)) return "photoOriginals must be an object or null.";
   const entries = Object.entries(originals as Record<string, unknown>);
   if (entries.length > 24) return "photoOriginals: at most 24 photos.";
-  for (const [k, v] of entries) if (!/^https:\/\//.test(k) || typeof v !== "string" || !/^https:\/\//.test(v)) return "photoOriginals must map photo URLs to photo URLs.";
+  // Private draft photos are "/api/photos/<user>/<file>" links, not https (Dec 2026 fix: those were refused).
+  const okUrl = (u: unknown) => typeof u === "string" && (/^https:\/\//.test(u) || isPrivatePhotoRef(u));
+  for (const [k, v] of entries) if (!okUrl(k) || !okUrl(v)) return "photoOriginals must map photo URLs to photo URLs.";
   return null;
 }
 

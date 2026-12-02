@@ -38,6 +38,7 @@ import { FINISH_SCHEDULE_DAYS, FEE_NOTE, hasSeenFinishExplainer, markFinishExpla
 import { getListingReadiness } from "@/lib/listing-readiness";
 import { afterListedOnEbay } from "@/lib/listed-local";
 import TitleCounter from "@/components/TitleCounter";
+import RefreshListingSheet from "@/components/RefreshListingSheet";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
 import { fillFromPreset, presetFor, type PackageFields } from "@/lib/shipping-presets";
 import { ebayItemUrl, ebayReviseUrl, signedInAsNote } from "@/lib/ebay-links";
@@ -557,6 +558,20 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   // First time: the explainer sheet (why Scheduled, not the eBay Drafts
   // tab). After that: a short confirm.
   const [finishExplainerOpen, setFinishExplainerOpen] = useState(false);
+  // "Refresh listing": save what's on screen first (the preview reads the saved item),
+  // and reload after an update so the editor shows what eBay now has.
+  const [refreshOpen, setRefreshOpen] = useState(false);
+  const refreshDone = useRef(false);
+  async function openRefresh() {
+    try {
+      await saveDraft();
+    } catch (err) {
+      setError((err as Error).message);
+      return;
+    }
+    refreshDone.current = false;
+    setRefreshOpen(true);
+  }
   async function handleFinishOnEbay(fromExplainer = false) {
     if (!fromExplainer && !hasSeenFinishExplainer()) { setFinishExplainerOpen(true); return; }
     if (fromExplainer) {
@@ -1795,6 +1810,11 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               </button>
             )}
           </div>
+          {listingUrl && (
+            <button type="button" onClick={() => void openRefresh()} disabled={listing || saving} className="btn w-full text-xs py-2">
+              <Sparkles className="w-3.5 h-3.5" /> Refresh listing (upgrade to today&apos;s rules)
+            </button>
+          )}
           {!listingUrl && (
             <div className="flex gap-2">
               <button type="button" onClick={handleList} disabled={checking || listing} className="btn flex-1 text-xs py-2">
@@ -1808,6 +1828,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           )}
         </div>
       </div>
+      <RefreshListingSheet draftId={id} open={refreshOpen} onClose={() => { setRefreshOpen(false); if (refreshDone.current) window.location.reload(); }} onDone={() => { refreshDone.current = true; }} />
       <FinishOnEbaySheet open={finishExplainerOpen} busy={listing} onClose={() => setFinishExplainerOpen(false)} onConfirm={() => void handleFinishOnEbay(true)} />
     </main>
   );
