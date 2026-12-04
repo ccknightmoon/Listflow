@@ -3,7 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { readSyncState } from "@/lib/ebay-auto-sync";
 import { importStatusView, readImportSettings } from "@/lib/ebay-import-state";
 import { recentEvents } from "@/lib/app-events";
-import { timingStats } from "@/lib/step-timing";
+import { lastSession, timingStats } from "@/lib/step-timing";
 import { runSelfCheck, type IssueCode } from "@/lib/self-check";
 import { plainEventMessage } from "@/lib/friendly-errors";
 
@@ -35,12 +35,13 @@ export async function GET(req?: NextRequest) {
       { headers: noStore },
     );
   }
-  const [sync, imp, check, events, timings] = await Promise.all([
+  const [sync, imp, check, events, timings, session] = await Promise.all([
     readSyncState(auth.supabase, userId),
     readImportSettings(auth.supabase, userId),
     runSelfCheck(auth.supabase, userId, { repair: false, record: false, source: "server" }),
     recentEvents(auth.supabase, userId, 20),
     timingStats(auth.supabase, userId, 7),
+    lastSession(auth.supabase, userId, 30),
   ]);
   return NextResponse.json(
     {
@@ -48,6 +49,7 @@ export async function GET(req?: NextRequest) {
       import: imp.available ? { ...importStatusView(imp.state, imp.enabled), importedTotal: imp.state.importedTotal, lastRunAt: imp.state.lastRunAt, lastError: imp.state.lastError } : null,
       check,
       timings,
+      lastSession: session,
       events: { available: events.available, items: events.events.map((e) => ({ at: e.created_at, level: e.level, source: e.source, text: plainEventMessage(e.code, e.message) })) },
     },
     { headers: noStore },

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtDuration, type StepStats } from "@/lib/step-timing";
+import { correctedLine, sessionLine, type SessionSummary } from "@/lib/session-metrics";
 
 interface Issue { code: string; level: "error" | "warning"; count: number; text: string; fixable: boolean }
 interface Health {
@@ -16,6 +17,23 @@ interface Health {
   events: { available: boolean; items: Array<{ at: string; level: string; source: string; text: string }> };
   /** Average step times, last 7 days (null = log not set up). */
   timings?: StepStats[] | null;
+  /** Speed plan Phase 0: the newest listing session (null = none yet). */
+  lastSession?: (SessionSummary & { at: string }) | null;
+}
+
+/** "Last session: 18 s/item, 4.5 taps/item" (exported for the render test). */
+export function LastSession({ s, now }: { s: (SessionSummary & { at: string }) | null | undefined; now?: number }) {
+  const sec = { color: "var(--text-tertiary)" };
+  if (!s) return <p className="text-xs" data-testid="last-session" style={sec}>Last session: nothing measured yet — list a batch and check back.</p>;
+  return (
+    <div className="flex flex-col gap-0.5 text-xs" data-testid="last-session">
+      <p><strong>Last session:</strong> {sessionLine(s)} <span style={sec}>({ago(s.startedAt, now)})</span></p>
+      <p style={sec}>
+        {s.items} item{s.items === 1 ? "" : "s"} ({s.listed} listed{s.saved ? `, ${s.saved} saved for later` : ""}) · {s.taps} taps · your time {fmtDuration(s.activeMs)} of {fmtDuration(s.wallMs)}
+      </p>
+      <p style={sec}>Fields you corrected: {correctedLine(s.corrected)}{s.itemsCorrected ? ` (on ${s.itemsCorrected} of ${s.items} items)` : ""}</p>
+    </div>
+  );
 }
 
 /** "How long things take" table (exported for the render test). */
@@ -141,6 +159,7 @@ export default function AppHealth() {
 
       <div className="flex flex-col gap-1">
         <strong>How long things take (last 7 days)</strong>
+        <LastSession s={h.lastSession} />
         <StepTimings stats={h.timings} />
       </div>
 

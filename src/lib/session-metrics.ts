@@ -1,0 +1,258 @@
+// Speed plan Phase 0: how much of Sel's own time and how many taps one
+// listing session costs, measured instead of estimated (SPEED-PLAN.md §2).
+//
+// Pure state + functions (no React, no fetch) so they are easy to test:
+//  - every tap/keypress on the listing screen is an "interaction";
+//  - the time between two interactions counts as attention, capped at
+//    ATTENTION_GAP_CAP_MS (a longer gap = he put the phone down / waited);
+//  - that attention and the tap are credited to the item card he touched
+//    (data-lf-item on the card), or to the batch when it wasn't a card;
+//  - when an item is listed (or saved for later) its AI values are compared
+//    with what was actually sent -> "fields corrected".
+// The browser sends one `timing.session` row per session (updated copies
+// share a sessionId; App health keeps the newest) and one `timing.review`
+// entry per finished item.
+
+export const ATTENTION_GAP_CAP_MS = 20_000;
+/** Fields compared between the AI's first answer and what was listed. */
+export const REVIEW_FIELDS = [
+  "title", "brand", "size", "color", "condition", "itemType", "flaws", "price", "floor",
+  "sku", "storeCategory", "category", "specifics", "measurements", "package",
+] as const;
+export type ReviewField = (typeof REVIEW_FIELDS)[number];
+
+export const FIELD_LABELS: Record<ReviewField, string> = {
+  title: "Title", brand: "Brand", size: "Size", color: "Color", condition: "Condition", itemType: "Item type",
+  flaws: "Flaws", price: "Price", floor: "Offer floor", sku: "SKU", storeCategory: "Store category",
+  category: "eBay category", specifics: "Item specifics", measurements: "Measurements", package: "Package",
+};
+
+export type ItemSnapshot = Partial<Record<ReviewField, string>>;
+
+export interface ItemMetrics {
+  taps: number;
+  activeMs: number;
+  /** Set when the item was listed or saved; fields that differed from the AI's answer. */
+  done?: "listed" | "saved";
+  fields?: ReviewField[];
+}
+
+export interface SessionState {
+  sessionId: string;
+  startedAt: number;
+  lastAt: number | null;
+  taps: number;
+  activeMs: number;
+  /** Attention not on any item card (picking photos, grouping, bulk buttons). */
+  batchTaps: number;
+  batchActiveMs: number;
+  items: Record<number, ItemMetrics>;
+  photos: number;
+}
+
+export function newSession(now = Date.now(), id = randomId()): SessionState {
+  return { sessionId: id, startedAt: now, lastAt: null, taps: 0, activeMs: 0, batchTaps: 0, batchActiveMs: 0, items: {}, photos: 0 };
+}
+
+function randomId(): string {
+  try {
+    return globalThis.crypto?.randomUUID?.() ?? `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  } catch {
+    return `s${Date.now().toString(36)}`;
+  }
+}
+
+function itemOf(s: SessionState, i: number): ItemMetrics {
+  return (s.items[i] ??= { taps: 0, activeMs: 0 });
+}
+
+/** One tap/keypress. `item` = the card it landed on (null = not a card). */
+export function recordInteraction(s: SessionState, now: number, item: number | null): void {
+  const gap = s.lastAt === null ? 0 : Math.max(0, Math.min(ATTENTION_GAP_CAP_MS, now - s.lastAt));
+  s.lastAt = now;
+  s.taps++;
+  s.activeMs += gap;
+  if (item !== null && Number.isInteger(item) && item >= 0) {
+    const m = itemOf(s, item);
+    m.taps++;
+    m.activeMs += gap;
+  } else {
+    s.batchTaps++;
+    s.batchActiveMs += gap;
+  }
+}
+
+const norm = (v: string | undefined) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+
+/** Pure: which fields differ between the AI's answer and the final values (blank → blank isn't a change). */
+export function correctedFields(ai: ItemSnapshot, final: ItemSnapshot): ReviewField[] {
+  const out: ReviewField[] = [];
+  for (const f of REVIEW_FIELDS) {
+    if (!(f in final)) continue;
+    const a = norm(ai[f]);
+    const b = norm(final[f]);
+    if (a === b) continue;
+    if ((f === "price" || f === "floor") && a && b && Number(a) === Number(b)) continue;
+    out.push(f);
+  }
+  return out;
+}
+
+/** An item was listed / saved: store which fields were corrected. Returns the review entry to send (once per item). */
+export function recordItemDone(s: SessionState, item: number, how: "listed" | "saved", fields: ReviewField[]): { ms: number; taps: number; fields: ReviewField[]; how: "listed" | "saved" } | null {
+  const m = itemOf(s, item);
+  const first = !m.done;
+  // "listed" beats "saved"; fields are the latest comparison.
+  if (!m.done || how === "listed") m.done = how;
+  m.fields = fields;
+  return first ? { ms: m.activeMs, taps: m.taps, fields, how } : null;
+}
+
+export interface SessionSummary {
+  sessionId: string;
+  startedAt: string;
+  wallMs: number;
+  activeMs: number;
+  taps: number;
+  photos: number;
+  items: number;
+  listed: number;
+  saved: number;
+  /** Sel's own time per finished item (attention, not waiting). */
+  msPerItem: number | null;
+  tapsPerItem: number | null;
+  itemsCorrected: number;
+  corrected: Partial<Record<ReviewField, number>>;
+}
+
+/** Pure: the numbers App health shows ("Last session: X s/item, Y taps/item"). */
+export function summarizeSession(s: SessionState, now = Date.now()): SessionSummary {
+  const done = Object.values(s.items).filter((m) => m.done);
+  const corrected: Partial<Record<ReviewField, number>> = {};
+  for (const m of done) for (const f of m.fields ?? []) corrected[f] = (corrected[f] ?? 0) + 1;
+  const n = done.length;
+  return {
+    sessionId: s.sessionId,
+    startedAt: new Date(s.startedAt).toISOString(),
+    wallMs: Math.max(0, (s.lastAt ?? now) - s.startedAt),
+    activeMs: s.activeMs,
+    taps: s.taps,
+    photos: s.photos,
+    items: n,
+    listed: done.filter((m) => m.done === "listed").length,
+    saved: done.filter((m) => m.done === "saved").length,
+    msPerItem: n ? Math.round(s.activeMs / n) : null,
+    tapsPerItem: n ? Math.round((s.taps / n) * 10) / 10 : null,
+    itemsCorrected: done.filter((m) => (m.fields ?? []).length > 0).length,
+    corrected,
+  };
+}
+
+/** Server: validate a summary the browser sent (never trust the numbers blindly). */
+export function parseSessionSummary(body: unknown): SessionSummary | null {
+  const o = (body ?? {}) as Record<string, unknown>;
+  const num = (v: unknown, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? v : null);
+  if (typeof o.sessionId !== "string" || !/^[A-Za-z0-9-]{4,64}$/.test(o.sessionId)) return null;
+  const items = num(o.items, 2000);
+  const taps = num(o.taps, 100_000);
+  const activeMs = num(o.activeMs, 24 * 3_600_000);
+  const wallMs = num(o.wallMs, 7 * 24 * 3_600_000);
+  if (items === null || taps === null || activeMs === null || wallMs === null) return null;
+  const corrected: Partial<Record<ReviewField, number>> = {};
+  const c = (o.corrected ?? {}) as Record<string, unknown>;
+  for (const f of REVIEW_FIELDS) {
+    const v = num(c[f], 2000);
+    if (v) corrected[f] = Math.round(v);
+  }
+  const startedAt = typeof o.startedAt === "string" && !Number.isNaN(Date.parse(o.startedAt)) ? o.startedAt : new Date().toISOString();
+  return {
+    sessionId: o.sessionId,
+    startedAt,
+    wallMs: Math.round(wallMs),
+    activeMs: Math.round(activeMs),
+    taps: Math.round(taps),
+    photos: Math.round(num(o.photos, 100_000) ?? 0),
+    items: Math.round(items),
+    listed: Math.round(num(o.listed, 2000) ?? 0),
+    saved: Math.round(num(o.saved, 2000) ?? 0),
+    msPerItem: items ? Math.round(activeMs / items) : null,
+    tapsPerItem: items ? Math.round((taps / items) * 10) / 10 : null,
+    itemsCorrected: Math.round(num(o.itemsCorrected, 2000) ?? 0),
+    corrected,
+  };
+}
+
+/** App health: newest session that finished at least one item (copies of one session -> the latest/largest). */
+export function pickLastSession(rows: Array<{ created_at: string; detail?: Record<string, unknown> | null }>): (SessionSummary & { at: string }) | null {
+  const best = new Map<string, SessionSummary & { at: string }>();
+  for (const r of rows) {
+    const s = parseSessionSummary(r.detail);
+    if (!s || s.items < 1) continue;
+    const prev = best.get(s.sessionId);
+    if (!prev || s.items > prev.items || (s.items === prev.items && r.created_at > prev.at)) best.set(s.sessionId, { ...s, at: r.created_at });
+  }
+  let latest: (SessionSummary & { at: string }) | null = null;
+  for (const s of best.values()) if (!latest || s.startedAt > latest.startedAt) latest = s;
+  return latest;
+}
+
+/** "18 s/item, 4.5 taps/item" */
+export function sessionLine(s: Pick<SessionSummary, "msPerItem" | "tapsPerItem" | "items">): string {
+  if (!s.items || s.msPerItem === null || s.tapsPerItem === null) return "no items finished";
+  const sec = s.msPerItem < 10_000 ? (s.msPerItem / 1000).toFixed(1) : String(Math.round(s.msPerItem / 1000));
+  return `${sec} s/item, ${s.tapsPerItem} taps/item`;
+}
+
+/** "Price 3, Size 1" (most-corrected first). */
+export function correctedLine(c: Partial<Record<ReviewField, number>>): string {
+  const parts = (Object.entries(c) as Array<[ReviewField, number]>).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  return parts.length ? parts.map(([f, n]) => `${FIELD_LABELS[f]} ${n}`).join(", ") : "none";
+}
+
+/** Loose shape of an analysed item (AiResult) — only what's compared. */
+export interface SnapshotSource {
+  suggestedTitle?: string | null;
+  brand?: string | null;
+  size?: string | null;
+  color?: string | null;
+  condition?: string | null;
+  itemType?: string | null;
+  flaws?: string | null;
+  categoryId?: string | null;
+  itemSpecifics?: Record<string, string[]> | null;
+  measurementsList?: Array<{ key?: string; value?: unknown }> | null;
+  packageOverride?: unknown;
+}
+
+const stable = (v: unknown): string => {
+  if (v === null || v === undefined) return "";
+  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
+  if (typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).sort().filter((k) => o[k] !== undefined && o[k] !== null && o[k] !== "").map((k) => `${k}:${stable(o[k])}`).join(",")}}`;
+  }
+  return String(v);
+};
+
+/** Pure: the comparable values of one item (AI answer at analysis time, or what's on screen when it's listed). */
+export function reviewSnapshot(r: SnapshotSource | null | undefined, extra: { price?: string; floor?: string } = {}): ItemSnapshot {
+  if (!r) return {};
+  const specifics = r.itemSpecifics && typeof r.itemSpecifics === "object"
+    ? Object.fromEntries(Object.entries(r.itemSpecifics).map(([k, v]) => [k, (Array.isArray(v) ? v : []).map((x) => String(x).trim()).filter(Boolean)]).filter(([, v]) => (v as string[]).length))
+    : null;
+  return {
+    title: r.suggestedTitle ?? "",
+    brand: r.brand ?? "",
+    size: r.size ?? "",
+    color: r.color ?? "",
+    condition: r.condition ?? "",
+    itemType: r.itemType ?? "",
+    flaws: r.flaws ?? "",
+    category: r.categoryId ?? "",
+    specifics: stable(specifics),
+    measurements: stable((r.measurementsList ?? []).map((m) => ({ k: m?.key, v: m?.value }))),
+    package: stable(r.packageOverride ?? null),
+    ...(extra.price !== undefined ? { price: extra.price } : {}),
+    ...(extra.floor !== undefined ? { floor: extra.floor } : {}),
+  };
+}

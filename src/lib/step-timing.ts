@@ -5,8 +5,9 @@
 // Every write is best-effort: timing must never slow down or break a step.
 import { logAppEvent, type EventSource } from "@/lib/app-events";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { pickLastSession, sessionLine, type SessionSummary } from "@/lib/session-metrics";
 
-export const TIMING_STEPS = ["upload", "grouping", "ai_fill", "ebay_check", "publish"] as const;
+export const TIMING_STEPS = ["upload", "grouping", "ai_fill", "ebay_check", "publish", "review"] as const;
 export type TimingStep = (typeof TIMING_STEPS)[number];
 
 export const STEP_LABELS: Record<TimingStep, string> = {
@@ -15,6 +16,7 @@ export const STEP_LABELS: Record<TimingStep, string> = {
   ai_fill: "AI fill (per item)",
   ebay_check: "Check with eBay",
   publish: "Publish to eBay",
+  review: "Your time per item (taps + looking)",
 };
 
 export const TIMING_PREFIX = "timing.";
@@ -100,6 +102,41 @@ export async function timingStats(db: Db, userId: string, days = 7, now = Date.n
       .range(0, 4999);
     if (error) return null;
     return summarizeTimings((data ?? []) as Array<{ code: string; created_at: string; detail?: Record<string, unknown> | null }>);
+  } catch {
+    return null;
+  }
+}
+
+/** Speed plan Phase 0: one listing session's totals (src/lib/session-metrics.ts). */
+export const SESSION_CODE = `${TIMING_PREFIX}session`;
+
+export async function logSessionSummary(db: Db, userId: string, s: SessionSummary): Promise<boolean> {
+  try {
+    return await logAppEvent(db, userId, {
+      source: "client",
+      level: "info",
+      code: SESSION_CODE,
+      message: `Listing session: ${s.items} items, ${sessionLine(s)}`,
+      detail: { ...s } as Record<string, unknown>,
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Settings → App health "Last session". null = log not available or nothing finished yet. */
+export async function lastSession(db: Db, userId: string, days = 30, now = Date.now()): Promise<(SessionSummary & { at: string }) | null> {
+  try {
+    const { data, error } = await db
+      .from("app_events")
+      .select("created_at, detail")
+      .eq("user_id", userId)
+      .eq("code", SESSION_CODE)
+      .gte("created_at", new Date(now - days * 86_400_000).toISOString())
+      .order("created_at", { ascending: false })
+      .range(0, 199);
+    if (error) return null;
+    return pickLastSession((data ?? []) as Array<{ created_at: string; detail?: Record<string, unknown> | null }>);
   } catch {
     return null;
   }

@@ -66,7 +66,8 @@ import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery
 import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
 import TitleCounter from "@/components/TitleCounter";
-import { reportTiming } from "@/lib/timing-report";
+import { reportSession, reportTiming } from "@/lib/timing-report";
+import { correctedFields, newSession, recordInteraction, recordItemDone, reviewSnapshot, summarizeSession, type ItemSnapshot, type ReviewField, type SessionState } from "@/lib/session-metrics";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
 import { fillFromPreset, packageOverrideFor, presetFor } from "@/lib/shipping-presets";
 import { pickCover, withCoverFirst } from "@/lib/photo-enhance";
@@ -510,6 +511,72 @@ export default function BatchUploadPage() {
   const timingsRef = useRef<BatchTimings>(newTimings());
   const [timingsSnap, setTimingsSnap] = useState<BatchTimings>(() => timingsRef.current);
   const bumpTimings = () => setTimingsSnap({ ...timingsRef.current });
+  // Speed plan Phase 0 (src/lib/session-metrics.ts): Sel's own time and taps
+  // per item, and which AI fields he corrected, for Settings -> App health.
+  const sessionRef = useRef<SessionState>(newSession());
+  const aiSnapshots = useRef<Record<number, ItemSnapshot>>({});
+  const touchedFields = useRef<Record<number, Set<ReviewField>>>({});
+  const resultsRef = useRef<AiResult[]>([]);
+  useEffect(() => { resultsRef.current = results; }, [results]);
+  function startSession() {
+    const old = summarizeSession(sessionRef.current);
+    if (old.items > 0) reportSession(old, true);
+    sessionRef.current = newSession();
+    aiSnapshots.current = {};
+    touchedFields.current = {};
+  }
+  function touchField(i: number, f: ReviewField) {
+    (touchedFields.current[i] ??= new Set()).add(f);
+  }
+  // Remember the AI's first answer for each item (before any edit).
+  useEffect(() => {
+    results.forEach((r, i) => {
+      if (!r || r.pending || r.error || aiSnapshots.current[i]) return;
+      aiSnapshots.current[i] = reviewSnapshot(r);
+    });
+  }, [results]);
+  // Every tap/keypress on this screen, credited to the item card it landed on.
+  useEffect(() => {
+    const onInteract = (e: Event) => {
+      try {
+        const card = (e.target as Element | null)?.closest?.('[id^="result-item-"]');
+        const n = card ? Number(card.id.slice("result-item-".length)) : NaN;
+        recordInteraction(sessionRef.current, Date.now(), Number.isInteger(n) ? n : null);
+      } catch {
+        /* measuring must never break a tap */
+      }
+    };
+    const onHide = () => {
+      if (document.visibilityState === "hidden") reportSession(summarizeSession(sessionRef.current), true);
+    };
+    document.addEventListener("pointerdown", onInteract, { capture: true, passive: true });
+    document.addEventListener("keydown", onInteract, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("pointerdown", onInteract, { capture: true });
+      document.removeEventListener("keydown", onInteract, { capture: true });
+      document.removeEventListener("visibilitychange", onHide);
+      reportSession(summarizeSession(sessionRef.current), true);
+    };
+  }, []);
+  /** Item listed / saved: which fields differ from the AI's answer (Phase 0). */
+  function recordReviewDone(i: number, how: "listed" | "saved") {
+    try {
+      const r = resultsRef.current[i];
+      if (!r) return;
+      const sug = suggestionFor(i);
+      const aiPrice = moneyText(sug.suggestedPrice > 0 ? sug.suggestedPrice : null);
+      const aiFloor = moneyText(defaultFloorFor(sug.suggestedPrice, sug.floorPrice));
+      const ai = { ...(aiSnapshots.current[i] ?? reviewSnapshot(r)), price: aiPrice, floor: aiFloor };
+      const final = reviewSnapshot(r, { price: priceTextFor(i, sug), floor: floorTextFor(i, sug) });
+      const fields = [...new Set([...correctedFields(ai, final), ...(touchedFields.current[i] ?? [])])];
+      const entry = recordItemDone(sessionRef.current, i, how, fields);
+      if (entry) reportTiming("review", entry.ms, true, { taps: entry.taps, fields: entry.fields });
+      reportSession(summarizeSession(sessionRef.current));
+    } catch {
+      /* measuring must never break listing */
+    }
+  }
   const [publishSpans, setPublishSpans] = useState<PublishSpan[]>([]);
   // Server-side background processing (Volume Phase 3, migration 029).
   // null = unknown yet; false = not switched on (today's in-app flow only).
@@ -697,6 +764,8 @@ export default function BatchUploadPage() {
     removedRef.current = {};
     draftUpdatedAt.current = {};
     analyzedGroups.current = null;
+    aiSnapshots.current = {};
+    touchedFields.current = {};
   }
 
   function discardRecoveredBatch() {
@@ -924,7 +993,9 @@ export default function BatchUploadPage() {
     if (idx === 0) {
       timingsRef.current = newTimings();
       setUploadProgress({ done: 0, failed: 0, total: 0 });
+      startSession();
     }
+    sessionRef.current.photos++;
     const photo: SlotImage = {
       data: shot.dataUrl.split(",")[1],
       mediaType: "image/jpeg",
@@ -978,7 +1049,9 @@ export default function BatchUploadPage() {
       if (photos.length === 0) {
         timingsRef.current = newTimings();
         setUploadProgress({ done: 0, failed: 0, total: 0 });
+        startSession();
       }
+      sessionRef.current.photos += fileArray.length;
       const startIndex = photos.length;
       photoCountRef.current = Math.max(photoCountRef.current, startIndex + fileArray.length);
       const resized = await compressFiles(fileArray);
@@ -1982,6 +2055,7 @@ export default function BatchUploadPage() {
       }
 
       const retryResult: AiResult = data.results[0];
+      delete aiSnapshots.current[index]; // a fresh AI answer is the new baseline (Phase 0)
       setResults((prev) => {
         const next = [...prev];
         next[index] = retryResult;
@@ -2207,7 +2281,7 @@ export default function BatchUploadPage() {
         if (data.alreadyListed) {
           // It went live (another screen, a lost response, the eBay app):
           // show it as Listed instead of saving a stale copy over it.
-          markListed(index, id, data.url ?? null);
+          markListed(index, id, data.url ?? null, false);
           if (!silent) setSaveStatus((prev) => ({ ...prev, [index]: "saved" }));
           return id;
         }
@@ -2237,6 +2311,7 @@ export default function BatchUploadPage() {
         if (!silent) return { ...prev, [index]: "saved" };
         return prev[index] === "saved" ? prev : { ...prev, [index]: "auto" };
       });
+      if (!silent) recordReviewDone(index, "saved");
       return id;
     } catch (err) {
       setSaveErrors((prev) => ({ ...prev, [index]: (err as Error).message || "Failed to save draft" }));
@@ -2292,7 +2367,8 @@ export default function BatchUploadPage() {
   // One place that turns an item into "Listed": collapses its card, keeps it
   // out of every later save, drops it from the device's saved draft copies
   // and refreshes Home / Inventory.
-  function markListed(index: number, draftId: string, url: string | null) {
+  function markListed(index: number, draftId: string, url: string | null, listedHere = true) {
+    if (listedHere && !listedRef.current[index]) recordReviewDone(index, "listed");
     listedRef.current[index] = true;
     setListStatus((prev) => ({ ...prev, [index]: "listed" }));
     if (url) setListedUrls((prev) => ({ ...prev, [index]: url }));
@@ -3813,7 +3889,7 @@ export default function BatchUploadPage() {
                         disabled={locked}
                         onChange={(e) => {
                           const val = e.target.value.replace(/[^a-zA-Z0-9]/g, "").slice(0, 50);
-                          markEdited(i); setCustomSkus((prev) => ({ ...prev, [i]: val }));
+                          markEdited(i); touchField(i, "sku"); setCustomSkus((prev) => ({ ...prev, [i]: val }));
                         }}
                       />
                     </div>
@@ -3846,7 +3922,7 @@ export default function BatchUploadPage() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  markEdited(i); setStoreCategoryChoice((prev) => ({ ...prev, [i]: null }));
+                                  markEdited(i); touchField(i, "storeCategory"); setStoreCategoryChoice((prev) => ({ ...prev, [i]: null }));
                                   setStoreCategoryPickerOpen(null);
                                 }}
                                 className="tap w-full text-left text-xs px-2 py-1.5 rounded"
@@ -3858,7 +3934,7 @@ export default function BatchUploadPage() {
                                   key={c.id}
                                   type="button"
                                   onClick={() => {
-                                    markEdited(i); setStoreCategoryChoice((prev) => ({ ...prev, [i]: c }));
+                                    markEdited(i); touchField(i, "storeCategory"); setStoreCategoryChoice((prev) => ({ ...prev, [i]: c }));
                                     setStoreCategoryPickerOpen(null);
                                   }}
                                   className="tap w-full text-left text-xs px-2 py-1.5 rounded truncate"
