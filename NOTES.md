@@ -1,5 +1,16 @@
 # Listflow — change notes
 
+## Dec 4, 2026 — `fix/stale-age-filter` (from `main` b644bb6) — stale age chips + safer bulk price drops
+
+_Sel's report: Inventory → Live "Showing stale only" + "Lower prices on all 1,019 stale" was the fixed 30+ day filter, not 90+; he nearly cut 15% off 1,019 items ($7,832) with no floor. Nothing sent to eBay, nothing deployed, no migration applied._
+
+- **Age chips** replace the fixed 30-day filter: Listed 30+ / 60+ / 90+ / 180+ days + Custom (min days), each with its count (over the current search), sorted Oldest. Inventory's own entry chip ("Stale listings · N listed 90+ days") opens at **90+**; Home's "Stale listings" link (`?filter=stale`) keeps **30+** and shows the chips; `&age=N` also works. Helpers in `src/lib/stale-listings.ts` (dashboard/digest counts unchanged at 30).
+- **Bulk button = exactly the filtered set** (age + search + toggles), named with the count: "Lower prices on 537 listed 90+ days". Toggles: "Only items with 0 watchers" (shown when eBay gives watch counts; unknown counts are left out) and "Skip items listed in the last N days".
+- **Bulk price sheet safety** (`src/lib/price-cut.ts`, `PriceSheet.tsx`): opens on **−10%** (was −15%). Default "Don't go below", per item: its **Best Offer floor** if set (price stays 1¢ above it — eBay refuses a price at/under the floor), else **80% of its current price**; the sheet says how many items use which. A typed $ minimum replaces the 80% rule, never the Best Offer floor or item cost. Preview lists the **10 biggest changes**. Type-the-count confirm unchanged (from 20 items). `/api/ebay/store` now returns `offerFloor` (drafts.best_offer_floor); `/api/ebay/update-price` re-checks bulk requests server-side (`minPrice`, `keepAboveOfferFloor`; single edits unchanged).
+- **Undo last price change** (7 days): each applied change stores every listing's old + new price (`/api/ebay/price-changes`, table `price_change_batches`, **migration 056 — NOT APPLIED**; until it is, the copy lives on the device that made the change). Undo re-prices through the same revise call, only for listings still at the lowered price (sold/ended/re-priced since are skipped and counted).
+- Tests: `stale-age.test.ts`, `price-undo.test.ts`, more `price-cut.test.ts`, `price-changes/route.test.ts`, `update-price/route.test.ts` (floor guard), `inventory/listings-stale.dom.test.ts` (real ListingsView in happy-dom: chips/counts, 90+ default, Home 30+, search + 0-watchers label, sheet defaults, undo incl. other-device + 7-day expiry). Full suite 1,574 passing (209 files), `tsc` clean, `eslint` 0 errors (16 warnings = main), `next build` clean (Google fonts stubbed only in the sandbox build, not committed).
+- **To finish cross-device undo:** apply `supabase-migrations/056_price_change_batches.sql` (additive; RLS own-rows; listed in `EBAY_DERIVED_TABLES`, so Disconnect eBay clears it).
+
 ## Dec 4, 2026 (overnight) — `fix/speed-hardening` (on top of `speed/phase-3`) — hardening + performance pass before the speed stack is pushed
 
 _Built in a sandbox clone, fetched back. Nothing sent to eBay, nothing deployed. One additive migration applied to live (055). Every eBay-writing switch is still OFF in Vercel (checked: no AUTO_LIST_ENABLED, no BULK_FLOOR_ENABLED)._

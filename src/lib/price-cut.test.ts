@@ -45,3 +45,36 @@ describe("bulk price-drop safety", () => {
     expect(typedConfirmMatches("yes", 896)).toBe(false);
   });
 });
+
+import { DEFAULT_CUT_PRESET, DEFAULT_FLOOR_SHARE, biggestDrops, floorSources } from "./price-cut";
+describe("bulk safety defaults (Dec 2026)", () => {
+  const bulk = [
+    { id: "a", title: "No floor", price: 50 },
+    { id: "b", title: "BO floor", price: 100, offerFloor: 85 },
+    { id: "c", title: "Cost", price: 20, costBasis: 18 },
+  ];
+  it("opens on −10%, 80% default share", () => {
+    expect(DEFAULT_CUT_PRESET).toBe(10);
+    expect(DEFAULT_FLOOR_SHARE).toBe(0.8);
+  });
+  it("default minimum = Best Offer floor if set, else 80% of price; cost always wins", () => {
+    const r = planPriceCut(bulk, { mode: "percent", value: -50 }, { defaultShare: 0.8 });
+    expect(r[0]).toMatchObject({ to: 40, limitedBy: "share", min: 40 });
+    expect(r[1]).toMatchObject({ to: 85.01, limitedBy: "offer_floor", min: 85.01 }); // eBay needs price > floor
+    expect(r[2]).toMatchObject({ to: 18, limitedBy: "cost", min: 18 });
+  });
+  it("a typed $ minimum replaces the 80% rule but never the Best Offer floor or cost", () => {
+    const r = planPriceCut(bulk, { mode: "percent", value: -50 }, { floor: 10, defaultShare: 0.8 });
+    expect(r[0]).toMatchObject({ to: 25, limitedBy: undefined });
+    expect(r[1]).toMatchObject({ to: 85.01, limitedBy: "offer_floor" });
+    expect(r[2]).toMatchObject({ to: 18, limitedBy: "cost" });
+  });
+  it("an item already at its Best Offer floor is skipped, not lowered", () => {
+    expect(planPriceCut([{ id: "x", title: "x", price: 85.01, offerFloor: 85 }], { mode: "percent", value: -10 }, { defaultShare: 0.8 })[0]).toMatchObject({ to: null, reason: "at_floor" });
+  });
+  it("floor sources and biggest drops", () => {
+    expect(floorSources(bulk)).toEqual({ offerFloor: 1, share: 2 });
+    const rows = planPriceCut(bulk, { mode: "percent", value: -10 }, { defaultShare: 0.8 });
+    expect(biggestDrops(rows, 2).map((r) => r.id)).toEqual(["b", "a"]);
+  });
+});

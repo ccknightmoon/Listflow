@@ -29,7 +29,7 @@ describe("sheets render above the nav", () => {
   it("PriceSheet's apply button is in the pinned footer", () => {
     const html = renderToString(createElement(PriceSheet, { open: true, items: [{ id: "1", title: "Tee", price: 44.99 }], onClose: () => {}, onApply: () => {} })).replace(/<!-- -->/g, "");
     const footerStart = html.lastIndexOf("border-top");
-    expect(html.indexOf("Lower to $38.24")).toBeGreaterThan(footerStart);
+    expect(html.indexOf("Lower to $40.49")).toBeGreaterThan(footerStart);
   });
 });
 

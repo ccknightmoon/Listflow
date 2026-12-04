@@ -132,7 +132,7 @@ export async function deleteEbayUserData(db: SupabaseClient, d: DeletionData): P
 }
 
 /** eBay-derived history Listflow keeps per seller (never the seller's own drafts/photos). */
-export const EBAY_DERIVED_TABLES = ["active_listing_snapshots", "auto_offer_log", "price_drop_log", "automation_log"] as const;
+export const EBAY_DERIVED_TABLES = ["active_listing_snapshots", "auto_offer_log", "price_drop_log", "automation_log", "price_change_batches"] as const;
 /** app_settings columns holding eBay sync/import bookkeeping (reset to null on disconnect). */
 export const EBAY_STATE_COLUMNS = ["ebay_sync_state", "ebay_import_state", "ebay_events_synced_at", "ebay_import_lease_until", "promoted_campaign_id"] as const;
 

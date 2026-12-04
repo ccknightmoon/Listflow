@@ -51,4 +51,21 @@ describe("POST /api/ebay/update-price", () => {
   it("rejects an invalid listing id", async () => {
     expect((await POST(req({ listingId: "abc", price: 10 }))).status).toBe(400);
   });
+
+  it("bulk: refuses a price at/below the Best Offer floor or under the sent minimum (Dec 2026)", async () => {
+    state.supabase = fakeSupabase({ drafts: { data: { cost_basis: 6, best_offer_floor: 85 } } }).client;
+    const atFloor = await POST(req({ listingId: ID, price: 85, draftId: "d1", keepAboveOfferFloor: true }));
+    expect(atFloor.status).toBe(400);
+    expect((await atFloor.json()).error).toMatch(/Best Offer floor/);
+    const underMin = await POST(req({ listingId: ID, price: 30, draftId: "d1", minPrice: 32 }));
+    expect(underMin.status).toBe(400);
+    expect(trading).not.toHaveBeenCalled();
+    const ok = await POST(req({ listingId: ID, price: 85.01, draftId: "d1", keepAboveOfferFloor: true, minPrice: 85.01 }));
+    expect(await ok.json()).toMatchObject({ success: true });
+  });
+
+  it("single price edits (no bulk flag) aren't blocked by the Best Offer floor", async () => {
+    state.supabase = fakeSupabase({ drafts: { data: { cost_basis: 6, best_offer_floor: 85 } } }).client;
+    expect(await (await POST(req({ listingId: ID, price: 50, draftId: "d1" }))).json()).toMatchObject({ success: true });
+  });
 });

@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
 
   return ebayContext.run(connection, async () => {
   try {
-    const { listingId, price, draftId } = await req.json();
+    const { listingId, price, draftId, minPrice, keepAboveOfferFloor } = await req.json();
     if (!listingId || !price) return NextResponse.json({ error: "listingId and price required" }, { status: 400 });
     if (!isValidEbayItemId(String(listingId))) {
       return NextResponse.json({ error: "Invalid eBay listing ID" }, { status: 400 });
@@ -37,15 +37,24 @@ export async function POST(req: NextRequest) {
     // what the item cost (when it's a Listflow draft with a known cost).
     let floor = MIN_PRICE;
     let costBasis: number | null = null;
+    let offerFloor: number | null = null;
     if (draftId) {
-      const { data: draft } = await supabase
+      const first = await supabase
         .from("drafts")
-        .select("cost_basis")
+        .select("cost_basis, best_offer_floor")
         .eq("id", draftId)
         .eq("user_id", auth.user.id)
         .maybeSingle();
-      const c = draft?.cost_basis != null ? Number(draft.cost_basis) : NaN;
+      let draft: unknown = first.data;
+      // Before migration 035 there's no floor column.
+      if (first.error && /best_offer_floor/.test(first.error.message)) {
+        draft = (await supabase.from("drafts").select("cost_basis").eq("id", draftId).eq("user_id", auth.user.id).maybeSingle()).data;
+      }
+      const row = (draft ?? null) as { cost_basis?: unknown; best_offer_floor?: unknown } | null;
+      const c = row?.cost_basis != null ? Number(row.cost_basis) : NaN;
       if (Number.isFinite(c) && c > 0) costBasis = c;
+      const f = row?.best_offer_floor != null ? Number(row.best_offer_floor) : NaN;
+      if (Number.isFinite(f) && f > 0) offerFloor = f;
     }
     floor = priceFloor(costBasis);
     if (numPrice < floor) {
@@ -53,6 +62,16 @@ export async function POST(req: NextRequest) {
         { error: costBasis && floor > MIN_PRICE ? `Price can't go below what you paid ($${floor.toFixed(2)}).` : `eBay's minimum price is $${MIN_PRICE.toFixed(2)}.`, floor },
         { status: 400 }
       );
+    }
+    // Bulk price drops (Dec 2026) also send their own per-item minimum and
+    // ask to stay above the Best Offer floor -- re-checked here so a stale
+    // page can't push a listing under either.
+    const min = Number(minPrice);
+    if (minPrice != null && Number.isFinite(min) && Math.round(numPrice * 100) < Math.round(min * 100)) {
+      return NextResponse.json({ error: `Price can't go below your minimum ($${min.toFixed(2)}).`, floor: min }, { status: 400 });
+    }
+    if (keepAboveOfferFloor && offerFloor != null && Math.round(numPrice * 100) <= Math.round(offerFloor * 100)) {
+      return NextResponse.json({ error: `Price must stay above your Best Offer floor ($${offerFloor.toFixed(2)}).`, floor: offerFloor }, { status: 400 });
     }
 
     const result = await tradingRequest(

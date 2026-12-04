@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
+import { isMissingRelation } from "@/lib/db-errors";
 import { fetchAllOfListType, isListTypeError, toListing } from "@/lib/ebay-listings";
 
 export const runtime = "nodejs";
@@ -43,23 +44,31 @@ export async function GET(req: Request) {
     const activeListings = activeResult.items.map((item) => toListing(item, "active"));
     const unsoldListings = isListTypeError(unsoldResult) ? [] : unsoldResult.items.map((item) => toListing(item, "ended"));
 
-    // Join this seller's drafts (RLS-scoped) for the draft id and the item
-    // cost they entered -- price cuts never go below cost.
+    // Join this seller's drafts (RLS-scoped) for the draft id, the item
+    // cost they entered and the Best Offer floor -- price cuts never go
+    // below cost, and bulk cuts default to never going below the floor.
     const all = [...activeListings, ...unsoldListings];
     const ids = all.map((l) => l.listingId).filter(Boolean);
-    const draftInfo = new Map<string, { draftId: string; costBasis: number | null }>();
+    const draftInfo = new Map<string, { draftId: string; costBasis: number | null; offerFloor: number | null }>();
     // Draft links/costs in parallel batches (was one batch after another).
     const batches: string[][] = [];
     for (let i = 0; i < ids.length; i += 200) batches.push(ids.slice(i, i + 200));
-    const results = await Promise.all(batches.map((b) => auth.supabase.from("drafts").select("id, ebay_listing_id, cost_basis").in("ebay_listing_id", b)));
+    const read = (cols: string) => Promise.all(batches.map((b) => auth.supabase.from("drafts").select(cols).in("ebay_listing_id", b)));
+    let results = await read("id, ebay_listing_id, cost_basis, best_offer_floor");
+    // Before migration 035 the floor column doesn't exist yet.
+    if (results.some((r) => isMissingRelation(r.error, "best_offer_floor"))) results = await read("id, ebay_listing_id, cost_basis");
+    const num = (v: unknown) => (v == null || !Number.isFinite(Number(v)) || Number(v) <= 0 ? null : Number(v));
     for (const { data } of results) {
-      for (const d of data ?? []) {
-        draftInfo.set(d.ebay_listing_id as string, { draftId: d.id as string, costBasis: d.cost_basis == null ? null : Number(d.cost_basis) });
+      for (const d of (data ?? []) as unknown as Array<Record<string, unknown>>) {
+        draftInfo.set(d.ebay_listing_id as string, { draftId: d.id as string, costBasis: num(d.cost_basis), offerFloor: num(d.best_offer_floor) });
       }
     }
 
     return NextResponse.json({
-      listings: all.map((l) => ({ ...l, draftId: draftInfo.get(l.listingId)?.draftId ?? null, costBasis: draftInfo.get(l.listingId)?.costBasis ?? null })),
+      listings: all.map((l) => {
+        const d = draftInfo.get(l.listingId);
+        return { ...l, draftId: d?.draftId ?? null, costBasis: d?.costBasis ?? null, offerFloor: d?.offerFloor ?? null };
+      }),
       activeTotal: activeResult.total,
       unsoldTotal: isListTypeError(unsoldResult) ? 0 : unsoldResult.total,
     });

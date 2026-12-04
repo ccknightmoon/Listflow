@@ -4,16 +4,27 @@ import CurrencyInput from "@/components/CurrencyInput";
 import { useMemo, useState } from "react";
 import { Loader2, Eye } from "lucide-react";
 import Sheet from "@/components/Sheet";
-import { planPriceCut, summarizeCut, PRICE_CUT_PRESETS, needsTypedConfirm, typedConfirmMatches, BULK_WARN_AT, type CutRow, type CutTarget } from "@/lib/price-cut";
+import { planPriceCut, summarizeCut, biggestDrops, floorSources, PRICE_CUT_PRESETS, DEFAULT_CUT_PRESET, DEFAULT_FLOOR_SHARE, needsTypedConfirm, typedConfirmMatches, BULK_WARN_AT, type CutRow, type CutTarget } from "@/lib/price-cut";
 import { OFFER_DISCOUNTS } from "@/lib/watcher-offers-shared";
 import type { PriceChange } from "@/lib/bulk-edit";
 import { formatMoney } from "@/lib/format";
 
 type Mode = "preset" | "set" | "minus$" | "minus%";
 
+const LIMIT_LABEL: Record<NonNullable<CutRow["limitedBy"]>, string> = {
+  cost: "item cost",
+  floor: "minimum",
+  minimum: "$0.99 minimum",
+  offer_floor: "Best Offer floor",
+  share: "80% minimum",
+};
+
 /**
- * Lower prices quickly: presets (−10/−15/−20%), a custom amount (set $,
- * −$ or −%), an optional floor, a live preview, then one tap. For a single
+ * Lower prices quickly: presets (−10/−15/−20%, −10% preselected), a custom
+ * amount (set $, −$ or −%), a minimum, a live preview, then one tap.
+ * Several listings: by default none drops below its own Best Offer floor,
+ * or 80% of its current price when it has none; a typed $ minimum replaces
+ * the 80% rule (never the Best Offer floor or item cost). For a single
  * listing with interested buyers, it also offers "Send an offer to
  * watchers" (eBay Negotiation API) as a softer first step.
  */
@@ -32,7 +43,7 @@ export default function PriceSheet({
   onSendOffer?: (discount: number) => Promise<string | null>;
 }) {
   const [mode, setMode] = useState<Mode>("preset");
-  const [preset, setPreset] = useState<number>(15);
+  const [preset, setPreset] = useState<number>(DEFAULT_CUT_PRESET);
   const [custom, setCustom] = useState("");
   const [floor, setFloor] = useState("");
   const [offerPct, setOfferPct] = useState<number>(10);
@@ -50,9 +61,15 @@ export default function PriceSheet({
     return { mode: "percent", value: -Math.min(v, 95) };
   }, [mode, preset, custom]);
   const floorNum = parseFloat(floor);
-  const rows = useMemo(() => (change ? planPriceCut(items, change, Number.isFinite(floorNum) ? floorNum : null) : []), [items, change, floorNum]);
-  const sum = summarizeCut(rows);
   const single = items.length === 1;
+  const fixedFloor = Number.isFinite(floorNum) && floorNum > 0 ? floorNum : null;
+  const rows = useMemo(
+    () => (change ? planPriceCut(items, change, { floor: fixedFloor, defaultShare: single ? null : DEFAULT_FLOOR_SHARE }) : []),
+    [items, change, fixedFloor, single]
+  );
+  const sum = summarizeCut(rows);
+  const sources = useMemo(() => floorSources(items), [items]);
+  const biggest = useMemo(() => biggestDrops(rows, 10), [rows]);
   const seg = (on: boolean) => ({
     background: on ? "var(--accent-tint)" : "var(--glass)",
     border: `1px solid ${on ? "var(--accent)" : "var(--glass-line)"}`,
@@ -109,7 +126,7 @@ export default function PriceSheet({
             </p>
             {sum.changing >= BULK_WARN_AT && (
               <p className="text-xs" style={{ color: "var(--danger)" }}>
-                That&apos;s a very large change. Consider doing it in smaller groups (search or filter first). It can&apos;t be undone in one step.
+                That&apos;s a very large change. Consider doing it in smaller groups (pick an age or search first). You can undo it for 7 days from the Live list.
               </p>
             )}
             <label className="text-xs" style={{ color: "var(--text-secondary)" }}>
@@ -170,13 +187,26 @@ export default function PriceSheet({
           <CurrencyInput
             className="flex-1"
             inputClassName="py-1.5"
-            placeholder="optional floor"
+            placeholder={single ? "optional floor" : "per item (see below)"}
             value={floor}
             onChange={setFloor}
             onKeyDown={enterApplies}
             aria-label="Minimum price"
           />
         </label>
+        {!single && (
+          <p className="text-[11px] -mt-2 mb-3" style={{ color: "var(--text-tertiary)" }} data-testid="floor-default">
+            {fixedFloor == null ? (
+              <>
+                <b style={{ color: "var(--text-secondary)" }}>Default minimum, per item:</b> its own Best Offer floor
+                {sources.offerFloor ? ` (${sources.offerFloor.toLocaleString("en-US")} item${sources.offerFloor !== 1 ? "s" : ""})` : ""}, otherwise 80% of its current price
+                {sources.share ? ` (${sources.share.toLocaleString("en-US")} item${sources.share !== 1 ? "s" : ""})` : ""}. Type a $ amount to use one minimum instead.
+              </>
+            ) : (
+              <>Minimum {formatMoney(fixedFloor)} for every item — but never below an item&apos;s Best Offer floor.</>
+            )}{" "}Never below an item&apos;s cost.
+          </p>
+        )}
 
         {/* Preview */}
         <div className="rounded-2xl p-3 mb-3" style={{ background: "var(--glass)" }}>
@@ -186,7 +216,7 @@ export default function PriceSheet({
                 <span className="text-sm line-through" style={{ color: "var(--text-tertiary)" }}>{formatMoney(rows[0].from as number)}</span>
                 <span className="mx-2">→</span>
                 <span className="text-2xl font-extrabold">{formatMoney(rows[0].to)}</span>
-                {rows[0].limitedBy && <span className="block text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>held at your {rows[0].limitedBy === "cost" ? "item cost" : rows[0].limitedBy === "floor" ? "floor" : "$0.99 minimum"}</span>}
+                {rows[0].limitedBy && <span className="block text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>held at your {rows[0].limitedBy === "floor" ? "floor" : LIMIT_LABEL[rows[0].limitedBy]}</span>}
               </p>
             ) : (
               <p className="text-xs text-center" style={{ color: "var(--text-tertiary)" }}>
@@ -196,16 +226,24 @@ export default function PriceSheet({
           ) : (
             <div className="text-xs tabular-nums">
               <p className="font-semibold mb-1">{sum.changing.toLocaleString("en-US")} will drop · {formatMoney(sum.totalReduction)} off in total</p>
-              {sum.skipped > 0 && <p style={{ color: "var(--text-tertiary)" }}>{sum.skipped} skipped (already at floor / item cost, or no price)</p>}
-              {sum.limited > 0 && <p style={{ color: "var(--text-tertiary)" }}>{sum.limited} held at the floor / item cost</p>}
-              <div className="mt-2 flex flex-col gap-0.5 max-h-32 overflow-y-auto">
-                {rows.filter((r) => r.to != null).slice(0, 20).map((r) => (
-                  <p key={r.id} className="flex justify-between gap-2">
-                    <span className="truncate" style={{ color: "var(--text-secondary)" }}>{r.title}</span>
-                    <span className="flex-none">{formatMoney(r.from as number)} → {formatMoney(r.to as number)}</span>
-                  </p>
-                ))}
-              </div>
+              {sum.skipped > 0 && <p style={{ color: "var(--text-tertiary)" }}>{sum.skipped.toLocaleString("en-US")} skipped (already at their minimum / item cost, or no price)</p>}
+              {sum.limited > 0 && <p style={{ color: "var(--text-tertiary)" }}>{sum.limited.toLocaleString("en-US")} held at the floor / item cost / minimum</p>}
+              {biggest.length > 0 && (
+                <>
+                  <p className="mt-2 font-semibold" style={{ color: "var(--text-secondary)" }}>Biggest changes</p>
+                  <div className="mt-1 flex flex-col gap-0.5 max-h-40 overflow-y-auto" data-testid="biggest-changes">
+                    {biggest.map((r) => (
+                      <p key={r.id} className="flex justify-between gap-2">
+                        <span className="truncate" style={{ color: "var(--text-secondary)" }}>{r.title}</span>
+                        <span className="flex-none">
+                          {formatMoney(r.from as number)} → {formatMoney(r.to as number)}
+                          <span style={{ color: "var(--text-tertiary)" }}> (−{formatMoney(Math.round(((r.from as number) - (r.to as number)) * 100) / 100)})</span>
+                        </span>
+                      </p>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

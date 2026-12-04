@@ -21,7 +21,8 @@ import Toast from "@/components/Toast";
 import { apiFetch } from "@/lib/api";
 import { useCountUp } from "@/lib/use-count-up";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
-import { STALE_DAYS_THRESHOLD, isStale } from "@/lib/stale-listings";
+import { isStale, AGE_CHIPS, BULK_DEFAULT_AGE, HOME_DEFAULT_AGE, parseAgeDays, matchesStaleFilter, countByAge, hasWatcherData, bulkLowerLabel, type StaleFilter } from "@/lib/stale-listings";
+import { buildPriceChangeRecord, isUndoable, planUndo, loadLocalPriceChange, saveLocalPriceChange, parsePriceChangeRecord, type PriceChangeRecord } from "@/lib/price-undo";
 import { useInventoryEmbed } from "@/components/inventory/InventoryEmbed";
 import { onEbayChanged } from "@/lib/ebay-sync-client";
 import { ebayItemUrl, ebayReviseUrl, signedInAsNote } from "@/lib/ebay-links";
@@ -57,6 +58,8 @@ interface StoreListing {
   /** Brought in from eBay automatically / by hand (migration 049). */
   importedAt?: string | null;
   costBasis?: number | null;
+  /** Best Offer floor saved in Listflow (bulk cuts stay above it). */
+  offerFloor?: number | null;
   watchCount?: number | null;
 }
 
@@ -74,7 +77,19 @@ export default function ListingsView() {
   const [tab, setTab] = useState<"active" | "ended">(embed?.listingsTab ?? "active");
   // Inside Inventory the status filter (Live / Ended) picks the list; the
   // page remounts this view per filter and the listings repaint from cache.
-  const [staleOnly, setStaleOnly] = useState(false);
+  // Stale view = an age filter: listed at least `staleMin` days (null = off).
+  // Chips 30+/60+/90+/180+ or a custom number; the bulk "Lower prices"
+  // button acts on exactly what's shown (age + search + toggles).
+  const [staleMin, setStaleMin] = useState<number | null>(null);
+  const [customAgeOpen, setCustomAgeOpen] = useState(false);
+  const [customAge, setCustomAge] = useState("");
+  const [zeroWatchersOnly, setZeroWatchersOnly] = useState(false);
+  const [skipRecent, setSkipRecent] = useState(false);
+  const [skipRecentDays, setSkipRecentDays] = useState("14");
+  const staleOnly = staleMin !== null;
+  // Last price change, undoable for 7 days (src/lib/price-undo.ts).
+  const [lastChange, setLastChange] = useState<PriceChangeRecord | null>(null);
+  const [lastChangeServer, setLastChangeServer] = useState(false);
   // ?filter=imported[&since=ISO]: "N new listings from eBay imported" -> just those.
   const [importedSince, setImportedSince] = useState<string | null>(null);
   const [sort, setSort] = useState<SortKey>("newest");
@@ -188,11 +203,16 @@ export default function ListingsView() {
     setTab("active");
     setImportedSince(since && Number.isFinite(Date.parse(since)) ? since : "1970-01-01T00:00:00Z");
   }, []);
+  // Home's "Stale listings" link keeps 30+ (or ?age=N); the chips show either way.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("filter") !== "stale") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("filter") !== "stale") return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- read the URL once on arrival
     setTab("active");
-    setStaleOnly(true);
+    const age = parseAgeDays(params.get("age")) ?? HOME_DEFAULT_AGE;
+    setStaleMin(age);
+    if (!(AGE_CHIPS as readonly number[]).includes(age)) { setCustomAgeOpen(true); setCustomAge(String(age)); }
+    setSort("oldest");
   }, []);
   // Keeps the cache in sync with every change to `listings` — both load
   // phases below, plus delist/price-update mutations further down — without
@@ -285,9 +305,82 @@ export default function ListingsView() {
     }).catch(() => setOfferAvailable(false));
   }, [tab]);
 
+  // The last change, from the server (any device) or else this device.
+  useEffect(() => {
+    if (tab !== "active") return;
+    let cancelled = false;
+    fetch("/api/ebay/price-changes").then((r) => r.json()).then((d: { available?: boolean; change?: unknown }) => {
+      if (cancelled) return;
+      const server = d.available ? parsePriceChangeRecord(d.change) : null;
+      setLastChangeServer(!!d.available);
+      setLastChange(server ?? (d.available ? null : loadLocalPriceChange()));
+    }).catch(() => { if (!cancelled) setLastChange(loadLocalPriceChange()); });
+    return () => { cancelled = true; };
+  }, [tab]);
+
+  function rememberPriceChange(rows: CutRow[]) {
+    const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : null;
+    if (!id) return;
+    const rec = buildPriceChangeRecord(id, rows, new Map(listings.map((l) => [l.listingId, l.draftId])));
+    if (!rec) return;
+    setLastChange(rec);
+    saveLocalPriceChange(rec);
+    void fetch("/api/ebay/price-changes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(rec) })
+      .then((r) => r.json()).then((d: { available?: boolean }) => setLastChangeServer(!!d.available)).catch(() => {});
+  }
+
+  async function undoLastPriceChange() {
+    const rec = lastChange;
+    if (!isUndoable(rec)) return;
+    const current = new Map(listings.filter((l) => l.status !== "ended").map((l) => [l.listingId, l.price]));
+    const { restore, skipped } = planUndo(rec, current);
+    const when = new Date(rec.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    if (restore.length === 0) {
+      setError(`Nothing to undo — none of the ${rec.items.length.toLocaleString("en-US")} listings from ${when} still has the lowered price (changed since, sold or ended).`);
+      return;
+    }
+    const ok = await confirmAction({
+      title: "Undo last price change?",
+      message: `Puts ${restore.length.toLocaleString("en-US")} listing${restore.length !== 1 ? "s" : ""} back to the price ${restore.length !== 1 ? "they" : "it"} had before ${when}.${skipped ? ` ${skipped.toLocaleString("en-US")} skipped — their price changed since, or they sold or ended.` : ""}`,
+      confirmLabel: `Restore ${restore.length.toLocaleString("en-US")} price${restore.length !== 1 ? "s" : ""}`,
+    });
+    if (!ok) return;
+    const queue = getPublishQueue();
+    for (const it of restore) {
+      const l = listings.find((x) => x.listingId === it.listingId);
+      queue.enqueueTask({
+        id: `price:${it.listingId}`,
+        title: it.title || l?.title || it.listingId,
+        thumbnail: l?.thumbnail ?? null,
+        kind: "price",
+        note: `Undo: ${formatMoney(it.to)} → ${formatMoney(it.from)}`,
+        run: async () => {
+          await new Promise((res) => setTimeout(res, 350));
+          const res = await fetch("/api/ebay/update-price", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ listingId: it.listingId, price: it.from.toFixed(2), draftId: it.draftId ?? l?.draftId ?? null }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          if (!res.ok || data.error) return { error: data.error ?? `eBay didn't accept the price (HTTP ${res.status}).` };
+          setListings((prev) => prev.map((x) => (x.listingId === it.listingId ? { ...x, price: it.from } : x)));
+          return { success: true };
+        },
+      });
+    }
+    const undone = { ...rec, undoneAt: new Date().toISOString() };
+    setLastChange(null);
+    saveLocalPriceChange(undone);
+    if (lastChangeServer) void fetch("/api/ebay/price-changes", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: rec.id }) }).catch(() => {});
+    setBulkSuccessMsg(`Restoring ${restore.length.toLocaleString("en-US")} price${restore.length !== 1 ? "s" : ""} — progress shows in the tray`);
+    setTimeout(() => setBulkSuccessMsg(""), 4000);
+  }
+
   function applyPriceCut(rows: CutRow[]) {
     const queue = getPublishQueue();
     const byId = new Map(listings.map((l) => [l.listingId, l]));
+    const bulk = rows.length > 1;
+    rememberPriceChange(rows);
     for (const r of rows) {
       const l = byId.get(r.id);
       if (!l || r.to == null) continue;
@@ -303,7 +396,8 @@ export default function ListingsView() {
           const res = await fetch("/api/ebay/update-price", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ listingId: l.listingId, price: to.toFixed(2), draftId: l.draftId }),
+            // Bulk: the server re-checks the item's minimum and Best Offer floor.
+            body: JSON.stringify({ listingId: l.listingId, price: to.toFixed(2), draftId: l.draftId, ...(bulk ? { minPrice: r.min ?? null, keepAboveOfferFloor: true } : {}) }),
           });
           const data = (await res.json().catch(() => ({}))) as { error?: string };
           if (!res.ok || data.error) return { error: data.error ?? `eBay didn't accept the price (HTTP ${res.status}).` };
@@ -369,17 +463,18 @@ export default function ListingsView() {
     [tabListings]
   );
 
-  // Was recomputed from scratch on every render (every keystroke in search,
-  // every price edit, every select-mode toggle) even though listings/search/
-  // sort are the only things that actually change the result — worth
-  // skipping for a store that can hold hundreds of listings.
-  const filtered = useMemo(() => {
-    const byStale = staleOnly
-      ? tabListings.filter((l) => {
-          return isStale(l.startTime);
-        })
-      : tabListings;
-    const base = importedSince ? byStale.filter((l) => !!l.importedAt && l.importedAt >= importedSince) : byStale;
+  const skipDays = skipRecent ? parseAgeDays(skipRecentDays) : null;
+  // "Now" for listing ages: fixed per visit (day-level ages don't need a ticking clock).
+  const [ageNow] = useState(() => Date.now());
+  const staleFilter: StaleFilter | null = useMemo(
+    () => (staleMin === null ? null : { minDays: staleMin, zeroWatchersOnly, skipRecentDays: skipDays }),
+    [staleMin, zeroWatchersOnly, skipDays]
+  );
+
+  // Search (+ the "imported from eBay" deep link), before the age filter --
+  // the age chips count over this set.
+  const searched = useMemo(() => {
+    const base = importedSince ? tabListings.filter((l) => !!l.importedAt && l.importedAt >= importedSince) : tabListings;
     if (!q) return base;
     return base.filter((l) => {
       const sku = (l.sku ?? "").toLowerCase();
@@ -389,7 +484,32 @@ export default function ListingsView() {
       const titleWords = l.title.toLowerCase().split(/[\s\-\/,.()&]+/);
       return qWords.every((qw) => titleWords.some((tw) => tw.startsWith(qw)));
     });
-  }, [tabListings, q, staleOnly, importedSince]);
+  }, [tabListings, q, importedSince]);
+
+  const customAgeNum = parseAgeDays(customAge);
+  const ageCounts = useMemo(() => {
+    const ages = [...AGE_CHIPS, ...(customAgeNum && !(AGE_CHIPS as readonly number[]).includes(customAgeNum) ? [customAgeNum] : [])];
+    return countByAge(searched, ages, { zeroWatchersOnly, skipRecentDays: skipDays }, ageNow);
+  }, [searched, customAgeNum, zeroWatchersOnly, skipDays, ageNow]);
+  const watcherData = useMemo(() => hasWatcherData(tabListings), [tabListings]);
+
+  // Was recomputed from scratch on every render (every keystroke in search,
+  // every price edit, every select-mode toggle) even though listings/search/
+  // sort are the only things that actually change the result — worth
+  // skipping for a store that can hold hundreds of listings.
+  const filtered = useMemo(() => {
+    if (!staleFilter) return searched;
+    return searched.filter((l) => matchesStaleFilter(l, staleFilter, ageNow));
+  }, [searched, staleFilter, ageNow]);
+
+  function openStaleView(age: number) {
+    setStaleMin(age);
+    setSort("oldest");
+  }
+  function closeStaleView() {
+    setStaleMin(null);
+    setCustomAgeOpen(false);
+  }
 
   const sorted = useMemo(() => {
     return [...filtered].sort((a, b) => {
@@ -540,14 +660,14 @@ export default function ListingsView() {
       {!embed && !loading && !error && listings.length > 0 && (
         <div className="flex gap-1 p-1 rounded-xl mb-4 lg:max-w-sm" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}>
           <button
-            onClick={() => { setTab("active"); setSelectMode(false); setSelected(new Set()); setStaleOnly(false); }}
+            onClick={() => { setTab("active"); setSelectMode(false); setSelected(new Set()); closeStaleView(); }}
             className="flex-1 text-sm py-1.5 rounded-lg transition-colors"
             style={tab === "active" ? { background: "var(--bg-surface)", color: "var(--text-primary)", fontWeight: 500 } : { color: "var(--text-secondary)" }}
           >
             Active ({activeCount})
           </button>
           <button
-            onClick={() => { setTab("ended"); setSelectMode(false); setSelected(new Set()); setStaleOnly(false); }}
+            onClick={() => { setTab("ended"); setSelectMode(false); setSelected(new Set()); closeStaleView(); }}
             className="flex-1 text-sm py-1.5 rounded-lg transition-colors"
             style={tab === "ended" ? { background: "var(--bg-surface)", color: "var(--text-primary)", fontWeight: 500 } : { color: "var(--text-secondary)" }}
           >
@@ -601,27 +721,117 @@ export default function ListingsView() {
               Imported from eBay · {sorted.length.toLocaleString("en-US")} ✕
             </button>
           )}
-          {tab === "active" && staleCount > 0 && (
+          {tab === "active" && !staleOnly && staleCount > 0 && (
             <button
-              onClick={() => setStaleOnly((v) => !v)}
+              type="button"
+              onClick={() => openStaleView(BULK_DEFAULT_AGE)}
               className="self-start text-xs font-medium px-3 py-1.5 rounded-full transition-colors"
-              style={
-                staleOnly
-                  ? { background: "var(--warning-bg)", color: "var(--danger)", border: "1px solid var(--warning-border)" }
-                  : { background: "var(--glass)", color: "var(--text-secondary)", border: "1px solid var(--glass-line)" }
-              }
+              style={{ background: "var(--glass)", color: "var(--text-secondary)", border: "1px solid var(--glass-line)" }}
+              data-testid="stale-entry"
             >
-              {staleOnly ? "Showing stale only" : `${staleCount} stale (${STALE_DAYS_THRESHOLD}+ days, no sale)`}
+              Stale listings · {(ageCounts.get(BULK_DEFAULT_AGE) ?? 0).toLocaleString("en-US")} listed {BULK_DEFAULT_AGE}+ days
             </button>
           )}
-          {tab === "active" && staleOnly && sorted.length > 0 && (
+          {tab === "active" && staleOnly && (
+            <div className="flex flex-col gap-2" data-testid="stale-controls">
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Listed at least">
+                <span className="text-xs text-[var(--text-secondary)] mr-0.5">Listed</span>
+                {AGE_CHIPS.map((a) => {
+                  const on = !customAgeOpen && staleMin === a;
+                  return (
+                    <button
+                      key={a}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => { setCustomAgeOpen(false); openStaleView(a); }}
+                      className="text-xs font-medium px-3 py-1.5 rounded-full tabular-nums"
+                      style={on
+                        ? { background: "var(--warning-bg)", color: "var(--danger)", border: "1px solid var(--warning-border)" }
+                        : { background: "var(--glass)", color: "var(--text-secondary)", border: "1px solid var(--glass-line)" }}
+                    >
+                      {a}+ days · {(ageCounts.get(a) ?? 0).toLocaleString("en-US")}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  aria-pressed={customAgeOpen}
+                  onClick={() => { setCustomAgeOpen(true); if (customAgeNum) openStaleView(customAgeNum); }}
+                  className="text-xs font-medium px-3 py-1.5 rounded-full tabular-nums"
+                  style={customAgeOpen
+                    ? { background: "var(--warning-bg)", color: "var(--danger)", border: "1px solid var(--warning-border)" }
+                    : { background: "var(--glass)", color: "var(--text-secondary)", border: "1px solid var(--glass-line)" }}
+                >
+                  Custom{customAgeOpen && customAgeNum ? ` · ${(ageCounts.get(customAgeNum) ?? 0).toLocaleString("en-US")}` : ""}
+                </button>
+                <button type="button" onClick={closeStaleView} className="tap p-1.5" aria-label="Show all listings">
+                  <X className="w-4 h-4 text-[var(--text-tertiary)]" />
+                </button>
+              </div>
+              {customAgeOpen && (
+                <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                  At least
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    className="input w-20 py-1"
+                    value={customAge}
+                    autoFocus
+                    onChange={(e) => {
+                      setCustomAge(e.target.value);
+                      const n = parseAgeDays(e.target.value);
+                      if (n) openStaleView(n);
+                    }}
+                    aria-label="Minimum days listed"
+                  />
+                  days
+                </label>
+              )}
+              <div className="flex flex-col gap-1 text-xs text-[var(--text-secondary)]">
+                {watcherData && (
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={zeroWatchersOnly} onChange={(e) => setZeroWatchersOnly(e.target.checked)} />
+                    Only items with 0 watchers
+                  </label>
+                )}
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={skipRecent} onChange={(e) => setSkipRecent(e.target.checked)} />
+                  Skip items listed in the last
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    className="input w-16 py-0.5"
+                    value={skipRecentDays}
+                    onChange={(e) => { setSkipRecentDays(e.target.value); setSkipRecent(true); }}
+                    aria-label="Skip items listed in the last N days"
+                  />
+                  days
+                </label>
+              </div>
+            </div>
+          )}
+          {tab === "active" && staleFilter && sorted.length > 0 && (
             <button
               type="button"
               onClick={() => setPriceFor(sorted)}
               className="tap self-stretch lg:self-start lg:px-6 min-h-[48px] rounded-2xl text-sm font-semibold flex items-center justify-center gap-2"
               style={{ background: "var(--accent)", color: "white" }}
+              data-testid="bulk-lower"
             >
-              <TrendingDown className="w-4 h-4" /> Lower prices on all {sorted.length.toLocaleString("en-US")} stale
+              <TrendingDown className="w-4 h-4" /> {bulkLowerLabel(sorted.length, staleFilter, search)}
+            </button>
+          )}
+          {tab === "active" && isUndoable(lastChange) && (
+            <button
+              type="button"
+              onClick={() => void undoLastPriceChange()}
+              className="self-start text-xs font-medium px-3 py-1.5 rounded-full flex items-center gap-1.5"
+              style={{ background: "var(--glass)", color: "var(--text-primary)", border: "1px solid var(--glass-line)" }}
+              data-testid="undo-price-change"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Undo last price change ({lastChange.items.length.toLocaleString("en-US")} · {new Date(lastChange.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })})
             </button>
           )}
           {q && (
@@ -665,7 +875,9 @@ export default function ListingsView() {
 
       {!loading && tabListings.length > 0 && sorted.length === 0 && (
         <div className="card p-8 text-center">
-          <p className="text-sm text-[var(--text-secondary)]">No listings match &ldquo;{search.trim()}&rdquo;.</p>
+          <p className="text-sm text-[var(--text-secondary)]">
+            {q ? <>No listings match &ldquo;{search.trim()}&rdquo;{staleFilter ? ` listed ${staleFilter.minDays}+ days` : ""}.</> : staleFilter ? `No listings listed ${staleFilter.minDays}+ days with these settings.` : "No listings match."}
+          </p>
         </div>
       )}
 
@@ -964,7 +1176,7 @@ export default function ListingsView() {
       )}
       <PriceSheet
         open={priceFor !== null}
-        items={(priceFor ?? []).map((l) => ({ id: l.listingId, title: l.title, price: l.price, costBasis: l.costBasis ?? null }))}
+        items={(priceFor ?? []).map((l) => ({ id: l.listingId, title: l.title, price: l.price, costBasis: l.costBasis ?? null, offerFloor: l.offerFloor ?? null }))}
         thumbnail={priceFor?.length === 1 ? priceFor[0].thumbnail : null}
         watchCount={priceFor?.length === 1 ? priceFor[0].watchCount ?? null : null}
         offerEligible={priceFor?.length === 1 ? offerEligible.has(priceFor[0].listingId) : false}
