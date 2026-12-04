@@ -312,4 +312,41 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(server.ebayAddCalls).toBe(0);
     expect(server.calls.some((c) => c.path === "/api/ebay/list" && !(c.body as { verifyOnly?: boolean }).verifyOnly)).toBe(false);
   }, 60_000);
+
+  // ---- in-app camera (Phase 3) ----
+  async function shoot(scene: string, card = false) {
+    (globalThis as { __cameraScene?: string }).__cameraScene = scene;
+    const btn = host.querySelector(`button[aria-label="${card ? "Shoot the SKU card" : "Take photo"}"]`) ?? document.querySelector(`button[aria-label="${card ? "Shoot the SKU card" : "Take photo"}"]`);
+    await click(btn ?? undefined, card ? "SKU card button" : "shutter");
+    await settle(5, 2);
+  }
+  async function openCamera() {
+    await until(() => buttons(/Shoot with the batch camera/).length > 0, "camera button");
+    await click(buttons(/Shoot with the batch camera/)[0], "camera");
+    await until(() => !!document.querySelector('button[aria-label="Take photo"]'), `live camera (mediaDevices: ${typeof navigator.mediaDevices?.getUserMedia}; dialog: ${!!document.querySelector('[aria-label="Batch camera"]')}; ${(document.querySelector('[aria-label="Batch camera"]')?.textContent ?? "").slice(0, 300)})`);
+  }
+
+  for (const order of ["last", "first"] as const) {
+    // Regression (Dec 4): card FIRST in the camera gave each item the NEXT item's SKU
+    // (every card after photos was taken as "ends this item").
+    it(`camera, SKU card ${order.toUpperCase()}: each item gets its OWN SKU, cards never listing photos, analysed while shooting`, async () => {
+      start();
+      mount();
+      await openCamera();
+      for (let i = 0; i < 3; i++) {
+        if (order === "first") await shoot(`CARD:${3000 + i}`, true);
+        for (let k = 0; k < 2; k++) await shoot(`ITEM:${i}:${k}`);
+        if (order === "last") await shoot(`CARD:${3000 + i}`, true);
+      }
+      expect(/Item 4|Item 3/.test(document.body.textContent ?? "")).toBe(true);
+      await click(document.querySelector('button[aria-label="Done"]') ?? undefined, "Done");
+      await until(() => savedDrafts().length >= 3, "3 drafts from the camera", 20_000);
+      await settle(20, 5);
+      const bySku = Object.fromEntries(savedDrafts().map((d) => [String(d.customSku ?? d.custom_sku), String(d.title ?? "")]));
+      expect(Object.keys(bySku).sort()).toEqual(["3000", "3001", "3002"]);
+      for (let i = 0; i < 3; i++) expect(bySku[String(3000 + i)]).toMatch(new RegExp(`Item ${i}$`));
+      for (const c of analyzeCalls()) expect(JSON.stringify(c.body)).not.toMatch(/CARD/);
+      expect(server.drafts.size).toBe(3);
+    }, 60_000);
+  }
 });

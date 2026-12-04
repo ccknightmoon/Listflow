@@ -3374,6 +3374,7 @@ export default function BatchUploadPage() {
             onShot={addCameraShot}
             onFiles={(files, newItem) => void addCameraFiles(files, newItem)}
             onClose={() => { setCameraOpen(false); if (camStarts.current.size || camCards.current.size) setCameraFinishing(true); }}
+            cardMode={speed.skuCardMode}
           />
 
           <PhotoDropZone onFiles={(files) => void handleFilesSelected(files)} label="Drop photos to add them to this batch">

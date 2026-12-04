@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
-import { cardFor, finishedGroups, groupKey, nextShotHint, shotChecklist } from "./camera-session";
+import { cardFor, cardRoleFor, finishedGroups, groupKey, nextShotHint, sessionCardMode, shotChecklist } from "./camera-session";
 import { applyTemplateSpecifics, floorPercentFor, parseSpeedSettings, speedPatch, templateFor } from "./speed-settings";
 import TemplatesEditor, { parseSpecificsLines, templateSummary } from "@/components/TemplatesEditor";
 
@@ -71,3 +71,27 @@ describe("templates per item type (speed plan P3-2)", () => {
     expect(readFileSync("src/app/batch-upload/page.tsx", "utf8")).toContain("applyTemplateSpecifics(raw, templateFor(speed, raw.itemType))");
   });
 });
+
+describe("camera SKU card role (Dec 4 regression: card-first gave each item the NEXT item's SKU)", () => {
+  it("a card before any photo starts the item; after photos it ends it (card last) or starts the next (card first)", () => {
+    expect(cardRoleFor(0, null)).toBe("next");
+    expect(cardRoleFor(0, "last")).toBe("next");
+    expect(cardRoleFor(3, "last")).toBe("prev");
+    expect(cardRoleFor(3, null)).toBe("prev");
+    expect(cardRoleFor(3, "first")).toBe("next");
+  });
+  it("Settings First/Last win; Automatic learns from the session's first card", () => {
+    expect(sessionCardMode("first", "last")).toBe("first");
+    expect(sessionCardMode("last", "first")).toBe("last");
+    expect(sessionCardMode("auto", "first")).toBe("first");
+    expect(sessionCardMode(undefined, null)).toBeNull();
+  });
+  it("card-first session: every item gets its own card", () => {
+    // 0 card A, 1-2 item A, 3 card B, 4-5 item B -- roles as the camera now records them
+    const owner = new Map<number, "prev" | "next">([[0, cardRoleFor(0, null)], [3, cardRoleFor(2, sessionCardMode("auto", "first"))]]);
+    const groups = finishedGroups(new Set([0, 3]), new Set(), 6, true);
+    expect(groups).toEqual([[1, 2], [4, 5]]);
+    expect(groups.map((g) => cardFor(g, owner))).toEqual([0, 3]);
+  });
+});
+

@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, ChevronRight, Check, X, Hash } from "lucide-react";
 import { Z } from "@/lib/z-layers";
-import { nextShotHint, shotChecklist } from "@/lib/camera-session";
+import { cardRoleFor, nextShotHint, sessionCardMode, shotChecklist } from "@/lib/camera-session";
 
 export interface CapturedShot {
   /** JPEG data URL, longest side <= maxDimension (legacy; empty when `blob` is set). */
@@ -41,9 +41,11 @@ interface Props {
   /** Fallback path: files from the phone's own camera. */
   onFiles: (files: File[], newItem: boolean) => void;
   onClose: () => void;
+  /** Settings -> SKU card (auto/first/last/off). Decides whether a card after photos ends this item or starts the next. */
+  cardMode?: string;
 }
 
-export default function BatchCamera({ open, maxDimension, existingCount, maxPhotos, onShot, onFiles, onClose }: Props) {
+export default function BatchCamera({ open, maxDimension, existingCount, maxPhotos, onShot, onFiles, onClose, cardMode }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fallbackInput = useRef<HTMLInputElement | null>(null);
@@ -56,6 +58,8 @@ export default function BatchCamera({ open, maxDimension, existingCount, maxPhot
   const nextIsNewItem = useRef(true);
   // Shots of the current item that are real item photos (not its SKU card).
   const [cardShot, setCardShot] = useState(false);
+  // Automatic SKU-card mode: the session's first card shows how Sel shoots.
+  const learnedCardMode = useRef<"first" | "last" | null>(null);
 
   const shotsThisSession = items.reduce((a, b) => a + b, 0);
   const atCap = existingCount >= maxPhotos;
@@ -78,6 +82,7 @@ export default function BatchCamera({ open, maxDimension, existingCount, maxPhot
     if (!open) return;
     let cancelled = false;
     nextIsNewItem.current = true;
+    learnedCardMode.current = null;
     (async () => {
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
         setMode("fallback");
@@ -127,7 +132,8 @@ export default function BatchCamera({ open, maxDimension, existingCount, maxPhot
     const inItem = items[items.length - 1];
     // A card shot after the item's photos ends that item; before any photo it
     // starts the next one (Sel shoots it first or last -- both work).
-    const cardRole: "prev" | "next" | undefined = card ? (inItem > 0 ? "prev" : "next") : undefined;
+    if (card && learnedCardMode.current === null) learnedCardMode.current = inItem > 0 ? "last" : "first";
+    const cardRole: "prev" | "next" | undefined = card ? cardRoleFor(inItem, sessionCardMode(cardMode, learnedCardMode.current)) : undefined;
     const newItem = card ? false : nextIsNewItem.current;
     if (!card) nextIsNewItem.current = false;
     const done = (blob: Blob | null) => {
@@ -144,6 +150,10 @@ export default function BatchCamera({ open, maxDimension, existingCount, maxPhot
       // The card closed this item: the next photo starts a new one.
       setItems((prev) => [...prev, 0]);
       nextIsNewItem.current = true;
+    } else if (cardRole === "next" && inItem > 0) {
+      // Card first: this card starts the next item (the card itself splits them).
+      setItems((prev) => [...prev, 0]);
+      nextIsNewItem.current = false;
     } else if (!card) {
       setItems((prev) => {
         const next = [...prev];
@@ -154,7 +164,7 @@ export default function BatchCamera({ open, maxDimension, existingCount, maxPhot
     setCardShot(!!card);
     setFlash(true);
     window.setTimeout(() => setFlash(false), 120);
-  }, [atCap, maxDimension, onShot, items]);
+  }, [atCap, maxDimension, onShot, items, cardMode]);
 
   const nextItem = useCallback(() => {
     // Only start a new item once the current one has a photo.

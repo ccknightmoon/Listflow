@@ -42,3 +42,22 @@ export function cardFor(group: number[], owner: ReadonlyMap<number, "prev" | "ne
   if (owner.get(before) === "next") return before;
   return null;
 }
+
+/**
+ * Which item a SKU-card shot belongs to (Dec 4 hardening). Before any photo of
+ * the current item it always starts it ("next"). After photos it depends on
+ * how Sel shoots: card LAST = it ends this item ("prev"); card FIRST = it
+ * starts the next one ("next"). `mode` comes from Settings (First/Last) or,
+ * on Automatic, from the session's first card. Before this, a card-first
+ * session gave every item the NEXT item's SKU.
+ */
+export function cardRoleFor(photosInItem: number, mode: "first" | "last" | null): "prev" | "next" {
+  if (photosInItem === 0) return "next";
+  return mode === "first" ? "next" : "prev";
+}
+
+/** Card mode for this camera session: Settings First/Last win; Automatic learns from the first card shot. */
+export function sessionCardMode(setting: string | undefined, learned: "first" | "last" | null): "first" | "last" | null {
+  if (setting === "first" || setting === "last") return setting;
+  return learned;
+}

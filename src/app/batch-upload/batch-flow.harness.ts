@@ -227,13 +227,24 @@ export function installBrowserStubs() {
   const proto = HTMLCanvasElement.prototype as unknown as Record<string, unknown>;
   proto.getContext = function (this: { _text?: string }) {
     return {
-      drawImage: (img: FakeImage) => { this._text = img._text; },
+      drawImage: (img: FakeImage) => { this._text = img._text ?? (globalThis as { __cameraScene?: string }).__cameraScene ?? ""; },
       getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
       putImageData: () => {}, filter: "none", imageSmoothingQuality: "high",
     };
   };
   proto.toDataURL = function (this: { _text?: string }) { return `data:image/jpeg;base64,${b64(this._text ?? "")}`; };
   proto.toBlob = function (this: { _text?: string }, cb: (b: Blob) => void) { cb(new Blob([this._text ?? ""], { type: "image/jpeg" })); };
+
+  // Live camera: a fake stream; the video "shows" globalThis.__cameraScene.
+  const vproto = HTMLVideoElement.prototype as unknown as Record<string, unknown>;
+  Object.defineProperty(vproto, "videoWidth", { get: () => 1920, configurable: true });
+  Object.defineProperty(vproto, "videoHeight", { get: () => 1440, configurable: true });
+  vproto.play = async () => {};
+  Object.defineProperty(vproto, "srcObject", { get() { return null; }, set() {}, configurable: true });
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) },
+  });
 
   // sendBeacon (hand-off on hide): recorded, delivered to fetch.
   const beacons: Array<{ url: string; body: string }> = [];
