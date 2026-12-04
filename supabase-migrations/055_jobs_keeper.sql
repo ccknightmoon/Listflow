@@ -1,4 +1,4 @@
--- 055 One idle worker "keeper" at a time (Dec 4, 2026 hardening; additive, idempotent).
+-- 055 One idle worker "keeper" at a time (APPLIED to live Supabase on Dec 4, 2026 -- additive, idempotent; verified: take/blocked/renew/expiry behave, anon+authenticated have no access, test rows removed).
 -- While an auto-list waits out its 10-minute Undo, the job worker keeps one
 -- chain alive (idle hops of ~20 s). Without a shared lock every kick started
 -- its own idle chain (one per item with auto-list). Upstash Redis isn't set
