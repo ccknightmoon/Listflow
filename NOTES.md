@@ -1,5 +1,17 @@
 # Listflow — change notes
 
+## Dec 4, 2026 — Speed plan build (`speed/phase-0` → `speed/phase-1` → `speed/phase-2` → `speed/phase-3`) — based on `docs/speed-plan` (= main 254a6c5 + SPEED-PLAN.md)
+
+_Progress log; resume from the last phase marked done. Built in a sandbox clone (Claude's outputs folder `sp/`), fetched back to `~/Downloads/listflow`. Nothing sent to eBay; every eBay-writing automation is flag-gated and OFF._
+
+Sel's answers (Dec 3): lists in the eBay app out of habit (Listflow should make that unnecessary) · SKU card = first OR last photo of an item (auto-detect both, learn his pattern) · default Best Offer floor 80% of price (new items + one-time bulk fix for live listings, preview + confirm, flag-gated) · cost never blocks listing (optional default cost per item type in Settings, blank by default).
+
+### Phase 0 — measure (DONE, `speed/phase-0`)
+- `src/lib/session-metrics.ts` (pure): every tap/keypress on Batch upload is an interaction; the gap since the previous one (capped at 20 s) is "your time", credited to the item card tapped (`#result-item-<n>`) or to the batch. When an item is **listed** (or explicitly **saved**), its AI answer (first non-pending result; price/floor = the suggestion) is compared with what was sent → **fields corrected** (title, brand, size, color, condition, type, flaws, price, floor, SKU, store category, eBay category, specifics, measurements, package).
+- Sent: one `timing.review` row per batch of finished items (avg your-time, avg taps, how often each field was corrected) and `timing.session` rows (same sessionId, newest/largest kept) on each finished item (coalesced 10 s), page hide, leaving the page and a new batch. `/api/timings` accepts `{session}` (validated, numbers recomputed server-side).
+- **Settings → App health → "Last session: X s/item, Y taps/item"** (+ items listed/saved, taps, your time vs wall time, fields corrected). "Your time per item" added to the step table. No migration (uses `app_events`, 050).
+- Tests: `session-metrics.test.ts` (11). Learn-my-fixes corrections were already recorded from Batch upload edits (auto-save POST then PATCH → `diffCorrections`); unchanged.
+
 ## Dec 2, 2026 — `fix/refresh-listings` ("Refresh listing", single + bulk) — based on `main` (c567f06)
 
 **Sel:** items listed Dec 1 before the title-quality + description-tighten code went live keep their old titles/descriptions; then (scope change) "refresh the whole listing so that it's upgraded and improved."
