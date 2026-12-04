@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { tradingItemCall } from "@/lib/trading-publish";
+import { getLiveItem } from "@/lib/ebay-item";
 import { applyBulkFloors, previewBulkFloors } from "@/lib/bulk-floor-server";
 import { bulkFloorLive } from "@/lib/bulk-floor";
 import { parseSpeedSettings } from "@/lib/speed-settings";
@@ -40,6 +41,13 @@ export async function POST(req: NextRequest) {
   const sp = await speedOf(auth as never).catch(() => null);
   if (sp?.automationsPaused) return NextResponse.json({ error: "Automations are paused (Settings → Listing speed).", locked: true }, { status: 409 });
   const pct = sp?.floorPercent ?? 80;
-  const r = await ebayContext.run(connection, () => applyBulkFloors(body.ids, body.confirm, { db: auth.supabase, userId: auth.user!.id, pct, call: tradingItemCall, gapMs: 1_000 }));
+  // Live price first (the row can be stale), and stop starting new items after
+  // 35 s so the call ends well inside Vercel's 60 s; the rest come back in `rest`.
+  const livePrice = async (listingId: string) => {
+    const it = await getLiveItem(listingId);
+    if ("error" in it) return null;
+    return { price: it.price, active: /^active$/i.test(it.status) && it.quantity - it.quantitySold > 0 };
+  };
+  const r = await ebayContext.run(connection, () => applyBulkFloors(body.ids, body.confirm, { db: auth.supabase, userId: auth.user!.id, pct, call: tradingItemCall, gapMs: 500, livePrice, budgetMs: 35_000 }));
   return NextResponse.json(r, { status: r.rateLimited ? 429 : 200 });
 }

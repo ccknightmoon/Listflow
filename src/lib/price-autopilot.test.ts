@@ -64,6 +64,27 @@ describe("one-time bulk floor for live listings", () => {
     const xml = buildTradingItemXml(item);
     expect(xml).toBe('<Item><ItemID>111</ItemID><BestOfferDetails><BestOfferEnabled>true</BestOfferEnabled></BestOfferDetails><ListingDetails><MinimumBestOfferPrice currencyID="USD">21.99</MinimumBestOfferPrice></ListingDetails></Item>');
   });
+  // Dec 4 hardening: the row's price can be stale (eBay-app edits reach Listflow later).
+  it("uses the LIVE eBay price for the floor, skips ended listings, and stops at the time budget", async () => {
+    const call = vi.fn(async () => ({ ok: true, errors: [], itemId: "111" }));
+    const db = { from: () => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: rows[0] }) }) }) }), update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }), insert: async () => ({ error: null }) }) };
+    const env = { BULK_FLOOR_ENABLED: "1" };
+    // Row says $27.99, eBay says $19.99 (lowered in the eBay app): floor from $19.99, never above it.
+    const r = await applyBulkFloors([rows[0].id], true, { db: db as never, userId: "u", pct: 80, call: call as never, env, livePrice: async () => ({ price: 19.99, active: true }) });
+    expect(r.done).toEqual([{ id: rows[0].id, floor: floorFromPercent(19.99, 80, null) }]);
+    expect(r.done[0].floor).toBeLessThan(19.99);
+    // Ended on eBay: nothing sent.
+    call.mockClear();
+    const ended = await applyBulkFloors([rows[0].id], true, { db: db as never, userId: "u", pct: 80, call: call as never, env, livePrice: async () => ({ price: 27.99, active: false }) });
+    expect(ended.failed[0].error).toMatch(/No longer live/);
+    expect(call).not.toHaveBeenCalled();
+    // Time budget: the rest come back to be sent again.
+    let t = 0;
+    const ids = [rows[0].id, rows[0].id.replace(/1$/, "7"), rows[0].id.replace(/1$/, "8")];
+    const timed = await applyBulkFloors(ids, true, { db: db as never, userId: "u", pct: 80, call: call as never, env, budgetMs: 10, now: () => (t += 8) });
+    expect(timed.done.length).toBe(1);
+    expect(timed.rest).toEqual(ids.slice(1));
+  });
   it("a rate-limit answer stops the run", async () => {
     const call = vi.fn(async () => ({ ok: false, errors: [{ code: "518", short: "Call usage limit has been reached." }] }));
     const db = { from: () => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: rows[0] }) }) }) }) }) };

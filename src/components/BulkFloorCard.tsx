@@ -46,10 +46,14 @@ export default function BulkFloorCard() {
     setBusy(true);
     let done = 0, failed = 0;
     const ids = p.items.map((i) => i.id);
-    for (let k = 0; k < ids.length; k += BULK_FLOOR_MAX_PER_CALL) {
-      const r = await fetch("/api/listings/bulk-floor", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: ids.slice(k, k + BULK_FLOOR_MAX_PER_CALL), confirm: true }) }).catch(() => null);
+    const queue = [...ids];
+    while (queue.length) {
+      const chunk = queue.splice(0, BULK_FLOOR_MAX_PER_CALL);
+      const r = await fetch("/api/listings/bulk-floor", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: chunk, confirm: true }) }).catch(() => null);
       const j = r ? await r.json().catch(() => null) : null;
       if (!r || !j) { setMsg("Connection lost — run it again to finish the rest."); break; }
+      // Not reached before the server's time budget: send those again first.
+      if (Array.isArray(j.rest) && j.rest.length) queue.unshift(...j.rest.filter((x: unknown): x is string => typeof x === "string" && chunk.includes(x)));
       done += j.done?.length ?? 0; failed += j.failed?.length ?? 0;
       setMsg(`Added ${done} of ${ids.length}${failed ? ` · ${failed} skipped` : ""}…`);
       if (j.locked || j.rateLimited || j.error) { setMsg(j.error ?? (j.rateLimited ? "eBay asked us to slow down — run it again in a minute to finish." : "Stopped.")); break; }
