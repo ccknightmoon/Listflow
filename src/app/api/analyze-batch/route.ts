@@ -9,8 +9,7 @@ import { ebayContext } from "@/lib/ebay-request-context";
 import { enrichVisionResult } from "@/lib/listing-enrich";
 import { analyzeGroupSmart, type InImage } from "@/lib/analyze-core";
 import { applyLearnedFixes } from "@/lib/learned-fixes";
-import { loadLearnedRules } from "@/lib/learned-fixes-server";
-import { loadSellerHistory } from "@/lib/seller-history-server";
+import { loadAnalyzeContext } from "@/lib/analyze-context";
 import { resolveImagesForOpenAI } from "@/lib/private-photos-server";
 
 export const runtime = "nodejs";
@@ -62,7 +61,13 @@ export async function POST(req: NextRequest) {
   // many groups as still fit (consuming exactly that many) and mark the rest
   // capped, rather than failing the entire batch over a partial shortfall.
   const requested = groups.length;
-  const usage = await checkAndConsumeAiUsage(auth.user.id, requested);
+  // Speed plan P1-3: the usage check, the eBay connection and the seller's
+  // learned fixes/history (cached for a minute) load at the same time.
+  const [usage, connection, ctx] = await Promise.all([
+    checkAndConsumeAiUsage(auth.user.id, requested),
+    requireEbayConnection(auth).catch(() => null),
+    loadAnalyzeContext(auth.supabase, auth.user.id),
+  ]);
   let processLimit = requested;
   if (!usage.allowed) {
     processLimit = usage.remaining;
@@ -72,13 +77,11 @@ export async function POST(req: NextRequest) {
   }
 
   const results = [];
-  const connection = await requireEbayConnection(auth).catch(() => null);
   const runWithEbay = connection ? <T,>(fn: () => Promise<T>) => ebayContext.run(connection, fn) : null;
 
   // "Learn my fixes": [] unless the seller turned it on (migration 043).
-  const rules = await loadLearnedRules(auth.supabase as never, auth.user.id);
   // "AI learns your history": null unless switched on (migration 053).
-  const history = await loadSellerHistory(auth.supabase, auth.user.id);
+  const { rules, history } = ctx;
 
   for (let i = 0; i < groups.length; i++) {
     if (i >= processLimit) {

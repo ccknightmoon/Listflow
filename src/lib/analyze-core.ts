@@ -32,6 +32,11 @@ export function imagePart(img: InImage, detail: Detail) {
   return { type: "image_url" as const, image_url: { url, detail } };
 }
 
+/** The pre-read tag finder: off unless AI_TAG_FINDER=1 (speed plan P1-3). */
+export function tagFinderOn(env: Record<string, string | undefined> = process.env): boolean {
+  return env.AI_TAG_FINDER === "1";
+}
+
 /** Cheap low-detail pass: which photo is the front, which show tags/tape. */
 async function findTags(apiKey: string, images: InImage[]): Promise<TagFinderAnswer | null> {
   try {
@@ -55,7 +60,11 @@ async function findTags(apiKey: string, images: InImage[]): Promise<TagFinderAns
 export async function analyzeGroup(apiKey: string, imagesIn: InImage[], timings: Record<string, number>, opts: { model?: string } = {}) {
   const images = imagesIn.slice(0, MAX_ANALYSIS_PHOTOS);
   let t = Date.now();
-  const finder = images.length > ALL_HIGH_UP_TO ? await findTags(apiKey, images) : null;
+  // Speed plan P1-3: no separate "where are the tags?" call before the main
+  // read (it added a whole AI round trip per item). The front shots and the
+  // last shots (where tags/tape usually are, now that the SKU card is out of
+  // the photos) go at full detail. AI_TAG_FINDER=1 brings the old call back.
+  const finder = images.length > ALL_HIGH_UP_TO && tagFinderOn() ? await findTags(apiKey, images) : null;
   timings.tagFinderMs = Date.now() - t;
   const plan = planDetail(images.length, finder);
   const content = images.flatMap((img, i) => [
@@ -101,9 +110,15 @@ export function hardItemReasons(v: any): string[] {
  * second pass keeps the first answer.
  */
 export async function analyzeGroupSmart(apiKey: string, images: InImage[], timings: Record<string, number>) {
-  const first = await analyzeGroup(apiKey, images, timings);
-  const strong = escalationModel();
-  if (!strong || images.length < 2) return first;
+  // Speed plan P1-3 routing: with AI_FAST_VISION_MODEL set, easy items are
+  // read by the faster/cheaper model only; a hard item (brand/size not read
+  // from a tag, vintage) is read again by the normal model (or the
+  // escalation model). Unset (default) = exactly as before.
+  const fast = fastVisionModel();
+  const first = await analyzeGroup(apiKey, images, timings, fast ? { model: fast } : {});
+  if (fast) timings.fastModel = 1;
+  const strong = escalationModel() ?? (fast ? visionModel() : null);
+  if (!strong || (!fast && images.length < 2)) return first;
   if (!hardItemReasons(first).length) return first;
   const t = Date.now();
   try {
@@ -115,6 +130,13 @@ export async function analyzeGroupSmart(apiKey: string, images: InImage[], timin
     timings.escalationFailed = 1;
     return first;
   }
+}
+
+/** Faster first-pass model (speed plan P1-3). null = off (default). */
+export function fastVisionModel(env: Record<string, string | undefined> = process.env): string | null {
+  const m = env.AI_FAST_VISION_MODEL?.trim();
+  if (!m || !/^[a-z0-9][a-z0-9.\-:]{1,60}$/i.test(m)) return null;
+  return m === visionModel() ? null : m;
 }
 
 type RunWithEbay = (<T>(fn: () => Promise<T>) => Promise<T>) | null;
