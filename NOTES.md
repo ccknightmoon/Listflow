@@ -1,5 +1,43 @@
 # Listflow — change notes
 
+## Dec 4, 2026 (overnight) — `fix/speed-hardening` (on top of `speed/phase-3`) — hardening + performance pass before the speed stack is pushed
+
+_Built in a sandbox clone, fetched back. Nothing sent to eBay, nothing deployed. One additive migration applied to live (055). Every eBay-writing switch is still OFF in Vercel (checked: no AUTO_LIST_ENABLED, no BULK_FLOOR_ENABLED)._
+
+### How it was tested
+- A real headless iPhone browser (WebKit/Chromium) **could not be installed** in the sandbox (browser downloads are blocked by its network allowlist). Instead `src/app/batch-upload/batch-flow.e2e.test.ts` drives the **real `/batch-upload` page** in happy-dom (iPhone 390×844), with a fake server for every `/api` route it calls (AI, eBay, drafts, server queue), stubs only for what happy-dom lacks (canvas, `<img>` decode, camera stream, IndexedDB, sendBeacon). Fake photos carry what they are ("ITEM:7:2", "CARD:2007"), so the fake AI and card reader answer deterministically. 18 scenarios: 30 items card last / card first, 300 photos (75 items), List all (in-app and server queue, 3/5/7 items), page left + reopened, tab killed mid-batch, phone locked mid-analysis (hand-off), auto-list (scheduled once, Undo, edit during the wait, server switch off), camera card first / card last, templates. Plus `speed-settings.dom.test.ts` (Settings → Listing speed switches clicked in a DOM). New devDependency: `happy-dom` (run `npm install` once on the Mac; its node_modules also lacks `web-push`, which Vercel installs itself).
+- Still **needs Sel's iPhone**: memory on a real 300-photo batch (happy-dom can't measure Safari memory), the live camera + Wake Lock in the installed app, sendBeacon when the phone actually locks.
+
+### Bugs found and fixed (each has a regression test that fails on the old code)
+1. **"List all" crashed at the end of almost every batch (P0).** Its 3 workers checked "any left?" before an `await`, then took an item after it, so 2 of them ran past the end → TypeError → the action threw: spinner never stopped, and **with the server queue (the phase-2 default) nothing was handed to the server at all — every item sat on "Listing…" and nothing listed.** Same pattern in the analysis workers (an error banner after analysis). Fixed by re-checking after the await.
+2. **A tab killed mid-batch came back at the upload step → every item re-analysed (double AI cost) and saved twice (duplicate drafts).** The recovery copy was a 750 ms debounce that never fired while a batch was busy. Now a throttle (written ≤750 ms after any change) + an immediate write when the page is hidden or left; a cleared batch is never written back.
+3. **Auto-list: editing an item during its 10-minute wait left the old server job**, which then stood down ("you edited it") with no new job — the card sat on "Listing…" forever and never listed. Now an edit, a manual List or Undo cancels the waiting server job; a fresh one (stamped with the saved edit) is made after eBay's check passes again; an eBay check that started before an edit doesn't count; a skipped/undone job puts the card back to normal ("Already listed" → Listed).
+4. **Server-scheduled auto-list jobs were keyed by the analysis key ("auto-0001"), not the draft** → Batches never showed "Lists by itself soon (Undo)" for them and a page-scheduled job for the same draft didn't dedupe. Now `auto-<draftId>` (the existing test had encoded the bug).
+5. **Camera, SKU card FIRST: every item got the NEXT item's SKU** (wrong bin labels) and the last item none — any card after photos was taken as "ends this item". Now Settings First/Last decides, and Automatic learns from the session's first card (`cardRoleFor`, `sessionCardMode`).
+6. **Hand-off on lock dropped big batches silently:** one beacon over the browser's 64 KB cap (~70+ items) was refused, the fallback fetch too, but the page had already marked the items "Finishing on the server" — they never finished. Now chunked under 60 KB; only items the browser accepted are marked.
+7. **Bulk floor (still OFF)** computed floors from Listflow's stored price, which can be stale (182 eBay-app edits are still waiting to sync) → a floor above the real price. Now it reads the live price (GetItem) first, skips ended listings, and stops starting new items after 35 s (25 items × 2–3 s could pass Vercel's 60 s limit); the rest are re-sent.
+8. **Idle worker chains multiplied:** every kick (one per item with auto-list) started its own chain that slept up to 15 min while an auto-list waited (~30 parallel chains for a 30-item batch). Now one "keeper" at a time: Redis if set, else Postgres **migration 055** (`jobs_keeper` + `take_jobs_keeper`, service-role only; **applied to live and verified**: take / blocked / renew / expiry, anon+authenticated have no access, test rows removed). Not-migrated or Redis-down fails open.
+
+### Re-checked, no change needed
+- **Every eBay write is gated**: auto-list needs Settings + `AUTO_LIST_ENABLED=1` + not paused, re-checked at run time with eBay's VerifyAdd; bulk floor needs `BULK_FLOOR_ENABLED=1` + confirm + not paused; both never under floor/cost. Neither env var is set in Vercel.
+- **No double listings on retries/overlaps**: AddFixedPriceItem carries a UUID from the draft id (+ relist round) → a repeat returns eBay's 488 with the existing item; publish short-circuits when the draft already has a listing id; the queue's unique (user, batch, item, kind) and drafts.source_job_id dedupe jobs/drafts; leases (90 s) outlive Vercel's 60 s.
+- **Vercel limits**: worker rounds start only with ≥25 s of its 45 s budget left; publish/analysis fit. **Supabase**: jobs list capped at 2,000 rows/batch; indexes cover every new query (advisors: only "unused index" INFOs). No new index needed.
+- Noticed, not changed (pre-existing, matters before opening to others): `drafts_custom_sku_unique` is unique on `custom_sku` across ALL users (two sellers can't both use SKU "1001"). Fix = drop it in favour of the existing per-user unique index (not additive → left for Sel).
+
+### Performance pass (before → after)
+| What | Before | After |
+|---|---|---|
+| JS downloaded per page view (DSN is now set in Vercel) | first-load + **~180 KB gz / 570 KB** Sentry SDK (incl. Replay) preloaded on every page | first-load only; Sentry loads on the first reported error |
+| First-load JS, gzipped (sandbox build) | batch-upload 295 KB · settings 260 · inventory 270 · dashboard 170 · login 222 | unchanged (measured; biggest root chunks are React/Next + Supabase client) |
+| List thumbnails (batch rows, sold, scheduled, batches, recycle bin, tray) | eager | `loading="lazy" decoding="async"` (big lists already were) |
+| eBay-app edit sync (182 waiting) | 1 GetItem at a time, 10 per page pass (~10–15 s) | 3 at a time, 24 per pass, 20 s budget, unstarted ones carried first |
+| Bulk floor run | could pass 60 s | ≤35 s per call, rest re-sent |
+| Idle worker time while auto-list waits (30 items) | up to ~30 chains × 15 min | 1 chain |
+| AI cost per item (estimate, gpt-4o-mini) | ~159k input tokens ≈ **2.4¢** (8 photos: 6 at full detail × ~25.5k tokens — 4o-mini bills images ~33× text) | unchanged — the P1-3 "fewer tokens" goal isn't met by dropping the tag finder. Biggest lever: a model whose images are billed by patches (gpt-4.1-mini / gpt-5-mini ≈ under 1¢/item) — **run Settings → Benchmark on Sel's items before switching** (`AI_FAST_VISION_MODEL`). |
+
+### Checks
+Full suite **1,546+ tests** green (205+ files), `tsc` clean, `eslint` 0 errors (16 warnings = main), `next build` clean (Google fonts stubbed in the sandbox only, not committed).
+
 ## Dec 4, 2026 — Speed plan build (`speed/phase-0` → `speed/phase-1` → `speed/phase-2` → `speed/phase-3`) — based on `docs/speed-plan` (= main 254a6c5 + SPEED-PLAN.md)
 
 _Progress log; resume from the last phase marked done. Built in a sandbox clone (Claude's outputs folder `sp/`), fetched back to `~/Downloads/listflow`. Nothing sent to eBay; every eBay-writing automation is flag-gated and OFF._
