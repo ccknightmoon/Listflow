@@ -388,7 +388,11 @@ export async function scheduleAutoList(
   if (!gate.ok) return { scheduled: false, reasons: gate.reasons };
   const state = deps.draftState ? await deps.draftState(job.user_id, draftId).catch(() => null) : null;
   await deps.store.enqueue([{
-    user_id: job.user_id, batch_id: job.batch_id, item_key: `auto-${job.item_key}`.slice(0, 64), kind: "publish",
+    // Keyed by the DRAFT (as the page's auto-list and Batches expect): before
+    // Dec 4 it was the analyze key ("auto-0001"), so Batches never showed
+    // "Lists by itself soon" / Undo for it, and a page-scheduled job for the
+    // same draft didn't dedupe against it.
+    user_id: job.user_id, batch_id: job.batch_id, item_key: `auto-${draftId}`.slice(0, 64), kind: "publish",
     input: { draftId, auto: true, draftUpdatedAt: state?.updatedAt ?? null }, run_after: new Date(Date.now() + AUTO_LIST_DELAY_MS).toISOString(),
   }]);
   return { scheduled: true, reasons: [] };

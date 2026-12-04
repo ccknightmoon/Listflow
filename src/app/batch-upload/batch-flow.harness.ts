@@ -53,6 +53,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
       flaws: "", suggestedTitle: `Nike Graphic T-Shirt Mens Size L Black Item ${n}`, description: "Graphic tee.",
       confidence: 95, confidenceScore: 95, ebayCategoryId: "15687", itemSpecifics: { Brand: ["Nike"], Size: ["L"], Department: ["Men"], Type: ["T-Shirt"], "Size Type": ["Regular"], Color: ["Black"] },
       missingRequired: [], issues: [], invalidSpecifics: [], categoryNeedsReview: false,
+      evidence: { brandFromTag: true, sizeFromTag: true },
       ...(opts.aiExtra ?? {}),
     };
   }
@@ -83,7 +84,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
       const groups = (body as { groups: Array<{ images: Array<{ data?: string; url?: string }> }> }).groups;
       return json(200, { results: groups.map((g) => aiFor(g.images)) });
     }
-    if (p === "/api/pricing/suggest") return json(200, { suggestedPrice: 24.99, low: 20, high: 30, comparableActiveCount: 8, priceSource: "comps", confidence: "high" });
+    if (p === "/api/pricing/suggest") return json(200, { suggestedPrice: 24.99, avgSold: 25, activeRangeLow: 20, activeRangeHigh: 30, sellOdds: "High", comparableSoldCount: 0, comparableActiveCount: 8, priceSource: "comps", priceSourceLabel: "From 8 eBay listings" });
     if (p === "/api/drafts/duplicates") return json(200, { matches: [] });
     if (p === "/api/drafts/status") {
       const ids = (new URL(`http://x${path}`).searchParams.get("ids") ?? "").split(",").filter(Boolean);

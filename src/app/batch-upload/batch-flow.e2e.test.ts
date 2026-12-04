@@ -254,4 +254,62 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(server.aiCalls - aiBefore).toBeLessThanOrEqual(36 - known);
     expect(server.drafts.size - draftsBefore).toBeLessThanOrEqual(36 - known);
   }, 60_000);
+
+  // ---- auto-list (server queue on, Settings switch + AUTO_LIST_ENABLED both on) ----
+  const autoOpts = { queue: true, autoListLive: true, speed: { autoStart: true, autoListReady: true } };
+  const autoJobs = () => server.jobs.filter((j) => j.kind === "publish" && j.item_key.startsWith("auto-"));
+
+  it("auto-list: Ready items get ONE server job each, Undo cancels it, the rest list once after the wait", async () => {
+    start(autoOpts);
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => autoJobs().length >= 3, "3 auto-list jobs", 20_000);
+    await settle(20, 10);
+    expect(autoJobs().length).toBe(3);
+    expect(server.count("/api/ebay/list")).toBeGreaterThanOrEqual(3); // eBay's own check ran first (verifyOnly)
+    expect(server.ebayAddCalls).toBe(0); // nothing listed before the 10-minute wait
+    const undo = buttons(/^Undo$/)[0];
+    await click(undo, "Undo");
+    await settle(20, 5);
+    expect(autoJobs().filter((j) => j.status === "canceled").length).toBe(1);
+    await server.runServerJobs(Date.now() + 11 * 60_000);
+    await server.runServerJobs(Date.now() + 12 * 60_000);
+    expect(server.ebayAddCalls).toBe(2);
+  }, 60_000);
+
+  // Regression (Dec 4): an edit during the wait dropped the page's countdown
+  // but left the OLD server job in place; the server then skipped it ("you
+  // edited it") and no new job was made -- the item sat on "Listing…" forever.
+  it("auto-list: an edit during the wait replaces the server job; the edited item still lists exactly once", async () => {
+    start(autoOpts);
+    setPendingPhotos("batch", batchFiles(1, 2, "last"));
+    mount();
+    await until(() => autoJobs().length >= 1, "auto-list job");
+    await settle(20, 5);
+    await click(buttons(/^Everything$/)[0], "Everything"); // Ready items are folded to one line
+    await settle(20, 3);
+    const price = host.querySelector<HTMLInputElement>("#batch-0-price");
+    expect(price).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(price, "29.99");
+      price!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await until(() => autoJobs().some((j) => j.status === "queued") && autoJobs().some((j) => j.status === "canceled"), "old job canceled + new job queued", 20_000);
+    await server.runServerJobs(Date.now() + 11 * 60_000);
+    expect(server.ebayAddCalls).toBe(1);
+    const listed = [...server.drafts.values()].find((d) => d.ebay_listing_id);
+    expect(String(listed?.price ?? listed?.suggestedPrice ?? listed?.customPrice)).toMatch(/29\.99/);
+  }, 60_000);
+
+  it("auto-list OFF on the server (AUTO_LIST_ENABLED unset): nothing is ever scheduled or listed", async () => {
+    start({ ...autoOpts, autoListLive: false });
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 3, "3 drafts");
+    await settle(30, 20);
+    expect(autoJobs().length).toBe(0);
+    expect(server.ebayAddCalls).toBe(0);
+    expect(server.calls.some((c) => c.path === "/api/ebay/list" && !(c.body as { verifyOnly?: boolean }).verifyOnly)).toBe(false);
+  }, 60_000);
 });

@@ -447,6 +447,19 @@ export default function BatchUploadPage() {
   const autoUndone = useRef<Set<number>>(new Set());
   // Item -> server batch holding its waiting auto-list job (when the server queue is on).
   const autoListServer = useRef<Record<number, string>>({});
+  // Dec 4 hardening: edits per item (an eBay check that started before an
+  // edit must not count as passed for the edited item).
+  const editGen = useRef<Record<number, number>>({});
+  // Cancel item i's waiting server auto-list job (edit / manual List / Undo).
+  // The page schedules a fresh one, stamped with the saved edit, once the
+  // item passes eBay's check again -- the old job would only have stood
+  // down ("you edited it") and left the item stuck on "Listing…".
+  function dropServerAutoList(i: number) {
+    const sb = autoListServer.current[i];
+    if (!sb) return;
+    delete autoListServer.current[i];
+    void cancelServerBatch(sb).catch(() => {});
+  }
   const [nowTick, setNowTick] = useState(0);
   // Review screen: Ready items fold to one line (open on tap) so only what
   // needs a look takes space; "Everything" shows every card in full.
@@ -858,6 +871,8 @@ export default function BatchUploadPage() {
   // edit isn't in the draft yet), and old eBay field errors are cleared.
   function markEdited(i: number) {
     // An edit restarts the auto-list wait (it is re-checked with eBay first).
+    editGen.current[i] = (editGen.current[i] ?? 0) + 1;
+    dropServerAutoList(i);
     setAutoListAt((prev) => (i in prev ? (() => { const n = { ...prev }; delete n[i]; return n; })() : prev));
     setSaveStatus((prev) => (prev[i] === "saved" ? { ...prev, [i]: statusAfterEdit(prev[i])! } : prev));
     setCheckStatus((prev) => (prev[i] ? (() => { const n = { ...prev }; delete n[i]; return n; })() : prev));
@@ -2624,6 +2639,11 @@ export default function BatchUploadPage() {
   async function handleListOnEbay(index: number, batchJobId?: string): Promise<boolean>;
   async function handleListOnEbay(index: number, batchJobId: string | undefined, prepareOnly: true): Promise<string | false>;
   async function handleListOnEbay(index: number, batchJobId?: string, prepareOnly = false): Promise<boolean | string> {
+    // Listed by hand (or List all) while an auto-list waits: that job goes (Dec 4 hardening).
+    if (autoListServer.current[index]) {
+      dropServerAutoList(index);
+      setAutoListAt((prev) => (index in prev ? (() => { const n = { ...prev }; delete n[index]; return n; })() : prev));
+    }
     // Only a strong match (same / very similar photo, near-identical title) stops List; weaker ones just warn on the card.
     if (dupMatches[index]?.some((m) => m.score >= STRONG_DUPLICATE) && !dupDismissed[index]) {
       setListStatus((prev) => ({ ...prev, [index]: "error" }));
@@ -2764,6 +2784,7 @@ export default function BatchUploadPage() {
       return;
     }
     setCheckStatus((prev) => ({ ...prev, [index]: { state: "checking" } }));
+    const genAtStart = editGen.current[index] ?? 0;
     const id = await handleSaveDraft(index, { silent: true });
     if (!id) {
       setCheckStatus((prev) => ({ ...prev, [index]: { state: "error", message: "Couldn't save the draft first — try again." } }));
@@ -2780,6 +2801,12 @@ export default function BatchUploadPage() {
       setListFieldErrors((prev) => ({ ...prev, [index]: [] }));
       const fees = typeof data.feesTotal === "number" && data.feesTotal > 0 ? ` Listing fees: $${data.feesTotal.toFixed(2)}.` : "";
       const warn = data.warnings?.length ? ` Note: ${data.warnings[0]}` : "";
+      // Edited while eBay was checking: that answer was for the old version (and
+      // the edit may not be saved yet), so it doesn't count -- check again.
+      if ((editGen.current[index] ?? 0) !== genAtStart) {
+        setCheckStatus((prev) => { const n = { ...prev }; delete n[index]; return n; });
+        return;
+      }
       setCheckStatus((prev) => ({ ...prev, [index]: { state: "ok", message: `eBay accepts this listing as it is.${fees}${warn}` } }));
     } catch (err) {
       const message = (err as Error).message;
@@ -2896,8 +2923,7 @@ export default function BatchUploadPage() {
 
   function undoAutoList(i: number) {
     autoUndone.current.add(i);
-    const sb = autoListServer.current[i];
-    if (sb) void cancelServerBatch(sb).catch(() => {});
+    dropServerAutoList(i);
     setAutoListAt((prev) => { const n = { ...prev }; delete n[i]; return n; });
   }
 
@@ -2981,6 +3007,15 @@ export default function BatchUploadPage() {
     }
   }
 
+  // An auto-list job that didn't list: the card goes back to normal (List button).
+  function releaseAutoListing(idx: number, why: string | null, batchId: string) {
+    const waiting = autoListServer.current[idx];
+    if (waiting && waiting !== batchId) return; // a newer job for this item is waiting
+    delete autoListServer.current[idx];
+    setListStatus((prev) => (prev[idx] === "listing" ? (() => { const n = { ...prev }; delete n[idx]; return n; })() : prev));
+    if (why) setListErrors((prev) => ({ ...prev, [idx]: `Not auto-listed: ${why}` }));
+  }
+
   // Speed plan P2: server-side publishing status, polled while the page is open.
   const [serverPublish, setServerPublish] = useState<{ batchId: string; byDraft: Record<string, number>; extra?: string[] } | null>(null);
   useEffect(() => {
@@ -2997,10 +3032,16 @@ export default function BatchUploadPage() {
         if (j.kind !== "publish" || idx === undefined) continue;
         if (j.status === "done") {
           const res = j.result as { url?: string | null; skipped?: string } | null;
-          if (res?.skipped) continue; // auto-list stood down (edited / turned off): stays a draft
+          if (res?.skipped) {
+            // Auto-list stood down. Already on eBay = Listed; otherwise it stays a
+            // draft Sel can list -- never left on "Listing…" (Dec 4 hardening).
+            if (/already listed/i.test(res.skipped)) { if (!listedRef.current[idx]) markListed(idx, j.item_key.replace(/^auto-/, ""), null); }
+            else releaseAutoListing(idx, res.skipped, j.batch_id);
+            continue;
+          }
           if (!listedRef.current[idx]) markListed(idx, j.item_key.replace(/^auto-/, ""), res?.url ?? null);
         }
-        else if (j.status === "canceled" && j.item_key.startsWith("auto-")) continue; // Undo
+        else if (j.status === "canceled" && j.item_key.startsWith("auto-")) { releaseAutoListing(idx, null, j.batch_id); continue; } // Undo
         else if (j.status === "dead" || j.status === "canceled") {
           setListStatus((prev) => (prev[idx] === "error" ? prev : { ...prev, [idx]: "error" }));
           setListErrors((prev) => ({ ...prev, [idx]: j.error ?? "Listing failed" }));

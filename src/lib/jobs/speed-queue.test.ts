@@ -53,8 +53,14 @@ describe("auto-list from the server queue", () => {
     expect(r.scheduled).toBe(true);
     const queued = (store as unknown as { jobs: Job[] }).jobs;
     expect(queued).toHaveLength(1);
-    expect(queued[0]).toMatchObject({ kind: "publish", item_key: "auto-0001", input: { draftId: "d1", auto: true, draftUpdatedAt: "2026-12-04T10:00:00Z" } });
+    expect(queued[0]).toMatchObject({ kind: "publish", item_key: "auto-d1", input: { draftId: "d1", auto: true, draftUpdatedAt: "2026-12-04T10:00:00Z" } });
     expect(Date.parse(queued[0].run_after) - Date.now()).toBeGreaterThan(AUTO_LIST_DELAY_MS - 5_000);
+    // Regression (Dec 4): Batches links the job to its item (Undo shows) and a second schedule dedupes.
+    const asRow = (j: Job) => ({ ...j, result: null, draft_id: null, error: null, created_at: "", updated_at: "", finished_at: null }) as never;
+    const analyzeRow = { ...asRow(job()), status: "done", draft_id: "d1", result: { ready: true } } as never;
+    expect(statusOf(itemsFromJobs([analyzeRow, asRow(queued[0])])[0]).label).toBe("Lists by itself soon (Undo)");
+    await scheduleAutoList(job(), "d1", sureItem as never, payload, ownPrice, { ...SPEED_DEFAULTS, autoListReady: true }, d);
+    expect((store as unknown as { jobs: Job[] }).jobs).toHaveLength(1);
     // Off: the Settings switch, the server switch, or "pause all".
     for (const [sp, env] of [[SPEED_DEFAULTS, { AUTO_LIST_ENABLED: "1" }], [{ ...SPEED_DEFAULTS, autoListReady: true }, {}], [{ ...SPEED_DEFAULTS, autoListReady: true, automationsPaused: true }, { AUTO_LIST_ENABLED: "1" }]] as const) {
       expect((await scheduleAutoList(job(), "d1", sureItem as never, payload, ownPrice, sp, deps(store, { env }))).scheduled).toBe(false);
