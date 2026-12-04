@@ -23,7 +23,8 @@ export async function GET() {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
   const { error, raw } = await readRaw(auth as never);
-  return NextResponse.json({ available: !error, settings: parseSpeedSettings(error ? null : raw) });
+  // autoListLive: the server switch (AUTO_LIST_ENABLED=1) that must ALSO be on for auto-listing.
+  return NextResponse.json({ available: !error, settings: parseSpeedSettings(error ? null : raw), autoListLive: process.env.AUTO_LIST_ENABLED === "1" });
 }
 
 export async function PATCH(req: NextRequest) {

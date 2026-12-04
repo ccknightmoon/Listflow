@@ -77,6 +77,8 @@ import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplica
 import { buildSkuGroups, inferCardPosition, isCleanSplit, skuSplitNotice, type Marker } from "@/lib/sku-markers";
 import { defaultCostFor, parseSpeedSettings, SPEED_DEFAULTS, type SpeedSettings } from "@/lib/speed-settings";
 import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
+import { attentionFields, autoListGate, countdown } from "@/lib/auto-list";
+import { AUTO_LIST_DELAY_MS } from "@/lib/speed-settings";
 import { parseMoneyText } from "@/lib/offer-floor";
 
 interface SlotImage {
@@ -434,6 +436,17 @@ export default function BatchUploadPage() {
   // behaviour, where only the legacy "item dividers" switch turned it on.
   const [speed, setSpeed] = useState<SpeedSettings>(SPEED_DEFAULTS);
   const skuCardsOn = speed.skuCardMode !== "off" || autoDetectDividers;
+  // Auto-list (speed plan P1-7): Settings switch AND the server switch.
+  const [autoListLive, setAutoListLive] = useState(false);
+  const autoListOn = speed.autoListReady && autoListLive;
+  // Item -> when it lists by itself (ms). Undo removes it for this batch.
+  const [autoListAt, setAutoListAt] = useState<Record<number, number>>({});
+  const autoUndone = useRef<Set<number>>(new Set());
+  const [nowTick, setNowTick] = useState(0);
+  // Review screen: Ready items fold to one line (open on tap) so only what
+  // needs a look takes space; "Everything" shows every card in full.
+  const [reviewView, setReviewView] = useState<"attention" | "all">("attention");
+  const [expandedReady, setExpandedReady] = useState<Set<number>>(new Set());
   // Settings -> "Store category suggestions" -> AI suggestions. Fetched
   // once on mount, same as autoDetectDividers above. The free keyword
   // match (matchStoreCategoryByKeyword) always runs regardless of this --
@@ -794,6 +807,8 @@ export default function BatchUploadPage() {
   // Any edit to an item: a confirmed "Saved" becomes "Backed up" again (the
   // edit isn't in the draft yet), and old eBay field errors are cleared.
   function markEdited(i: number) {
+    // An edit restarts the auto-list wait (it is re-checked with eBay first).
+    setAutoListAt((prev) => (i in prev ? (() => { const n = { ...prev }; delete n[i]; return n; })() : prev));
     setSaveStatus((prev) => (prev[i] === "saved" ? { ...prev, [i]: statusAfterEdit(prev[i])! } : prev));
     setCheckStatus((prev) => (prev[i] ? (() => { const n = { ...prev }; delete n[i]; return n; })() : prev));
   }
@@ -843,7 +858,7 @@ export default function BatchUploadPage() {
   useEffect(() => {
     fetch("/api/settings/speed")
       .then((r) => r.json())
-      .then((data: { settings?: unknown }) => setSpeed(parseSpeedSettings(data?.settings)))
+      .then((data: { settings?: unknown; autoListLive?: boolean }) => { setSpeed(parseSpeedSettings(data?.settings)); setAutoListLive(data?.autoListLive === true); })
       .catch(() => {});
     fetch("/api/settings")
       .then((r) => r.json())
@@ -2618,6 +2633,78 @@ export default function BatchUploadPage() {
     return !!r && !r.error && !r.pending && currentConfidence(r, groups[i]?.length).ready && priceCheckFor(i).ok;
   };
 
+  // Speed plan P1-7: the auto-list gate for item i, from what's on screen now.
+  function gateFor(i: number) {
+    const r = results[i];
+    if (!r || r.pending || r.error) return null;
+    const group = groups[i] ?? [];
+    const sug = suggestionFor(i);
+    const pc = priceCheckFor(i, sug);
+    const readiness = getListingReadiness({
+      photoCount: group.length, title: r.suggestedTitle, price: pc.price, bestOfferFloor: floorTextFor(i, sug), condition: r.condition,
+      shippingMode: shippingModes[i] ?? defaultShippingMode, missingRequiredSpecifics: r.missingRequired, categoryNeedsReview: r.categoryNeedsReview,
+      categoryIssues: r.issues, invalidSpecifics: r.invalidSpecifics,
+      storeCategoryIssue: storeCategoryConflict({ title: r.suggestedTitle, itemType: r.itemType }, storeCategoryChoice[i]),
+    });
+    const ap = (r.pricing ?? {}) as AutopilotPrice;
+    const confidence = withPriceCheck(currentConfidence(r, group.length), pc);
+    return {
+      readiness,
+      confidence,
+      gate: autoListGate({
+        confidence, blockers: readiness.blockers, priceOk: pc.ok, priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount,
+        comparableActiveCount: ap.comparableActiveCount, priceWarning: ap.priceWarning, duplicate: (dupMatches[i]?.length ?? 0) > 0 && !dupDismissed[i],
+        ebayCheck: checkStatus[i]?.state, hasSku: !!customSkus[i], requireSku: skuCardsOn,
+        listedOrListing: listStatus[i] === "listed" || listStatus[i] === "listing" || listStatus[i] === "saving", undone: autoUndone.current.has(i),
+      }),
+    };
+  }
+
+  // Auto-list: confident items get eBay's own check, then a 10-minute
+  // "Listing in 9:59 · Undo" wait, then list through the normal path (which
+  // saves and re-checks everything again). Nothing happens unless it's on.
+  useEffect(() => {
+    if (!autoListOn || step !== "results") return;
+    // eBay's check runs at most 2 at a time (it's a real eBay call).
+    let checking = Object.values(checkStatus).filter((c) => c?.state === "checking").length;
+    const due: number[] = [];
+    results.forEach((r, i) => {
+      if (!r || r.pending || r.error || !r.pricing || i in autoListAt) return;
+      const g = gateFor(i)?.gate;
+      if (!g) return;
+      if (g.needsEbayCheck && checking < 2) { checking++; void handleCheckWithEbay(i); }
+      else if (g.ok) due.push(i);
+    });
+    if (due.length) {
+      const at = Date.now() + AUTO_LIST_DELAY_MS;
+      queueMicrotask(() => setAutoListAt((prev) => { const n = { ...prev }; for (const i of due) if (!(i in n)) n[i] = at; return n; }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gateFor reads this render's state
+  }, [autoListOn, step, results, checkStatus, dupMatches, customSkus, customPrices, customFloors, listStatus, autoListAt]);
+
+  // One tick a second while anything is waiting; due items list now.
+  useEffect(() => {
+    if (!Object.keys(autoListAt).length) return;
+    const t = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [autoListAt]);
+  useEffect(() => {
+    if (!nowTick) return;
+    for (const [k, at] of Object.entries(autoListAt)) {
+      const i = Number(k);
+      if (at > nowTick) continue;
+      queueMicrotask(() => setAutoListAt((prev) => { const n = { ...prev }; delete n[i]; return n; }));
+      if (!autoListOn || autoUndone.current.has(i)) continue;
+      if (gateFor(i)?.gate.ok) void handleListOnEbay(i);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on each tick
+  }, [nowTick]);
+
+  function undoAutoList(i: number) {
+    autoUndone.current.add(i);
+    setAutoListAt((prev) => { const n = { ...prev }; delete n[i]; return n; });
+  }
+
   async function handleListAllOnEbay(onlyReady = false) {
     const indices = results
       .map((_, i) => i)
@@ -3628,6 +3715,14 @@ export default function BatchUploadPage() {
               </div>
             );
           })()}
+          {results.some((r) => !r.pending && !r.error) && (
+            <div className="flex items-center gap-2 text-xs" role="group" aria-label="Review view">
+              <span style={{ color: "var(--text-secondary)" }}>Show:</span>
+              <button type="button" className={`btn text-xs py-1 px-2 ${reviewView === "attention" ? "btn-primary" : ""}`} onClick={() => setReviewView("attention")}>Needs a look first</button>
+              <button type="button" className={`btn text-xs py-1 px-2 ${reviewView === "all" ? "btn-primary" : ""}`} onClick={() => setReviewView("all")}>Everything</button>
+              {autoListOn && <span style={{ color: "var(--text-secondary)" }}>Auto-list is on: Ready items list after 10 min (Undo any time before).</span>}
+            </div>
+          )}
           {/* Desktop (lg): item cards two-up. Phones: same single column. */}
           <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start">
           {results.map((result, i) => {
@@ -3749,10 +3844,55 @@ export default function BatchUploadPage() {
             });
             const locked = isCardLocked(saveStatus[i], listStatus[i]);
             const storeIssue = storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[i]);
+            const itemConfidence = withPriceCheck(currentConfidence(result, group.length), priceCheck);
+            const waitMs = autoListAt[i] !== undefined ? autoListAt[i] - (nowTick || autoListAt[i] - AUTO_LIST_DELAY_MS) : null;
+            const itemReady = itemConfidence.ready && readiness.ready && priceCheck.ok;
+
+            // Speed plan P1-7: Ready items fold to one line on the review screen.
+            if (reviewView === "attention" && itemReady && !expandedReady.has(i) && listStatus[i] !== "error") {
+              return (
+                <div key={i} id={`result-item-${i}`} className="card p-3" data-ready-compact="true">
+                  <div className="flex items-center gap-3">
+                    {groupPhotos[0] && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={groupPhotos[0]} alt="" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold flex items-center gap-1" style={{ color: "var(--success)" }}>
+                        <Check className="w-3 h-3" /> Ready{customSkus[i] ? ` · SKU ${customSkus[i]}` : ""}
+                      </p>
+                      <p className="text-sm truncate">{result.suggestedTitle || `Item ${i + 1}`}</p>
+                      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                        ${priceTextFor(i, suggestion) || "—"}{floorTextFor(i, suggestion) ? ` · floor $${floorTextFor(i, suggestion)}` : ""}{(suggestion as AutopilotPrice).priceSourceLabel ? ` · ${(suggestion as AutopilotPrice).priceSourceLabel}` : ""}
+                      </p>
+                      {waitMs !== null && (
+                        <p className="text-xs font-medium" data-testid="auto-list-wait">Listing by itself in {countdown(waitMs)}</p>
+                      )}
+                    </div>
+                    <div className="flex flex-col gap-1 items-end">
+                      {waitMs !== null ? (
+                        <button type="button" className="btn text-xs py-1 px-2" onClick={() => undoAutoList(i)}>Undo</button>
+                      ) : (
+                        <button type="button" className="btn btn-primary text-xs py-1 px-2" disabled={listStatus[i] === "listing" || listStatus[i] === "saving"} onClick={() => void handleListOnEbay(i)}>
+                          {listStatus[i] === "listing" || listStatus[i] === "saving" ? <Loader2 className="w-3 h-3 animate-spin" /> : "List"}
+                        </button>
+                      )}
+                      <button type="button" className="text-xs underline" onClick={() => setExpandedReady((prev) => new Set(prev).add(i))}>Open</button>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+            const needs = itemReady ? [] : attentionFields(itemConfidence, readiness.blockers, (suggestion as AutopilotPrice).priceWarning ? ["Price"] : []);
 
             return (
               <div key={i} id={`result-item-${i}`} className="card overflow-hidden">
-                <ConfidenceBadge confidence={withPriceCheck(currentConfidence(result, group.length), priceCheck)} />
+                <ConfidenceBadge confidence={itemConfidence} />
+                {needs.length > 0 && (
+                  <p className="text-xs px-4 pt-2 font-medium" style={{ color: "var(--warning, #b7791f)" }} data-testid="needs-look">
+                    Needs a look: {needs.slice(0, 5).join(", ")}
+                  </p>
+                )}
                 {saveStatus[i] !== "saved" && (
                   <div className="flex items-center gap-2 px-4 pt-3">
                     <button
