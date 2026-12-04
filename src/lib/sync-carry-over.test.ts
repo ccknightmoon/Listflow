@@ -56,6 +56,30 @@ describe("runSyncPass carries over edits it had no budget for", () => {
   });
 });
 
+describe("edits read 3 at a time inside a time budget (Dec 4 perf pass)", () => {
+  it("runs at most 3 GetItem re-reads at once; items past the budget go back to the FRONT of the carry-over", async () => {
+    let inFlight = 0, peak = 0;
+    vi.mocked(syncDraftWithEbay).mockImplementation(async () => { inFlight++; peak = Math.max(peak, inFlight); await new Promise((r) => setTimeout(r, 5)); inFlight--; return { status: "updated" } as never; });
+    const m = memoryDb({
+      drafts: ids.map((id, i) => ({ id: `d${i}`, user_id: "u1", ebay_listing_id: id })),
+      app_settings: [{ user_id: "u1", ebay_sync_state: null, ebay_events_synced_at: null }],
+    });
+    trading.body = events(ids);
+    const a = await runSyncPass(m.db, "u1", { now: NOW, editLimit: 24 });
+    expect(peak).toBe(3);
+    expect(a.summary?.edited).toBe(24);
+    expect(a.state.pendingEdits).toHaveLength(6);
+    // Budget: the clock jumps past it after the first 3 have started.
+    trading.body = events(ids);
+    let t = 0;
+    const b = await runSyncPass(m.db, "u1", { now: NOW + 5 * 60_000, editLimit: 24, editBudgetMs: 10, clock: () => (t += 4) });
+    expect(b.summary!.edited).toBeLessThan(24);
+    expect((b.state.pendingEdits ?? []).length).toBe(30 - b.summary!.edited);
+    vi.mocked(syncDraftWithEbay).mockReset();
+    vi.mocked(syncDraftWithEbay).mockImplementation(async () => ({ status: "updated" }) as never);
+  });
+});
+
 describe("missing settings row", () => {
   it("readSyncState creates it, so sync progress can be saved", async () => {
     const m = memoryDb({ app_settings: [] }, { unique: [{ table: "app_settings", cols: ["user_id"], name: "app_settings_pkey" }] });

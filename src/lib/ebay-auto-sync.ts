@@ -167,7 +167,12 @@ export interface PassResult {
  * `clientState` lets a seller without migration 038 keep the alert list on
  * their device; `force` skips the 2-minute guard (tests / manual refresh).
  */
-export async function runSyncPass(db: SupabaseClient, userId: string, opts: { now?: number; clientState?: SyncState; force?: boolean; editLimit?: number } = {}): Promise<PassResult> {
+/** eBay-app edits re-read per pass: 3 GetItem calls at a time (Dec 4 perf pass; was 1 at a time, 10 per pass). */
+export const EDIT_CONCURRENCY = 3;
+export const DEFAULT_EDIT_LIMIT = 24;
+export const EDIT_BUDGET_MS = 20_000;
+
+export async function runSyncPass(db: SupabaseClient, userId: string, opts: { now?: number; clientState?: SyncState; force?: boolean; editLimit?: number; editBudgetMs?: number; clock?: () => number } = {}): Promise<PassResult> {
   const now = opts.now ?? Date.now();
   const nowIso = new Date(now).toISOString();
   const saved = await readSyncState(db, userId);
@@ -209,20 +214,32 @@ export async function runSyncPass(db: SupabaseClient, userId: string, opts: { no
   let edited = 0, conflicts = 0;
   const done = new Set([...c.sold, ...c.ended]);
   const editedNow = linkedRows.filter((r) => ids.includes(r.ebay_listing_id)).map((r) => String(r.ebay_listing_id));
-  const plan = planEdits(state.pendingEdits ?? [], editedNow, done, opts.editLimit ?? 10);
+  const plan = planEdits(state.pendingEdits ?? [], editedNow, done, opts.editLimit ?? DEFAULT_EDIT_LIMIT);
   const draftByListing = new Map(linkedRows.map((r) => [String(r.ebay_listing_id), r.id]));
   const missing = plan.now.filter((id) => !draftByListing.has(id));
   if (missing.length) {
     const { data } = await db.from("drafts").select("id, ebay_listing_id").eq("user_id", userId).in("ebay_listing_id", missing);
     for (const r of (data ?? []) as Array<{ id: string; ebay_listing_id: string }>) draftByListing.set(String(r.ebay_listing_id), r.id);
   }
-  for (const listingId of plan.now) {
-    const draftId = draftByListing.get(listingId);
-    if (!draftId) continue; // unlinked/deleted since: nothing to update
-    const s = await syncDraftWithEbay(db, userId, draftId).catch(() => null);
-    if (s?.status === "updated") edited++;
-    if (s?.status === "conflict") conflicts++;
+  // A few at a time, inside a time budget; anything not started goes back to
+  // the front of the carry-over list (never dropped).
+  const clock = opts.clock ?? Date.now;
+  const budgetEnd = clock() + (opts.editBudgetMs ?? EDIT_BUDGET_MS);
+  const notStarted: string[] = [];
+  let cursor = 0;
+  async function editWorker() {
+    while (cursor < plan.now.length) {
+      const listingId = plan.now[cursor++];
+      if (clock() > budgetEnd) { notStarted.push(listingId); continue; }
+      const draftId = draftByListing.get(listingId);
+      if (!draftId) continue; // unlinked/deleted since: nothing to update
+      const s = await syncDraftWithEbay(db, userId, draftId).catch(() => null);
+      if (s?.status === "updated") edited++;
+      if (s?.status === "conflict") conflicts++;
+    }
   }
+  await Promise.all(Array.from({ length: Math.min(EDIT_CONCURRENCY, plan.now.length) }, () => editWorker()));
+  if (notStarted.length) plan.later = [...notStarted, ...plan.later].slice(0, MAX_PENDING_EDITS);
 
   // Phase 2: stamp sold_at (tax export) + phone alert. Best-effort; never
   // affects the sync result.
