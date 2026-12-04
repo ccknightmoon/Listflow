@@ -1,4 +1,5 @@
 import { createBrowserClient } from "@supabase/ssr";
+import { isAlreadyExists, photoFileName } from "@/lib/photo-pipeline";
 import { privatePhotosEnabled, privatePhotoRef, PRIVATE_BUCKET } from "@/lib/private-photos";
 
 // Uses the same cookie-based browser client as login/BottomNav (not the bare
@@ -36,22 +37,32 @@ function getCachedUserId(): Promise<string> {
   return cachedUserIdPromise;
 }
 
-export async function uploadThumbnail(dataUrl: string): Promise<string> {
-  // Convert data URL directly instead of fetch(dataUrl) -- more reliable on Safari
+/** Data URL -> Blob (no fetch(): more reliable on Safari). */
+export function dataUrlToBlob(dataUrl: string): Blob {
   const [header, b64] = dataUrl.split(",");
   const mimeMatch = header.match(/:(.*?);/);
   const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  const blob = new Blob([bytes], { type: mime });
+  return new Blob([bytes], { type: mime });
+}
+
+/**
+ * Uploads one photo. Accepts a data URL (older callers) or a Blob (Batch
+ * upload since the speed plan: photos stay binary, never a base64 copy).
+ * `opts.key` = a stable name for retries of the same photo.
+ */
+export async function uploadThumbnail(src: string | Blob, opts: { key?: string } = {}): Promise<string> {
+  const blob = typeof src === "string" ? dataUrlToBlob(src) : src;
+  const stable = !!opts.key && /^[A-Za-z0-9_-]{6,80}$/.test(opts.key);
 
   // Photos live under a per-user folder (storage RLS requires the first
   // path segment to equal the caller's auth.uid()) so each user's uploads
   // are isolated the same way their drafts are -- see the multi-tenant
   // isolation migration.
   const userId = await getCachedUserId();
-  const filename = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`;
+  const filename = photoFileName(userId, opts.key);
 
   // Private draft photos (off unless NEXT_PUBLIC_PRIVATE_DRAFT_PHOTOS=1 and
   // migration 033 is applied): see src/lib/private-photos.ts.
@@ -59,7 +70,7 @@ export async function uploadThumbnail(dataUrl: string): Promise<string> {
     const { error: pErr } = await supabase.storage
       .from(PRIVATE_BUCKET)
       .upload(filename, blob, { contentType: "image/jpeg", upsert: false });
-    if (pErr) throw new Error(pErr.message);
+    if (pErr && !(stable && isAlreadyExists(pErr.message))) throw new Error(pErr.message);
     return privatePhotoRef(filename);
   }
 
@@ -67,7 +78,7 @@ export async function uploadThumbnail(dataUrl: string): Promise<string> {
     .from("photos")
     .upload(filename, blob, { contentType: "image/jpeg", upsert: false });
 
-  if (error) throw new Error(error.message);
+  if (error && !(stable && isAlreadyExists(error.message))) throw new Error(error.message);
 
   const { data } = supabase.storage.from("photos").getPublicUrl(filename);
   return data.publicUrl;

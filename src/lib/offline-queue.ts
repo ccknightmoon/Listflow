@@ -4,14 +4,15 @@
 
 /** Indexes of photos that still need uploading (no URL yet, nothing in flight). */
 export function photosNeedingUpload(
-  photos: Array<{ url?: string | null; previewUrl?: string | null } | null | undefined>,
+  photos: Array<{ url?: string | null; previewUrl?: string | null; blob?: Blob | null } | null | undefined>,
   uploaded: Record<number, string | undefined>,
   inflight: Record<number, unknown>,
 ): number[] {
   const out: number[] = [];
   photos.forEach((p, i) => {
     if (!p || p.url || uploaded[i] || i in inflight) return;
-    if (!p.previewUrl || !p.previewUrl.startsWith("data:")) return;
+    // Kept on the phone: a Blob (speed plan photos) or a legacy data URL.
+    if (!p.blob && (!p.previewUrl || !p.previewUrl.startsWith("data:"))) return;
     out.push(i);
   });
   return out;

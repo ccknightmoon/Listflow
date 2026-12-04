@@ -50,7 +50,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { getPriceSuggestion, Condition, PriceSuggestion } from "@/lib/pricing";
-import { uploadThumbnail } from "@/lib/storage";
+import { dataUrlToBlob, uploadThumbnail } from "@/lib/storage";
 import { apiFetch } from "@/lib/api";
 import { AiResult as BaseAiResult, formatMeasurements, storedSpecificsFrom, currentConfidence } from "@/lib/ai-result";
 import SpecificsEditor from "@/components/SpecificsEditor";
@@ -71,13 +71,23 @@ import { correctedFields, newSession, recordInteraction, recordItemDone, reviewS
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
 import { fillFromPreset, packageOverrideFor, presetFor } from "@/lib/shipping-presets";
 import { pickCover, withCoverFirst } from "@/lib/photo-enhance";
-import { enhancePhoto } from "@/lib/photo-enhance-client";
+import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
+import { DECODE_CONCURRENCY, LISTING_MAX_DIM, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
 
 interface SlotImage {
-  data: string;
+  /**
+   * Legacy base64 (recovered batches from before the speed plan). New photos
+   * keep only `blob` (speed plan P1-5: no base64 copies in memory).
+   */
+  data?: string;
   mediaType: string;
+  /** What <img> shows: a blob: URL for new photos (data: URL for legacy ones). */
   previewUrl: string;
+  /** The listing-size JPEG (<= 1600 px), uploaded as-is. */
+  blob?: Blob;
+  /** Auto photo fix: the untouched photo as a Blob (uploaded once, "Use original"). */
+  originalBlob?: Blob;
   /** Storage URL once the background upload finishes (also kept across a recovered session). */
   url?: string;
   /** When it was taken: EXIF camera time (ms, camera clock) or the in-app camera's clock. */
@@ -91,13 +101,17 @@ interface SlotImage {
   hash?: string | null;
 }
 
-/** Keeps a data URL as a Blob object URL (null if the browser can't). */
-async function toBlobUrl(dataUrl: string): Promise<string | null> {
-  try {
-    return URL.createObjectURL(await (await fetch(dataUrl)).blob());
-  } catch {
-    return null;
-  }
+/** What to upload for a photo: its Blob (new) or its data URL (legacy/recovered). */
+function uploadSource(p: SlotImage): Blob | string {
+  return p.blob ?? p.previewUrl;
+}
+
+/** Base64 for an inline AI request (only when the photo isn't uploaded yet). */
+async function photoBase64(p: SlotImage | undefined): Promise<string | null> {
+  if (!p) return null;
+  if (p.data) return p.data;
+  if (p.blob) return blobToBase64(p.blob).catch(() => null);
+  return null;
 }
 
 /** Back to a data URL for uploading (blob URLs don't survive a reload: then this throws and the original is skipped). */
@@ -167,7 +181,8 @@ const CONDITIONS: Condition[] = [
   "Fair - notable flaws",
 ];
 
-const MAX_DIMENSION = 1024;
+// Speed plan P1-5: 1600 px (eBay zoom size), one JPEG save (photo-pipeline.ts).
+const MAX_DIMENSION = LISTING_MAX_DIM;
 const THUMB_DIMENSION = 256;
 const THUMB_QUALITY = 0.5;
 // Was 100 -- too tight for the app's own "list 40 items in a session"
@@ -188,7 +203,7 @@ const THUMB_QUALITY = 0.5;
 // all at once, so a big pick doesn't spike phone memory.
 const MAX_PHOTOS = 500;
 const REMOVED_ELSEWHERE = "This item was deleted on another device, so it wasn't saved again. Restore it from the Recycle bin if you still need it.";
-const COMPRESS_CONCURRENCY = 4;
+const COMPRESS_CONCURRENCY = DECODE_CONCURRENCY;
 const UPLOAD_CONCURRENCY = 4;
 // Photos sent inline (base64) when an item's uploads haven't finished or
 // failed. Uploaded photos go by URL, and every photo of an item (up to
@@ -270,22 +285,6 @@ function resizeFromDataUrl(
   });
 }
 
-function resizeImage(file: File): Promise<{ dataUrl: string; mediaType: string }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const result = await resizeFromDataUrl(reader.result as string, MAX_DIMENSION, 0.75);
-        resolve(result);
-      } catch (err) {
-        reject(err);
-      }
-    };
-    reader.onerror = () => reject(new Error("Could not read file"));
-    reader.readAsDataURL(file);
-  });
-}
-
 // Builds groups from AI-detected number-marker photos (Settings -> "Batch
 // upload: item dividers" -> On). The marker photo itself is a throwaway
 // (a card/tag/bag shot, not the item), so unlike a manual divider it is
@@ -324,6 +323,21 @@ export default function BatchUploadPage() {
 
   // Auto photo fix setting (release/v3). ON unless switched off in Settings.
   const photoFixOn = useRef(true);
+  // Blob preview URLs made for this batch: revoked when the batch is cleared
+  // (each one keeps its photo alive in memory until then).
+  const previewUrls = useRef<Set<string>>(new Set());
+  function trackUrl(u: string): string {
+    previewUrls.current.add(u);
+    return u;
+  }
+  function revokePreviews() {
+    for (const u of previewUrls.current) {
+      try { URL.revokeObjectURL(u); } catch { /* already gone */ }
+    }
+    previewUrls.current = new Set();
+  }
+  // Stable storage names per batch (a retried upload reuses its file name).
+  const batchKey = useRef(Date.now().toString(36));
   useEffect(() => {
     fetch("/api/settings/v3")
       .then((r) => (r.ok ? r.json() : null))
@@ -639,7 +653,11 @@ export default function BatchUploadPage() {
         const restoredStep =
           hasGroups && (snapshot.step === "results" || snapshot.step === "review") ? snapshot.step : "upload";
         setStep(restoredStep);
-        const restoredPhotos = snapshot.photos as SlotImage[];
+        // New-style photos come back as Blobs: give each a fresh preview URL
+        // (blob: URLs don't survive a reload). Legacy ones keep their data URL.
+        const restoredPhotos = (snapshot.photos as SlotImage[]).map((p) =>
+          p.blob ? { ...p, previewUrl: trackUrl(URL.createObjectURL(p.blob)) } : p
+        );
         setPhotos(restoredPhotos);
         photoCountRef.current = restoredPhotos.length;
         restoredPhotos.forEach((p, i) => {
@@ -773,6 +791,7 @@ export default function BatchUploadPage() {
       setRecoveredBatch(false);
       setStep("upload");
       resetUploadState();
+      revokePreviews();
       setPhotos([]);
       setGroups([]);
       setResults([]);
@@ -878,19 +897,14 @@ export default function BatchUploadPage() {
     const t = timingsRef.current;
     const out = await mapLimit(fileArray, COMPRESS_CONCURRENCY, (file) =>
       timed(t, "compress", async () => {
-        // EXIF must be read from the original: the canvas resize drops it.
-        const [{ dataUrl, mediaType }, takenAt] = await Promise.all([resizeImage(file), readCaptureTimeMs(file)]);
-        // Auto photo fix (Settings → Photos; ON by default for new uploads). The
-        // untouched photo is kept in `original` and uploaded too (photo_originals).
-        const fx = await enhancePhoto(dataUrl, { fix: photoFixOn.current });
-        const shown = fx.changed ? fx.dataUrl : dataUrl;
-        // The original is kept as a Blob (binary, outside the JS heap) rather than a
-        // second base64 string, so big batches don't double phone memory.
-        const original = fx.changed ? await toBlobUrl(dataUrl) : null;
+        // EXIF time must be read from the original file (the canvas drops it).
+        // One decode -> <= 1600 px -> auto-fix on the same pixels -> one JPEG Blob
+        // (speed plan P1-5). Settings → Photos → Auto-fix stays respected.
+        const [px, takenAt] = await Promise.all([processPhoto(file, { fix: photoFixOn.current }), readCaptureTimeMs(file)]);
         return {
-          data: shown.split(",")[1], mediaType, previewUrl: shown, takenAt, fileTime: file.lastModified || null,
-          ...(original ? { original } : {}), coverScore: fx.score, hash: fx.hash,
-        };
+          mediaType: "image/jpeg", blob: px.blob, previewUrl: trackUrl(URL.createObjectURL(px.blob)), takenAt, fileTime: file.lastModified || null,
+          ...(px.original ? { originalBlob: px.original } : {}), coverScore: px.score, hash: px.hash,
+        } as SlotImage;
       })
     );
     t.photos += out.length;
@@ -900,6 +914,7 @@ export default function BatchUploadPage() {
 
   function resetUploadState() {
     uploadGen.current++;
+    batchKey.current = Date.now().toString(36);
     uploadedPhotoUrls.current = {};
     uploadedOriginalUrls.current = {};
     uploadPromises.current = {};
@@ -927,7 +942,7 @@ export default function BatchUploadPage() {
             : (() => {
                 // Step timing (Settings → App health): each photo's upload, retries included.
                 const upStart = Date.now();
-                return timed(timingsRef.current, "upload", () => retry(() => uploadThumbnail(photo.previewUrl), 3)).then(
+                return timed(timingsRef.current, "upload", () => retry(() => uploadThumbnail(uploadSource(photo), { key: photoKey(batchKey.current, idx) }), 3)).then(
                   (u) => { reportTiming("upload", Date.now() - upStart, !!u); return u; },
                   (e) => { reportTiming("upload", Date.now() - upStart, false); throw e; },
                 );
@@ -996,10 +1011,11 @@ export default function BatchUploadPage() {
       startSession();
     }
     sessionRef.current.photos++;
+    let blob: Blob | undefined;
+    try { blob = dataUrlToBlob(shot.dataUrl); } catch { blob = undefined; }
     const photo: SlotImage = {
-      data: shot.dataUrl.split(",")[1],
+      ...(blob ? { blob, previewUrl: trackUrl(URL.createObjectURL(blob)) } : { data: shot.dataUrl.split(",")[1], previewUrl: shot.dataUrl }),
       mediaType: "image/jpeg",
-      previewUrl: shot.dataUrl,
       takenAt: shot.takenAt,
       fileTime: shot.takenAt,
     };
@@ -1264,8 +1280,8 @@ export default function BatchUploadPage() {
     return true;
   }
 
-  async function makeThumb(idx: number): Promise<Thumbnail> {
-    const { dataUrl, mediaType } = await resizeFromDataUrl(photos[idx].previewUrl, THUMB_DIMENSION, THUMB_QUALITY);
+  async function makeThumb(idx: number, dim = THUMB_DIMENSION): Promise<Thumbnail> {
+    const { dataUrl, mediaType } = await resizeFromDataUrl(photos[idx].previewUrl, dim, dim > THUMB_DIMENSION ? 0.7 : THUMB_QUALITY);
     return { data: dataUrl.split(",")[1], mediaType };
   }
 
@@ -1587,13 +1603,17 @@ export default function BatchUploadPage() {
     }
     const out: { url?: string; data?: string; mediaType?: string }[] = [];
     let inline = 0;
-    idxs.forEach((idx, k) => {
+    for (let k = 0; k < idxs.length; k++) {
+      const idx = idxs[k];
       if (urls[k]) out.push({ url: urls[k] });
       else if (inline < MAX_PHOTOS_PER_ITEM && photos[idx]) {
-        out.push({ data: photos[idx].data, mediaType: photos[idx].mediaType });
-        inline++;
+        const data = await photoBase64(photos[idx]);
+        if (data) {
+          out.push({ data, mediaType: photos[idx].mediaType });
+          inline++;
+        }
       }
-    });
+    }
     return out;
   }
 
@@ -1719,7 +1739,7 @@ export default function BatchUploadPage() {
     return mapLimit(indices, UPLOAD_CONCURRENCY, async (idx) => {
       let url = await waitForPhotoUrl(idx, 120_000);
       if (!url) {
-        url = await retry(() => uploadThumbnail(photos[idx].previewUrl), 3);
+        url = await retry(() => uploadThumbnail(uploadSource(photos[idx]), { key: photoKey(batchKey.current, idx) }), 3);
         uploadedPhotoUrls.current[idx] = url;
       }
       onProgress?.(++done);
@@ -1959,9 +1979,15 @@ export default function BatchUploadPage() {
   async function fetchOnePricing(result: AiResult, i: number) {
     return timed(timingsRef.current, "pricing", () => fetchOnePricingInner(result, i)).finally(bumpTimings);
   }
+  // A small copy of the item's first photo is enough for eBay's image search
+  // (never the full 1600 px photo, and never a base64 copy kept in memory).
+  async function pricingImageFor(i: number): Promise<string | undefined> {
+    const first = (groups[i] ?? [])[0];
+    if (first === undefined || !photos[first]) return undefined;
+    return makeThumb(first, 512).then((t) => t.data).catch(() => undefined);
+  }
   async function fetchOnePricingInner(result: AiResult, i: number) {
-    const firstPhotoIdx = (groups[i] ?? [])[0];
-    const image = firstPhotoIdx !== undefined ? photos[firstPhotoIdx]?.data : undefined;
+    const image = await pricingImageFor(i);
     try {
       const pricing = await apiFetch<PriceSuggestion>("/api/pricing/suggest", {
         method: "POST",
@@ -2013,9 +2039,7 @@ export default function BatchUploadPage() {
       return next;
     });
     const result = results[index];
-    const firstPhotoIdx = (groups[index] ?? [])[0];
-    const image = firstPhotoIdx !== undefined ? photos[firstPhotoIdx]?.data : undefined;
-    apiFetch<PriceSuggestion>("/api/pricing/suggest", {
+    pricingImageFor(index).then((image) => apiFetch<PriceSuggestion>("/api/pricing/suggest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title: result.suggestedTitle, brand: result.brand, condition: result.condition, image, itemType: result.itemType, size: result.size, shippingMode: shippingModes[index] ?? defaultShippingMode }),
@@ -2040,7 +2064,7 @@ export default function BatchUploadPage() {
           return next;
         });
       })
-      .finally(() => setRetryingPricing((prev) => ({ ...prev, [index]: false })));
+      .finally(() => setRetryingPricing((prev) => ({ ...prev, [index]: false }))));
   }
 
   async function handleRetry(index: number) {
@@ -2075,8 +2099,7 @@ export default function BatchUploadPage() {
           })
           .catch(() => {});
       }
-      const retryPhotoIdx = (groups[index] ?? [])[0];
-      const retryImage = retryPhotoIdx !== undefined ? photos[retryPhotoIdx]?.data : undefined;
+      const retryImage = await pricingImageFor(index);
       apiFetch<PriceSuggestion>("/api/pricing/suggest", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2181,10 +2204,10 @@ export default function BatchUploadPage() {
         group.map(async (photoIdx) => {
           const cachedUrl = uploadedPhotoUrls.current[photoIdx] ?? (await waitForPhotoUrl(photoIdx, 60_000));
           if (cachedUrl) return cachedUrl;
-          const dataUrl = photos[photoIdx]?.previewUrl;
-          if (!dataUrl) return null;
+          const p = photos[photoIdx];
+          if (!p?.previewUrl) return null;
           try {
-            const url = await uploadThumbnail(dataUrl);
+            const url = await uploadThumbnail(uploadSource(p), { key: photoKey(batchKey.current, photoIdx) });
             uploadedPhotoUrls.current[photoIdx] = url;
             return url;
           } catch (err) {
@@ -2212,10 +2235,11 @@ export default function BatchUploadPage() {
       const photoOriginals: Record<string, string> = {};
       await Promise.all(group.map(async (photoIdx, k) => {
         const orig = photos[photoIdx]?.original;
+        const origBlob = photos[photoIdx]?.originalBlob;
         const fixedUrl = uploadOutcomes[k];
-        if (!orig || typeof fixedUrl !== "string") return;
+        if ((!orig && !origBlob) || typeof fixedUrl !== "string") return;
         try {
-          const url = uploadedOriginalUrls.current[photoIdx] ?? (await uploadThumbnail(await fromBlobUrl(orig)));
+          const url = uploadedOriginalUrls.current[photoIdx] ?? (await uploadThumbnail(origBlob ?? (await fromBlobUrl(orig!)), { key: `${photoKey(batchKey.current, photoIdx)}-orig` }));
           uploadedOriginalUrls.current[photoIdx] = url;
           photoOriginals[fixedUrl] = url;
         } catch {

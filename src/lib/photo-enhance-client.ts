@@ -22,7 +22,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-function grayOf(img: CanvasImageSource, sw: number, sh: number, w: number, h: number): Float64Array {
+export function grayOf(img: CanvasImageSource, sw: number, sh: number, w: number, h: number): Float64Array {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -45,7 +45,11 @@ export function hashOf(img: CanvasImageSource, w: number, h: number): string | n
 }
 
 function apply(img: HTMLImageElement, p: EnhanceParams, quality: number): string {
-  const W = img.naturalWidth, H = img.naturalHeight;
+  return applyToCanvas(img, img.naturalWidth, img.naturalHeight, p).toDataURL("image/jpeg", quality);
+}
+
+/** Rotate / crop / tone `img` (W x H) into a new canvas (speed plan: shared with the one-encode pipeline). */
+export function applyToCanvas(img: CanvasImageSource, W: number, H: number, p: EnhanceParams): HTMLCanvasElement {
   // 1. rotate around the centre, scaled up just enough that no empty corner shows.
   const rot = document.createElement("canvas");
   rot.width = W;
@@ -83,7 +87,8 @@ function apply(img: HTMLImageElement, p: EnhanceParams, quality: number): string
     }
     oc.putImageData(id, 0, 0);
   }
-  return out.toDataURL("image/jpeg", quality);
+  rot.width = 0; // free the intermediate canvas right away (iPhone memory)
+  return out;
 }
 
 export async function enhancePhoto(dataUrl: string, opts: { fix: boolean; quality?: number } = { fix: true }): Promise<EnhancedPhoto> {
