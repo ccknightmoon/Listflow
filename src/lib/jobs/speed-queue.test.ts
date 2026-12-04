@@ -188,3 +188,23 @@ describe("one idle keeper at a time (Dec 4: every kick used to idle in parallel 
   });
 });
 
+describe("hand-off beacons stay under the browser's 64 KB cap (Dec 4: one big beacon was silently dropped)", () => {
+  it("splits into chunks under the cap and reports only what the browser took", async () => {
+    const { beaconChunks, beaconEnqueue, BEACON_MAX_BYTES } = await import("./client");
+    const url = "/api/photos/6c0e7bd3-3668-4990-b8a4-70d9f6a1ac61/drafts/b1k2j3-0001.jpg";
+    const items = Array.from({ length: 120 }, (_, i) => ({ key: String(i).padStart(4, "0"), photoUrls: Array(9).fill(url), sku: String(2000 + i) }));
+    const wrap = (c: unknown[]) => JSON.stringify({ batchId: "00000000-0000-4000-8000-000000000000", items: c });
+    const chunks = beaconChunks(items, wrap);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.flat().length).toBe(120);
+    for (const c of chunks) expect(new TextEncoder().encode(wrap(c)).length).toBeLessThanOrEqual(BEACON_MAX_BYTES);
+    // The browser accepts the first two beacons only: the rest stay on the phone.
+    let n = 0;
+    vi.stubGlobal("navigator", { sendBeacon: () => ++n <= 2 });
+    vi.stubGlobal("fetch", () => { throw new Error("no keepalive room"); });
+    const sent = beaconEnqueue("00000000-0000-4000-8000-000000000000", items);
+    expect(sent).toEqual(chunks.slice(0, 2).flat().map((i) => i.key));
+    vi.unstubAllGlobals();
+  });
+});
+

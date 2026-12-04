@@ -47,20 +47,50 @@ export const enqueueItems = (batchId: string, items: { key: string; photoUrls: s
  * (phone locked / app switched). sendBeacon survives the page going to the
  * background; falls back to a keepalive fetch. Returns whether it was sent.
  */
-export function beaconEnqueue(batchId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }[]): boolean {
-  if (!items.length) return false;
-  const body = JSON.stringify({ batchId, items });
-  try {
-    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function" && navigator.sendBeacon("/api/jobs/enqueue", new Blob([body], { type: "application/json" }))) return true;
-  } catch {
-    /* fall through */
+/**
+ * Hand items to the server as the page is hidden. Browsers cap a beacon (and a
+ * keepalive fetch) at 64 KB, so items go in chunks under that (Dec 4 hardening:
+ * a big batch used to be one oversized beacon that was silently dropped, and
+ * its items sat on "Finishing on the server" forever). Returns the keys that
+ * were actually handed over; anything else stays on the phone.
+ */
+export const BEACON_MAX_BYTES = 60_000;
+export function beaconChunks<T>(items: T[], wrap: (chunk: T[]) => string, max = BEACON_MAX_BYTES): T[][] {
+  const out: T[][] = [];
+  let cur: T[] = [];
+  for (const it of items) {
+    if (new TextEncoder().encode(wrap([it])).length > max) continue; // one item too big on its own: never sent
+    if (cur.length && new TextEncoder().encode(wrap([...cur, it])).length > max) { out.push(cur); cur = []; }
+    cur.push(it);
   }
-  try {
-    void fetch("/api/jobs/enqueue", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => {});
-    return true;
-  } catch {
-    return false;
+  if (cur.length) out.push(cur);
+  return out;
+}
+export function beaconEnqueue(batchId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }[]): string[] {
+  if (!items.length) return [];
+  const sent: string[] = [];
+  let fetchBudget = BEACON_MAX_BYTES; // keepalive fetches share one 64 KB budget per page
+  for (const chunk of beaconChunks(items, (c) => JSON.stringify({ batchId, items: c }))) {
+    const body = JSON.stringify({ batchId, items: chunk });
+    let ok = false;
+    try {
+      ok = typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function" && navigator.sendBeacon("/api/jobs/enqueue", new Blob([body], { type: "application/json" }));
+    } catch {
+      ok = false;
+    }
+    if (!ok && body.length <= fetchBudget) {
+      try {
+        void fetch("/api/jobs/enqueue", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => {});
+        fetchBudget -= body.length;
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok) break; // the browser's queue is full: the rest stay on the phone
+    sent.push(...chunk.map((c) => c.key));
   }
+  return sent;
 }
 export const enqueueGroup = (batchId: string, photoUrls: string[]) => post("/api/jobs/enqueue", { batchId, group: { photoUrls } });
 export const publishReady = (batchId: string, draftIds?: string[], opts: { auto?: boolean } = {}) => post("/api/jobs/publish-ready", { batchId, ...(draftIds ? { draftIds } : {}), ...(opts.auto ? { auto: true } : {}) });

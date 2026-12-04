@@ -2070,10 +2070,13 @@ export default function BatchUploadPage() {
       );
       if (!items.length) return;
       const batchId = serverBatchId.current ?? crypto.randomUUID();
-      if (!beaconEnqueue(batchId, items.map(({ key, photoUrls, sku }) => ({ key, photoUrls, ...(sku ? { sku } : {}), skuCards: skuCardsOn })))) return;
+      // Only items the browser actually accepted are the server's now (big batches go in several beacons).
+      const sentKeys = new Set(beaconEnqueue(batchId, items.map(({ key, photoUrls, sku }) => ({ key, photoUrls, ...(sku ? { sku } : {}), skuCards: skuCardsOn }))));
+      const sent = items.filter((it) => sentKeys.has(it.key));
+      if (!sent.length) return;
       serverBatchId.current = batchId;
-      for (const it of items) handedOff.current.add(it.i);
-      setServerHandoff((prev) => ({ batchId, count: (prev?.batchId === batchId ? prev.count : 0) + items.length }));
+      for (const it of sent) handedOff.current.add(it.i);
+      setServerHandoff((prev) => ({ batchId, count: (prev?.batchId === batchId ? prev.count : 0) + sent.length }));
     };
   });
 
