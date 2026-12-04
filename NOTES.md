@@ -33,6 +33,15 @@ Sel's answers (Dec 3): lists in the eBay app out of habit (Listflow should make 
 - **AI buyer replies**: opening a question drafts the reply by itself (listing facts only; existing `/api/ai/reply-draft`), Sel edits/sends. Never auto-sent.
 - Tests: `jobs/speed-queue.test.ts` (8), `speed-phase2.test.ts` (3). Suite 1,513 / 202, tsc clean, eslint 0 errors (16 warnings = main), build clean.
 
+### Phase 3 — camera mode + templates (DONE, `speed/phase-3`; no migration, no env)
+- **Camera mode** (`BatchCamera.tsx`, `src/lib/camera-session.ts`): shots go to the page as Blobs (no base64); a **SKU** button next to the shutter shoots the card — after an item's photos it ends that item (card last), before them it starts the next (card first); the card is never a listing photo and its number is read at once (`/api/detect-item-dividers`, one image). Checklist chips (Front · Back · Tag · Flaws · Tape) + "Next: …" hint. Screen kept on (Wake Lock, ignored where unsupported). Keyboard: Space shoot, S card, N next item.
+- **Analyse while shooting**: every finished item (all but the one being shot) starts its analysis right away, 2 at a time; the answer is reused when the batch is analysed (`preAnalyzed` by photo set). **Done** groups from the camera's own marks and goes straight to analysis when every item has a SKU (or no cards were used); otherwise the groups screen says which items lack a SKU.
+- **Templates per item type** (Settings → Listing speed; `speed_settings.templates`): floor %, store shelf, fixed specifics ("Department: Men"). Specifics only fill empty ones (the AI's reading wins); the shelf wins over the keyword guess; floor % overrides the general one. Used by Batch upload and the server queue.
+- Tests: `speed-phase3.test.ts` (6). Suite 1,519 / 203 files, tsc clean, eslint 0 errors (16 warnings = main), `next build` clean.
+
+### Not verified from the sandbox (needs Sel's iPhone)
+Real-device checks: a 300+ photo batch in Safari (memory), the camera on iPhone (getUserMedia in the installed app, Wake Lock), sendBeacon hand-off when the phone locks, and the auto-list server wait (only once AUTO_LIST_ENABLED=1). Nothing was sent to eBay; all eBay-writing paths are covered by tests with fakes.
+
 ## Dec 2, 2026 — `fix/refresh-listings` ("Refresh listing", single + bulk) — based on `main` (c567f06)
 
 **Sel:** items listed Dec 1 before the title-quality + description-tighten code went live keep their old titles/descriptions; then (scope change) "refresh the whole listing so that it's upgraded and improved."
