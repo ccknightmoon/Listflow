@@ -45,5 +45,19 @@ export async function POST(req: NextRequest) {
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ ok: true, canceled: data?.length ?? 0 });
   }
+  // Speed plan: Undo one waiting auto-list (only while it hasn't started).
+  if (body.action === "undo" && typeof body.jobId === "string" && UUID_RE.test(body.jobId)) {
+    const { data, error } = await db
+      .from("listing_jobs")
+      .update({ status: "canceled", updated_at: now, finished_at: now })
+      .eq("id", body.jobId)
+      .eq("user_id", userId)
+      .eq("kind", "publish")
+      .like("item_key", "auto-%")
+      .eq("status", "queued")
+      .select("id");
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: (data?.length ?? 0) > 0 });
+  }
   return NextResponse.json({ error: "Unknown action." }, { status: 400 });
 }

@@ -4,11 +4,11 @@ import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Bell, CheckCircle2, ExternalLink, Layers, Loader2, RotateCw, Send, XCircle } from "lucide-react";
-import { cancelBatch, fetchBatches, kickJobs, publishReady, retryJob, type JobRow } from "@/lib/jobs/client";
+import { cancelBatch, fetchBatches, kickJobs, publishReady, retryJob, undoAutoListJob, type JobRow } from "@/lib/jobs/client";
 import { isBatchActive, progressLine } from "@/lib/jobs/summary";
 import type { BatchProgress } from "@/lib/jobs/types";
 import { confirmAction } from "@/lib/confirm";
-import { itemsFromJobs, statusOf } from "@/lib/jobs/items";
+import { isAutoListJob, itemsFromJobs, statusOf } from "@/lib/jobs/items";
 import ReviewQueue from "@/components/ReviewQueue";
 import { draftIdsToList, loadDecisions, reviewItemsFromJobs, saveDecisions, type Decisions } from "@/lib/review-queue";
 
@@ -236,6 +236,11 @@ function BatchesInner() {
                 {failed && (
                   <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => void run(`retry-${failed.id}`, () => retryJob(failed.id))} aria-label="Retry">
                     <RotateCw className="w-3.5 h-3.5" /> Retry
+                  </button>
+                )}
+                {it.publish && isAutoListJob(it.publish) && it.publish.status === "queued" && (
+                  <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => void run(`undo-${it.publish!.id}`, () => undoAutoListJob(it.publish!.id))} aria-label="Undo auto-list">
+                    Undo
                   </button>
                 )}
                 {it.publish?.result?.url && (

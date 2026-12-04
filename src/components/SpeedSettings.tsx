@@ -112,6 +112,13 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
         }}
       />
 
+      <Row
+        title="Pause all automations"
+        sub="One switch that stops everything that changes eBay by itself: offers to watchers, price drops, relisting, bundle offers, auto-list and bulk floors. Every one of them is also off until you turn it on, never goes under your floor or cost, and shows a preview first (Settings → Automation)."
+        checked={s.automationsPaused}
+        onChange={(v) => void onSave({ automationsPaused: v })}
+      />
+
       <div className="flex flex-col gap-1.5">
         <p className="font-medium">Default cost by item type (optional)</p>
         <p className="text-xs" style={sec}>Blank is fine — cost never blocks listing. When set, new items of that type get it, so profit numbers fill in by themselves. Without it you&apos;ll see “add costs for profit”.</p>

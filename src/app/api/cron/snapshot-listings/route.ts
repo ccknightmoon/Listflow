@@ -14,6 +14,7 @@ import { runAutoOffers } from "@/lib/auto-offers-server";
 import { envOn, runAging } from "@/lib/aging-server";
 import { runSmartRelist, smartRelistLive } from "@/lib/smart-relist-server";
 import { runBundleOffers, bundleOffersLive } from "@/lib/bundle-offers-server";
+import { pausedAutomationUsers } from "@/lib/speed-settings-server";
 import { maybeSendWeekly } from "@/lib/weekly-summary-server";
 import { runSelfCheck } from "@/lib/self-check";
 import { logAppEvent, purgeOldEvents } from "@/lib/app-events";
@@ -107,12 +108,17 @@ export async function GET(req: NextRequest) {
   for (const r of results) if (r.error) await logAppEvent(supabase, r.userId, { source: "cron", code: "cron.snapshot_failed", message: `Daily check-in with eBay failed: ${r.error}` });
   await purgeOldEvents(supabase);
 
+  // Speed plan: Settings → Listing speed → "Pause all automations" stops
+  // every eBay-writing automation below for that seller (one switch).
+  const pausedUsers = await pausedAutomationUsers(supabase, rows.map((r) => r.user_id));
+
   // Automatic offers to watchers (Phase 1). Only when Vercel env
   // AUTO_OFFERS_ENABLED=1; then only for sellers who switched it on in
   // Settings (runAutoOffers re-checks both). Floor/cost protected.
   const autoOffers: Array<{ userId: string; sent?: number; failed?: number; reason?: string }> = [];
   if (autoOffersLive()) {
     for (const row of rows) {
+      if (pausedUsers.has(row.user_id)) { autoOffers.push({ userId: row.user_id, reason: "paused" }); continue; }
       try {
         const connection = {
           userId: row.user_id,
@@ -135,6 +141,7 @@ export async function GET(req: NextRequest) {
   const aging: Array<{ userId: string; done?: number; failed?: number; promoted?: number; reason?: string }> = [];
   if (envOn("PRICE_DROPS_ENABLED") || envOn("MARKDOWN_SALES_ENABLED") || envOn("PROMOTED_LISTINGS_ENABLED")) {
     for (const row of rows) {
+      if (pausedUsers.has(row.user_id)) { aging.push({ userId: row.user_id, reason: "paused" }); continue; }
       try {
         const connection = {
           userId: row.user_id,
@@ -155,6 +162,7 @@ export async function GET(req: NextRequest) {
   const relists: Array<{ userId: string; done?: number; failed?: number; reason?: string }> = [];
   if (smartRelistLive()) {
     for (const row of rows) {
+      if (pausedUsers.has(row.user_id)) { relists.push({ userId: row.user_id, reason: "paused" }); continue; }
       try {
         const connection = { userId: row.user_id, ebayUserId: row.ebay_user_id, refreshToken: decryptToken(row.encrypted_refresh_token), grantedScopes: (row as { granted_scopes?: string | null }).granted_scopes ?? null, policies: {} };
         const r = await runSmartRelist({ db: supabase, connection }, row.user_id, { send: true });
@@ -170,6 +178,7 @@ export async function GET(req: NextRequest) {
   const bundles: Array<{ userId: string; sent?: number; failed?: number; reason?: string }> = [];
   if (bundleOffersLive()) {
     for (const row of rows) {
+      if (pausedUsers.has(row.user_id)) { bundles.push({ userId: row.user_id, reason: "paused" }); continue; }
       try {
         const connection = { userId: row.user_id, ebayUserId: row.ebay_user_id, refreshToken: decryptToken(row.encrypted_refresh_token), grantedScopes: (row as { granted_scopes?: string | null }).granted_scopes ?? null, policies: {} };
         const r = await runBundleOffers({ db: supabase, connection }, row.user_id, { send: true });

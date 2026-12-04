@@ -19,7 +19,9 @@ import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
 import { retryDelayMs } from "@/lib/backoff";
 import { newTimings, recordItemServer, recordSpan, timed, type BatchTimings, type ItemServerTiming } from "@/lib/batch-timings";
 import BatchTimingsPanel, { type PublishSpan } from "@/components/BatchTimingsPanel";
-import { enqueueGroup, enqueueItems, fetchBatches } from "@/lib/jobs/client";
+import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueGroup, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
+import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
+import { splitHaulCost } from "@/lib/hauls";
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -438,15 +440,20 @@ export default function BatchUploadPage() {
   const skuCardsOn = speed.skuCardMode !== "off" || autoDetectDividers;
   // Auto-list (speed plan P1-7): Settings switch AND the server switch.
   const [autoListLive, setAutoListLive] = useState(false);
-  const autoListOn = speed.autoListReady && autoListLive;
+  const autoListOn = speed.autoListReady && autoListLive && !speed.automationsPaused;
   // Item -> when it lists by itself (ms). Undo removes it for this batch.
   const [autoListAt, setAutoListAt] = useState<Record<number, number>>({});
   const autoUndone = useRef<Set<number>>(new Set());
+  // Item -> server batch holding its waiting auto-list job (when the server queue is on).
+  const autoListServer = useRef<Record<number, string>>({});
   const [nowTick, setNowTick] = useState(0);
   // Review screen: Ready items fold to one line (open on tap) so only what
   // needs a look takes space; "Everything" shows every card in full.
   const [reviewView, setReviewView] = useState<"attention" | "all">("attention");
   const [expandedReady, setExpandedReady] = useState<Set<number>>(new Set());
+  // Speed plan P2-4: one optional "what the bag cost" box, split by price.
+  const [haulCost, setHaulCost] = useState("");
+  const [haulMsg, setHaulMsg] = useState<string | null>(null);
   // Settings -> "Store category suggestions" -> AI suggestions. Fetched
   // once on mount, same as autoDetectDividers above. The free keyword
   // match (matchStoreCategoryByKeyword) always runs regardless of this --
@@ -530,6 +537,12 @@ export default function BatchUploadPage() {
   const aiSnapshots = useRef<Record<number, ItemSnapshot>>({});
   const touchedFields = useRef<Record<number, Set<ReviewField>>>({});
   const resultsRef = useRef<AiResult[]>([]);
+  // Speed plan P2 (resilience): items handed to the server queue when the
+  // page was hidden mid-analysis. The page never saves or analyses them again.
+  const handedOff = useRef<Set<number>>(new Set());
+  const serverBatchId = useRef<string | null>(null);
+  const handoffOnHide = useRef<(() => void) | null>(null);
+  const [serverHandoff, setServerHandoff] = useState<{ batchId: string; count: number } | null>(null);
   useEffect(() => { resultsRef.current = results; }, [results]);
   function startSession() {
     const old = summarizeSession(sessionRef.current);
@@ -560,7 +573,10 @@ export default function BatchUploadPage() {
       }
     };
     const onHide = () => {
-      if (document.visibilityState === "hidden") reportSession(summarizeSession(sessionRef.current), true);
+      if (document.visibilityState !== "hidden") return;
+      reportSession(summarizeSession(sessionRef.current), true);
+      // Speed plan P2: items still being analysed continue on the server.
+      try { handoffOnHide.current?.(); } catch { /* never block hiding */ }
     };
     document.addEventListener("pointerdown", onInteract, { capture: true, passive: true });
     document.addEventListener("keydown", onInteract, { capture: true, passive: true });
@@ -1906,6 +1922,27 @@ export default function BatchUploadPage() {
     void pricingLimiter.current.run(() => fetchOnePricing(result, i));
   }
 
+  // Speed plan P2: called as the page is hidden. Items mid-analysis whose
+  // photos are uploaded go to the server queue (sendBeacon survives the
+  // page being suspended); the page then leaves them alone.
+  useEffect(() => {
+    handoffOnHide.current = () => {
+      if (bgAvailable !== true || step !== "results") return;
+      const items = itemsToHandOff(
+        resultsRef.current, groupsRef.current,
+        (idx) => uploadedPhotoUrls.current[idx] ?? photosForRetry.current[idx]?.url,
+        (i) => customSkus[i] || (groupsRef.current[i] ?? []).map((idx) => skuByPhoto.current[idx]).find(Boolean),
+        handedOff.current, MAX_ANALYSIS_PHOTOS,
+      );
+      if (!items.length) return;
+      const batchId = serverBatchId.current ?? crypto.randomUUID();
+      if (!beaconEnqueue(batchId, items.map(({ key, photoUrls, sku }) => ({ key, photoUrls, ...(sku ? { sku } : {}), skuCards: skuCardsOn })))) return;
+      serverBatchId.current = batchId;
+      for (const it of items) handedOff.current.add(it.i);
+      setServerHandoff((prev) => ({ batchId, count: (prev?.batchId === batchId ? prev.count : 0) + items.length }));
+    };
+  });
+
   // groupsArg: the auto-start passes the groups it just made (state hasn't re-rendered yet).
   async function handleAnalyzeBatch(groupsArg?: number[][]) {
     const groups = groupsArg ?? groupsRef.current ?? [];
@@ -1972,7 +2009,10 @@ export default function BatchUploadPage() {
     let doneCount = 0;
 
     async function analyzeOne(i: number) {
+      if (handedOff.current.has(i)) return;
       const data = await analyzeItem(groups[i]);
+      // Handed to the server while this was running: the server's copy wins.
+      if (handedOff.current.has(i)) return;
 
       const result: AiResult = !data.results
         ? { itemType: "", brand: "", color: "", size: "", condition: "Good - minor flaws", flaws: "", suggestedTitle: "", error: data.error || "Analysis failed" }
@@ -2678,6 +2718,19 @@ export default function BatchUploadPage() {
     if (due.length) {
       const at = Date.now() + AUTO_LIST_DELAY_MS;
       queueMicrotask(() => setAutoListAt((prev) => { const n = { ...prev }; for (const i of due) if (!(i in n)) n[i] = at; return n; }));
+      // Speed plan P2: with the server queue, the wait + listing happen on the
+      // server, so it lists even if the phone locks. Undo cancels that job.
+      if (bgAvailable === true) {
+        for (const i of due) {
+          const draftId = draftIds[i];
+          if (!draftId || autoListServer.current[i]) continue;
+          const batchId = crypto.randomUUID();
+          autoListServer.current[i] = batchId;
+          void publishReady(batchId, [draftId], { auto: true })
+            .then(() => setServerPublish((prev) => ({ batchId: prev?.batchId ?? batchId, byDraft: { ...(prev?.byDraft ?? {}), [draftId]: i }, extra: [...(prev?.extra ?? []), batchId] })))
+            .catch(() => { delete autoListServer.current[i]; });
+        }
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- gateFor reads this render's state
   }, [autoListOn, step, results, checkStatus, dupMatches, customSkus, customPrices, customFloors, listStatus, autoListAt]);
@@ -2695,13 +2748,29 @@ export default function BatchUploadPage() {
       if (at > nowTick) continue;
       queueMicrotask(() => setAutoListAt((prev) => { const n = { ...prev }; delete n[i]; return n; }));
       if (!autoListOn || autoUndone.current.has(i)) continue;
+      if (autoListServer.current[i]) { setListStatus((prev) => ({ ...prev, [i]: "listing" })); continue; } // the server lists it
       if (gateFor(i)?.gate.ok) void handleListOnEbay(i);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on each tick
   }, [nowTick]);
 
+  // Haul cost in one tap: spread over every item not yet listed, by price
+  // (a $40 jacket carries more of the bag than a $12 tee), to the cent.
+  function applyHaulCost() {
+    const total = parseMoneyText(haulCost);
+    if (total === null || total <= 0) { setHaulMsg("Type what the haul cost first."); return; }
+    const idx = results.map((r, i) => i).filter((i) => !results[i].pending && !results[i].error && listStatus[i] !== "listed");
+    if (!idx.length) return;
+    const split = splitHaulCost(total, idx.map((i) => ({ id: String(i), price: parseMoneyText(priceTextFor(i)) })), "price");
+    setCosts((prev) => ({ ...prev, ...Object.fromEntries(idx.map((i) => [i, String(split[String(i)])])) }));
+    idx.forEach(markEdited);
+    setHaulMsg(`$${total.toFixed(2)} split across ${idx.length} item${idx.length === 1 ? "" : "s"} by price. Saved when you list or save.`);
+  }
+
   function undoAutoList(i: number) {
     autoUndone.current.add(i);
+    const sb = autoListServer.current[i];
+    if (sb) void cancelServerBatch(sb).catch(() => {});
     setAutoListAt((prev) => { const n = { ...prev }; delete n[i]; return n; });
   }
 
@@ -2730,6 +2799,10 @@ export default function BatchUploadPage() {
     let done = 0;
     let cursor = 0;
     const SAVE_CONCURRENCY = 3;
+    // Speed plan P2: with the server queue available, publishing runs on the
+    // server (keeps going with the phone locked); otherwise the in-app queue.
+    const viaServer = bgAvailable === true;
+    const serverIds: Array<{ idx: number; draftId: string }> = [];
 
     async function worker() {
       while (cursor < indices.length) {
@@ -2738,7 +2811,8 @@ export default function BatchUploadPage() {
         const idx = indices[cursor++];
         const draftId = await handleListOnEbay(idx, undefined, true);
         if (draftId) {
-          queue.enqueue({ draftId, title: results[idx].suggestedTitle ?? "Untitled", thumbnail: (groups[idx]?.[0] !== undefined ? photos[groups[idx][0]]?.previewUrl : null) ?? null });
+          if (viaServer) serverIds.push({ idx, draftId });
+          else queue.enqueue({ draftId, title: results[idx].suggestedTitle ?? "Untitled", thumbnail: (groups[idx]?.[0] !== undefined ? photos[groups[idx][0]]?.previewUrl : null) ?? null });
           setListStatus((prev) => ({ ...prev, [idx]: "listing" }));
           queued++;
         } else {
@@ -2750,6 +2824,18 @@ export default function BatchUploadPage() {
     }
 
     await Promise.all(Array.from({ length: Math.min(SAVE_CONCURRENCY, indices.length) }, () => worker()));
+    if (viaServer && serverIds.length) {
+      const batchId = crypto.randomUUID();
+      try {
+        const r = await publishReady(batchId, serverIds.map((x) => x.draftId));
+        if (r?.available === false) throw new Error("unavailable");
+        setServerPublish((prev) => ({ batchId, byDraft: { ...(prev?.byDraft ?? {}), ...Object.fromEntries(serverIds.map((x) => [x.draftId, x.idx])) } }));
+        window.dispatchEvent(new Event("listflow:jobs-started"));
+      } catch {
+        // Server queue didn't take them: publish from the app instead.
+        for (const { idx, draftId } of serverIds) queue.enqueue({ draftId, title: results[idx].suggestedTitle ?? "Untitled", thumbnail: (groups[idx]?.[0] !== undefined ? photos[groups[idx][0]]?.previewUrl : null) ?? null });
+      }
+    }
 
     setListingAll(false);
     setBatchPaused(false);
@@ -2762,6 +2848,39 @@ export default function BatchUploadPage() {
       );
     }
   }
+
+  // Speed plan P2: server-side publishing status, polled while the page is open.
+  const [serverPublish, setServerPublish] = useState<{ batchId: string; byDraft: Record<string, number>; extra?: string[] } | null>(null);
+  useEffect(() => {
+    if (!serverPublish) return;
+    let stop = false;
+    const tick = async () => {
+      if (document.visibilityState !== "visible") return;
+      const ids = [...new Set([serverPublish.batchId, ...(serverPublish.extra ?? [])])];
+      const all = await Promise.all(ids.map((b) => fetchBatches(b).catch(() => null)));
+      if (stop) return;
+      let open = 0;
+      for (const j of all.flatMap((d) => d?.jobs ?? [])) {
+        const idx = serverPublish.byDraft[j.item_key.replace(/^auto-/, "")];
+        if (j.kind !== "publish" || idx === undefined) continue;
+        if (j.status === "done") {
+          const res = j.result as { url?: string | null; skipped?: string } | null;
+          if (res?.skipped) continue; // auto-list stood down (edited / turned off): stays a draft
+          if (!listedRef.current[idx]) markListed(idx, j.item_key.replace(/^auto-/, ""), res?.url ?? null);
+        }
+        else if (j.status === "canceled" && j.item_key.startsWith("auto-")) continue; // Undo
+        else if (j.status === "dead" || j.status === "canceled") {
+          setListStatus((prev) => (prev[idx] === "error" ? prev : { ...prev, [idx]: "error" }));
+          setListErrors((prev) => ({ ...prev, [idx]: j.error ?? "Listing failed" }));
+        } else open++;
+      }
+      if (!open) setServerPublish(null);
+    };
+    const t = window.setInterval(() => void tick(), 4000);
+    void tick();
+    return () => { stop = true; window.clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- markListed reads refs/setters only
+  }, [serverPublish]);
 
   // Mirror background-queue results back onto this page's rows while it's open.
   useEffect(() => {
@@ -3715,6 +3834,20 @@ export default function BatchUploadPage() {
               </div>
             );
           })()}
+          {serverHandoff && (
+            <div className="card p-3 text-sm flex flex-wrap items-center gap-2" data-testid="server-handoff">
+              <span className="flex-1">{handoffMessage(serverHandoff.count)}</span>
+              <Link href={`/batches?batch=${serverHandoff.batchId}`} className="btn text-xs py-1 px-2">Open in Batches</Link>
+            </div>
+          )}
+          {results.some((r) => !r.pending && !r.error) && (
+            <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="haul-cost">
+              <span style={{ color: "var(--text-secondary)" }}>Haul cost (optional):</span>
+              <CurrencyInput size="sm" className="w-24" value={haulCost} onChange={setHaulCost} placeholder="0.00" aria-label="What this haul cost" />
+              <button type="button" className="btn text-xs py-1 px-2" onClick={applyHaulCost}>Split by price</button>
+              {haulMsg && <span style={{ color: "var(--text-secondary)" }}>{haulMsg}</span>}
+            </div>
+          )}
           {results.some((r) => !r.pending && !r.error) && (
             <div className="flex items-center gap-2 text-xs" role="group" aria-label="Review view">
               <span style={{ color: "var(--text-secondary)" }}>Show:</span>
@@ -3783,10 +3916,16 @@ export default function BatchUploadPage() {
                       ))}
                     </div>
                   )}
+                  {handedOff.current.has(i) && serverHandoff ? (
+                    <div className="px-4 pb-4 text-sm text-[var(--text-secondary)]" data-testid="handed-off">
+                      Finishing on the server (the app was in the background). <Link href={`/batches?batch=${serverHandoff.batchId}`} className="underline">See it in Batches</Link>
+                    </div>
+                  ) : (
                   <div className="px-4 pb-4 flex items-center gap-2 text-sm text-[var(--text-secondary)]">
                     <Loader2 className="w-4 h-4 animate-spin" />
                     Analyzing item {i + 1}...
                   </div>
+                  )}
                 </div>
               );
             }

@@ -1,0 +1,152 @@
+// Speed plan Phase 2: the server queue keeps going with the phone locked --
+// hand-off on hide, SKU/floor/cost parity, auto-list after a 10-minute Undo
+// window (re-checked, eBay-verified first), idle worker hops, Undo.
+import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { MemoryJobStore } from "./memory-store";
+import { autoListStillOk, processPublish, scheduleAutoList, type ProcessorDeps } from "./processors";
+import { nextHop, runWorker, MAX_IDLE_HOPS, KEEP_ALIVE_MS } from "./worker";
+import { isAutoListJob, itemsFromJobs, statusOf } from "./items";
+import { itemsToHandOff, handoffMessage } from "@/lib/handoff";
+import { SPEED_DEFAULTS, AUTO_LIST_DELAY_MS } from "@/lib/speed-settings";
+import type { Job } from "./types";
+import type { JobRow } from "./client";
+
+const USER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const HOST = "https://proj.supabase.co";
+process.env.NEXT_PUBLIC_SUPABASE_URL = HOST;
+const photo = (i: number) => `${HOST}/storage/v1/object/public/photos/${USER}/p${i}.jpg`;
+const job = (over: Partial<Job> = {}): Job => ({
+  id: "j1", user_id: USER, batch_id: "b1", item_key: "0001", kind: "analyze", status: "running", attempts: 1, max_attempts: 3,
+  run_after: new Date(0).toISOString(), locked_until: null, lease_token: "t", input: { photoUrls: [photo(1), photo(2), photo(3), photo(4)], skuCards: true }, result: null,
+  draft_id: null, error: null, created_at: "", updated_at: "", finished_at: null, ...over,
+});
+const sureItem = {
+  itemType: "T-Shirt", brand: "Hanes", size: "L", color: "Black", condition: "Excellent used", flaws: "", suggestedTitle: "Hanes Men's T-Shirt Size L Black",
+  evidence: { brandFromTag: true, sizeFromTag: true }, categoryId: "15687", itemSpecifics: { Brand: ["Hanes"] }, missingRequired: [], issues: [],
+  measurementsList: [{ key: "pitToPit", value: "21" }],
+};
+const ownPrice = { suggestedPrice: 27.99, avgSold: 0, activeRangeLow: 0, activeRangeHigh: 0, sellOdds: "High" as const, comparableSoldCount: 3, comparableActiveCount: 10, priceSource: "own" as const, ownCount: 3 };
+const payload = { suggestedPrice: 27.99, bestOfferFloor: 21.99, customSku: "1001", costBasis: null };
+
+function deps(store: MemoryJobStore, over: Partial<ProcessorDeps> = {}): ProcessorDeps {
+  return {
+    apiKey: "k", store, drafts: { findBySourceJob: async () => null, insert: async () => "d1" },
+    checkAiUsage: async () => ({ allowed: true }) as never, analyze: vi.fn() as never, resolveImages: async (x) => x, price: async () => ownPrice,
+    fetchImageBase64: async () => undefined, ebayConnection: async () => ({ userId: USER }) as never,
+    publish: vi.fn(async (_c, _d, o?: { verifyOnly?: boolean }) => ({ status: 200, json: o?.verifyOnly ? { verified: true } : { success: true, listingId: "111", url: "https://ebay.com/itm/111" } })),
+    groupChunk: vi.fn() as never,
+    speedSettings: async () => ({ ...SPEED_DEFAULTS, autoListReady: true }),
+    duplicates: async () => 0,
+    draftState: async () => ({ updatedAt: "2026-12-04T10:00:00Z", listed: false }),
+    env: { AUTO_LIST_ENABLED: "1" },
+    ...over,
+  };
+}
+
+describe("auto-list from the server queue", () => {
+  it("a confident item gets ONE publish job, 10 minutes out; off by default", async () => {
+    const store = new MemoryJobStore(() => 1_000_000);
+    const d = deps(store);
+    const r = await scheduleAutoList(job(), "d1", sureItem as never, payload, ownPrice, { ...SPEED_DEFAULTS, autoListReady: true }, d);
+    expect(r.reasons).toEqual([]);
+    expect(r.scheduled).toBe(true);
+    const queued = (store as unknown as { jobs: Job[] }).jobs;
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ kind: "publish", item_key: "auto-0001", input: { draftId: "d1", auto: true, draftUpdatedAt: "2026-12-04T10:00:00Z" } });
+    expect(Date.parse(queued[0].run_after) - Date.now()).toBeGreaterThan(AUTO_LIST_DELAY_MS - 5_000);
+    // Off: the Settings switch, the server switch, or "pause all".
+    for (const [sp, env] of [[SPEED_DEFAULTS, { AUTO_LIST_ENABLED: "1" }], [{ ...SPEED_DEFAULTS, autoListReady: true }, {}], [{ ...SPEED_DEFAULTS, autoListReady: true, automationsPaused: true }, { AUTO_LIST_ENABLED: "1" }]] as const) {
+      expect((await scheduleAutoList(job(), "d1", sureItem as never, payload, ownPrice, sp, deps(store, { env }))).scheduled).toBe(false);
+    }
+  });
+  it("doubt keeps it a draft: duplicate, no SKU with cards, weak price", async () => {
+    const store = new MemoryJobStore();
+    const sp = { ...SPEED_DEFAULTS, autoListReady: true };
+    expect((await scheduleAutoList(job(), "d1", sureItem as never, payload, ownPrice, sp, deps(store, { duplicates: async () => 1 }))).reasons.join()).toContain("already have");
+    expect((await scheduleAutoList(job(), "d1", sureItem as never, { ...payload, customSku: undefined }, ownPrice, sp, deps(store))).reasons).toContain("No SKU");
+    expect((await scheduleAutoList(job(), "d1", sureItem as never, payload, { ...ownPrice, priceSource: "comps", comparableActiveCount: 2 }, sp, deps(store))).scheduled).toBe(false);
+  });
+  it("after the wait: re-checked (still on, unedited, not listed), eBay-verified, then published", async () => {
+    const store = new MemoryJobStore();
+    const pub = job({ kind: "publish", item_key: "auto-0001", input: { draftId: "d1", auto: true, draftUpdatedAt: "2026-12-04T10:00:00Z" } });
+    const d = deps(store);
+    const out = await processPublish(pub, {} as never, d);
+    expect(out).toMatchObject({ type: "done", result: { listingId: "111" } });
+    expect((d.publish as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[2]?.verifyOnly === true)).toEqual([true, false]);
+    // Edited during the wait -> stands down, nothing sent.
+    const d2 = deps(store, { draftState: async () => ({ updatedAt: "2026-12-04T10:05:00Z", listed: false }) });
+    expect(await processPublish(pub, {} as never, d2)).toMatchObject({ type: "done", result: { skipped: expect.stringContaining("edited") } });
+    expect(d2.publish).not.toHaveBeenCalled();
+    // eBay's check fails -> not listed.
+    const d3 = deps(store, { publish: vi.fn(async () => ({ status: 400, json: { error: "Size isn't valid" } })) });
+    expect(await processPublish(pub, {} as never, d3)).toMatchObject({ type: "dead", error: "Not auto-listed: Size isn't valid" });
+    expect(await autoListStillOk(pub, "d1", deps(store, { env: {} }))).toBe("Auto-list was turned off");
+    expect(await autoListStillOk(pub, "d1", deps(store, { draftState: async () => ({ updatedAt: null, listed: true }) }))).toBe("Already listed");
+  });
+});
+
+describe("worker keeps the chain alive for the Undo window (phone can be off)", () => {
+  it("idle hop waits instead of spinning; nextHop counts and caps", async () => {
+    let t = 0;
+    const store = new MemoryJobStore(() => t);
+    await store.enqueue([{ user_id: USER, batch_id: "b", item_key: "auto-x", kind: "publish", input: { draftId: "x" }, run_after: new Date(9 * 60_000).toISOString() }]);
+    const slept: number[] = [];
+    const r = await runWorker({ store, processors: {} as never, now: () => t, sleep: async (ms) => { slept.push(ms); t += ms; }, keepAliveMs: KEEP_ALIVE_MS, budgetMs: 45_000, minRoundMs: 25_000 });
+    expect(r).toMatchObject({ processed: 0, waitingForLater: true });
+    expect(slept[0]).toBe(20_000);
+    expect(nextHop(r, 3)).toBe(4);
+    expect(nextHop(r, MAX_IDLE_HOPS)).toBeNull();
+    expect(nextHop({ shouldChain: true, processed: 2 }, 9)).toBe(0);
+    expect(nextHop({ shouldChain: false, processed: 0 }, 0)).toBeNull();
+    expect(MAX_IDLE_HOPS * 20_000).toBeGreaterThan(AUTO_LIST_DELAY_MS);
+  });
+});
+
+describe("Batches + hand-off", () => {
+  const row = (o: Partial<JobRow>): JobRow => ({ id: "x", batch_id: "b", item_key: "k", kind: "analyze", status: "done", attempts: 0, max_attempts: 3, result: { ready: true }, draft_id: "d1", error: null, created_at: "", updated_at: "", ...o });
+  it("auto-list jobs show as 'Lists by itself soon (Undo)'; a real publish job wins", () => {
+    const a = row({});
+    const auto = row({ id: "p", kind: "publish", item_key: "auto-d1", status: "queued", draft_id: null });
+    expect(isAutoListJob(auto)).toBe(true);
+    const [it] = itemsFromJobs([a, auto]);
+    expect(statusOf(it).label).toBe("Lists by itself soon (Undo)");
+    expect(statusOf(itemsFromJobs([a, { ...auto, status: "canceled" }])[0]).label).toBe("Ready (auto-list undone)");
+    expect(itemsFromJobs([a, auto, row({ id: "q", kind: "publish", item_key: "d1", status: "done" })])[0].publish?.id).toBe("q");
+  });
+  it("only items still analysing with every photo uploaded go to the server", () => {
+    const results = [{ pending: true }, { pending: true }, { pending: false }, { pending: true, error: "x" }, { pending: true }];
+    const groups = [[0, 1], [2, 3], [4], [5], [6]];
+    const url = (i: number) => (i === 3 ? undefined : `u${i}`);
+    const out = itemsToHandOff(results, groups, url, (i) => (i === 0 ? "1001" : undefined), new Set([4]));
+    expect(out).toEqual([{ i: 0, key: "0000", photoUrls: ["u0", "u1"], sku: "1001" }]);
+    expect(handoffMessage(2)).toContain("2 items were still being analysed");
+  });
+  it("wired: page hands off on hide, server publishing by default, Undo cancels the server job", () => {
+    const page = readFileSync("src/app/batch-upload/page.tsx", "utf8");
+    expect(page).toContain("handoffOnHide.current?.()");
+    expect(page).toContain("beaconEnqueue(batchId");
+    expect(page).toContain("const viaServer = bgAvailable === true;");
+    expect(page).toContain("void cancelServerBatch(sb)");
+    expect(readFileSync("src/app/api/jobs/action/route.ts", "utf8")).toContain('body.action === "undo"');
+    expect(readFileSync("src/app/api/jobs/worker/route.ts", "utf8")).toContain("keepAliveMs: KEEP_ALIVE_MS");
+  });
+});
+
+describe("server analysis matches the phone (SKU, floor %, default cost)", () => {
+  it("draft gets the card's SKU, the 80% floor and the type's default cost", async () => {
+    const { processAnalyze } = await import("./processors");
+    const store = new MemoryJobStore();
+    const inserted: Record<string, unknown>[] = [];
+    const d = deps(store, {
+      analyze: (async () => ({ enriched: sureItem, timings: {} })) as never,
+      drafts: { findBySourceJob: async () => null, insert: async (_j, row) => { inserted.push(row); return "d9"; } },
+      speedSettings: async () => ({ ...SPEED_DEFAULTS, defaultCosts: { "t-shirt": 3 } }),
+      ownSummary: async () => ({ count: 3, low: 25, high: 32, median: 28, avgDaysToSell: 10, matches: [] }),
+    });
+    const ctx = { checkpoint: async () => true, deadline: Date.now() + 60_000, now: () => Date.now() };
+    const out = await processAnalyze(job({ input: { photoUrls: [photo(1), photo(2)], sku: "1001" } }), ctx, d);
+    expect(out).toMatchObject({ type: "done", draftId: "d9" });
+    expect(inserted[0]).toMatchObject({ custom_sku: "1001", suggested_price: 27.99, best_offer_floor: 21.99, cost_basis: 3 });
+  });
+});

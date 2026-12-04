@@ -50,7 +50,7 @@ describe("auto-list gate (speed plan P1-7)", () => {
   });
   it("wired: needs Settings + AUTO_LIST_ENABLED, Undo, compact Ready rows, List all ready kept", () => {
     const page = readFileSync("src/app/batch-upload/page.tsx", "utf8");
-    expect(page).toContain("const autoListOn = speed.autoListReady && autoListLive;");
+    expect(page).toContain("const autoListOn = speed.autoListReady && autoListLive && !speed.automationsPaused;");
     expect(page).toContain("onClick={() => undoAutoList(i)}");
     expect(page).toContain('data-ready-compact="true"');
     expect(page).toContain("List all Ready (");

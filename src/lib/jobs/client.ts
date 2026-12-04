@@ -28,6 +28,8 @@ export interface JobRow {
   error: string | null;
   created_at: string;
   updated_at: string;
+  /** When a queued job may start (auto-list: end of the Undo window). */
+  run_after?: string;
 }
 
 async function post(path: string, body: unknown) {
@@ -38,11 +40,34 @@ async function post(path: string, body: unknown) {
 }
 
 export const kickJobs = () => post("/api/jobs/kick", {}).catch(() => null);
-export const enqueueItems = (batchId: string, items: { key: string; photoUrls: string[] }[]) => post("/api/jobs/enqueue", { batchId, items });
+export const enqueueItems = (batchId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }[]) => post("/api/jobs/enqueue", { batchId, items });
+
+/**
+ * Speed plan P2: hand items to the server as the page is being hidden
+ * (phone locked / app switched). sendBeacon survives the page going to the
+ * background; falls back to a keepalive fetch. Returns whether it was sent.
+ */
+export function beaconEnqueue(batchId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }[]): boolean {
+  if (!items.length) return false;
+  const body = JSON.stringify({ batchId, items });
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function" && navigator.sendBeacon("/api/jobs/enqueue", new Blob([body], { type: "application/json" }))) return true;
+  } catch {
+    /* fall through */
+  }
+  try {
+    void fetch("/api/jobs/enqueue", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
 export const enqueueGroup = (batchId: string, photoUrls: string[]) => post("/api/jobs/enqueue", { batchId, group: { photoUrls } });
-export const publishReady = (batchId: string, draftIds?: string[]) => post("/api/jobs/publish-ready", { batchId, ...(draftIds ? { draftIds } : {}) });
+export const publishReady = (batchId: string, draftIds?: string[], opts: { auto?: boolean } = {}) => post("/api/jobs/publish-ready", { batchId, ...(draftIds ? { draftIds } : {}), ...(opts.auto ? { auto: true } : {}) });
 export const retryJob = (jobId: string) => post("/api/jobs/action", { action: "retry", jobId });
 export const cancelBatch = (batchId: string) => post("/api/jobs/action", { action: "cancel", batchId });
+/** Speed plan: stop one waiting auto-list (before it reaches eBay). */
+export const undoAutoListJob = (jobId: string) => post("/api/jobs/action", { action: "undo", jobId });
 
 /** Shows a system notification if the seller allowed it (best-effort). */
 export function notifyDone(body: string) {

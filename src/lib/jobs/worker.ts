@@ -69,12 +69,20 @@ export interface WorkerDeps {
   budgetMs?: number;
   minRoundMs?: number;
   pools?: Omit<ClaimOptions, "leaseSeconds">[];
+  /**
+   * Speed plan P2: keep a chain alive for work scheduled up to this far
+   * ahead (an auto-list waiting out its 10-minute Undo). An idle invocation
+   * then waits out its budget and reports `waitingForLater`. 0/undefined = off.
+   */
+  keepAliveMs?: number;
 }
 
 export interface WorkerReport {
   processed: number;
   results: { id: string; kind: JobKind; outcome: string }[];
   shouldChain: boolean;
+  /** Nothing due now, but something is scheduled within keepAliveMs. */
+  waitingForLater?: boolean;
 }
 
 export async function runWorker(deps: WorkerDeps): Promise<WorkerReport> {
@@ -97,7 +105,19 @@ export async function runWorker(deps: WorkerDeps): Promise<WorkerReport> {
       if (waited) break;
       const room = deadline - now() - minRound;
       const p = await deps.store.pendingCount(Math.max(room, 0));
-      if (!p.soonest || room <= 0) break;
+      if (!p.soonest || room <= 0) {
+        if (deps.keepAliveMs && room > 0) {
+          const later = await deps.store.pendingCount(deps.keepAliveMs).catch(() => ({ due: 0, soonest: null }));
+          if (later.due > 0 && later.soonest) {
+            report.waitingForLater = true;
+            // Spend this invocation waiting (not spinning) before the next hop.
+            await sleep(Math.min(room, Math.max(later.soonest - now(), 0) + 50));
+            waited = true;
+            continue;
+          }
+        }
+        break;
+      }
       waited = true;
       await sleep(Math.max(p.soonest - now(), 0) + 50);
       continue;
@@ -127,6 +147,23 @@ export async function runWorker(deps: WorkerDeps): Promise<WorkerReport> {
   if (report.processed > 0) {
     const p = await deps.store.pendingCount(60_000).catch(() => ({ due: 0, soonest: null }));
     report.shouldChain = p.due > 0;
+    if (!report.shouldChain && deps.keepAliveMs) {
+      const later = await deps.store.pendingCount(deps.keepAliveMs).catch(() => ({ due: 0, soonest: null }));
+      if (later.due > 0) report.waitingForLater = true;
+    }
   }
   return report;
+}
+
+/** Work scheduled this far ahead keeps the worker chain alive (auto-list Undo window + margin). */
+export const KEEP_ALIVE_MS = 11 * 60_000;
+/** Idle hops allowed in a row (each idle hop waits ~20 s, so 45 hops cover the 10-minute wait with room to spare). */
+export const MAX_IDLE_HOPS = 45;
+
+/** Pure: the next chain hop (0 after real work), or null to stop. */
+export function nextHop(r: Pick<WorkerReport, "shouldChain" | "waitingForLater" | "processed">, hop: number): number | null {
+  if (r.shouldChain) return 0;
+  if (r.waitingForLater && r.processed === 0) return hop + 1 <= MAX_IDLE_HOPS ? hop + 1 : null;
+  if (r.waitingForLater) return 0;
+  return null;
 }

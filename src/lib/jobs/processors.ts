@@ -25,6 +25,16 @@ import { publishDraft, type PublishContext } from "@/lib/publish-draft";
 import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
 import { applyChunk, initialGroupingState, isGroupingDone, nextChunk, type GroupingState } from "./grouping-state";
 import type { Job, JobKind, JobStore, NewJob, Outcome } from "./types";
+import { parseSpeedSettings, defaultCostFor, AUTO_LIST_DELAY_MS, type SpeedSettings } from "@/lib/speed-settings";
+import { decidePrice, floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
+import { autoListGate } from "@/lib/auto-list";
+import { getListingReadiness } from "@/lib/listing-readiness";
+import { checkPriceAndFloor, withPriceCheck } from "@/lib/offer-floor";
+import type { OwnSummary } from "@/lib/own-sales-pricing";
+import { ownSalesSummary } from "@/lib/own-sales-pricing";
+import { cachedOwnSales } from "@/lib/own-sales-cache";
+import { findDuplicates, type DupRow } from "@/lib/duplicates";
+import { selectAllRows } from "@/lib/db-pages";
 import type { Processor, ProcessorContext } from "./worker";
 
 export interface DraftWriter {
@@ -45,7 +55,7 @@ export interface ProcessorDeps {
   price(input: PriceInput): Promise<PriceSuggestion>;
   fetchImageBase64(url: string, userId?: string): Promise<string | undefined>;
   ebayConnection(userId: string): Promise<EbayConnectionContext | null>;
-  publish(ctx: Omit<PublishContext, "supabase">, draftId: string): Promise<{ status: number; json: Record<string, unknown> }>;
+  publish(ctx: Omit<PublishContext, "supabase">, draftId: string, opts?: { verifyOnly?: boolean }): Promise<{ status: number; json: Record<string, unknown> }>;
   groupChunk(apiKey: string, parts: GroupImagePart[]): Promise<GroupChunkResult>;
   /** "Learn my fixes" rules for a seller ([] when off). Optional. */
   learnedRules?(userId: string): Promise<Correction[]>;
@@ -55,6 +65,15 @@ export interface ProcessorDeps {
   shippingPresets?(userId: string): Promise<ShippingPresetSettings>;
   /** Step timing for App health (best-effort). Optional. */
   logTiming?(userId: string, step: TimingStep, ms: number, detail?: Record<string, unknown>): Promise<unknown>;
+  /** Speed plan: Settings → Listing speed (floor %, default costs, auto-list). Optional = defaults. */
+  speedSettings?(userId: string): Promise<SpeedSettings>;
+  /** Speed plan: the seller's own sold prices for this item (price autopilot). Optional. */
+  ownSummary?(userId: string, q: { title: string; brand: string; itemType: string; size: string }): Promise<OwnSummary | null>;
+  /** Speed plan: anything in Listflow that looks like this item (duplicate catcher). Optional = none. */
+  duplicates?(userId: string, q: { title: string | null; brand: string | null; size: string | null }, excludeId: string): Promise<number>;
+  /** Speed plan: the draft as it is now (auto-list re-checks before publishing). Optional. */
+  draftState?(userId: string, draftId: string): Promise<{ updatedAt: string | null; listed: boolean } | null>;
+  env?: Record<string, string | undefined>;
 }
 
 const errMsg = (e: unknown) => (e as Error)?.message || "Unexpected error";
@@ -102,7 +121,11 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
   if (r.pricing === undefined) {
     try {
       const image = await deps.fetchImageBase64(urls[0], userId).catch(() => undefined);
-      r.pricing = await deps.price({
+      // Speed plan P1-6 on the server too: own sold history first, then comps.
+      const own = deps.ownSummary
+        ? await deps.ownSummary(userId, { title: analysis.suggestedTitle ?? "", brand: analysis.brand ?? "", itemType: analysis.itemType ?? "", size: analysis.size ?? "" }).catch(() => null)
+        : null;
+      const comps = await deps.price({
         title: analysis.suggestedTitle,
         brand: analysis.brand,
         condition: analysis.condition as PriceInput["condition"],
@@ -110,7 +133,8 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
         itemType: analysis.itemType,
         size: analysis.size,
         shippingMode: "calculated",
-      });
+      }).catch(() => null);
+      r.pricing = deps.ownSummary ? decidePrice(comps, own) : comps;
     } catch {
       r.pricing = null; // falls back to the built-in estimate, same as the browser
     }
@@ -118,7 +142,16 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
   }
 
   const presets = deps.shippingPresets ? await deps.shippingPresets(userId).catch(() => PRESETS_DEFAULT) : PRESETS_DEFAULT;
-  const payload = buildDraftPayload(analysis, r.pricing as PriceSuggestion | null, urls, presets);
+  const speed = deps.speedSettings ? await deps.speedSettings(userId).catch(() => parseSpeedSettings(null)) : null;
+  const built = buildDraftPayload(analysis, r.pricing as PriceSuggestion | null, urls, presets);
+  // Speed plan: SKU from the item's card, default cost for its type, floor at
+  // Settings % of the price (never under cost). Without speed settings
+  // (older callers/tests) the payload is exactly as before.
+  const sku = typeof job.input.sku === "string" && /^[A-Za-z0-9]{1,50}$/.test(job.input.sku) ? job.input.sku : undefined;
+  const cost = speed ? defaultCostFor(speed, analysis.itemType) : null;
+  const payload = speed
+    ? { ...built, ...(sku ? { customSku: sku } : {}), costBasis: cost, bestOfferFloor: floorFromPercent(built.suggestedPrice, speed.floorPercent, cost) }
+    : { ...built, ...(sku ? { customSku: sku } : {}) };
   let draftId: string;
   try {
     draftId = await deps.drafts.insert(job.id, draftRowFromBody(userId, payload));
@@ -126,10 +159,12 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
     return { type: "retry", error: `Saving the draft failed: ${errMsg(e)}` };
   }
   const conf = currentConfidence(analysis, urls.length);
+  const auto = speed ? await scheduleAutoList(job, draftId, analysis, payload, r.pricing as AutopilotPrice | null, speed, deps).catch(() => null) : null;
   return {
     type: "done",
     draftId,
     result: {
+      ...(auto ? { autoList: auto } : {}),
       title: analysis.suggestedTitle ?? "",
       thumbnail: urls[0],
       price: payload.suggestedPrice,
@@ -147,6 +182,20 @@ export async function processPublish(job: Job, _ctx: ProcessorContext, deps: Pro
   if (!draftId) return { type: "dead", error: "No draft to publish." };
   const connection = await deps.ebayConnection(job.user_id).catch(() => null);
   if (!connection) return { type: "dead", error: "eBay isn't connected. Connect it in Settings, then retry." };
+  if (job.input.auto === true) {
+    // Auto-list (speed plan P1-7/P2): re-check everything after the Undo window.
+    const why = await autoListStillOk(job, draftId, deps);
+    if (why) return { type: "done", draftId, result: { skipped: why } };
+    try {
+      const check = await deps.publish({ userId: job.user_id, connection }, draftId, { verifyOnly: true });
+      if (!check.json.verified && !check.json.success) {
+        const error = typeof check.json.error === "string" && check.json.error ? check.json.error : "eBay's check didn't pass.";
+        return { type: "dead", error: `Not auto-listed: ${error}` };
+      }
+    } catch (e) {
+      return { type: "retry", error: errMsg(e), rateLimited: isRate(e) };
+    }
+  }
   let res: { status: number; json: Record<string, unknown> };
   try {
     res = await deps.publish({ userId: job.user_id, connection }, draftId);
@@ -268,17 +317,86 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     price: computePriceSuggestion,
     fetchImageBase64: fetchOwnPhotoBase64,
     ebayConnection: (userId) => ebayConnectionForUser(db, userId),
-    async publish(ctx, draftId) {
-      const res = await publishDraft({ ...ctx, supabase: db }, { draftId });
+    async publish(ctx, draftId, opts) {
+      const res = await publishDraft({ ...ctx, supabase: db }, { draftId, ...(opts?.verifyOnly ? { verifyOnly: true } : {}) });
       return { status: res.status, json: (await res.json()) as Record<string, unknown> };
     },
     groupChunk: groupPhotosCore,
     learnedRules: (userId) => loadLearnedRules(db, userId),
     sellerHistory: (userId) => loadSellerHistory(db, userId),
     logTiming: (userId, step, ms, detail) => logStepTiming(db, userId, step, ms, detail, "server"),
+    speedSettings: async (userId) => {
+      const { data, error } = await db.from("app_settings").select("speed_settings").eq("user_id", userId).maybeSingle();
+      return parseSpeedSettings(error ? null : (data as { speed_settings?: unknown } | null)?.speed_settings ?? null);
+    },
+    ownSummary: async (userId, q) => {
+      const connection = await ebayConnectionForUser(db, userId).catch(() => null);
+      if (!connection) return null;
+      return ownSalesSummary(q, await cachedOwnSales(db, userId, connection));
+    },
+    duplicates: async (userId, q, excludeId) => {
+      const { data, error } = await selectAllRows<DupRow>(() => db.from("drafts").select("id, title, brand, size, photo_hash, ebay_listing_id, sold_at, custom_sku, thumbnail_url").eq("user_id", userId), { maxRows: 20_000 });
+      if (error) return 1; // can't check = treat as "maybe" (never auto-list blind)
+      return findDuplicates({ title: q.title, brand: q.brand, size: q.size, photoHash: null }, data.map((r) => ({ ...r, photo_hash: r.photo_hash ?? null })), excludeId).length;
+    },
+    draftState: async (userId, draftId) => {
+      const { data } = await db.from("drafts").select("updated_at, ebay_listing_id").eq("user_id", userId).eq("id", draftId).maybeSingle();
+      return data ? { updatedAt: (data.updated_at as string) ?? null, listed: !!data.ebay_listing_id } : null;
+    },
     shippingPresets: async (userId) => {
       const { data, error } = await db.from("app_settings").select("shipping_presets").eq("user_id", userId).maybeSingle();
       return error ? PRESETS_DEFAULT : presetsFromRow((data as { shipping_presets?: unknown } | null)?.shipping_presets);
     },
   };
+}
+
+// ---------- speed plan: auto-list from the server queue ----------
+export function autoListLive(env: Record<string, string | undefined> = process.env): boolean {
+  return env.AUTO_LIST_ENABLED === "1";
+}
+
+/**
+ * After an analyze job saved its draft: if Sel turned auto-list on (Settings
+ * AND AUTO_LIST_ENABLED=1, automations not paused) and the item passes the
+ * same gate as the screen, a publish job is queued for 10 minutes from now
+ * (Undo = cancel it from Batches / the tray). eBay's own check runs right
+ * before publishing.
+ */
+export async function scheduleAutoList(
+  job: Job, draftId: string, analysis: AiResult, payload: { suggestedPrice?: number | null; bestOfferFloor?: number | null; customSku?: string; costBasis?: number | null },
+  pricing: AutopilotPrice | null, speed: SpeedSettings, deps: ProcessorDeps,
+): Promise<{ scheduled: boolean; reasons: string[] }> {
+  if (!speed.autoListReady || !autoListLive(deps.env) || speed.automationsPaused) return { scheduled: false, reasons: ["Auto-list is off"] };
+  const urls = photoUrlsOf(job.input);
+  const pc = checkPriceAndFloor(payload.suggestedPrice ?? null, payload.bestOfferFloor ?? null);
+  const readiness = getListingReadiness({
+    photoCount: urls.length, title: analysis.suggestedTitle, price: pc.price, bestOfferFloor: payload.bestOfferFloor ?? null, condition: analysis.condition,
+    shippingMode: "calculated", missingRequiredSpecifics: analysis.missingRequired, categoryNeedsReview: analysis.categoryNeedsReview,
+    categoryIssues: analysis.issues, invalidSpecifics: (analysis as { invalidSpecifics?: Array<{ name: string; value: string }> }).invalidSpecifics,
+  });
+  const dups = deps.duplicates ? await deps.duplicates(job.user_id, { title: analysis.suggestedTitle ?? null, brand: analysis.brand ?? null, size: analysis.size ?? null }, draftId).catch(() => 1) : 1;
+  const gate = autoListGate({
+    confidence: withPriceCheck(currentConfidence(analysis, urls.length), pc), blockers: readiness.blockers, priceOk: pc.ok,
+    priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: pricing?.priceWarning,
+    duplicate: dups > 0, ebayCheck: "ok", hasSku: !!payload.customSku, requireSku: job.input.skuCards === true, listedOrListing: false, undone: false,
+  });
+  if (!gate.ok) return { scheduled: false, reasons: gate.reasons };
+  const state = deps.draftState ? await deps.draftState(job.user_id, draftId).catch(() => null) : null;
+  await deps.store.enqueue([{
+    user_id: job.user_id, batch_id: job.batch_id, item_key: `auto-${job.item_key}`.slice(0, 64), kind: "publish",
+    input: { draftId, auto: true, draftUpdatedAt: state?.updatedAt ?? null }, run_after: new Date(Date.now() + AUTO_LIST_DELAY_MS).toISOString(),
+  }]);
+  return { scheduled: true, reasons: [] };
+}
+
+/** null = still fine to auto-list; otherwise why not (the item stays a draft for Sel). */
+export async function autoListStillOk(job: Job, draftId: string, deps: ProcessorDeps): Promise<string | null> {
+  const speed = deps.speedSettings ? await deps.speedSettings(job.user_id).catch(() => null) : null;
+  if (!speed || !speed.autoListReady || speed.automationsPaused || !autoListLive(deps.env)) return "Auto-list was turned off";
+  const state = deps.draftState ? await deps.draftState(job.user_id, draftId).catch(() => null) : null;
+  if (!state) return "The draft is gone";
+  if (state.listed) return "Already listed";
+  const was = typeof job.input.draftUpdatedAt === "string" ? job.input.draftUpdatedAt : null;
+  if (was && state.updatedAt && state.updatedAt !== was) return "You edited it — left for you to list";
+  return null;
 }

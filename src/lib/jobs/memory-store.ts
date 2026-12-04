@@ -26,7 +26,7 @@ export class MemoryJobStore implements JobStore {
         status: "queued",
         attempts: 0,
         max_attempts: n.max_attempts ?? 3,
-        run_after: this.iso(this.now()),
+        run_after: n.run_after ?? this.iso(this.now()),
         locked_until: null,
         lease_token: null,
         input: n.input,

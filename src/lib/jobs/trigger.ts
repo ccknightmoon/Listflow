@@ -43,7 +43,8 @@ export function triggerMode(): TriggerMode {
  * Fire-and-forget start of one worker invocation. Never throws. The direct
  * mode only waits long enough for the request to be sent.
  */
-export async function triggerWorker(origin: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+export async function triggerWorker(origin: string, fetchImpl: typeof fetch = fetch, body: Record<string, unknown> = {}): Promise<boolean> {
+  const payload = JSON.stringify(body);
   const url = workerUrl(origin);
   const token = workerToken();
   if (!token) return false;
@@ -57,7 +58,7 @@ export async function triggerWorker(origin: string, fetchImpl: typeof fetch = fe
           "Upstash-Retries": "2",
           "Content-Type": "application/json",
         },
-        body: "{}",
+        body: payload,
         signal: AbortSignal.timeout(5000),
       });
       return res.ok;
@@ -65,7 +66,7 @@ export async function triggerWorker(origin: string, fetchImpl: typeof fetch = fe
     await fetchImpl(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: "{}",
+      body: payload,
       signal: AbortSignal.timeout(2500),
     });
     return true;

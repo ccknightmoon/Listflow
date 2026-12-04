@@ -16,6 +16,8 @@ export interface SpeedSettings {
   autoListReady: boolean;
   /** Optional default cost per item type (blank = none). Never required to list. */
   defaultCosts: Record<string, number>;
+  /** One switch that stops every eBay-writing automation (offers, price drops, relists, bundles, auto-list, bulk floor). */
+  automationsPaused: boolean;
 }
 
 export const SPEED_DEFAULTS: SpeedSettings = {
@@ -25,6 +27,7 @@ export const SPEED_DEFAULTS: SpeedSettings = {
   floorPercent: 80,
   autoListReady: false,
   defaultCosts: {},
+  automationsPaused: false,
 };
 
 /** Undo window before an auto-listed item goes live. Not configurable (guardrail). */
@@ -62,6 +65,7 @@ export function parseSpeedSettings(raw: unknown): SpeedSettings {
     floorPercent: Math.min(FLOOR_PERCENT_MAX, Math.max(FLOOR_PERCENT_MIN, pct)),
     autoListReady: o.autoListReady === true,
     defaultCosts: parseCosts(o.defaultCosts),
+    automationsPaused: o.automationsPaused === true,
   };
 }
 
@@ -86,6 +90,10 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
   if ("autoListReady" in b) {
     if (typeof b.autoListReady !== "boolean") return { error: "autoListReady must be true or false." };
     values.autoListReady = b.autoListReady;
+  }
+  if ("automationsPaused" in b) {
+    if (typeof b.automationsPaused !== "boolean") return { error: "automationsPaused must be true or false." };
+    values.automationsPaused = b.automationsPaused;
   }
   if ("defaultCosts" in b) {
     if (!b.defaultCosts || typeof b.defaultCosts !== "object" || Array.isArray(b.defaultCosts)) return { error: "Default costs must be a list of item type → cost." };

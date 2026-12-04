@@ -32,6 +32,8 @@ export interface NewJob {
   kind: JobKind;
   input: Record<string, unknown>;
   max_attempts?: number;
+  /** Not before this time (ISO). Speed plan: auto-list waits out its Undo window. */
+  run_after?: string;
 }
 
 /** What a processor tells the worker to do with the job. */

@@ -13,9 +13,12 @@ export const maxDuration = 60;
 // Speed plan P1-6: one-time "add a floor to live listings missing one".
 //   GET  -> preview (Listflow's own rows only; nothing sent to eBay)
 //   POST {ids, confirm: true} -> up to 25 at a time; needs BULK_FLOOR_ENABLED=1
-async function floorPct(auth: { supabase: import("@supabase/supabase-js").SupabaseClient; user: { id: string } }) {
+async function speedOf(auth: { supabase: import("@supabase/supabase-js").SupabaseClient; user: { id: string } }) {
   const { data } = await auth.supabase.from("app_settings").select("speed_settings").eq("user_id", auth.user.id).maybeSingle();
-  return parseSpeedSettings((data as { speed_settings?: unknown } | null)?.speed_settings ?? null).floorPercent;
+  return parseSpeedSettings((data as { speed_settings?: unknown } | null)?.speed_settings ?? null);
+}
+async function floorPct(auth: { supabase: import("@supabase/supabase-js").SupabaseClient; user: { id: string } }) {
+  return (await speedOf(auth)).floorPercent;
 }
 
 export async function GET() {
@@ -34,7 +37,9 @@ export async function POST(req: NextRequest) {
   if (body?.confirm !== true) return NextResponse.json({ error: "Confirm first." }, { status: 400 });
   const connection = await requireEbayConnection(auth);
   if (!connection) return NextResponse.json({ error: "Connect eBay first.", connect: true });
-  const pct = await floorPct(auth as never).catch(() => 80);
+  const sp = await speedOf(auth as never).catch(() => null);
+  if (sp?.automationsPaused) return NextResponse.json({ error: "Automations are paused (Settings → Listing speed).", locked: true }, { status: 409 });
+  const pct = sp?.floorPercent ?? 80;
   const r = await ebayContext.run(connection, () => applyBulkFloors(body.ids, body.confirm, { db: auth.supabase, userId: auth.user!.id, pct, call: tradingItemCall, gapMs: 1_000 }));
   return NextResponse.json(r, { status: r.rateLimited ? 429 : 200 });
 }

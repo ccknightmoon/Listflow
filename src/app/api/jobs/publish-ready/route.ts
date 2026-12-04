@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import type { NewJob } from "@/lib/jobs/types";
 import { jobStore, kickWorkerAfterResponse, queueAvailable, QUEUE_UNAVAILABLE, UUID_RE } from "@/lib/jobs/server";
+import { AUTO_LIST_DELAY_MS, parseSpeedSettings } from "@/lib/speed-settings";
+import { autoListLive } from "@/lib/jobs/processors";
 
 export const runtime = "nodejs";
 
@@ -15,7 +17,7 @@ export async function POST(req: NextRequest) {
   if (!(await queueAvailable())) return NextResponse.json(QUEUE_UNAVAILABLE);
   const userId = auth.user.id;
 
-  let body: { batchId?: unknown; draftIds?: unknown };
+  let body: { batchId?: unknown; draftIds?: unknown; auto?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -49,12 +51,25 @@ export async function POST(req: NextRequest) {
     .is("ebay_listing_id", null);
   if (dErr) return NextResponse.json({ error: dErr.message }, { status: 500 });
 
+  // Speed plan: {auto: true} = auto-list after the 10-minute Undo window
+  // (Settings switch + AUTO_LIST_ENABLED=1; the worker re-checks both, the
+  // draft being unedited, and eBay's own check before publishing).
+  const auto = body.auto === true;
+  if (auto) {
+    const { data: st } = await auth.supabase.from("app_settings").select("speed_settings").eq("user_id", userId).maybeSingle();
+    const sp = parseSpeedSettings((st as { speed_settings?: unknown } | null)?.speed_settings ?? null);
+    if (!sp.autoListReady || sp.automationsPaused || !autoListLive()) return NextResponse.json({ error: "Auto-list is off.", off: true }, { status: 409 });
+  }
+  const { data: stamps } = auto ? await auth.supabase.from("drafts").select("id, updated_at").in("id", (drafts ?? []).map((d) => d.id as string)).eq("user_id", userId) : { data: [] as Array<{ id: string; updated_at: string }> };
+  const stampOf = new Map((stamps ?? []).map((r) => [r.id as string, r.updated_at as string]));
+  const runAfter = new Date(Date.now() + AUTO_LIST_DELAY_MS).toISOString();
   const jobs: NewJob[] = (drafts ?? []).map((d) => ({
     user_id: userId,
     batch_id: batchId,
-    item_key: d.id as string,
+    item_key: auto ? `auto-${d.id as string}` : (d.id as string),
     kind: "publish",
-    input: { draftId: d.id, title: d.title ?? "" },
+    input: auto ? { draftId: d.id, title: d.title ?? "", auto: true, draftUpdatedAt: stampOf.get(d.id as string) ?? null } : { draftId: d.id, title: d.title ?? "" },
+    ...(auto ? { run_after: runAfter } : {}),
   }));
   try {
     const { inserted } = await jobStore().enqueue(jobs);

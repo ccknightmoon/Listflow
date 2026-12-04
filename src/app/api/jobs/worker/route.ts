@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { runWorker } from "@/lib/jobs/worker";
+import { KEEP_ALIVE_MS, nextHop, runWorker } from "@/lib/jobs/worker";
 import { makeProcessors, productionDeps } from "@/lib/jobs/processors";
 import { isWorkerAuthorized, triggerWorker } from "@/lib/jobs/trigger";
 import { jobStore, queueAvailable, QUEUE_UNAVAILABLE } from "@/lib/jobs/server";
@@ -20,10 +20,14 @@ async function handle(req: NextRequest) {
   if (!(await queueAvailable())) return NextResponse.json(QUEUE_UNAVAILABLE);
 
   const store = jobStore();
-  const report = await runWorker({ store, processors: makeProcessors(productionDeps(serviceDb(), store)) });
-  console.log(JSON.stringify({ event: "jobs_worker", processed: report.processed, chain: report.shouldChain, results: report.results }));
-  if (report.shouldChain) await triggerWorker(req.nextUrl.origin);
-  return NextResponse.json({ available: true, processed: report.processed, chained: report.shouldChain });
+  // Speed plan P2: idle hops keep the chain alive (~20-45 s each) while an
+  // auto-list waits out its Undo window, so it lists even with the phone off.
+  const hop = Number(((await req.json().catch(() => ({}))) as { hop?: unknown })?.hop) || 0;
+  const report = await runWorker({ store, processors: makeProcessors(productionDeps(serviceDb(), store)), keepAliveMs: KEEP_ALIVE_MS });
+  const next = nextHop(report, hop);
+  console.log(JSON.stringify({ event: "jobs_worker", processed: report.processed, chain: report.shouldChain, hop, next, results: report.results }));
+  if (next !== null) await triggerWorker(req.nextUrl.origin, fetch, { hop: next });
+  return NextResponse.json({ available: true, processed: report.processed, chained: next !== null });
 }
 
 export const POST = handle;

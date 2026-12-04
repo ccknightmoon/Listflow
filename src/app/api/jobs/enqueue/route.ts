@@ -36,11 +36,13 @@ export async function POST(req: NextRequest) {
     if (body.items.length === 0 || body.items.length > MAX_ITEMS) {
       return NextResponse.json({ error: `Send 1–${MAX_ITEMS} items.` }, { status: 400 });
     }
-    for (const it of body.items as { key?: unknown; photoUrls?: unknown }[]) {
+    for (const it of body.items as { key?: unknown; photoUrls?: unknown; sku?: unknown; skuCards?: unknown }[]) {
       const key = typeof it?.key === "string" || typeof it?.key === "number" ? String(it.key).slice(0, 64) : "";
       const urls = Array.isArray(it?.photoUrls) ? it.photoUrls.filter((u) => isUsersPhotoUrl(u, userId)).slice(0, MAX_ANALYSIS_PHOTOS) : [];
       if (!key || urls.length === 0) return NextResponse.json({ error: "Each item needs a key and at least one uploaded photo." }, { status: 400 });
-      jobs.push({ user_id: userId, batch_id: batchId, item_key: key, kind: "analyze", input: { photoUrls: urls } });
+      // Speed plan: the SKU read from the item's card travels with it.
+      const sku = typeof it?.sku === "string" && /^[A-Za-z0-9]{1,50}$/.test(it.sku) ? it.sku : undefined;
+      jobs.push({ user_id: userId, batch_id: batchId, item_key: key, kind: "analyze", input: { photoUrls: urls, ...(sku ? { sku } : {}), ...(it?.skuCards === true ? { skuCards: true } : {}) } });
     }
   } else if (body.group && typeof body.group === "object") {
     const raw = (body.group as { photoUrls?: unknown }).photoUrls;

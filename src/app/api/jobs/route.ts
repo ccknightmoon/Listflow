@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     if (!UUID_RE.test(batchId)) return NextResponse.json({ error: "Invalid batchId" }, { status: 400 });
     const { data, error } = await auth.supabase
       .from("listing_jobs")
-      .select("id, batch_id, item_key, kind, status, attempts, max_attempts, result, draft_id, error, created_at, updated_at, finished_at")
+      .select("id, batch_id, item_key, kind, status, attempts, max_attempts, result, draft_id, error, created_at, updated_at, finished_at, run_after")
       .eq("batch_id", batchId)
       .order("item_key")
       .limit(2000);
