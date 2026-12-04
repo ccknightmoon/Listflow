@@ -218,7 +218,7 @@ function BatchesInner() {
             <li key={a.id} className="card p-3 flex gap-3 items-center">
               {a.result?.thumbnail ? (
                 // eslint-disable-next-line @next/next/no-img-element -- storage URL, already sized
-                <img src={a.result.thumbnail} alt="" className="w-14 h-14 rounded-lg object-cover shrink-0" />
+                <img src={a.result.thumbnail} alt="" loading="lazy" decoding="async" className="w-14 h-14 rounded-lg object-cover shrink-0" />
               ) : (
                 <div className="w-14 h-14 rounded-lg shrink-0" style={{ background: "var(--glass)" }} />
               )}

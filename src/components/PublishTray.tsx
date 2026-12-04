@@ -83,7 +83,7 @@ export default function PublishTray() {
             <div key={i.draftId} className="flex items-center gap-2">
               {i.thumbnail ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={i.thumbnail} alt="" className="w-7 h-7 rounded-md object-cover flex-none" />
+                <img src={i.thumbnail} alt="" loading="lazy" decoding="async" className="w-7 h-7 rounded-md object-cover flex-none" />
               ) : <span className="w-7 h-7 rounded-md flex-none" style={{ background: "var(--glass)" }} />}
               <span className="flex-1 min-w-0">
                 <span className="block truncate">{i.title}</span>

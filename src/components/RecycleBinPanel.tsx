@@ -83,7 +83,7 @@ export default function RecycleBinPanel({ refreshKey, onRestored, onAvailability
               <li key={i.id} className="flex items-center gap-3">
                 {i.thumbnail ? (
                   // eslint-disable-next-line @next/next/no-img-element -- draft photo
-                  <img src={i.thumbnail} alt="" className="w-10 h-10 rounded-lg object-cover shrink-0 opacity-70" />
+                  <img src={i.thumbnail} alt="" loading="lazy" decoding="async" className="w-10 h-10 rounded-lg object-cover shrink-0 opacity-70" />
                 ) : (
                   <div className="w-10 h-10 rounded-lg shrink-0 flex items-center justify-center" style={{ background: "var(--glass)" }}><Shirt className="w-4 h-4 text-[var(--text-tertiary)]" /></div>
                 )}

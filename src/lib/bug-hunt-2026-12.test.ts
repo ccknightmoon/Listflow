@@ -206,6 +206,9 @@ describe("client errors are actually reported", () => {
     const c = src("src/instrumentation-client.ts");
     expect(c).toContain("loadSentry");
     expect(c).toContain('addEventListener("unhandledrejection"');
+    // Dec 4 perf pass: never preloaded (~180 KB gz); the first reported error loads it.
+    expect(c).not.toContain("requestIdleCallback");
+    expect(src("src/lib/report-error.ts")).toContain("captureLazy(");
     const lazy = src("src/lib/sentry-lazy.ts");
     expect(lazy).toContain("NEXT_PUBLIC_SENTRY_DSN");
     expect(lazy).toContain("S.init(");

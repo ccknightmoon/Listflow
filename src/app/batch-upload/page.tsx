@@ -4048,7 +4048,7 @@ export default function BatchUploadPage() {
                   <div className="flex items-center gap-3">
                     {groupPhotos[0] && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={groupPhotos[0]} alt="" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
+                      <img src={groupPhotos[0]} alt="" loading="lazy" decoding="async" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
                     )}
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold flex items-center gap-1" style={{ color: "var(--success)" }}>
@@ -4171,7 +4171,7 @@ export default function BatchUploadPage() {
                   <div className="flex items-center gap-3">
                     {groupPhotos[0] && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={groupPhotos[0]} alt="" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
+                      <img src={groupPhotos[0]} alt="" loading="lazy" decoding="async" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
                     )}
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-semibold flex items-center gap-1" style={{ color: "var(--success)" }}>

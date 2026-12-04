@@ -64,7 +64,7 @@ export default function SoldView() {
           <li key={`${i.listingId}-${i.soldAt}-${n}`} className="card p-3 flex gap-3 items-center">
             {i.thumbnail ? (
               // eslint-disable-next-line @next/next/no-img-element -- eBay thumbnail
-              <img src={i.thumbnail} alt="" className="w-14 h-14 rounded-lg object-cover shrink-0" />
+              <img src={i.thumbnail} alt="" loading="lazy" decoding="async" className="w-14 h-14 rounded-lg object-cover shrink-0" />
             ) : (
               <div className="w-14 h-14 rounded-lg shrink-0 flex items-center justify-center" style={{ background: "var(--glass)" }}><Shirt className="w-5 h-5 text-[var(--text-tertiary)]" /></div>
             )}

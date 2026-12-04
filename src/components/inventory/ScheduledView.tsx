@@ -54,7 +54,7 @@ export default function ScheduledView() {
           <li key={i.listingId} className="card p-3 flex gap-3 items-center">
             {i.thumbnail ? (
               // eslint-disable-next-line @next/next/no-img-element -- eBay thumbnail
-              <img src={i.thumbnail} alt="" className="w-14 h-14 rounded-lg object-cover shrink-0" />
+              <img src={i.thumbnail} alt="" loading="lazy" decoding="async" className="w-14 h-14 rounded-lg object-cover shrink-0" />
             ) : <div className="w-14 h-14 rounded-lg shrink-0" style={{ background: "var(--glass)" }} />}
             <div className="flex-1 min-w-0">
               <p className="text-sm font-semibold truncate">{i.title}</p>
