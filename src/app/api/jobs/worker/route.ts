@@ -3,6 +3,8 @@ import { KEEP_ALIVE_MS, nextHop, runWorker } from "@/lib/jobs/worker";
 import { makeProcessors, productionDeps } from "@/lib/jobs/processors";
 import { isWorkerAuthorized, triggerWorker } from "@/lib/jobs/trigger";
 import { jobStore, queueAvailable, QUEUE_UNAVAILABLE } from "@/lib/jobs/server";
+import { KEEPER_TTL_MS, keeperLock, pgKeeper } from "@/lib/jobs/keeper";
+import { randomUUID } from "node:crypto";
 import { serviceDb } from "@/lib/jobs/supabase-store";
 
 export const runtime = "nodejs";
@@ -22,11 +24,17 @@ async function handle(req: NextRequest) {
   const store = jobStore();
   // Speed plan P2: idle hops keep the chain alive (~20-45 s each) while an
   // auto-list waits out its Undo window, so it lists even with the phone off.
-  const hop = Number(((await req.json().catch(() => ({}))) as { hop?: unknown })?.hop) || 0;
-  const report = await runWorker({ store, processors: makeProcessors(productionDeps(serviceDb(), store)), keepAliveMs: KEEP_ALIVE_MS });
+  const body = (await req.json().catch(() => ({}))) as { hop?: unknown; keeper?: unknown };
+  const hop = Number(body?.hop) || 0;
+  // Only one idle chain keeps watch (keeper.ts); the token travels hop to hop.
+  const keeper = typeof body?.keeper === "string" && /^[0-9a-f-]{36}$/i.test(body.keeper) ? body.keeper : randomUUID();
+  const db = serviceDb();
+  const lock = keeperLock() ?? pgKeeper(db);
+  const mayIdle = lock ? () => lock.acquire(keeper, KEEPER_TTL_MS) : undefined;
+  const report = await runWorker({ store, processors: makeProcessors(productionDeps(db, store)), keepAliveMs: KEEP_ALIVE_MS, mayIdle });
   const next = nextHop(report, hop);
   console.log(JSON.stringify({ event: "jobs_worker", processed: report.processed, chain: report.shouldChain, hop, next, results: report.results }));
-  if (next !== null) await triggerWorker(req.nextUrl.origin, fetch, { hop: next });
+  if (next !== null) await triggerWorker(req.nextUrl.origin, fetch, { hop: next, keeper });
   return NextResponse.json({ available: true, processed: report.processed, chained: next !== null });
 }
 

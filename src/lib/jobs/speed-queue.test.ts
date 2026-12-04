@@ -156,3 +156,35 @@ describe("server analysis matches the phone (SKU, floor %, default cost)", () =>
     expect(inserted[0]).toMatchObject({ custom_sku: "1001", suggested_price: 27.99, best_offer_floor: 21.99, cost_basis: 3 });
   });
 });
+
+describe("one idle keeper at a time (Dec 4: every kick used to idle in parallel for 15 min)", () => {
+  it("a second chain stops instead of sleeping when the keeper slot is taken; the holder renews", async () => {
+    const { redisKeeper } = await import("./keeper");
+    const kv = new Map<string, string>();
+    const fake = {
+      set: async (k: string, v: string, o?: { nx?: boolean }) => { if (o?.nx && kv.has(k)) return null; kv.set(k, v); return "OK"; },
+      get: async (k: string) => kv.get(k) ?? null,
+    };
+    const lock = redisKeeper(fake as never);
+    expect(await lock.acquire("a", 45_000)).toBe(true);
+    expect(await lock.acquire("b", 45_000)).toBe(false);
+    expect(await lock.acquire("a", 45_000)).toBe(true); // renew
+    let t = 0;
+    const store = new MemoryJobStore(() => t);
+    await store.enqueue([{ user_id: USER, batch_id: "b", item_key: "auto-x", kind: "publish", input: { draftId: "x" }, run_after: new Date(9 * 60_000).toISOString() }]);
+    const slept: number[] = [];
+    const r = await runWorker({ store, processors: {} as never, now: () => t, sleep: async (ms) => { slept.push(ms); t += ms; }, keepAliveMs: KEEP_ALIVE_MS, mayIdle: () => lock.acquire("b", 45_000) });
+    expect(slept).toEqual([]);
+    expect(r.waitingForLater).toBeFalsy();
+    expect(nextHop(r, 0)).toBeNull();
+    // Postgres keeper (migration 055): true/false from the function; not migrated = fail open.
+    const { pgKeeper } = await import("./keeper");
+    expect(await pgKeeper({ rpc: async () => ({ data: false, error: null }) }).acquire("x", 1)).toBe(false);
+    expect(await pgKeeper({ rpc: async () => ({ data: true, error: null }) }).acquire("x", 1)).toBe(true);
+    expect(await pgKeeper({ rpc: async () => ({ data: null, error: { code: "PGRST202" } }) }).acquire("x", 1)).toBe(true);
+    // Redis down: fail open (never stall a listing).
+    const broken = redisKeeper({ set: async () => { throw new Error("down"); }, get: async () => null } as never);
+    expect(await broken.acquire("z", 1)).toBe(true);
+  });
+});
+

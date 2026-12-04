@@ -75,6 +75,11 @@ export interface WorkerDeps {
    * then waits out its budget and reports `waitingForLater`. 0/undefined = off.
    */
   keepAliveMs?: number;
+  /**
+   * Dec 4 hardening: asked before an idle wait; false = another chain is
+   * already keeping watch, so this one stops instead of sleeping too.
+   */
+  mayIdle?: () => Promise<boolean>;
 }
 
 export interface WorkerReport {
@@ -108,7 +113,7 @@ export async function runWorker(deps: WorkerDeps): Promise<WorkerReport> {
       if (!p.soonest || room <= 0) {
         if (deps.keepAliveMs && room > 0) {
           const later = await deps.store.pendingCount(deps.keepAliveMs).catch(() => ({ due: 0, soonest: null }));
-          if (later.due > 0 && later.soonest) {
+          if (later.due > 0 && later.soonest && (!deps.mayIdle || (await deps.mayIdle().catch(() => true)))) {
             report.waitingForLater = true;
             // Spend this invocation waiting (not spinning) before the next hop.
             await sleep(Math.min(room, Math.max(later.soonest - now(), 0) + 50));
