@@ -11,6 +11,7 @@ import { learnedPosition, type SkuCardMode } from "@/lib/sku-markers";
 import { parseSpeedSettings, SPEED_DEFAULTS, costKey, type SpeedSettings } from "@/lib/speed-settings";
 import { confirmAction } from "@/lib/confirm";
 import BulkFloorCard from "@/components/BulkFloorCard";
+import TemplatesEditor from "@/components/TemplatesEditor";
 
 export function useSpeedSettings() {
   const [s, setS] = useState<SpeedSettings>(SPEED_DEFAULTS);
@@ -152,6 +153,8 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
           </button>
         </div>
       </div>
+
+      <TemplatesEditor templates={s.templates} onSave={(t) => onSave({ templates: t })} />
 
       {saving && <p className="text-xs flex items-center gap-1" style={sec}><Loader2 className="w-3 h-3 animate-spin" /> Saving…</p>}
       {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}

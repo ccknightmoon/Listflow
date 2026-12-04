@@ -81,6 +81,6 @@ describe("one-time bulk floor for live listings", () => {
   it("Batch upload asks for own-history prices and follows the floor %", () => {
     const page = readFileSync("src/app/batch-upload/page.tsx", "utf8");
     expect(page.match(/ownHistory: true/g)?.length).toBe(3);
-    expect(page).toContain("floorFromPercent(price, speed.floorPercent, cost)");
+    expect(page).toContain("floorFromPercent(price, floorPercentFor(speed, results[i]?.itemType), cost)");
   });
 });

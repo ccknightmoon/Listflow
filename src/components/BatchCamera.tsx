@@ -10,12 +10,21 @@
 // (<input capture>), with the same Next item / Done flow.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, ChevronRight, Check, X } from "lucide-react";
+import { Camera, ChevronRight, Check, X, Hash } from "lucide-react";
 import { Z } from "@/lib/z-layers";
+import { nextShotHint, shotChecklist } from "@/lib/camera-session";
 
 export interface CapturedShot {
-  /** JPEG data URL, longest side <= maxDimension. */
+  /** JPEG data URL, longest side <= maxDimension (legacy; empty when `blob` is set). */
   dataUrl: string;
+  /** Speed plan Phase 3: the JPEG as a Blob (no base64 copy in memory). */
+  blob?: Blob;
+  /**
+   * The SKU card for an item (kept out of the listing photos; its number
+   * becomes the SKU). "prev" = it ends the item just shot (card last),
+   * "next" = it starts the next item (card first).
+   */
+  card?: "prev" | "next";
   /** When it was taken (device clock, ms). */
   takenAt: number;
   /** First photo of a new item. */
@@ -45,9 +54,20 @@ export default function BatchCamera({ open, maxDimension, existingCount, maxPhot
   const [lastThumb, setLastThumb] = useState<string | null>(null);
   const [flash, setFlash] = useState(false);
   const nextIsNewItem = useRef(true);
+  // Shots of the current item that are real item photos (not its SKU card).
+  const [cardShot, setCardShot] = useState(false);
 
   const shotsThisSession = items.reduce((a, b) => a + b, 0);
   const atCap = existingCount >= maxPhotos;
+
+  // Keep the iPhone screen on while shooting (Wake Lock; ignored where unsupported).
+  useEffect(() => {
+    if (!open) return;
+    let lock: { release(): Promise<void> } | null = null;
+    const nav = navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<{ release(): Promise<void> }> } };
+    nav.wakeLock?.request("screen").then((l) => { lock = l; }).catch(() => {});
+    return () => { void lock?.release().catch(() => {}); };
+  }, [open]);
 
   const stop = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -91,7 +111,7 @@ export default function BatchCamera({ open, maxDimension, existingCount, maxPhot
     };
   }, [open, stop]);
 
-  const capture = useCallback(() => {
+  const capture = useCallback((card = false) => {
     const v = videoRef.current;
     if (!v || !v.videoWidth || atCap) return;
     const scale = Math.min(1, maxDimension / Math.max(v.videoWidth, v.videoHeight));
@@ -103,19 +123,38 @@ export default function BatchCamera({ open, maxDimension, existingCount, maxPhot
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.drawImage(v, 0, 0, w, h);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-    const newItem = nextIsNewItem.current;
-    nextIsNewItem.current = false;
-    onShot({ dataUrl, takenAt: Date.now(), newItem });
-    setItems((prev) => {
-      const next = [...prev];
-      next[next.length - 1] += 1;
-      return next;
-    });
-    setLastThumb(dataUrl);
+    const takenAt = Date.now();
+    const inItem = items[items.length - 1];
+    // A card shot after the item's photos ends that item; before any photo it
+    // starts the next one (Sel shoots it first or last -- both work).
+    const cardRole: "prev" | "next" | undefined = card ? (inItem > 0 ? "prev" : "next") : undefined;
+    const newItem = card ? false : nextIsNewItem.current;
+    if (!card) nextIsNewItem.current = false;
+    const done = (blob: Blob | null) => {
+      const dataUrl = blob ? "" : canvas.toDataURL("image/jpeg", 0.82);
+      canvas.width = 0;
+      onShot({ dataUrl, ...(blob ? { blob } : {}), takenAt, newItem, ...(cardRole ? { card: cardRole } : {}) });
+      if (blob) {
+        setLastThumb((prev) => { if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev); return URL.createObjectURL(blob); });
+      } else setLastThumb(dataUrl);
+    };
+    if (typeof canvas.toBlob === "function") canvas.toBlob(done, "image/jpeg", 0.82);
+    else done(null);
+    if (cardRole === "prev") {
+      // The card closed this item: the next photo starts a new one.
+      setItems((prev) => [...prev, 0]);
+      nextIsNewItem.current = true;
+    } else if (!card) {
+      setItems((prev) => {
+        const next = [...prev];
+        next[next.length - 1] += 1;
+        return next;
+      });
+    }
+    setCardShot(!!card);
     setFlash(true);
     window.setTimeout(() => setFlash(false), 120);
-  }, [atCap, maxDimension, onShot]);
+  }, [atCap, maxDimension, onShot, items]);
 
   const nextItem = useCallback(() => {
     // Only start a new item once the current one has a photo.
@@ -129,6 +168,7 @@ export default function BatchCamera({ open, maxDimension, existingCount, maxPhot
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === " " && mode === "live") { e.preventDefault(); capture(); }
+      else if ((e.key === "s" || e.key === "S") && mode === "live") { e.preventDefault(); capture(true); }
       else if (e.key === "n" || e.key === "N") { e.preventDefault(); nextItem(); }
       else if (e.key === "Escape") { e.preventDefault(); onClose(); }
     };
@@ -158,6 +198,14 @@ export default function BatchCamera({ open, maxDimension, existingCount, maxPhot
           <video ref={videoRef} playsInline muted className="max-w-full max-h-full object-contain" />
         )}
         {flash && <div className="absolute inset-0" style={{ background: "rgba(255,255,255,0.5)" }} />}
+        {mode === "live" && (
+          <div className="absolute top-2 left-2 right-2 flex flex-wrap gap-1 text-[11px]" data-testid="shot-checklist">
+            {shotChecklist(inItem).map((c) => (
+              <span key={c.label} className="px-2 py-0.5 rounded-full" style={{ background: c.done ? "rgba(46,125,50,0.85)" : "rgba(0,0,0,0.55)" }}>{c.done ? "✓ " : ""}{c.label}</span>
+            ))}
+            <span className="w-full mt-1 opacity-90">{cardShot ? "SKU card saved — it won't be a listing photo." : `Next: ${nextShotHint(inItem)}`}</span>
+          </div>
+        )}
         {mode === "starting" && <p className="absolute text-sm opacity-80">Starting camera…</p>}
         {mode === "fallback" && (
           <div className="px-6 text-center max-w-sm">
@@ -198,11 +246,23 @@ export default function BatchCamera({ open, maxDimension, existingCount, maxPhot
           ) : <span className="w-12 h-12" />}
           <span className="text-[11px] opacity-70 leading-tight">Remove extra shots<br />in the next step</span>
         </div>
-        <div className="flex justify-center">
+        <div className="flex justify-center items-center gap-3">
           {mode === "live" && (
             <button
               type="button"
-              onClick={capture}
+              onClick={() => capture(true)}
+              disabled={atCap}
+              aria-label="Shoot the SKU card"
+              className="rounded-full w-12 h-12 flex flex-col items-center justify-center text-[9px] font-bold disabled:opacity-40"
+              style={{ background: "rgba(255,255,255,0.2)" }}
+            >
+              <Hash className="w-4 h-4" />SKU
+            </button>
+          )}
+          {mode === "live" && (
+            <button
+              type="button"
+              onClick={() => capture()}
               disabled={atCap}
               aria-label="Take photo"
               className="w-[72px] h-[72px] rounded-full disabled:opacity-40"

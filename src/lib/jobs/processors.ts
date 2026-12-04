@@ -25,7 +25,7 @@ import { publishDraft, type PublishContext } from "@/lib/publish-draft";
 import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
 import { applyChunk, initialGroupingState, isGroupingDone, nextChunk, type GroupingState } from "./grouping-state";
 import type { Job, JobKind, JobStore, NewJob, Outcome } from "./types";
-import { parseSpeedSettings, defaultCostFor, AUTO_LIST_DELAY_MS, type SpeedSettings } from "@/lib/speed-settings";
+import { parseSpeedSettings, defaultCostFor, floorPercentFor, templateFor, applyTemplateSpecifics, AUTO_LIST_DELAY_MS, type SpeedSettings } from "@/lib/speed-settings";
 import { decidePrice, floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
 import { autoListGate } from "@/lib/auto-list";
 import { getListingReadiness } from "@/lib/listing-readiness";
@@ -143,14 +143,19 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
 
   const presets = deps.shippingPresets ? await deps.shippingPresets(userId).catch(() => PRESETS_DEFAULT) : PRESETS_DEFAULT;
   const speed = deps.speedSettings ? await deps.speedSettings(userId).catch(() => parseSpeedSettings(null)) : null;
-  const built = buildDraftPayload(analysis, r.pricing as PriceSuggestion | null, urls, presets);
+  const tpl = speed ? templateFor(speed, analysis.itemType) : null;
+  const built = buildDraftPayload(applyTemplateSpecifics(analysis, tpl), r.pricing as PriceSuggestion | null, urls, presets);
   // Speed plan: SKU from the item's card, default cost for its type, floor at
   // Settings % of the price (never under cost). Without speed settings
   // (older callers/tests) the payload is exactly as before.
   const sku = typeof job.input.sku === "string" && /^[A-Za-z0-9]{1,50}$/.test(job.input.sku) ? job.input.sku : undefined;
   const cost = speed ? defaultCostFor(speed, analysis.itemType) : null;
   const payload = speed
-    ? { ...built, ...(sku ? { customSku: sku } : {}), costBasis: cost, bestOfferFloor: floorFromPercent(built.suggestedPrice, speed.floorPercent, cost) }
+    ? {
+        ...built, ...(sku ? { customSku: sku } : {}), costBasis: cost,
+        bestOfferFloor: floorFromPercent(built.suggestedPrice, floorPercentFor(speed, analysis.itemType), cost),
+        ...(tpl?.storeCategoryId ? { storeCategoryId: tpl.storeCategoryId, storeCategoryName: tpl.storeCategoryName ?? null } : {}),
+      }
     : { ...built, ...(sku ? { customSku: sku } : {}) };
   let draftId: string;
   try {

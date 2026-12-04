@@ -18,6 +18,17 @@ export interface SpeedSettings {
   defaultCosts: Record<string, number>;
   /** One switch that stops every eBay-writing automation (offers, price drops, relists, bundles, auto-list, bulk floor). */
   automationsPaused: boolean;
+  /** Speed plan P3-2: per item type (tee, polo, jacket…), what is always the same. */
+  templates: Record<string, ItemTemplate>;
+}
+
+export interface ItemTemplate {
+  /** Floor % for this type (else the general one). */
+  floorPercent?: number;
+  storeCategoryId?: string;
+  storeCategoryName?: string;
+  /** Item specifics that are always the same for this type, e.g. Department: Men. Only fill empty ones. */
+  specifics?: Record<string, string>;
 }
 
 export const SPEED_DEFAULTS: SpeedSettings = {
@@ -28,6 +39,7 @@ export const SPEED_DEFAULTS: SpeedSettings = {
   autoListReady: false,
   defaultCosts: {},
   automationsPaused: false,
+  templates: {},
 };
 
 /** Undo window before an auto-listed item goes live. Not configurable (guardrail). */
@@ -66,6 +78,7 @@ export function parseSpeedSettings(raw: unknown): SpeedSettings {
     autoListReady: o.autoListReady === true,
     defaultCosts: parseCosts(o.defaultCosts),
     automationsPaused: o.automationsPaused === true,
+    templates: parseTemplates(o.templates),
   };
 }
 
@@ -95,6 +108,10 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
     if (typeof b.automationsPaused !== "boolean") return { error: "automationsPaused must be true or false." };
     values.automationsPaused = b.automationsPaused;
   }
+  if ("templates" in b) {
+    if (!b.templates || typeof b.templates !== "object" || Array.isArray(b.templates)) return { error: "Templates must be a list of item type → template." };
+    values.templates = parseTemplates(b.templates);
+  }
   if ("defaultCosts" in b) {
     if (!b.defaultCosts || typeof b.defaultCosts !== "object" || Array.isArray(b.defaultCosts)) return { error: "Default costs must be a list of item type → cost." };
     values.defaultCosts = parseCosts(b.defaultCosts);
@@ -110,4 +127,63 @@ export function defaultCostFor(s: Pick<SpeedSettings, "defaultCosts">, itemType:
   if (s.defaultCosts[k] !== undefined) return s.defaultCosts[k];
   const last = k.split(" ").pop()!;
   return s.defaultCosts[last] ?? null;
+}
+
+function parseTemplate(v: unknown): ItemTemplate | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const t: ItemTemplate = {};
+  const pct = Number(o.floorPercent);
+  if (o.floorPercent !== undefined && o.floorPercent !== null && o.floorPercent !== "" && Number.isFinite(pct)) t.floorPercent = Math.min(FLOOR_PERCENT_MAX, Math.max(FLOOR_PERCENT_MIN, Math.round(pct)));
+  if (typeof o.storeCategoryId === "string" && /^\d{1,20}$/.test(o.storeCategoryId)) {
+    t.storeCategoryId = o.storeCategoryId;
+    if (typeof o.storeCategoryName === "string") t.storeCategoryName = o.storeCategoryName.slice(0, 200);
+  }
+  if (o.specifics && typeof o.specifics === "object" && !Array.isArray(o.specifics)) {
+    const sp: Record<string, string> = {};
+    for (const [k, val] of Object.entries(o.specifics as Record<string, unknown>).slice(0, 20)) {
+      const name = k.trim().slice(0, 65);
+      const value = typeof val === "string" ? val.trim().slice(0, 65) : "";
+      if (name && value) sp[name] = value;
+    }
+    if (Object.keys(sp).length) t.specifics = sp;
+  }
+  return Object.keys(t).length ? t : null;
+}
+
+function parseTemplates(v: unknown): Record<string, ItemTemplate> {
+  const out: Record<string, ItemTemplate> = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [k, raw] of Object.entries(v as Record<string, unknown>).slice(0, 40)) {
+    const key = costKey(k);
+    const t = parseTemplate(raw);
+    if (key && t) out[key] = t;
+  }
+  return out;
+}
+
+/** Template for an item type (exact type, else its last word), or null. */
+export function templateFor(s: Pick<SpeedSettings, "templates">, itemType: unknown): ItemTemplate | null {
+  const k = costKey(itemType);
+  if (!k) return null;
+  return s.templates[k] ?? s.templates[k.split(" ").pop()!] ?? null;
+}
+
+/** Pure: an analysed item with its template's fixed specifics filled in (never overwrites what the AI read). */
+export function applyTemplateSpecifics<T extends { itemSpecifics?: Record<string, string[]> | null }>(r: T, t: ItemTemplate | null): T {
+  if (!t?.specifics) return r;
+  const cur = { ...(r.itemSpecifics ?? {}) };
+  let changed = false;
+  for (const [name, value] of Object.entries(t.specifics)) {
+    const have = cur[name];
+    if (have && have.some((x) => x.trim())) continue;
+    cur[name] = [value];
+    changed = true;
+  }
+  return changed ? { ...r, itemSpecifics: cur } : r;
+}
+
+/** Floor % for an item: its type's template, else the general setting. */
+export function floorPercentFor(s: Pick<SpeedSettings, "templates" | "floorPercent">, itemType: unknown): number {
+  return templateFor(s, itemType)?.floorPercent ?? s.floorPercent;
 }

@@ -22,6 +22,7 @@ import BatchTimingsPanel, { type PublishSpan } from "@/components/BatchTimingsPa
 import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueGroup, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
 import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
 import { splitHaulCost } from "@/lib/hauls";
+import { cardFor, finishedGroups, groupKey } from "@/lib/camera-session";
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -77,7 +78,7 @@ import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
 import { DECODE_CONCURRENCY, LISTING_MAX_DIM, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
 import { buildSkuGroups, inferCardPosition, isCleanSplit, skuSplitNotice, type Marker } from "@/lib/sku-markers";
-import { defaultCostFor, parseSpeedSettings, SPEED_DEFAULTS, type SpeedSettings } from "@/lib/speed-settings";
+import { applyTemplateSpecifics, defaultCostFor, floorPercentFor, parseSpeedSettings, SPEED_DEFAULTS, templateFor, type SpeedSettings } from "@/lib/speed-settings";
 import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
 import { attentionFields, autoListGate, countdown } from "@/lib/auto-list";
 import { AUTO_LIST_DELAY_MS } from "@/lib/speed-settings";
@@ -550,6 +551,9 @@ export default function BatchUploadPage() {
     sessionRef.current = newSession();
     aiSnapshots.current = {};
     touchedFields.current = {};
+    // A new batch: forget the camera's marks and early answers.
+    camCards.current = new Set(); camStarts.current = new Set(); camCardOwner.current = new Map();
+    camCardSku.current = {}; preAnalyzed.current = new Map(); camPhotos.current = [];
   }
   function touchField(i: number, f: ReviewField) {
     (touchedFields.current[i] ??= new Set()).add(f);
@@ -762,7 +766,7 @@ export default function BatchUploadPage() {
     if (customFloors[i] !== undefined) return customFloors[i];
     const price = parseMoneyText(priceTextFor(i, s));
     const cost = costs[i] ? parseMoneyText(costs[i]) : null;
-    return moneyText(floorFromPercent(price, speed.floorPercent, cost));
+    return moneyText(floorFromPercent(price, floorPercentFor(speed, results[i]?.itemType), cost));
   }
   function priceCheckFor(i: number, s?: PriceSuggestion) {
     const sug = s ?? suggestionFor(i);
@@ -1039,8 +1043,8 @@ export default function BatchUploadPage() {
       startSession();
     }
     sessionRef.current.photos++;
-    let blob: Blob | undefined;
-    try { blob = dataUrlToBlob(shot.dataUrl); } catch { blob = undefined; }
+    let blob: Blob | undefined = shot.blob;
+    if (!blob) { try { blob = dataUrlToBlob(shot.dataUrl); } catch { blob = undefined; } }
     const photo: SlotImage = {
       ...(blob ? { blob, previewUrl: trackUrl(URL.createObjectURL(blob)) } : { data: shot.dataUrl.split(",")[1], previewUrl: shot.dataUrl }),
       mediaType: "image/jpeg",
@@ -1048,9 +1052,87 @@ export default function BatchUploadPage() {
       fileTime: shot.takenAt,
     };
     setPhotos((prev) => [...prev, photo]);
-    if (shot.newItem) setNewItemStarts((prev) => new Set(prev).add(idx));
+    if (shot.newItem) { setNewItemStarts((prev) => new Set(prev).add(idx)); camStarts.current.add(idx); }
+    if (shot.card) {
+      // Speed plan Phase 3: the SKU card -- never a listing photo; its number becomes the SKU.
+      setManualDividers((prev) => new Set(prev).add(idx));
+      camCards.current.add(idx);
+      camCardOwner.current.set(idx, shot.card);
+      if (blob) void readCardSku(idx, blob);
+    }
     startBackgroundUploads([{ idx, photo }]);
+    preAnalyzeFinished(idx + 1, photo);
   }
+
+  // ---- Speed plan Phase 3: analyse while shooting ----
+  const camCards = useRef<Set<number>>(new Set());
+  const camStarts = useRef<Set<number>>(new Set());
+  const camCardOwner = useRef<Map<number, "prev" | "next">>(new Map());
+  const camCardSku = useRef<Record<number, string>>({});
+  // Results computed while the camera was still open, by groupKey.
+  const preAnalyzed = useRef<Map<string, Promise<{ results?: AiResult[]; error?: string }>>>(new Map());
+  const preLimiter = useRef(createLimiter(2));
+  const camPhotos = useRef<SlotImage[]>([]);
+
+  async function readCardSku(idx: number, blob: Blob) {
+    try {
+      const url = URL.createObjectURL(blob);
+      const t = await resizeFromDataUrl(url, THUMB_DIMENSION * 2, 0.7).finally(() => URL.revokeObjectURL(url));
+      const data = await apiFetch<{ markers?: { index: number; code: string }[] }>("/api/detect-item-dividers", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ images: [{ data: t.dataUrl.split(",")[1], mediaType: t.mediaType }] }),
+      });
+      const code = data.markers?.[0]?.code?.replace(/[^A-Za-z0-9]/g, "").slice(0, 50);
+      if (code) camCardSku.current[idx] = code;
+    } catch {
+      /* no SKU read: the item just stops for a look */
+    }
+  }
+
+  /** Items finished while shooting start their analysis now (2 at a time). */
+  function preAnalyzeFinished(total: number, newest?: SlotImage) {
+    if (newest) camPhotos.current[total - 1] = newest;
+    for (const g of finishedGroups(camCards.current, camStarts.current, total)) {
+      const key = groupKey(g);
+      if (preAnalyzed.current.has(key)) continue;
+      preAnalyzed.current.set(key, preLimiter.current.run(() => analyzeItem(g, camPhotos.current)));
+    }
+  }
+
+  // Camera "Done": once every shot has landed, group from the camera's own
+  // marks and (when every item has its SKU, or no cards were used) go
+  // straight to analysis -- items finished earlier are already analysed.
+  const [cameraFinishing, setCameraFinishing] = useState(false);
+  useEffect(() => {
+    if (!cameraFinishing || photos.length < photoCountRef.current) return;
+    const t = window.setTimeout(() => {
+      setCameraFinishing(false);
+      const total = photos.length;
+      autoTriedFor.current = total; // the camera's own marks decide; no card search needed
+      const raw = finishedGroups(camCards.current, camStarts.current, total, true);
+      if (!raw.length) return;
+      skuByPhoto.current = {};
+      let missing = 0;
+      for (const g of raw) {
+        const card = cardFor(g, camCardOwner.current);
+        const code = card !== null ? camCardSku.current[card] : undefined;
+        if (code) for (const idx of g) skuByPhoto.current[idx] = code;
+        else if (camCards.current.size) missing++;
+      }
+      const grouped = withCovers(raw, photos);
+      groupsRef.current = grouped;
+      setGroups(grouped);
+      setManualDividers(new Set());
+      setNewItemStarts(new Set());
+      if (missing === 0 && speed.autoStart) void handleAnalyzeBatch(grouped);
+      else {
+        setGroupingNotices([missing ? `${missing} item${missing === 1 ? "" : "s"} without a readable SKU card — check the groups, then Analyze.` : "Check the items, then Analyze."]);
+        setStep("review");
+      }
+    }, 300);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the last shot lands
+  }, [cameraFinishing, photos.length]);
 
   // Camera fallback (the phone's own camera, one shot at a time).
   async function addCameraFiles(files: File[], newItem: boolean) {
@@ -1649,7 +1731,7 @@ export default function BatchUploadPage() {
   // photos go by URL (keeps the request small); a photo whose upload isn't
   // done goes inline, but only up to MAX_PHOTOS_PER_ITEM of those so the
   // request stays under Vercel's body-size limit.
-  async function groupImagesForRequest(group: number[]) {
+  async function groupImagesForRequest(group: number[], photoList: SlotImage[] = photos) {
     const idxs = group.slice(0, MAX_ANALYSIS_PHOTOS);
     const urls = await Promise.all(idxs.map((idx) => waitForPhotoUrl(idx)));
     // Phase 1: more photos still uploading than fit inline? Give those
@@ -1663,10 +1745,10 @@ export default function BatchUploadPage() {
     for (let k = 0; k < idxs.length; k++) {
       const idx = idxs[k];
       if (urls[k]) out.push({ url: urls[k] });
-      else if (inline < MAX_PHOTOS_PER_ITEM && photos[idx]) {
-        const data = await photoBase64(photos[idx]);
+      else if (inline < MAX_PHOTOS_PER_ITEM && photoList[idx]) {
+        const data = await photoBase64(photoList[idx]);
         if (data) {
-          out.push({ data, mediaType: photos[idx].mediaType });
+          out.push({ data, mediaType: photoList[idx].mediaType });
           inline++;
         }
       }
@@ -1676,8 +1758,8 @@ export default function BatchUploadPage() {
 
   // One analyze-batch call for one item, retried after a pause when
   // OpenAI rate-limited it (the server already backed off once inside).
-  async function analyzeItem(group: number[]): Promise<{ results?: AiResult[]; error?: string }> {
-    const images = await groupImagesForRequest(group);
+  async function analyzeItem(group: number[], photoList?: SlotImage[]): Promise<{ results?: AiResult[]; error?: string }> {
+    const images = await groupImagesForRequest(group, photoList);
     for (let attempt = 1; ; attempt++) {
       const start = Date.now();
       let data: { results?: AiResult[]; error?: string };
@@ -1915,10 +1997,17 @@ export default function BatchUploadPage() {
     const est = estimateShipping(result.itemType, result.size, result.material);
     setHeavyItems((prev) => ({ ...prev, [i]: est.isHeavy }));
     if (est.isHeavy) setShippingCosts((prev) => ({ ...prev, [i]: String(est.cost) }));
-    const one: AiResult[] = [];
-    one[i] = result;
-    keywordSuggestAll(one);
-    void aiSuggestStoreCategoriesForAll(one);
+    const tpl = templateFor(speed, result.itemType);
+    if (tpl?.storeCategoryId) {
+      // Template shelf wins over the keyword guess (Sel's own rule for this type).
+      const c = storeCategories.find((x) => x.id === tpl.storeCategoryId) ?? { id: tpl.storeCategoryId, name: tpl.storeCategoryName ?? "", path: tpl.storeCategoryName ?? "" };
+      setStoreCategoryChoice((prev) => (prev[i] ? prev : { ...prev, [i]: c }));
+    } else {
+      const one: AiResult[] = [];
+      one[i] = result;
+      keywordSuggestAll(one);
+      void aiSuggestStoreCategoriesForAll(one);
+    }
     void pricingLimiter.current.run(() => fetchOnePricing(result, i));
   }
 
@@ -2010,13 +2099,19 @@ export default function BatchUploadPage() {
 
     async function analyzeOne(i: number) {
       if (handedOff.current.has(i)) return;
-      const data = await analyzeItem(groups[i]);
+      // Analysed while the camera was still open? Use that answer (speed plan Phase 3).
+      const early = preAnalyzed.current.get(groupKey(groups[i]));
+      if (early) preAnalyzed.current.delete(groupKey(groups[i]));
+      const earlyData = early ? await early.catch(() => null) : null;
+      const data = earlyData?.results?.[0] && !earlyData.results[0].error ? earlyData : await analyzeItem(groups[i]);
       // Handed to the server while this was running: the server's copy wins.
       if (handedOff.current.has(i)) return;
 
-      const result: AiResult = !data.results
+      const raw: AiResult = !data.results
         ? { itemType: "", brand: "", color: "", size: "", condition: "Good - minor flaws", flaws: "", suggestedTitle: "", error: data.error || "Analysis failed" }
         : data.results[0];
+      // Speed plan P3-2: the item type's template fills specifics that are always the same.
+      const result: AiResult = raw.error ? raw : applyTemplateSpecifics(raw, templateFor(speed, raw.itemType));
       allResults[i] = result;
 
       // Reveal this item the moment it's done rather than waiting for the
@@ -3200,7 +3295,7 @@ export default function BatchUploadPage() {
             maxPhotos={MAX_PHOTOS}
             onShot={addCameraShot}
             onFiles={(files, newItem) => void addCameraFiles(files, newItem)}
-            onClose={() => setCameraOpen(false)}
+            onClose={() => { setCameraOpen(false); if (camStarts.current.size || camCards.current.size) setCameraFinishing(true); }}
           />
 
           <PhotoDropZone onFiles={(files) => void handleFilesSelected(files)} label="Drop photos to add them to this batch">
@@ -4346,12 +4441,12 @@ export default function BatchUploadPage() {
                     onPriceChange={(v) => { markEdited(i); setCustomPrices((prev) => ({ ...prev, [i]: v })); }}
                     onFloorChange={(v) => { markEdited(i); setCustomFloors((prev) => ({ ...prev, [i]: v })); }}
                     suggestedPrice={suggestion.suggestedPrice > 0 ? suggestion.suggestedPrice : null}
-                    suggestedFloor={floorFromPercent(suggestion.suggestedPrice > 0 ? suggestion.suggestedPrice : null, speed.floorPercent) ?? defaultFloorFor(suggestion.suggestedPrice, suggestion.floorPrice)}
+                    suggestedFloor={floorFromPercent(suggestion.suggestedPrice > 0 ? suggestion.suggestedPrice : null, floorPercentFor(speed, result.itemType)) ?? defaultFloorFor(suggestion.suggestedPrice, suggestion.floorPrice)}
                     disabled={locked}
                   />
                   <div className="flex items-baseline gap-2 mb-2 flex-wrap">
                     {(suggestion as AutopilotPrice).priceSourceLabel && (
-                      <p className="text-xs text-[var(--text-tertiary)]" data-testid="price-source">{(suggestion as AutopilotPrice).priceSourceLabel} · floor {speed.floorPercent}%</p>
+                      <p className="text-xs text-[var(--text-tertiary)]" data-testid="price-source">{(suggestion as AutopilotPrice).priceSourceLabel} · floor {floorPercentFor(speed, result.itemType)}%</p>
                     )}
                     {(suggestion as AutopilotPrice).priceWarning && (
                       <p className="text-xs" style={{ color: "var(--warning, #b7791f)" }} data-testid="price-warning">{(suggestion as AutopilotPrice).priceWarning}</p>
