@@ -1,4 +1,4 @@
--- 054 Speed plan Phase 1 (NOT APPLIED yet -- additive, idempotent).
+-- 054 Speed plan Phase 1 (APPLIED to live Supabase on Dec 4, 2026 -- additive, idempotent; verified: column present, 0 rows set).
 -- * app_settings.speed_settings jsonb -- null = defaults (src/lib/speed-settings.ts):
 --     skuCardMode "auto" (SKU-card split ON: first or last photo), skuCardStats (learned habit),
 --     autoStart true, floorPercent 80, autoListReady false, defaultCosts {}.
