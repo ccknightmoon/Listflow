@@ -349,4 +349,51 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
       expect(server.drafts.size).toBe(3);
     }, 60_000);
   }
+
+  // ---- phone locks mid-batch (Phase 2 hand-off) ----
+  it("phone locked mid-analysis: unfinished items go to the server once (beacon), the page never saves them too", async () => {
+    start({ queue: true, analyzeMs: 700 });
+    setPendingPhotos("batch", batchFiles(12, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 1 && server.count("/api/analyze-batch") >= 6, "analysis under way");
+    await settle(20, 5);
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await until(() => server.jobs.some((j) => j.kind === "analyze"), "items handed to the server");
+    const handed = server.jobs.filter((j) => j.kind === "analyze");
+    const pageDraftsAtHide = server.drafts.size;
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await settle(50, 60); // in-page answers for handed items arrive now and must be ignored
+    expect(handed.length).toBeGreaterThan(0);
+    expect(new Set(handed.map((j) => j.item_key)).size).toBe(handed.length); // once each
+    expect(handed.every((j) => ((j.input as { photoUrls: string[] }).photoUrls ?? []).every((u) => !/CARD/.test(u)))).toBe(true);
+    expect(handed.every((j) => /^\d+$/.test(String((j.input as { sku?: string }).sku)))).toBe(true); // the card's SKU travels along
+    // Page drafts + server items = every item exactly once.
+    expect(server.drafts.size + handed.length).toBe(12);
+    expect(server.drafts.size).toBeGreaterThanOrEqual(pageDraftsAtHide);
+    // Hiding again doesn't hand the same items over twice.
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await settle(20, 5);
+    expect(server.jobs.filter((j) => j.kind === "analyze").length).toBe(handed.length);
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+  }, 60_000);
+
+  // ---- templates (Settings -> Listing speed) ----
+  it("templates: the item type's fixed specifics fill empty ones (AI wins) and its floor % sets the floor", async () => {
+    start({ speed: { autoStart: true, templates: { "t-shirt": { floorPercent: 70, specifics: { Department: "Unisex Adults", Theme: "Sports" } } } } });
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 2, "2 drafts");
+    await click(buttons(/^List all/i)[0], "List all");
+    await until(() => server.ebayListings.size >= 2, "listed");
+    for (const d of savedDrafts()) {
+      const blob = JSON.stringify(d);
+      expect(blob).toMatch(/"Theme":\["Sports"\]/); // empty -> filled from the template
+      expect(blob).toMatch(/"Department":\["Men"\]/); // the AI's reading wins
+      expect(Number(d.bestOfferFloor ?? d.best_offer_floor)).toBe(16.99); // 70% of 24.99, down to .99 (the default 80% would be 19.99)
+    }
+  }, 60_000);
 });
+
