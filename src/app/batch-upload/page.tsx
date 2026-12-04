@@ -74,6 +74,8 @@ import { pickCover, withCoverFirst } from "@/lib/photo-enhance";
 import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
 import { DECODE_CONCURRENCY, LISTING_MAX_DIM, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
+import { buildSkuGroups, inferCardPosition, isCleanSplit, skuSplitNotice, type Marker } from "@/lib/sku-markers";
+import { parseSpeedSettings, SPEED_DEFAULTS, type SpeedSettings } from "@/lib/speed-settings";
 
 interface SlotImage {
   /**
@@ -215,6 +217,8 @@ const UPLOAD_WAIT_MS = 20_000;
 // Items analyzed at once (was 3). analyze-batch backs off on OpenAI rate
 // limits, and the page retries a rate-limited item up to twice more.
 const ANALYSIS_CONCURRENCY = 6;
+/** Price lookups at once (eBay Browse API limits). */
+const PRICING_CONCURRENCY = 3;
 const ANALYSIS_RATE_LIMIT_RETRIES = 2;
 const GROUPING_CHUNK_SIZE = 15;
 // Past this many photos, AI grouping alone needs 5+ sequential chunks
@@ -285,36 +289,6 @@ function resizeFromDataUrl(
   });
 }
 
-// Builds groups from AI-detected number-marker photos (Settings -> "Batch
-// upload: item dividers" -> On). The marker photo itself is a throwaway
-// (a card/tag/bag shot, not the item), so unlike a manual divider it is
-// EXCLUDED from the group it closes rather than kept as that item's last
-// photo -- see /api/detect-item-dividers. Also returns which group (by
-// index into the returned array) each marker's code belongs to, so the
-// caller can pre-fill that item's SKU field.
-function buildGroupsFromMarkers(
-  markers: { index: number; code: string }[],
-  totalPhotos: number
-): { groups: number[][]; skuByGroupIndex: Record<number, string> } {
-  const sorted = [...markers].sort((a, b) => a.index - b.index);
-  const groups: number[][] = [];
-  const skuByGroupIndex: Record<number, string> = {};
-  let start = 0;
-  for (const marker of sorted) {
-    const d = marker.index;
-    if (d < start || d >= totalPhotos) continue;
-    if (d > start) {
-      groups.push(Array.from({ length: d - start }, (_, k) => start + k));
-      skuByGroupIndex[groups.length - 1] = marker.code;
-    }
-    start = d + 1;
-  }
-  if (start < totalPhotos) {
-    groups.push(Array.from({ length: totalPhotos - start }, (_, k) => start + k));
-  }
-  return { groups, skuByGroupIndex };
-}
-
 export default function BatchUploadPage() {
   const router = useRouter();
   const shippingPresets = useShippingPresets();
@@ -349,6 +323,11 @@ export default function BatchUploadPage() {
   const photosForRetry = useRef<SlotImage[]>([]);
   useEffect(() => { photosForRetry.current = photos; }, [photos]);
   const [groups, setGroups] = useState<number[][]>([]);
+  // Latest groups for async work started before React re-renders (auto-start).
+  const groupsRef = useRef<number[][]>([]);
+  useEffect(() => { groupsRef.current = groups; }, [groups]);
+  // SKU read from each item's card, by photo (survives merges/reorders in review).
+  const skuByPhoto = useRef<Record<number, string>>({});
   // Full-screen photo viewer (tap any photo).
   const [viewer, setViewer] = useState<{ photos: string[]; index: number } | null>(null);
   const openViewer = (list: string[], index: number) => { if (list.length) setViewer({ photos: list, index: Math.max(0, Math.min(index, list.length - 1)) }); };
@@ -448,6 +427,11 @@ export default function BatchUploadPage() {
   // Settings -> "Batch upload: item dividers" -> On. Fetched once on
   // mount; see /api/detect-item-dividers and buildGroupsFromMarkers above.
   const [autoDetectDividers, setAutoDetectDividers] = useState(false);
+  // Speed plan settings (migration 054). The SKU-card split is ON by default
+  // (first or last photo of each item); "off" in Settings restores the old
+  // behaviour, where only the legacy "item dividers" switch turned it on.
+  const [speed, setSpeed] = useState<SpeedSettings>(SPEED_DEFAULTS);
+  const skuCardsOn = speed.skuCardMode !== "off" || autoDetectDividers;
   // Settings -> "Store category suggestions" -> AI suggestions. Fetched
   // once on mount, same as autoDetectDividers above. The free keyword
   // match (matchStoreCategoryByKeyword) always runs regardless of this --
@@ -848,6 +832,10 @@ export default function BatchUploadPage() {
   const [ebayConnected, setEbayConnected] = useState<boolean | null>(null);
 
   useEffect(() => {
+    fetch("/api/settings/speed")
+      .then((r) => r.json())
+      .then((data: { settings?: unknown }) => setSpeed(parseSpeedSettings(data?.settings)))
+      .catch(() => {});
     fetch("/api/settings")
       .then((r) => r.json())
       .then((data) => {
@@ -1285,7 +1273,9 @@ export default function BatchUploadPage() {
     return { data: dataUrl.split(",")[1], mediaType };
   }
 
-  async function handleGroupPhotos() {
+  // auto: the speed-plan auto-start -- only the SKU-card split runs; with no
+  // cards found it quietly goes back to the upload screen (Group as before).
+  async function handleGroupPhotos(opts: { auto?: boolean } = {}): Promise<{ groups: number[][]; clean: boolean } | null> {
     setError(null);
 
     // Manual dividers are the most explicit signal available -- if the
@@ -1301,7 +1291,7 @@ export default function BatchUploadPage() {
       setNewItemStarts(new Set());
       setGroups(withCovers(finalGroups, photos));
       setStep("review");
-      return;
+      return null;
     }
 
     setStep("grouping");
@@ -1311,7 +1301,7 @@ export default function BatchUploadPage() {
       // Camera-roll times: group by the pauses between shots -- free for
       // clear pauses, AI only for the unclear ones (thumbnails made only
       // for those). Divider-shot detection, when on, goes first (below).
-      if (!autoDetectDividers && (await tryTimeGrouping(makeThumb))) return;
+      if (!skuCardsOn && (await tryTimeGrouping(makeThumb))) return null;
 
       const thumbnails: Thumbnail[] = await mapLimit(photos, COMPRESS_CONCURRENCY,
         async (p) => {
@@ -1326,8 +1316,9 @@ export default function BatchUploadPage() {
 
       const totalPhotos = thumbnails.length;
 
-      if (autoDetectDividers) {
-        // Settings -> "Batch upload: item dividers" -> On. Each chunk is
+      if (skuCardsOn) {
+        if (opts.auto) setGroupingProgress("Finding SKU cards — photos keep uploading meanwhile…");
+        // SKU cards (speed plan P1-1: ON by default; first or last photo). Each chunk is
         // an independent per-photo classification (unlike the
         // similarity-grouping chunks below, no group can straddle a
         // chunk boundary), so chunks are safe to run concurrently instead
@@ -1363,13 +1354,36 @@ export default function BatchUploadPage() {
         const markers = chunkMarkers.flat();
 
         if (markers.length > 0) {
-          const { groups: finalMarkerGroups, skuByGroupIndex } = buildGroupsFromMarkers(markers, totalPhotos);
-          setGroups(withCovers(finalMarkerGroups, photos));
-          if (Object.keys(skuByGroupIndex).length > 0) {
-            setCustomSkus((prev) => ({ ...prev, ...skuByGroupIndex }));
+          // Cards open or close their items? Settings, then the batch itself
+          // (a card at the very start/end, shot timing), then Sel's habit.
+          const decision = inferCardPosition(markers as Marker[], totalPhotos, {
+            mode: speed.skuCardMode,
+            times: groupingTimes(photos) ?? undefined,
+            stats: speed.skuCardStats,
+          })!;
+          const split = buildSkuGroups(markers as Marker[], totalPhotos, decision.position);
+          const finalMarkerGroups = withCovers(split.groups, photos);
+          skuByPhoto.current = {};
+          split.groups.forEach((g, k) => {
+            const code = split.skuByGroupIndex[k];
+            if (code) for (const idx of g) skuByPhoto.current[idx] = code;
+          });
+          groupsRef.current = finalMarkerGroups;
+          setGroups(finalMarkerGroups);
+          if (Object.keys(split.skuByGroupIndex).length > 0) {
+            setCustomSkus((prev) => ({ ...prev, ...split.skuByGroupIndex }));
+          }
+          setGroupingNotices([skuSplitNotice(split, decision)]);
+          if (decision.reason === "structure" || decision.reason === "timing") {
+            void fetch("/api/settings/speed", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cardPosition: decision.position }) }).catch(() => {});
           }
           setStep("review");
-          return;
+          return { groups: finalMarkerGroups, clean: isCleanSplit(split) };
+        }
+        // Auto-start found no SKU cards: back to the upload screen, nothing changed.
+        if (opts.auto) {
+          setStep("upload");
+          return null;
         }
         // Setting is on but this batch had no marker photos -- fall
         // through to AI-similarity grouping below instead of leaving the
@@ -1377,7 +1391,7 @@ export default function BatchUploadPage() {
       }
 
       // (Divider shots on but none found:) group by the pauses between shots.
-      if (autoDetectDividers && (await tryTimeGrouping(async (idx) => thumbnails[idx]))) return;
+      if (skuCardsOn && (await tryTimeGrouping(async (idx) => thumbnails[idx]))) return null;
 
       const finalGroups: number[][] = [];
       let pending: number[] = [];
@@ -1452,9 +1466,12 @@ export default function BatchUploadPage() {
       setGroupingNotices(groupingNoticeLines(finalGroups, autoPlacedGlobal, duplicateGlobal, anyUnusable));
       setAutoPlacedPhotos(new Set(autoPlacedGlobal));
       setStep("review");
+      return null;
     } catch (err) {
-      setError((err as Error).message);
+      // Auto-start never shows an error for a quiet background try.
+      if (!opts.auto) setError((err as Error).message);
       setStep("upload");
+      return null;
     } finally {
       setGroupingProgress("");
       recordSpan(timingsRef.current, "grouping", groupingStart, Date.now(), photos.length);
@@ -1829,7 +1846,42 @@ export default function BatchUploadPage() {
     }
   }
 
-  async function handleAnalyzeBatch() {
+  // Speed plan P1-2 auto-start: a moment after photos are picked (while they
+  // are still uploading), look for SKU cards; a clean split (every item has
+  // its own SKU, none oversized) goes straight to analysis -- no "Group" and
+  // no "Analyze" tap. Anything less stops on the groups screen as before.
+  // Settings: SKU card Off, or "Start analysing by itself" off, = old flow.
+  const autoTriedFor = useRef(0);
+  useEffect(() => {
+    if (step !== "upload" || photos.length === 0 || !skuCardsOn || !speed.autoStart) return;
+    if (anyManualMarks || cameraOpen || recoveredBatch !== false || handoff) return;
+    if (autoTriedFor.current === photos.length) return;
+    const t = window.setTimeout(() => {
+      autoTriedFor.current = photos.length;
+      void handleGroupPhotos({ auto: true }).then((r) => (r?.clean ? handleAnalyzeBatch(r.groups) : undefined));
+    }, 1500);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-armed only by the photo count / switches
+  }, [photos.length, step, skuCardsOn, speed.autoStart, anyManualMarks, cameraOpen, recoveredBatch, handoff]);
+
+  // One analysed item -> its shipping estimate, store shelf (free keyword
+  // match, then AI if on) and price lookup, right away (speed plan P1-2).
+  // Pricing is still at most PRICING_CONCURRENCY at once (eBay Browse limits).
+  const pricingLimiter = useRef(createLimiter(PRICING_CONCURRENCY));
+  function finishItem(result: AiResult, i: number) {
+    const est = estimateShipping(result.itemType, result.size, result.material);
+    setHeavyItems((prev) => ({ ...prev, [i]: est.isHeavy }));
+    if (est.isHeavy) setShippingCosts((prev) => ({ ...prev, [i]: String(est.cost) }));
+    const one: AiResult[] = [];
+    one[i] = result;
+    keywordSuggestAll(one);
+    void aiSuggestStoreCategoriesForAll(one);
+    void pricingLimiter.current.run(() => fetchOnePricing(result, i));
+  }
+
+  // groupsArg: the auto-start passes the groups it just made (state hasn't re-rendered yet).
+  async function handleAnalyzeBatch(groupsArg?: number[][]) {
+    const groups = groupsArg ?? groupsRef.current ?? [];
     setError(null);
     // A different set of items than the last analysis (or the first run on
     // this page): start every per-item field from scratch. Re-analyzing the
@@ -1844,6 +1896,14 @@ export default function BatchUploadPage() {
       setSaveStatus({});
     }
     analyzedGroups.current = groups.map((g) => [...g]);
+    // SKUs read from the cards (resetPerItemState above clears per-item
+    // fields; before the speed plan that silently dropped them too).
+    const cardSkus: Record<number, string> = {};
+    groups.forEach((g, i) => {
+      const code = g.map((idx) => skuByPhoto.current[idx]).find(Boolean);
+      if (code) cardSkus[i] = code;
+    });
+    if (Object.keys(cardSkus).length) setCustomSkus((prev) => ({ ...cardSkus, ...prev }));
     setBatchCancelled(false);
     setBatchPaused(false);
     cancelRef.current = false;
@@ -1903,6 +1963,9 @@ export default function BatchUploadPage() {
 
       doneCount++;
       setAnalyzingProgress({ done: doneCount, total: groups.length });
+      // Speed plan P1-2: finish this item now (shipping estimate, shelf,
+      // price) instead of waiting for the slowest item in the batch.
+      if (!result.error && !result.pending) finishItem(result, i);
     }
 
     try {
@@ -1934,29 +1997,7 @@ export default function BatchUploadPage() {
         );
       }
 
-      // Auto-fill shipping tier AND an actual estimated dollar cost per item
-      // from the AI-detected item type/size/material instead of leaving
-      // every item on the manual default.
-      setHeavyItems((prev) => {
-        const next = { ...prev };
-        allResults.forEach((r, i) => {
-          if (!r.error) next[i] = estimateShipping(r.itemType, r.size, r.material).isHeavy;
-        });
-        return next;
-      });
-      setShippingCosts((prev) => {
-        const next = { ...prev };
-        allResults.forEach((r, i) => {
-          if (!r.error) {
-            const est = estimateShipping(r.itemType, r.size, r.material);
-            if (est.isHeavy) next[i] = String(est.cost);
-          }
-        });
-        return next;
-      });
-      keywordSuggestAll(allResults);
-      fetchPricingForAll(allResults);
-      void aiSuggestStoreCategoriesForAll(allResults);
+      // Shipping estimate, store shelf and price already ran per item (finishItem).
     } catch (err) {
       // Each item already catches and records its own failure inside
       // analyzeOne, so this only fires for something unexpected outside
@@ -1973,8 +2014,7 @@ export default function BatchUploadPage() {
   // per item. Firing all of them at once for a large batch — unlike the
   // deliberately sequential, rate-limit-aware AI analysis pass — risked
   // bursting well past what eBay's Browse API tolerates. Cap how many run
-  // concurrently instead.
-  const PRICING_CONCURRENCY = 3;
+  // concurrently instead (pricingLimiter, PRICING_CONCURRENCY).
 
   async function fetchOnePricing(result: AiResult, i: number) {
     return timed(timingsRef.current, "pricing", () => fetchOnePricingInner(result, i)).finally(bumpTimings);
@@ -1982,7 +2022,7 @@ export default function BatchUploadPage() {
   // A small copy of the item's first photo is enough for eBay's image search
   // (never the full 1600 px photo, and never a base64 copy kept in memory).
   async function pricingImageFor(i: number): Promise<string | undefined> {
-    const first = (groups[i] ?? [])[0];
+    const first = (groupsRef.current[i] ?? groups[i] ?? [])[0];
     if (first === undefined || !photos[first]) return undefined;
     return makeThumb(first, 512).then((t) => t.data).catch(() => undefined);
   }
@@ -2012,23 +2052,6 @@ export default function BatchUploadPage() {
     } catch {
       // leave pricing unset — the UI already falls back to the mock estimate
     }
-  }
-
-  async function fetchPricingForAll(allResults: AiResult[]) {
-    const queue = allResults
-      .map((result, i) => ({ result, i }))
-      .filter(({ result }) => !result.error && !result.pending);
-
-    let cursor = 0;
-    async function worker() {
-      while (cursor < queue.length) {
-        const { result, i } = queue[cursor++];
-        await fetchOnePricing(result, i);
-      }
-    }
-    await Promise.all(
-      Array.from({ length: Math.min(PRICING_CONCURRENCY, queue.length) }, () => worker())
-    );
   }
 
   function handleRetryPricing(index: number) {
@@ -3069,7 +3092,7 @@ export default function BatchUploadPage() {
                   );
                 })}
               </div>
-              <button onClick={handleGroupPhotos} className="btn btn-primary w-full" disabled={!!handoff}>
+              <button onClick={() => void handleGroupPhotos()} className="btn btn-primary w-full" disabled={!!handoff}>
                 <Sparkles className="w-4 h-4" />
                 {anyManualMarks ? "Split into items" : "Group photos into items"}
               </button>
@@ -3310,7 +3333,7 @@ export default function BatchUploadPage() {
             Add empty group
           </button>
 
-          <button onClick={handleAnalyzeBatch} className="btn btn-primary w-full" disabled={!!handoff}>
+          <button onClick={() => void handleAnalyzeBatch()} className="btn btn-primary w-full" disabled={!!handoff}>
             <Sparkles className="w-4 h-4" />
             Analyze & price all items
           </button>

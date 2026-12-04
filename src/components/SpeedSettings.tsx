@@ -1,0 +1,166 @@
+"use client";
+
+// Settings -> "Listing speed" (speed plan, migration 054, /api/settings/speed).
+// SKU card split (ON by default: first or last photo), start analysing by
+// itself, default Best Offer floor %, auto-list Ready items (OFF), and an
+// optional default cost per item type (blank = none; never needed to list).
+import { useCallback, useEffect, useState } from "react";
+import { Loader2, Plus, Trash2 } from "lucide-react";
+import { Row } from "@/components/V3Settings";
+import { learnedPosition, type SkuCardMode } from "@/lib/sku-markers";
+import { parseSpeedSettings, SPEED_DEFAULTS, costKey, type SpeedSettings } from "@/lib/speed-settings";
+import { confirmAction } from "@/lib/confirm";
+
+export function useSpeedSettings() {
+  const [s, setS] = useState<SpeedSettings>(SPEED_DEFAULTS);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    fetch("/api/settings/speed")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j?.settings && setS(parseSpeedSettings(j.settings)))
+      .catch(() => {});
+  }, []);
+  const save = useCallback(async (patch: Partial<SpeedSettings>) => {
+    const prev = s;
+    setS((x) => ({ ...x, ...patch }));
+    setMsg(null);
+    setSaving(true);
+    const r = await fetch("/api/settings/speed", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }).catch(() => null);
+    const j = r ? await r.json().catch(() => null) : null;
+    setSaving(false);
+    if (!r?.ok) {
+      setS(prev);
+      setMsg(j?.error ?? "Couldn't save.");
+      return false;
+    }
+    if (j?.settings) setS(parseSpeedSettings(j.settings));
+    return true;
+  }, [s]);
+  return { s, save, msg, saving };
+}
+
+const MODES: Array<{ mode: SkuCardMode; title: string; sub: string }> = [
+  { mode: "auto", title: "Automatic (recommended)", sub: "Finds your SKU card whether it's the first or the last photo of each item, and learns which you usually do." },
+  { mode: "first", title: "Card is the first photo", sub: "Each card starts a new item." },
+  { mode: "last", title: "Card is the last photo", sub: "Each card ends its item." },
+  { mode: "off", title: "Off", sub: "No card search; photos are grouped by when they were taken, or by AI." },
+];
+
+export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings; onSave: (p: Partial<SpeedSettings>) => void | Promise<unknown>; msg?: string | null; saving?: boolean }) {
+  const learned = learnedPosition(s.skuCardStats);
+  const [floor, setFloor] = useState(String(s.floorPercent));
+  const [newType, setNewType] = useState("");
+  const [newCost, setNewCost] = useState("");
+  const costs = Object.entries(s.defaultCosts).sort((a, b) => a[0].localeCompare(b[0]));
+  const sec = { color: "var(--text-secondary)" };
+  return (
+    <div className="flex flex-col gap-4 text-sm" data-testid="speed-settings">
+      <div className="flex flex-col gap-1.5">
+        <p className="font-medium">SKU card photo</p>
+        <p className="text-xs" style={sec}>Shoot a numbered card with each item: Listflow splits the items at the cards, fills in the SKU and keeps the card out of the listing photos.</p>
+        <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="SKU card photo">
+          {MODES.map((m) => (
+            <button
+              key={m.mode}
+              type="button"
+              role="radio"
+              aria-checked={s.skuCardMode === m.mode}
+              onClick={() => void onSave({ skuCardMode: m.mode })}
+              className="text-left rounded-lg border px-3 py-2"
+              style={{ borderColor: s.skuCardMode === m.mode ? "var(--accent)" : "var(--border)", background: s.skuCardMode === m.mode ? "var(--accent-soft, transparent)" : undefined }}
+            >
+              <span className="block font-medium">{m.title}</span>
+              <span className="block text-xs" style={sec}>{m.sub}</span>
+            </button>
+          ))}
+        </div>
+        {s.skuCardMode === "auto" && (
+          <p className="text-xs" style={sec}>
+            {learned ? `Learned: your card is usually the ${learned} photo.` : `Still learning (${s.skuCardStats.first + s.skuCardStats.last} batch${s.skuCardStats.first + s.skuCardStats.last === 1 ? "" : "es"} seen).`}
+          </p>
+        )}
+      </div>
+
+      <Row
+        title="Start analysing by itself"
+        sub="When every item has its own SKU card, analysis starts right after you pick the photos (while they upload) — no Group or Analyze taps. Anything unclear still stops so you can check the groups."
+        checked={s.autoStart}
+        onChange={(v) => void onSave({ autoStart: v })}
+      />
+
+      <div className="flex flex-col gap-1">
+        <label className="font-medium" htmlFor="floor-pct">Default lowest offer (Best Offer floor)</label>
+        <p className="text-xs" style={sec}>Every new item gets a floor at this % of its price (offers below it are declined by eBay automatically). You can change it on any item.</p>
+        <div className="flex items-center gap-2">
+          <input id="floor-pct" className="input w-20" inputMode="numeric" value={floor} onChange={(e) => setFloor(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))} />
+          <span>% of price</span>
+          <button type="button" className="btn text-xs py-1 px-2" disabled={saving || floor === String(s.floorPercent)} onClick={() => void onSave({ floorPercent: Number(floor) })}>Save</button>
+        </div>
+      </div>
+
+      <Row
+        title="Auto-list Ready items (10-minute Undo)"
+        sub="Items that pass every check AND eBay's own check are listed by themselves after 10 minutes, unless you tap Undo. Off by default — turn on after a batch you've checked by hand."
+        checked={s.autoListReady}
+        onChange={(v) => {
+          if (!v) return void onSave({ autoListReady: false });
+          void confirmAction({ title: "Auto-list Ready items?", message: "Only items that pass every Listflow check and eBay's own check are listed, after a 10-minute window where you can Undo. Anything flagged still waits for you.", confirmLabel: "Turn on" }).then((ok) => ok && onSave({ autoListReady: true }));
+        }}
+      />
+
+      <div className="flex flex-col gap-1.5">
+        <p className="font-medium">Default cost by item type (optional)</p>
+        <p className="text-xs" style={sec}>Blank is fine — cost never blocks listing. When set, new items of that type get it, so profit numbers fill in by themselves. Without it you&apos;ll see “add costs for profit”.</p>
+        {costs.length > 0 && (
+          <ul className="flex flex-col gap-1">
+            {costs.map(([type, cost]) => (
+              <li key={type} className="flex items-center gap-2">
+                <span className="flex-1">{type}</span>
+                <span className="tabular-nums">${cost.toFixed(2)}</span>
+                <button type="button" aria-label={`Remove ${type}`} className="btn text-xs py-1 px-2" onClick={() => { const next = { ...s.defaultCosts }; delete next[type]; void onSave({ defaultCosts: next }); }}>
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex items-center gap-2">
+          <input className="input flex-1" placeholder="Item type, e.g. t-shirt" value={newType} onChange={(e) => setNewType(e.target.value)} />
+          <input className="input w-20" placeholder="$" inputMode="decimal" value={newCost} onChange={(e) => setNewCost(e.target.value.replace(/[^0-9.]/g, ""))} />
+          <button
+            type="button"
+            className="btn text-xs py-1 px-2"
+            disabled={!costKey(newType) || !(Number(newCost) >= 0) || newCost === ""}
+            onClick={() => {
+              const k = costKey(newType);
+              if (!k) return;
+              void Promise.resolve(onSave({ defaultCosts: { ...s.defaultCosts, [k]: Number(newCost) } })).then(() => { setNewType(""); setNewCost(""); });
+            }}
+          >
+            <Plus className="w-3 h-3" /> Add
+          </button>
+        </div>
+      </div>
+
+      {saving && <p className="text-xs flex items-center gap-1" style={sec}><Loader2 className="w-3 h-3 animate-spin" /> Saving…</p>}
+      {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
+    </div>
+  );
+}
+
+export default function SpeedSettingsCard({ onSkuModeChange }: { onSkuModeChange?: (mode: SkuCardMode) => void }) {
+  const { s, save, msg, saving } = useSpeedSettings();
+  return (
+    <SpeedSettingsView
+      key={`${s.floorPercent}`}
+      s={s}
+      msg={msg}
+      saving={saving}
+      onSave={async (p) => {
+        const ok = await save(p);
+        if (ok && p.skuCardMode) onSkuModeChange?.(p.skuCardMode);
+      }}
+    />
+  );
+}

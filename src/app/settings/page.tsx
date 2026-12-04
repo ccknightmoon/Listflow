@@ -34,6 +34,7 @@ import {
   Activity,
 } from "lucide-react";
 import AutomationSettings from "@/components/AutomationSettings";
+import SpeedSettingsCard from "@/components/SpeedSettings";
 import AppHealth from "@/components/AppHealth";
 import StorageSettingsCard from "@/components/StorageSettings";
 import ShippingPresetsCard from "@/components/ShippingPresets";
@@ -123,7 +124,6 @@ export default function SettingsPage() {
   // actually changes in the batch-upload flow.
   const [autoDetectDividers, setAutoDetectDividers] = useState(false);
   const [autoDetectSaving, setAutoDetectSaving] = useState(false);
-  const [autoDetectSaved, setAutoDetectSaved] = useState(false);
   const [autoDetectError, setAutoDetectError] = useState<string | null>(null);
 
   // Settings -> "Store category suggestions" -> AI suggestions. Off by
@@ -248,7 +248,6 @@ export default function SettingsPage() {
     const prev = autoDetectDividers;
     setAutoDetectDividers(next);
     setAutoDetectSaving(true);
-    setAutoDetectSaved(false);
     setAutoDetectError(null);
     try {
       const res = await fetch("/api/settings", {
@@ -257,8 +256,6 @@ export default function SettingsPage() {
         body: JSON.stringify({ autoDetectItemDividers: next }),
       });
       if (!res.ok) throw new Error("Failed to save");
-      setAutoDetectSaved(true);
-      setTimeout(() => setAutoDetectSaved(false), 2000);
     } catch {
       setAutoDetectDividers(prev);
       setAutoDetectError("Could not save — try again.");
@@ -769,40 +766,12 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d3"
-        title="Batch upload: item dividers"
-        description="While uploading a batch, you can always mark where one item's photos end and the next begin for free, with no AI involved -- that skips the AI grouping step for that batch automatically. Turn this on too if you also shoot a numbered marker (a card, a tag, the outside of a poly bag -- whatever you use) as the last photo of each item: the app reads the number, uses it to mark that item's boundary, auto-fills it as the item's SKU, and leaves the marker photo out of the actual listing photos."
+        title="Listing speed"
+        description="SKU cards, starting by itself, your default lowest offer, auto-listing and optional costs. You can still tap a photo as an item's marker on the upload screen any time."
         icon={ScanLine}
       >
-        <div className="flex flex-col gap-3">
-          <OptionCard
-            icon={Sparkles}
-            title="Off — group with AI only"
-            description="Default. Upload photos in order and AI groups them by comparing photos. You can still tap a photo as its item's SKU/number marker on the upload screen any time -- that skips AI grouping for that batch and leaves the tapped photo out of the listing, whether this is on or off."
-            selected={!autoDetectDividers}
-            onClick={() => handleAutoDetectToggle(false)}
-          />
-          <OptionCard
-            icon={ScanLine}
-            title="On — auto-detect from a numbered marker photo"
-            description="End each item's photos with a shot of its number. The app finds it, reads the number, marks the item boundary, fills in the SKU field, and drops the marker photo from the listing -- no AI grouping call needed for that item."
-            selected={autoDetectDividers}
-            onClick={() => handleAutoDetectToggle(true)}
-          />
-        </div>
-
-        {autoDetectError && (
-          <p className="text-xs mt-2" style={{ color: "var(--danger)" }}>{autoDetectError}</p>
-        )}
-        {autoDetectSaving && (
-          <p className="text-xs text-[var(--text-secondary)] flex items-center gap-1 mt-2">
-            <Loader2 className="w-3 h-3 animate-spin" /> Saving...
-          </p>
-        )}
-        {autoDetectSaved && (
-          <p className="text-xs flex items-center gap-1 mt-2" style={{ color: "var(--success)" }}>
-            <Check className="w-3 h-3" /> Saved
-          </p>
-        )}
+        <SpeedSettingsCard onSkuModeChange={(m) => { if (m === "off" && autoDetectDividers) handleAutoDetectToggle(false); }} />
+        {autoDetectError && <p className="text-xs mt-2" style={{ color: "var(--danger)" }}>{autoDetectError}</p>}
       </SettingsSection>
 
       <SettingsSection

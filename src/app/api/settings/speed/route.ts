@@ -1,0 +1,55 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireUser } from "@/lib/auth";
+import { parseSpeedSettings, speedPatch } from "@/lib/speed-settings";
+import { recordCardPosition, type CardPosition } from "@/lib/sku-markers";
+
+export const runtime = "nodejs";
+
+// Speed plan settings (migration 054, app_settings.speed_settings jsonb).
+//   GET                          -> { available, settings } (defaults when the column/row is missing)
+//   PATCH {skuCardMode, autoStart, floorPercent, autoListReady, defaultCosts}
+//   POST  {cardPosition: "first"|"last"} -> one more batch for the learned SKU-card habit
+async function readRaw(auth: { supabase: import("@supabase/supabase-js").SupabaseClient; user: { id: string } }) {
+  const { data, error } = await auth.supabase.from("app_settings").select("speed_settings").eq("user_id", auth.user.id).maybeSingle();
+  return { error, raw: (data as { speed_settings?: unknown } | null)?.speed_settings ?? null };
+}
+
+function saveError(error: { code?: string } | null) {
+  const pending = error?.code === "PGRST204" || error?.code === "42703";
+  return NextResponse.json({ error: pending ? "This needs a one-time database update (migration 054)." : "Couldn't save.", needsMigration: pending }, { status: pending ? 409 : 500 });
+}
+
+export async function GET() {
+  const auth = await requireUser();
+  if (!auth.user) return auth.unauthorized;
+  const { error, raw } = await readRaw(auth as never);
+  return NextResponse.json({ available: !error, settings: parseSpeedSettings(error ? null : raw) });
+}
+
+export async function PATCH(req: NextRequest) {
+  const auth = await requireUser();
+  if (!auth.user) return auth.unauthorized;
+  const parsed = speedPatch(await req.json().catch(() => null));
+  if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  const { error: rErr, raw } = await readRaw(auth as never);
+  if (rErr) return saveError(rErr);
+  const current = parseSpeedSettings(raw);
+  const next = { ...current, ...parsed.values };
+  const { error } = await auth.supabase.from("app_settings").upsert({ user_id: auth.user.id, speed_settings: next }, { onConflict: "user_id" });
+  if (error) return saveError(error);
+  return NextResponse.json({ ok: true, settings: parseSpeedSettings(next) });
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await requireUser();
+  if (!auth.user) return auth.unauthorized;
+  const b = (await req.json().catch(() => null)) as { cardPosition?: unknown } | null;
+  const pos = b?.cardPosition;
+  if (pos !== "first" && pos !== "last") return NextResponse.json({ error: "cardPosition must be first or last" }, { status: 400 });
+  const { error: rErr, raw } = await readRaw(auth as never);
+  if (rErr) return NextResponse.json({ ok: false }); // not set up yet: learning just waits
+  const current = parseSpeedSettings(raw);
+  const stats = recordCardPosition(current.skuCardStats, { position: pos as CardPosition, reason: "structure" });
+  const { error } = await auth.supabase.from("app_settings").upsert({ user_id: auth.user.id, speed_settings: { ...current, skuCardStats: stats } }, { onConflict: "user_id" });
+  return NextResponse.json({ ok: !error, skuCardStats: stats });
+}
