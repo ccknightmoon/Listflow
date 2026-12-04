@@ -75,7 +75,9 @@ import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
 import { DECODE_CONCURRENCY, LISTING_MAX_DIM, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
 import { buildSkuGroups, inferCardPosition, isCleanSplit, skuSplitNotice, type Marker } from "@/lib/sku-markers";
-import { parseSpeedSettings, SPEED_DEFAULTS, type SpeedSettings } from "@/lib/speed-settings";
+import { defaultCostFor, parseSpeedSettings, SPEED_DEFAULTS, type SpeedSettings } from "@/lib/speed-settings";
+import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
+import { parseMoneyText } from "@/lib/offer-floor";
 
 interface SlotImage {
   /**
@@ -564,9 +566,10 @@ export default function BatchUploadPage() {
       if (!r) return;
       const sug = suggestionFor(i);
       const aiPrice = moneyText(sug.suggestedPrice > 0 ? sug.suggestedPrice : null);
-      const aiFloor = moneyText(defaultFloorFor(sug.suggestedPrice, sug.floorPrice));
+      // The floor follows the price by itself; only a typed floor counts as a correction.
+      const aiFloor = "auto";
       const ai = { ...(aiSnapshots.current[i] ?? reviewSnapshot(r)), price: aiPrice, floor: aiFloor };
-      const final = reviewSnapshot(r, { price: priceTextFor(i, sug), floor: floorTextFor(i, sug) });
+      const final = reviewSnapshot(r, { price: priceTextFor(i, sug), floor: customFloors[i] !== undefined ? floorTextFor(i, sug) : aiFloor });
       const fields = [...new Set([...correctedFields(ai, final), ...(touchedFields.current[i] ?? [])])];
       const entry = recordItemDone(sessionRef.current, i, how, fields);
       if (entry) reportTiming("review", entry.ms, true, { taps: entry.taps, fields: entry.fields });
@@ -723,8 +726,14 @@ export default function BatchUploadPage() {
   function priceTextFor(i: number, s: PriceSuggestion = suggestionFor(i)): string {
     return customPrices[i] !== undefined ? customPrices[i] : moneyText(s.suggestedPrice > 0 ? s.suggestedPrice : null);
   }
+  // Speed plan P1-6: every item gets a Best Offer floor at Sel's % (80) of
+  // the price on screen (it follows the price until he types a floor),
+  // never under what he paid.
   function floorTextFor(i: number, s: PriceSuggestion = suggestionFor(i)): string {
-    return customFloors[i] !== undefined ? customFloors[i] : moneyText(defaultFloorFor(s.suggestedPrice, s.floorPrice));
+    if (customFloors[i] !== undefined) return customFloors[i];
+    const price = parseMoneyText(priceTextFor(i, s));
+    const cost = costs[i] ? parseMoneyText(costs[i]) : null;
+    return moneyText(floorFromPercent(price, speed.floorPercent, cost));
   }
   function priceCheckFor(i: number, s?: PriceSuggestion) {
     const sug = s ?? suggestionFor(i);
@@ -1869,6 +1878,9 @@ export default function BatchUploadPage() {
   // Pricing is still at most PRICING_CONCURRENCY at once (eBay Browse limits).
   const pricingLimiter = useRef(createLimiter(PRICING_CONCURRENCY));
   function finishItem(result: AiResult, i: number) {
+    // Optional default cost for this item type (Settings; blank = none). Never overwrites a typed cost.
+    const dc = defaultCostFor(speed, result.itemType);
+    if (dc !== null) setCosts((prev) => (prev[i] ? prev : { ...prev, [i]: String(dc) }));
     const est = estimateShipping(result.itemType, result.size, result.material);
     setHeavyItems((prev) => ({ ...prev, [i]: est.isHeavy }));
     if (est.isHeavy) setShippingCosts((prev) => ({ ...prev, [i]: String(est.cost) }));
@@ -2041,6 +2053,7 @@ export default function BatchUploadPage() {
           itemType: result.itemType,
           size: result.size,
           shippingMode: shippingModes[i] ?? defaultShippingMode,
+          ownHistory: true,
         }),
       }).catch(() => null);
       if (!pricing) return;
@@ -2065,7 +2078,7 @@ export default function BatchUploadPage() {
     pricingImageFor(index).then((image) => apiFetch<PriceSuggestion>("/api/pricing/suggest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: result.suggestedTitle, brand: result.brand, condition: result.condition, image, itemType: result.itemType, size: result.size, shippingMode: shippingModes[index] ?? defaultShippingMode }),
+      body: JSON.stringify({ title: result.suggestedTitle, brand: result.brand, condition: result.condition, image, itemType: result.itemType, size: result.size, shippingMode: shippingModes[index] ?? defaultShippingMode, ownHistory: true }),
     })
       .then((pricing: PriceSuggestion | null) => {
         setResults((prev) => {
@@ -2134,6 +2147,7 @@ export default function BatchUploadPage() {
           itemType: retryResult.itemType,
           size: retryResult.size,
           shippingMode: shippingModes[index] ?? defaultShippingMode,
+          ownHistory: true,
         }),
       })
         .then((pricing: PriceSuggestion | null) => {
@@ -4053,10 +4067,16 @@ export default function BatchUploadPage() {
                     onPriceChange={(v) => { markEdited(i); setCustomPrices((prev) => ({ ...prev, [i]: v })); }}
                     onFloorChange={(v) => { markEdited(i); setCustomFloors((prev) => ({ ...prev, [i]: v })); }}
                     suggestedPrice={suggestion.suggestedPrice > 0 ? suggestion.suggestedPrice : null}
-                    suggestedFloor={defaultFloorFor(suggestion.suggestedPrice, suggestion.floorPrice)}
+                    suggestedFloor={floorFromPercent(suggestion.suggestedPrice > 0 ? suggestion.suggestedPrice : null, speed.floorPercent) ?? defaultFloorFor(suggestion.suggestedPrice, suggestion.floorPrice)}
                     disabled={locked}
                   />
                   <div className="flex items-baseline gap-2 mb-2 flex-wrap">
+                    {(suggestion as AutopilotPrice).priceSourceLabel && (
+                      <p className="text-xs text-[var(--text-tertiary)]" data-testid="price-source">{(suggestion as AutopilotPrice).priceSourceLabel} · floor {speed.floorPercent}%</p>
+                    )}
+                    {(suggestion as AutopilotPrice).priceWarning && (
+                      <p className="text-xs" style={{ color: "var(--warning, #b7791f)" }} data-testid="price-warning">{(suggestion as AutopilotPrice).priceWarning}</p>
+                    )}
                     {!pricingAttempted && (
                       <p className="text-xs text-[var(--text-tertiary)] flex items-center gap-1">
                         <Loader2 className="w-3 h-3 animate-spin" />

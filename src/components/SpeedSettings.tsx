@@ -10,6 +10,7 @@ import { Row } from "@/components/V3Settings";
 import { learnedPosition, type SkuCardMode } from "@/lib/sku-markers";
 import { parseSpeedSettings, SPEED_DEFAULTS, costKey, type SpeedSettings } from "@/lib/speed-settings";
 import { confirmAction } from "@/lib/confirm";
+import BulkFloorCard from "@/components/BulkFloorCard";
 
 export function useSpeedSettings() {
   const [s, setS] = useState<SpeedSettings>(SPEED_DEFAULTS);
@@ -98,6 +99,8 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
           <button type="button" className="btn text-xs py-1 px-2" disabled={saving || floor === String(s.floorPercent)} onClick={() => void onSave({ floorPercent: Number(floor) })}>Save</button>
         </div>
       </div>
+
+      <BulkFloorCard />
 
       <Row
         title="Auto-list Ready items (10-minute Undo)"

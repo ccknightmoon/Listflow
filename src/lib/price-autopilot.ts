@@ -1,0 +1,77 @@
+// Speed plan P1-6: price autopilot v1 (pure).
+// 1. The seller's OWN sold history (real sold prices, >= 2 similar sales)
+// 2. else eBay comps (active listings; eBay's sold-price API is restricted)
+// 3. else the built-in estimate.
+// Every item gets a Best Offer floor at Sel's % (default 80) of the price,
+// never under the item's cost. Guardrail: an own-history price more than
+// 25% under today's comps is flagged (never auto-listed without a look).
+import type { PriceSuggestion } from "@/lib/pricing";
+import type { OwnSummary } from "@/lib/own-sales-pricing";
+
+export type PriceSource = "own" | "comps" | "estimate";
+
+export interface AutopilotPrice extends PriceSuggestion {
+  priceSource?: PriceSource;
+  /** "From your 3 sales ($25–$32)" / "From 14 eBay listings" */
+  priceSourceLabel?: string;
+  /** Set when the price needs a look before listing (guardrail). */
+  priceWarning?: string;
+  ownCount?: number;
+}
+
+export const MIN_OWN_SALES = 2;
+/** An own-history price this far under the comps is flagged. */
+export const UNDER_COMPS_FLAG = 0.25;
+
+/** 28 -> 27.99, 27.4 -> 26.99, 0.5 -> 0.99 */
+export function toNinetyNine(x: number): number {
+  if (!Number.isFinite(x) || x <= 0) return 0;
+  const r = Math.round(x);
+  return r < 1 ? 0.99 : Math.round((r - 0.01) * 100) / 100;
+}
+
+/**
+ * Best Offer floor at `pct`% of the price (rounded down to .99 from $5 up),
+ * never under `cost`, always at least $0.99 and under the price. null = none fits.
+ */
+export function floorFromPercent(price: number | null | undefined, pct: number, cost?: number | null): number | null {
+  if (typeof price !== "number" || !Number.isFinite(price) || price <= 0.99) return null;
+  const raw = (price * Math.min(95, Math.max(50, pct))) / 100;
+  let f = raw >= 5 ? Math.floor(raw) - 0.01 : Math.round(raw * 100) / 100;
+  if (typeof cost === "number" && Number.isFinite(cost) && cost > f) f = Math.round(cost * 100) / 100;
+  if (f < 0.99 || f >= price) return null;
+  return Math.round(f * 100) / 100;
+}
+
+const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+
+/** Combine eBay comps with the seller's own sales into one suggestion. */
+export function decidePrice(comps: PriceSuggestion | null, own: OwnSummary | null): AutopilotPrice {
+  const compsOk = !!comps && !comps.noData && comps.suggestedPrice > 0;
+  if (own && own.count >= MIN_OWN_SALES && own.median > 0) {
+    const price = toNinetyNine(own.median);
+    const label = `From your ${own.count} sales (${own.low === own.high ? money(own.low) : `${money(Math.round(own.low))}–${money(Math.round(own.high))}`})`;
+    const base: PriceSuggestion = comps ?? { suggestedPrice: 0, avgSold: 0, activeRangeLow: 0, activeRangeHigh: 0, sellOdds: "Medium", comparableSoldCount: 0, comparableActiveCount: 0 };
+    const out: AutopilotPrice = {
+      ...base,
+      suggestedPrice: price,
+      listPrice: price,
+      floorPrice: undefined,
+      comparableSoldCount: own.count,
+      sellOdds: own.count >= 4 ? "High" : base.sellOdds === "Low" ? "Medium" : base.sellOdds,
+      priceSource: "own",
+      priceSourceLabel: label,
+      ownCount: own.count,
+      noData: undefined,
+    };
+    delete out.noData;
+    if (compsOk && price < comps!.suggestedPrice * (1 - UNDER_COMPS_FLAG)) {
+      out.priceWarning = `Your past sales (${money(price)}) are more than 25% under today's eBay prices (${money(comps!.suggestedPrice)}) — check the price.`;
+    }
+    return out;
+  }
+  if (compsOk) {
+    return { ...comps!, priceSource: "comps", priceSourceLabel: `From ${comps!.comparableActiveCount} eBay listing${comps!.comparableActiveCount === 1 ? "" : "s"}` };
+  }
+  return { ...(comps ?? { suggestedPrice: 0, avgSold: 0, activeRangeLow: 0, activeRangeHigh: 0, sellOdds: "Low", comparableSoldCount: 0, comparableActiveCount: 0, noData: true }), priceSource: "estimate" };
+}

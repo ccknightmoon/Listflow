@@ -1,0 +1,86 @@
+import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { decidePrice, floorFromPercent, toNinetyNine } from "./price-autopilot";
+import { planBulkFloors, bulkFloorLive } from "./bulk-floor";
+import { applyBulkFloors } from "./bulk-floor-server";
+import { buildTradingItemXml } from "./trading-listing";
+import { automationSwitches } from "./automation-status";
+import { BulkFloorPreview } from "@/components/BulkFloorCard";
+
+const comps = { suggestedPrice: 40, avgSold: 38, activeRangeLow: 20, activeRangeHigh: 60, sellOdds: "Medium" as const, comparableSoldCount: 0, comparableActiveCount: 14, listPrice: 40, floorPrice: 33 };
+const own = (median: number, count = 3) => ({ count, low: median - 3, high: median + 4, median, avgDaysToSell: 12, matches: [] });
+
+describe("price autopilot (speed plan P1-6)", () => {
+  it(".99 prices; 80% floor rounded down to .99, never under cost, always under the price", () => {
+    expect(toNinetyNine(28)).toBe(27.99);
+    expect(toNinetyNine(27.4)).toBe(26.99);
+    expect(toNinetyNine(0.4)).toBe(0.99);
+    expect(floorFromPercent(27.99, 80)).toBe(21.99);
+    expect(floorFromPercent(5.99, 80)).toBe(4.79);
+    expect(floorFromPercent(27.99, 80, 25)).toBe(25);
+    expect(floorFromPercent(27.99, 80, 30)).toBeNull(); // cost above price: no floor fits
+    expect(floorFromPercent(0.99, 80)).toBeNull();
+    expect(floorFromPercent(null, 80)).toBeNull();
+  });
+  it("own sold history first (2+ similar sales), else eBay comps, else the estimate", () => {
+    const a = decidePrice(comps, own(36));
+    expect(a).toMatchObject({ suggestedPrice: 35.99, priceSource: "own", ownCount: 3, comparableSoldCount: 3 });
+    expect(a.priceSourceLabel).toBe("From your 3 sales ($33–$40)");
+    expect(a.priceWarning).toBeUndefined();
+    expect(decidePrice(comps, own(36, 1))).toMatchObject({ suggestedPrice: 40, priceSource: "comps", priceSourceLabel: "From 14 eBay listings" });
+    expect(decidePrice(null, null)).toMatchObject({ priceSource: "estimate", noData: true });
+    expect(decidePrice(null, own(20, 2))).toMatchObject({ suggestedPrice: 19.99, priceSource: "own" });
+  });
+  it("guardrail: own price > 25% under today's comps is flagged", () => {
+    expect(decidePrice(comps, own(25)).priceWarning).toContain("more than 25% under");
+  });
+});
+
+describe("one-time bulk floor for live listings", () => {
+  const rows = [
+    { id: "00000000-0000-0000-0000-000000000001", ebay_listing_id: "111", title: "Nike tee", custom_sku: "1001", suggested_price: 27.99, best_offer_floor: null, cost_basis: null },
+    { id: "00000000-0000-0000-0000-000000000002", ebay_listing_id: "222", suggested_price: 30, best_offer_floor: 20 }, // has one
+    { id: "00000000-0000-0000-0000-000000000003", ebay_listing_id: null, suggested_price: 30 }, // draft
+    { id: "00000000-0000-0000-0000-000000000004", ebay_listing_id: "444", suggested_price: 30, sold_at: "2026-12-01" }, // sold
+    { id: "00000000-0000-0000-0000-000000000005", ebay_listing_id: "555", suggested_price: 0.99 }, // no floor fits
+  ];
+  it("plans only live listings without a floor", () => {
+    const p = planBulkFloors(rows, 80);
+    expect(p.items).toEqual([{ id: rows[0].id, listingId: "111", title: "Nike tee", sku: "1001", price: 27.99, floor: 21.99 }]);
+    expect(p.skipped).toBe(1);
+  });
+  it("locked unless BULK_FLOOR_ENABLED=1 and confirmed; sends ONLY the Best Offer floor", async () => {
+    const call = vi.fn(async () => ({ ok: true, errors: [], itemId: "111" }));
+    const db = { from: () => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: rows[0] }) }) }) }), update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }), insert: async () => ({ error: null }) }) };
+    expect(bulkFloorLive({})).toBe(false);
+    expect(await applyBulkFloors([rows[0].id], true, { db: db as never, userId: "u", pct: 80, call: call as never, env: {} })).toMatchObject({ ok: false, locked: true });
+    expect(await applyBulkFloors([rows[0].id], false, { db: db as never, userId: "u", pct: 80, call: call as never, env: { BULK_FLOOR_ENABLED: "1" } })).toMatchObject({ ok: false });
+    expect(call).not.toHaveBeenCalled();
+    const r = await applyBulkFloors([rows[0].id, "junk"], true, { db: db as never, userId: "u", pct: 80, call: call as never, env: { BULK_FLOOR_ENABLED: "1" } });
+    expect(r.done).toEqual([{ id: rows[0].id, floor: 21.99 }]);
+    const item = (call.mock.calls[0] as unknown as [string, Parameters<typeof buildTradingItemXml>[0]])[1];
+    const xml = buildTradingItemXml(item);
+    expect(xml).toBe('<Item><ItemID>111</ItemID><BestOfferDetails><BestOfferEnabled>true</BestOfferEnabled></BestOfferDetails><ListingDetails><MinimumBestOfferPrice currencyID="USD">21.99</MinimumBestOfferPrice></ListingDetails></Item>');
+  });
+  it("a rate-limit answer stops the run", async () => {
+    const call = vi.fn(async () => ({ ok: false, errors: [{ code: "518", short: "Call usage limit has been reached." }] }));
+    const db = { from: () => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: rows[0] }) }) }) }) }) };
+    const r = await applyBulkFloors([rows[0].id, rows[0].id.replace(/1$/, "6")], true, { db: db as never, userId: "u", pct: 80, call: call as never, env: { BULK_FLOOR_ENABLED: "1" } });
+    expect(r).toMatchObject({ ok: false, rateLimited: true });
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+  it("preview renders; switches listed and off by default", () => {
+    const html = renderToStaticMarkup(createElement(BulkFloorPreview, { p: { pct: 80, live: false, count: 1, skipped: 0, items: planBulkFloors(rows, 80).items } }));
+    expect(html).toContain("$27.99 → floor $21.99");
+    expect(html).toContain("Preview only");
+    const sw = automationSwitches({});
+    for (const k of ["BULK_FLOOR_ENABLED", "AUTO_LIST_ENABLED", "AI_FAST_VISION_MODEL", "AI_TAG_FINDER"]) expect(sw.find((s) => s.env === k)?.on).toBe(false);
+  });
+  it("Batch upload asks for own-history prices and follows the floor %", () => {
+    const page = readFileSync("src/app/batch-upload/page.tsx", "utf8");
+    expect(page.match(/ownHistory: true/g)?.length).toBe(3);
+    expect(page).toContain("floorFromPercent(price, speed.floorPercent, cost)");
+  });
+});
