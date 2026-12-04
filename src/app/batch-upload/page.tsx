@@ -658,7 +658,7 @@ export default function BatchUploadPage() {
       }
       if (cancelled) return;
       const checked = checkRecovery(raw, statuses);
-      if (raw && !checked) void clearBatchRecovery().catch(() => {});
+      if (raw && !checked) void dropRecovery();
       const snapshot = checked?.snapshot ?? null;
       // Only required photos.length to be truthy -- previously this also
       // required snapshot.groups.length, so a crash/close any time
@@ -723,32 +723,62 @@ export default function BatchUploadPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once on mount; startBackgroundUploads only reads refs
   }, []);
 
+  // Recovery copy (Dec 4 hardening). Was a pure 750 ms debounce: during a
+  // batch something changes every few hundred ms (analysis, prices, saves),
+  // so the copy was never written until the page went quiet -- a tab Safari
+  // reloaded mid-batch came back at the UPLOAD step, re-analysed every item
+  // (double AI cost) and saved every item a second time (duplicate drafts).
+  // Now: at most one write per 750 ms but never later than that after a
+  // change (throttle), and an immediate write when the page is hidden or left.
+  function dropRecovery(): Promise<void> {
+    recoveryLatest.current = null;
+    if (recoveryWriteTimer.current !== null) { window.clearTimeout(recoveryWriteTimer.current); recoveryWriteTimer.current = null; }
+    return clearBatchRecovery().catch(() => {});
+  }
+  const recoveryLatest = useRef<(() => Parameters<typeof saveBatchRecovery>[0]) | null>(null);
+  const flushRecovery = useRef<() => void>(() => {});
+  flushRecovery.current = () => {
+    if (recoveryWriteTimer.current !== null) { window.clearTimeout(recoveryWriteTimer.current); recoveryWriteTimer.current = null; }
+    const build = recoveryLatest.current;
+    recoveryLatest.current = null;
+    if (build) void saveBatchRecovery(build()).catch(() => {
+      // Draft rows remain the durable fallback if browser recovery storage fails.
+    });
+  };
   useEffect(() => {
-    if (!recoveryHydrated.current || photos.length === 0) return;
-    if (recoveryWriteTimer.current !== null) window.clearTimeout(recoveryWriteTimer.current);
-    recoveryWriteTimer.current = window.setTimeout(() => {
-      void saveBatchRecovery({
-        step,
-        photos,
-        groups,
-        results,
-        customPrices,
-        customFloors,
-        customSkus,
-        draftIds,
-        heavyItems,
-        shippingCosts,
-        shippingModes,
-        storeCategoryChoice,
-        listedUrls: Object.fromEntries(Object.entries(listedUrls).filter(([k]) => listStatus[Number(k)] === "listed")),
-      }).catch(() => {
-        // Draft rows remain the durable fallback if browser recovery storage fails.
-      });
-    }, 750);
-    return () => {
-      if (recoveryWriteTimer.current !== null) window.clearTimeout(recoveryWriteTimer.current);
-    };
+    if (!recoveryHydrated.current) return;
+    if (photos.length === 0) { recoveryLatest.current = null; return; } // batch cleared: never write an old one back
+    const listedNow = Object.fromEntries(Object.entries(listedUrls).filter(([k]) => listStatus[Number(k)] === "listed"));
+    recoveryLatest.current = () => ({
+      step,
+      photos,
+      groups,
+      results,
+      customPrices,
+      customFloors,
+      customSkus,
+      draftIds,
+      heavyItems,
+      shippingCosts,
+      shippingModes,
+      storeCategoryChoice,
+      listedUrls: listedNow,
+    });
+    if (recoveryWriteTimer.current === null) {
+      recoveryWriteTimer.current = window.setTimeout(() => { recoveryWriteTimer.current = null; flushRecovery.current(); }, 750);
+    }
   }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, shippingCosts, shippingModes, storeCategoryChoice, listedUrls, listStatus]);
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") flushRecovery.current(); };
+    const onLeave = () => flushRecovery.current();
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onLeave);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onLeave);
+      flushRecovery.current(); // leaving the page inside the app
+    };
+  }, []);
 
   // The AI's price for item i (live comps, else the built-in estimate).
   function suggestionFor(i: number): PriceSuggestion {
@@ -813,7 +843,7 @@ export default function BatchUploadPage() {
   }
 
   function discardRecoveredBatch() {
-    void clearBatchRecovery().catch(() => {});
+    void dropRecovery();
       setRecoveredBatch(false);
       setStep("upload");
       resetUploadState();
@@ -1344,7 +1374,7 @@ export default function BatchUploadPage() {
     // opened to a stale "Recovered an unfinished batch" banner for a
     // batch that had actually already been fully saved.
     if (successCount === indices.length && !results.some((r) => r.error)) {
-      void clearBatchRecovery().catch(() => {});
+      void dropRecovery();
     }
     if (successCount > 0) setTimeout(() => router.push("/inventory?status=draft"), 1200);
   }
@@ -1912,7 +1942,7 @@ export default function BatchUploadPage() {
         setHandoff(`Handed ${sent}/${items.length} items to the server…`);
         window.dispatchEvent(new Event("listflow:jobs-started"));
       }
-      void clearBatchRecovery().catch(() => {});
+      void dropRecovery();
       router.push(`/batches?batch=${batchId}`);
     } catch (err) {
       setError(`Couldn't hand the batch to the server: ${(err as Error).message}. Nothing was lost — you can retry, or analyze here.`);
@@ -1959,7 +1989,7 @@ export default function BatchUploadPage() {
         if (r.available === false) throw new Error(r.message || "Background processing isn't available.");
       }
       window.dispatchEvent(new Event("listflow:jobs-started"));
-      void clearBatchRecovery().catch(() => {});
+      void dropRecovery();
       router.push(`/batches?batch=${batchId}`);
     } catch (err) {
       setError(`Couldn't hand the batch to the server: ${(err as Error).message}. Nothing was lost — you can retry, or continue here.`);
@@ -2136,6 +2166,8 @@ export default function BatchUploadPage() {
         while (cursor < groups.length) {
           await waitForBatchResume();
           if (cancelRef.current) return;
+          // Re-check after the await: another worker may have taken the last item meanwhile.
+          if (cursor >= groups.length) return;
           const i = cursor++;
           await analyzeOne(i);
         }
@@ -2903,6 +2935,11 @@ export default function BatchUploadPage() {
       while (cursor < indices.length) {
         await waitForBatchResume();
         if (cancelRef.current) return;
+        // Re-check after the await (Dec 4 hardening): without it, 2 of the 3
+        // workers ran past the end, the whole "List all" threw, the spinner
+        // never stopped and -- with the server queue -- nothing was handed
+        // to the server at all (items stuck on "Listing…").
+        if (cursor >= indices.length) return;
         const idx = indices[cursor++];
         const draftId = await handleListOnEbay(idx, undefined, true);
         if (draftId) {
@@ -3042,7 +3079,7 @@ export default function BatchUploadPage() {
   useEffect(() => {
     const live = results.filter((r) => !r.error);
     if (live.length > 0 && results.every((r, i) => r.error || listStatus[i] === "listed")) {
-      void clearBatchRecovery().catch(() => {});
+      void dropRecovery();
     }
   }, [results, listStatus]);
 

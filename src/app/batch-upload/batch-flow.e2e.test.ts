@@ -1,0 +1,257 @@
+// @vitest-environment happy-dom
+// End-to-end tests of the REAL /batch-upload page (speed stack, Dec 4, 2026):
+// photos in -> SKU cards found -> streamed analysis -> review -> List all,
+// with AI, eBay and Supabase faked (see batch-flow.harness.ts). iPhone 13/14
+// viewport (390x844). Nothing here talks to a network.
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { act } from "react";
+import { makeServer, installBrowserStubs, batchFiles, b64 } from "./batch-flow.harness";
+
+// ---- module fakes (only what happy-dom can't do) ----
+const shared = vi.hoisted(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fake.supabase.co";
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_fake";
+  return { uploads: [] as string[], uploadMs: 2, recovery: { snap: null as unknown } };
+});
+const uploads = shared.uploads;
+vi.mock("@/lib/storage", async (orig) => {
+  const real = await orig<typeof import("@/lib/storage")>();
+  return {
+    ...real,
+    uploadThumbnail: vi.fn(async (src: unknown, opts: { key?: string } = {}) => {
+      await new Promise((r) => setTimeout(r, shared.uploadMs));
+      shared.uploads.push(opts.key ?? "?");
+      const what = src instanceof Blob ? await src.text() : "";
+      // The file name carries what the photo is, so the fake AI can read uploaded photos too.
+      return `https://fake.supabase.co/storage/v1/object/public/photos/u/${opts.key}--${encodeURIComponent(what)}`;
+    }),
+  };
+});
+vi.mock("@supabase/ssr", () => {
+  const q: Record<string, unknown> = {};
+  const chain = () => new Proxy(q, { get: (_t, k) => (k === "then" ? (r: (v: unknown) => void) => r({ data: null, error: null }) : () => chain()) });
+  return {
+    createBrowserClient: () => ({
+      auth: {
+        getUser: async () => ({ data: { user: { id: "6c0e7bd3-3668-4990-b8a4-70d9f6a1ac61" } }, error: null }),
+        getSession: async () => ({ data: { session: { access_token: "t", user: { id: "6c0e7bd3-3668-4990-b8a4-70d9f6a1ac61" } } }, error: null }),
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+      },
+      from: () => chain(),
+      storage: { from: () => chain() },
+      channel: () => chain(),
+      removeChannel: () => {},
+    }),
+    createServerClient: () => ({}),
+  };
+});
+vi.mock("@/lib/photo-pipeline-client", () => ({
+  processPhoto: vi.fn(async (file: Blob) => ({
+    blob: new Blob([await file.text()], { type: "image/jpeg" }), original: null, width: 1200, height: 1600, changed: false,
+    params: { brightness: 1, contrast: 1, saturation: 1 }, score: 0.5, hash: null,
+  })),
+  blobToBase64: vi.fn(async (b: Blob) => b64(await b.text())),
+}));
+vi.mock("@/lib/exif-time", () => ({ readCaptureTimeMs: vi.fn(async (f: File) => f.lastModified) }));
+const recovery = shared.recovery;
+vi.mock("@/lib/batch-recovery", async (orig) => {
+  const real = await orig<typeof import("@/lib/batch-recovery")>();
+  return {
+    ...real,
+    loadBatchRecovery: vi.fn(async () => shared.recovery.snap),
+    saveBatchRecovery: vi.fn(async (s: unknown) => { shared.recovery.snap = s; }),
+    clearBatchRecovery: vi.fn(async () => { shared.recovery.snap = null; }),
+  };
+});
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() }), usePathname: () => "/batch-upload", useSearchParams: () => new URLSearchParams() }));
+vi.mock("@/lib/confirm", () => ({ confirmAction: vi.fn(async () => true), registerConfirmHost: vi.fn() }));
+
+import { setPendingPhotos } from "@/lib/pending-photos";
+import BatchUploadPage from "./page";
+
+let root: Root | null = null;
+let host: HTMLDivElement;
+let server: ReturnType<typeof makeServer>;
+
+async function settle(ms = 30, rounds = 40) {
+  for (let i = 0; i < rounds; i++) await act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+}
+async function until(pred: () => boolean, label: string, maxMs = 20_000) {
+  const t0 = Date.now();
+  while (!pred()) {
+    if (Date.now() - t0 > maxMs) throw new Error(`timed out waiting for: ${label}\n--- page text ---\n${host.textContent?.slice(0, 1500)}`);
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  }
+}
+function mount() {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  act(() => root!.render(createElement(BatchUploadPage)));
+}
+function unmount() {
+  act(() => root?.unmount());
+  root = null;
+  host?.remove();
+}
+const text = () => host.textContent ?? "";
+const buttons = (re: RegExp) => [...host.querySelectorAll("button")].filter((b) => re.test(b.textContent ?? ""));
+async function click(el: Element | undefined, label: string) {
+  if (!el) throw new Error(`no button: ${label}\n${text().slice(0, 1200)}`);
+  await act(async () => { (el as HTMLElement).click(); });
+}
+const analyzeCalls = () => server.calls.filter((c) => c.path === "/api/analyze-batch");
+const savedDrafts = () => [...server.drafts.values()];
+
+beforeEach(() => {
+  uploads.length = 0;
+  shared.uploadMs = 2;
+  recovery.snap = null;
+  Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
+  installBrowserStubs();
+});
+afterEach(() => { unmount(); });
+
+function start(opts: Parameters<typeof makeServer>[0] = {}) {
+  server = makeServer({ speed: { autoStart: true }, ...opts });
+  vi.stubGlobal("fetch", server.fetchImpl);
+  window.fetch = server.fetchImpl as unknown as typeof fetch;
+}
+
+describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
+  it("30 items, SKU card LAST: cards found, streamed analysis, SKUs prefilled, cards never listing photos, one draft per item", async () => {
+    start();
+    const files = batchFiles(30, 3, "last");
+    setPendingPhotos("batch", files);
+    const t0 = Date.now();
+    mount();
+    await until(() => savedDrafts().length >= 30, "30 drafts auto-saved", 30_000);
+    await settle(20, 10);
+    const ms = Date.now() - t0;
+    // One AI call per item, never more than the page's concurrency at once.
+    expect(analyzeCalls().length).toBe(30);
+    expect(server.maxInflightAi).toBeLessThanOrEqual(6);
+    // Every draft: its own SKU from the card, no card photo among its photos.
+    const skus = savedDrafts().map((d) => d.customSku ?? d.custom_sku).sort();
+    expect(skus).toEqual(Array.from({ length: 30 }, (_, i) => String(2000 + i)).sort());
+    for (const c of analyzeCalls()) {
+      const imgs = (c.body as { groups: Array<{ images: Array<{ data?: string; url?: string }> }> }).groups[0].images;
+      for (const im of imgs) expect(im.data ? Buffer.from(im.data, "base64").toString() : im.url).not.toMatch(/CARD/);
+    }
+    for (const d of savedDrafts()) expect(JSON.stringify(d.photoUrls ?? d.photo_urls ?? [])).not.toMatch(/CARD/i);
+    expect(server.drafts.size).toBe(30); // no double drafts
+    expect(/Cannot read properties/.test(text())).toBe(false); // regression: analysis workers ran past the end
+    expect(ms).toBeLessThan(30_000);
+  }, 60_000);
+
+  it("SKU card FIRST works the same", async () => {
+    start();
+    setPendingPhotos("batch", batchFiles(6, 3, "first"));
+    mount();
+    await until(() => savedDrafts().length >= 6, "6 drafts");
+    await settle(20, 5);
+    const skus = savedDrafts().map((d) => String(d.customSku ?? d.custom_sku)).sort();
+    expect(skus).toEqual(["2000", "2001", "2002", "2003", "2004", "2005"]);
+    expect(server.drafts.size).toBe(6);
+  }, 60_000);
+
+  it("300 photos (75 items x 3 + cards): finishes, bounded concurrency, uploads once per photo", async () => {
+    start({ analyzeMs: 1 });
+    const files = batchFiles(75, 3, "last"); // 300 photos
+    expect(files.length).toBe(300);
+    setPendingPhotos("batch", files);
+    const heap0 = process.memoryUsage().heapUsed;
+    const t0 = Date.now();
+    mount();
+    await until(() => savedDrafts().length >= 75, "75 drafts", 120_000);
+    await settle(20, 10);
+    const ms = Date.now() - t0;
+    expect(analyzeCalls().length).toBe(75);
+    expect(server.maxInflightAi).toBeLessThanOrEqual(6);
+    // Each photo uploaded exactly once (stable names, no re-uploads).
+    expect(new Set(uploads).size).toBe(uploads.length);
+    expect(uploads.length).toBeLessThanOrEqual(300);
+    const heapMb = (process.memoryUsage().heapUsed - heap0) / 1e6;
+    console.log(`[e2e] 300 photos -> 75 drafts in ${ms} ms, heap +${heapMb.toFixed(1)} MB, uploads ${uploads.length}`);
+    expect(ms).toBeLessThan(120_000);
+  }, 180_000);
+
+  it("List all ready (in-app queue, mocked eBay): one eBay listing per item, retry-safe", async () => {
+    start();
+    setPendingPhotos("batch", batchFiles(4, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 4, "4 drafts");
+    await until(() => buttons(/^List all/i).length > 0 || buttons(/List \d+ ready/i).length > 0, "List all button");
+    await click(buttons(/^List all/i)[0] ?? buttons(/List \d+ ready/i)[0], "List all");
+    await until(() => server.ebayListings.size >= 4, "4 listings", 30_000);
+    await settle(20, 10);
+    expect(server.ebayAddCalls).toBe(4);
+    expect(server.drafts.size).toBe(4);
+  }, 60_000);
+
+  // Regression (Dec 4): with 4+ items, 2 of List all's 3 workers ran past the
+  // end of the list after an await, the whole action threw and -- on the
+  // server path -- nothing was ever handed to the server ("Listing…" forever).
+  for (const n of [3, 5, 7]) {
+    it(`List all via the SERVER queue (${n} items): one publish job per draft, all listed once, spinner stops`, async () => {
+      start({ queue: true });
+      setPendingPhotos("batch", batchFiles(n, 2, "last"));
+      mount();
+      await until(() => savedDrafts().length >= n, `${n} drafts`);
+      await until(() => buttons(/^List all/i).length > 0, "List all button");
+      await click(buttons(/^List all/i)[0], "List all");
+      await until(() => server.jobs.filter((j) => j.kind === "publish").length >= n, `${n} publish jobs`);
+      await settle(20, 5);
+      expect(server.jobs.filter((j) => j.kind === "publish").length).toBe(n);
+      await server.runServerJobs();
+      await until(() => server.ebayListings.size >= n, "listed");
+      await until(() => /All listed on eBay/.test(text()), "page shows all listed", 15_000);
+      // A second worker pass / retry never makes a second listing.
+      await server.runServerJobs();
+      expect(server.ebayAddCalls).toBe(n);
+      expect(/Cannot read properties/.test(text())).toBe(false);
+    }, 60_000);
+  }
+
+  it("reload after the batch (page left normally): recovered items keep their drafts, nothing re-analysed", async () => {
+    start({ analyzeMs: 40 });
+    setPendingPhotos("batch", batchFiles(8, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 8, "8 drafts");
+    unmount(); // leaving the page flushes the recovery copy
+    mount();
+    await settle(30, 30);
+    expect(server.drafts.size).toBe(8);
+    expect(server.aiCalls).toBe(8);
+    expect(/still to list/.test(text())).toBe(true);
+  }, 60_000);
+
+  // Regression (Dec 4): the recovery copy was a pure 750 ms debounce, never
+  // written while a batch was busy. A tab killed mid-batch (no pagehide)
+  // came back at the upload step: every item re-analysed + saved twice.
+  it("tab KILLED mid-batch (no events): resumes from the last copy -- no full re-analysis", async () => {
+    start({ analyzeMs: 900 });
+    setPendingPhotos("batch", batchFiles(36, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 6, "6 drafts");
+    await settle(20, 45); // ~0.9 s while the batch is still busy
+    expect(server.drafts.size).toBeLessThan(36); // still mid-batch
+    const hardCopy = JSON.parse(JSON.stringify(recovery.snap, (_k, v) => (v instanceof Blob ? undefined : v)));
+    const aiBefore = server.aiCalls;
+    const draftsBefore = server.drafts.size;
+    unmount();
+    recovery.snap = hardCopy; // what was on disk when the tab died (no pagehide, no flush)
+    expect((hardCopy as { step: string }).step).toBe("results");
+    const known = Object.keys((hardCopy as { draftIds: object }).draftIds).length;
+    expect(known).toBeGreaterThanOrEqual(6);
+    mount();
+    await settle(30, 30);
+    // Items that already had a draft are not re-analysed or saved again.
+    expect(server.aiCalls - aiBefore).toBeLessThanOrEqual(36 - known);
+    expect(server.drafts.size - draftsBefore).toBeLessThanOrEqual(36 - known);
+  }, 60_000);
+});
