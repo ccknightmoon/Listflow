@@ -29,34 +29,36 @@ describe("Listing API write inputs", () => {
     const i = createListingInput(ITEM, { validate: false }) as Record<string, any>;
     expect(i.marketplace).toBe("EBAY_US");
     expect(i.idempotencyKey).toBe("abcdef0123456789abcdef0123456789");
-    expect(i.sku).toBe("1801");
+    expect(i.sku).toBeUndefined(); // SKU goes on the item (Custom label), no SKU tracking
     expect(i.options).toBeUndefined();
     expect(i.product.title).toBe(ITEM.title);
-    expect(i.product.categories).toEqual({ primaryCategory: { categoryId: "15687" }, primaryStoreCategory: { categoryId: "99" } });
+    expect(i.product.categories).toEqual({ primaryCategoryId: "15687", storePrimaryCategoryId: "99" });
     expect(i.product.imageUrls).toEqual(ITEM.pictureUrls);
     expect(i.product.itemCondition).toEqual({ conditionId: "3000", conditionDescription: "Small mark on hem" });
     expect(i.product.aspects).toEqual([{ name: "Brand", values: ["Fruit of the Loom"] }, { name: "Size", values: ["M"] }]);
-    expect(i.listingItems.items[0]).toEqual({ sku: "1801", itemTerms: { availability: { quantity: 1 }, pricingTerms: { fixedPrice: { value: "34.99", currency: "USD" } } } });
+    expect(i.listingItems.items[0]).toEqual({ sku: "1801", itemTerms: { availability: { quantityAvailable: 1 }, pricingTerms: { fixedPrice: "34.99" } } });
+    expect(i.listingTerms.lifecycleTerms).toEqual({ listingDurationInDays: "GTC" });
     expect(i.listingTerms.listingFormat).toBe("FIXED_PRICE");
     expect(i.listingTerms.itemLocation).toEqual({ country: "US", postalCode: "33125" });
-    expect(i.listingTerms.fulfillmentTerms.shippingTerms).toEqual({ shippingPolicyId: "S1" });
-    expect(i.listingTerms.fulfillmentTerms.packageTerms.weight).toEqual({ value: 8, unit: "OUNCE" });
-    expect(i.listingTerms.paymentTerms).toEqual({ paymentPolicyId: "P1" });
-    expect(i.listingTerms.returnTerms).toEqual({ returnPolicyId: "R1" });
-    expect(i.listingTerms.bestOfferTerms).toEqual({ acceptBestOffer: true, autoAcceptThresholdAmount: { value: "30.00", currency: "USD" }, autoDeclineThresholdAmount: { value: "25.00", currency: "USD" } });
+    expect(i.listingTerms.fulfillmentTerms.shippingTerms).toEqual({ businessPolicy: { businessPolicyId: "S1" } });
+    expect(i.listingTerms.fulfillmentTerms.packageSpecifications).toMatchObject({ measurementSystem: "ENGLISH", packageWeight: { majorUnit: 0, minorUnit: 8 } });
+    expect(i.listingTerms.paymentTerms).toEqual({ businessPolicyId: "P1" });
+    expect(i.listingTerms.returnTerms).toEqual({ businessPolicyId: "R1" });
+    expect(i.listingTerms.bestOfferTerms).toEqual({ bestOfferEnabled: true, autoAcceptThreshold: "30.00", autoDeclineThreshold: "25.00" });
   });
   it("Check with eBay = VALIDATE (nothing is listed)", () => {
     expect((createListingInput(ITEM, { validate: true }) as any).options).toEqual({ operationMode: "VALIDATE" });
   });
   it("Best Offer amounts follow the Trading guards", () => {
-    expect(bestOfferInput({ ...ITEM, bestOffer: { enabled: true, autoDecline: 40 } })).toEqual({ acceptBestOffer: true }); // over the price -> dropped
-    expect(bestOfferInput({ ...ITEM, bestOffer: { enabled: false } })).toEqual({ acceptBestOffer: false });
+    expect(bestOfferInput({ ...ITEM, bestOffer: { enabled: true, autoDecline: 40 } })).toEqual({ bestOfferEnabled: true }); // over the price -> dropped
+    expect(bestOfferInput({ ...ITEM, bestOffer: { enabled: false } })).toEqual({ bestOfferEnabled: false });
     expect(bestOfferInput({ ...ITEM, bestOffer: null })).toBeNull();
   });
   it("updateListing: identifier + only what changes; needs an item number", () => {
     expect(updateListingInput({ itemId: "168888305919", title: "", descriptionHtml: "", price: 19.5 })).toEqual({
+      marketplace: "EBAY_US",
       listingIdentifier: { listingId: "168888305919" },
-      listingItems: { items: [{ itemTerms: { pricingTerms: { fixedPrice: { value: "19.50", currency: "USD" } } } }] },
+      listingItems: { items: [{ itemTerms: { pricingTerms: { fixedPrice: "19.50" } } }] },
     });
     expect(() => updateListingInput({ title: "x", descriptionHtml: "" })).toThrow();
   });
@@ -67,8 +69,8 @@ describe("Listing API write inputs", () => {
 
 describe("answers -> Trading result shape", () => {
   it("success, validation error, schema/permission failure", () => {
-    expect(toTradingResult({ __typename: "CreateListingSuccess", listingId: "1234567890" })).toMatchObject({ ok: true, ack: "Success", itemId: "1234567890" });
-    const bad = toTradingResult({ __typename: "CreateListingValidationError", violations: [{ code: "LSTNG_SKU_IN_USE", message: "SKU already in use" }] });
+    expect(toTradingResult({ __typename: "CreateListingSuccess", listing: { listingId: "1234567890" } })).toMatchObject({ ok: true, ack: "Success", itemId: "1234567890" });
+    const bad = toTradingResult({ __typename: "CreateListingValidationError", errorCode: "X", errorMessage: "invalid", violations: [{ violationCode: "LSTNG_SKU_IN_USE", violationDescription: "SKU already in use", inputPath: [] }] });
     expect(bad).toMatchObject({ ok: false, itemId: null });
     expect(bad.errors[0]).toMatchObject({ code: "LSTNG_SKU_IN_USE", long: "SKU already in use" });
     const scope = errorToTradingResult(new ModernApiError("scope", "insufficient scope", 403));
@@ -79,7 +81,7 @@ describe("answers -> Trading result shape", () => {
     const calls: Array<{ q: string; v: any }> = [];
     const gql = (async (q: string, v: any) => {
       calls.push({ q, v });
-      return q === CREATE_LISTING ? { createListing: { __typename: v.input.options ? "CreateListingValidationSuccess" : "CreateListingSuccess", listingId: "555555555555" } } : { updateListing: { __typename: "UpdateListingSuccess" } };
+      return q === CREATE_LISTING ? { createListing: { __typename: v.input.options ? "CreateListingValidationSuccess" : "CreateListingSuccess", listing: { listingId: "555555555555" } } } : { updateListing: { __typename: "UpdateListingSuccess" } };
     }) as any;
     expect((await listingItemCallModern("VerifyAddFixedPriceItem", ITEM, gql)).itemId).toBeNull();
     expect((await listingItemCallModern("AddFixedPriceItem", ITEM, gql)).itemId).toBe("555555555555");

@@ -18,7 +18,7 @@
 import { ebayHttps } from "@/lib/ebay-app-token";
 import { getAccessToken } from "@/lib/ebay-oauth";
 import { ebayGraphql, ModernApiError } from "./graphql";
-import { listOf, summarizeListing, LISTING_SEARCH_PAGE, LISTING_SEARCH_MAX_PAGES } from "./listings";
+import { summarizeListing, searchListingsModern } from "./listings";
 import { endListingModern, relistListingModern, reviseFieldsModern } from "./listing-writes";
 import type { TradingCallName } from "./mode";
 
@@ -151,14 +151,6 @@ async function getSellerTransactions(xml: string, d: RestDeps): Promise<string> 
 
 // ---------------- GetSellerEvents -> sellerListingSearch(modifiedAtRange) ----------------
 
-const SEARCH_BY_MODIFIED = `query SellerListingSearch($input: SellerActiveListingSearchInput!) {
-  sellerListingSearch(input: $input) {
-    total
-    activeListings { listingId sellerProduct { title } items { itemTerms { availability { quantityAvailable quantitySold } } } listingTerms { lifecycleTerms { startAt listingStatus } } }
-    endedListings { listingId sellerProduct { title } items { itemTerms { availability { quantityAvailable quantitySold } } } listingTerms { lifecycleTerms { startAt listingStatus } } }
-  }
-}`;
-
 export function compatEventItem(raw: unknown, bucket: "active" | "ended"): string {
   const l = summarizeListing(raw);
   if (!l) return "";
@@ -171,17 +163,10 @@ async function getSellerEvents(xml: string, d: RestDeps): Promise<string> {
   const to = reqTag(xml, "ModTimeTo");
   if (!from || !to) throw new ModernApiError("business", "GetSellerEvents needs a ModTime window");
   const items: string[] = [];
-  for (let page = 0; page < LISTING_SEARCH_MAX_PAGES; page++) {
-    const data = await d.gql<{ sellerListingSearch?: Obj }>(SEARCH_BY_MODIFIED, {
-      input: { filter: { modifiedAtRange: { from, to } }, pagination: { limit: LISTING_SEARCH_PAGE, offset: page * LISTING_SEARCH_PAGE } },
-    });
-    const out = obj(data.sellerListingSearch);
-    const active = listOf(out.activeListings);
-    const ended = listOf(out.endedListings);
-    for (const r of active) items.push(compatEventItem(r, "active"));
-    for (const r of ended) items.push(compatEventItem(r, "ended"));
-    if (active.length < LISTING_SEARCH_PAGE && ended.length < LISTING_SEARCH_PAGE) break;
-  }
+  // Listings changed in the window: active ones, then ended ones.
+  const filters = { modifiedAtRange: { startAt: from, endAt: to } };
+  for (const r of (await searchListingsModern("ActiveList", filters, d.gql)).listings) items.push(compatEventItem(r, "active"));
+  for (const r of (await searchListingsModern("UnsoldList", filters, d.gql)).listings) items.push(compatEventItem(r, "ended"));
   return okBody("GetSellerEvents", `<ItemArray>${items.join("")}</ItemArray>`);
 }
 
@@ -210,7 +195,7 @@ export function compatStoreXml(data: Obj): string {
 
 async function getStore(_xml: string, d: RestDeps): Promise<string> {
   const { status, data } = await d.rest("GET", "api.ebay.com", "/sell/stores/v1/store/categories");
-  if (status >= 400) throw restError(status, "Stores getStoreCategories", "sell.stores.readonly");
+  if (status >= 400) throw restError(status, "Stores getStoreCategories", "sell.stores");
   return okBody("GetStore", compatStoreXml(data));
 }
 

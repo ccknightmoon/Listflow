@@ -8,12 +8,11 @@
 // app. (Its updateListing / relistListing / bulkUpdateInventory refuse
 // Inventory-API listings with LSTNG_INVENTORY_LISTINGS_NOT_EDITABLE.)
 //
-// VERIFY BEFORE TURNING ON: eBay's GraphQL server has no introspection and
-// its published reference doesn't list every input/output field. The field
-// names below follow eBay's Listing API reference + Modern APIs Migration
-// Guide (checked 2026-12-01); anything that doesn't match makes eBay answer
-// with a schema error, and fallback.ts then uses the legacy call. Run each
-// query once in eBay's GraphQL Explorer (read-only) before relying on it.
+// SCHEMA: every query here is checked against eBay's published GraphQL
+// schema (specs/eBay_Graph.graphqls in github.com/eBay/listing-management-
+// dotnet-sdk) on 2026-12-04; the first version guessed field names and eBay
+// refused it in shadow mode. Anything that still doesn't match makes eBay
+// answer with a schema error, and fallback.ts then uses the legacy call.
 //
 // Compat output: sellerListingSearch results are rendered as the same small
 // <Item> XML blocks GetMyeBaySelling returns (ItemID, Title, prices, SKU,
@@ -21,43 +20,69 @@
 import { ebayGraphql, ModernApiError } from "./graphql";
 import type { LiveItem } from "@/lib/ebay-item";
 
-export const LISTING_SEARCH_PAGE = 200;
-export const LISTING_SEARCH_MAX_PAGES = 50;
+// PageInfoInput caps maxPageSize at 100 in eBay's schema; stay at that.
+export const LISTING_SEARCH_PAGE = 100;
+export const LISTING_SEARCH_MAX_PAGES = 100;
 
-const LISTING_FIELDS = `
+const DETAIL_FIELDS = `
   listingId
-  sku
-  sellerProduct { title description images { ebayImageUrl externalImageUrl order } }
+  marketplace
+  sellerProduct {
+    title
+    description
+    images { ebayImageUrl externalImageUrl order }
+    aspects { name values }
+    itemCondition { itemConditionId displayName conditionDescription }
+    categories { primaryCategory { categoryId name } storePrimaryCategory { id } }
+  }
   items { sku itemTerms { availability { quantityAvailable quantitySold } pricingTerms { fixedPrice { original { value currency } } } } }
   listingTerms { listingFormat lifecycleTerms { startAt scheduledEndAt actualEndAt listingStatus } bestOfferTerms { acceptBestOffer autoDeclineThresholdAmount { original { value } } } }
 `;
 
-export const SELLER_LISTING_SEARCH = `query SellerListingSearch($input: SellerActiveListingSearchInput!) {
-  sellerListingSearch(input: $input) {
-    total
-    activeListings { ${LISTING_FIELDS} }
-    endedListings { ${LISTING_FIELDS} }
-    scheduledListings { ${LISTING_FIELDS} }
-  }
+const LISTING_FIELDS = `
+  listingId
+  sellerProduct { title images { ebayImageUrl externalImageUrl order } }
+  items { sku itemTerms { availability { quantityAvailable quantitySold } pricingTerms { fixedPrice { original { value currency } } } } }
+  listingTerms { listingFormat lifecycleTerms { startAt scheduledEndAt actualEndAt listingStatus } bestOfferTerms { acceptBestOffer autoDeclineThresholdAmount { original { value } } } }
+`;
+
+// sellerListingSearch takes no arguments itself: each bucket (activeListings /
+// endedListings / scheduledListings) has its own searchInput, and each answers
+// a union (SellerListings | SellerListingSearchInvalidInput). Checked against
+// eBay's published schema (github.com/eBay/listing-management-dotnet-sdk,
+// specs/eBay_Graph.graphqls) on 2026-12-04.
+const SEARCH_RESULT = `
+    __typename
+    ... on SellerListings {
+      listings { listingId listing { ${LISTING_FIELDS} } }
+      pagination { nextCursor totalElements totalPages }
+    }
+    ... on SellerListingSearchInvalidInput { errorCode errorMessage validationErrors { errorDescription remedy } }
+`;
+
+export const SELLER_LISTING_SEARCH_ACTIVE = `query SellerListingSearchActive($searchInput: SellerActiveListingSearchInput) {
+  sellerListingSearch { activeListings(searchInput: $searchInput) { ${SEARCH_RESULT} } }
 }`;
 
-export const SELLER_LISTINGS = `query SellerListings($input: SellerListingInput!) {
+export const SELLER_LISTING_SEARCH_ENDED = `query SellerListingSearchEnded($searchInput: SellerEndedListingSearchInput) {
+  sellerListingSearch { endedListings(searchInput: $searchInput) { ${SEARCH_RESULT} } }
+}`;
+
+export const SELLER_LISTING_SEARCH_SCHEDULED = `query SellerListingSearchScheduled($searchInput: SellerScheduledListingSearchInput) {
+  sellerListingSearch { scheduledListings(searchInput: $searchInput) { ${SEARCH_RESULT} } }
+}`;
+
+export const SELLER_LISTINGS = `query SellerListings($input: SellerListingsInput!) {
   sellerListings(input: $input) {
-    listings {
-      listingId
-      sku
-      marketplace
-      sellerProduct {
-        title
-        description
-        images { ebayImageUrl externalImageUrl order }
-        aspects { name values }
-        itemCondition { conditionId conditionDescription }
-        categories { primaryCategory { categoryId name } primaryStoreCategory { categoryId } }
+    __typename
+    ... on ListingsSuccess {
+      listings {
+        __typename
+        ... on ListingSuccess { listingId listing { ${DETAIL_FIELDS} } }
+        ... on ListingPartialSuccess { listingId listing { ${DETAIL_FIELDS} } }
       }
-      items { sku itemTerms { availability { quantityAvailable quantitySold } pricingTerms { fixedPrice { original { value currency } } } } }
-      listingTerms { lifecycleTerms { startAt scheduledEndAt actualEndAt listingStatus } bestOfferTerms { acceptBestOffer autoDeclineThresholdAmount { original { value } } } }
     }
+    ... on ListingIdsMaxLimitError { errorCode errorMessage maxAllowed }
   }
 }`;
 
@@ -157,29 +182,62 @@ const BUCKET: Record<ModernListType, "activeListings" | "endedListings" | "sched
   UnsoldList: "endedListings",
   ScheduledList: "scheduledListings",
 };
+const SEARCH_QUERY: Record<ModernListType, string> = {
+  ActiveList: SELLER_LISTING_SEARCH_ACTIVE,
+  UnsoldList: SELLER_LISTING_SEARCH_ENDED,
+  ScheduledList: SELLER_LISTING_SEARCH_SCHEDULED,
+};
 
-/** Input for one page of sellerListingSearch. Ended = last 60 days, unsold (matches My eBay's Unsold). */
-export function listingSearchInput(listType: ModernListType, page: number, now = new Date()): Record<string, unknown> {
-  const filter: Record<string, unknown> = { formatType: "FIXED_PRICE" };
-  if (listType === "UnsoldList") filter.endAtRange = { from: new Date(now.getTime() - 60 * 86_400_000).toISOString(), to: now.toISOString() };
-  return { filter, pagination: { limit: LISTING_SEARCH_PAGE, offset: (page - 1) * LISTING_SEARCH_PAGE } };
+/**
+ * searchInput for one page of sellerListingSearch. eBay's paging: the first
+ * call sends only maxPageSize; later calls send the previous page's
+ * nextCursor (plus pageIndex) and no maxPageSize. Ended = last 60 days,
+ * unsold (matches My eBay's Unsold).
+ */
+export function listingSearchInput(listType: ModernListType, cursor: string | null = null, pageIndex = 1, now = new Date()): Record<string, unknown> {
+  const filters: Record<string, unknown> = { formatType: "FIXED_PRICE" };
+  if (listType === "UnsoldList") filters.endAtRange = { startAt: new Date(now.getTime() - 60 * 86_400_000).toISOString(), endAt: now.toISOString() };
+  const pagination = cursor ? { pageCursor: cursor, pageIndex } : { maxPageSize: LISTING_SEARCH_PAGE };
+  return { filters, pagination };
+}
+
+/**
+ * Pages through one bucket of sellerListingSearch with the given filters and
+ * returns each listing (ListingV2 with listingId), plus eBay's total.
+ */
+export async function searchListingsModern(listType: ModernListType, filters: Record<string, unknown>, gql = ebayGraphql): Promise<{ listings: Obj[]; total: number | null }> {
+  const listings: Obj[] = [];
+  let total: number | null = null;
+  let cursor: string | null = null;
+  for (let page = 1; page <= LISTING_SEARCH_MAX_PAGES; page++) {
+    const pagination = cursor ? { pageCursor: cursor, pageIndex: page } : { maxPageSize: LISTING_SEARCH_PAGE };
+    const data = await gql<{ sellerListingSearch?: Obj }>(SEARCH_QUERY[listType], { searchInput: { filters, pagination } });
+    const out = obj(obj(data.sellerListingSearch)[BUCKET[listType]]);
+    if (out.__typename === "SellerListingSearchInvalidInput" || (out.errorCode && !Array.isArray(out.listings))) {
+      const why = (Array.isArray(out.validationErrors) ? out.validationErrors.map((e) => str(obj(e).errorDescription)).filter(Boolean).join("; ") : "") || str(out.errorMessage) || "invalid search input";
+      // Our input is wrong, not the seller's data: let the legacy call answer.
+      throw new ModernApiError("schema", `sellerListingSearch ${BUCKET[listType]}: ${why}`);
+    }
+    // Each result is a ListingReference { listingId, listing { ... } }.
+    const batch = listOf(out).map((ref) => (ref.listing ? { ...obj(ref.listing), listingId: ref.listingId ?? obj(ref.listing).listingId } : ref));
+    listings.push(...batch);
+    const pg = obj(out.pagination);
+    total = num(pg.totalElements) ?? total;
+    cursor = str(pg.nextCursor);
+    if (!cursor || batch.length === 0) break;
+  }
+  return { listings, total };
 }
 
 /** Every listing of one list type, as GetMyeBaySelling-style <Item> blocks. */
 export async function fetchAllOfListTypeModern(listType: ModernListType, gql = ebayGraphql): Promise<{ items: string[]; total: number }> {
+  const { filters } = listingSearchInput(listType) as { filters: Record<string, unknown> };
+  const { listings, total } = await searchListingsModern(listType, filters, gql);
   const items: string[] = [];
-  let total = 0;
-  for (let page = 1; page <= LISTING_SEARCH_MAX_PAGES; page++) {
-    const data = await gql<{ sellerListingSearch?: Obj }>(SELLER_LISTING_SEARCH, { input: listingSearchInput(listType, page) });
-    const out = obj(data.sellerListingSearch);
-    const batch = listOf(out[BUCKET[listType]]);
-    for (const raw of batch) {
-      const s = summarizeListing(raw);
-      // Unsold = ended without a sale (My eBay's definition).
-      if (s && !(listType === "UnsoldList" && (s.quantitySold ?? 0) > 0)) items.push(toCompatItemXml(s));
-    }
-    total = num(out.total) ?? total;
-    if (batch.length < LISTING_SEARCH_PAGE) break;
+  for (const raw of listings) {
+    const s = summarizeListing(raw);
+    // Unsold = ended without a sale (My eBay's definition).
+    if (s && !(listType === "UnsoldList" && (s.quantitySold ?? 0) > 0)) items.push(toCompatItemXml(s));
   }
   return { items, total: total || items.length };
 }
@@ -211,14 +269,14 @@ export function liveItemFromSellerListing(raw: unknown): LiveItem | null {
     quantity: qtyAvail + sold,
     quantitySold: sold,
     sku: s.sku,
-    conditionId: num(cond.conditionId),
-    conditionName: null,
+    conditionId: num(cond.itemConditionId) ?? num(cond.conditionId),
+    conditionName: str(cond.displayName),
     conditionDescription: str(cond.conditionDescription),
     categoryId: str(primary.categoryId),
     categoryName: str(primary.name),
     specifics,
     pictures: s.imageUrls,
-    storeCategoryId: str(obj(cats.primaryStoreCategory).categoryId),
+    storeCategoryId: str(obj(cats.storePrimaryCategory).id) ?? str(obj(cats.primaryStoreCategory).categoryId),
     // Trading's ListingStatus words, so isEndedStatus() keeps working.
     status: status === "ACTIVE" ? "Active" : status === "ENDED" || status === "COMPLETED" ? "Completed" : s.status ?? "",
     startTime: s.startTime,
@@ -231,10 +289,13 @@ export function liveItemFromSellerListing(raw: unknown): LiveItem | null {
 }
 
 export async function getLiveItemModern(itemId: string, gql = ebayGraphql): Promise<LiveItem | { error: string }> {
-  const data = await gql<{ sellerListings?: Obj }>(SELLER_LISTINGS, { input: { listingId: itemId } });
-  const list = listOf(data.sellerListings);
-  const first = list[0] ?? obj(data.sellerListings);
-  const item = liveItemFromSellerListing(first);
+  const data = await gql<{ sellerListings?: Obj }>(SELLER_LISTINGS, { input: { listings: [{ listingId: itemId }] } });
+  const out = obj(data.sellerListings);
+  if (out.__typename === "ListingIdsMaxLimitError") throw new ModernApiError("schema", str(out.errorMessage) ?? "Too many listing IDs");
+  // ListingsSuccess.listings = [ListingSuccess | ListingPartialSuccess { listingId, listing }]
+  const ref = listOf(out)[0] ?? {};
+  const raw = ref.listing ? { ...obj(ref.listing), listingId: ref.listingId ?? obj(ref.listing).listingId } : ref;
+  const item = liveItemFromSellerListing(raw);
   // Thrown (not returned) so the legacy call gets a chance while it exists.
   if (!item) throw new ModernApiError("business", "eBay didn't return this listing.");
   return item;

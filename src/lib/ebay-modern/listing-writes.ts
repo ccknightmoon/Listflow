@@ -11,18 +11,11 @@
 // never moves writes) AND EBAY_MODERN_WRITES=1 -- see mode.ts. A failed
 // write is never retried through the other API.
 //
-// VERIFY BEFORE TURNING ON. Field names follow eBay's Listing API reference
-// anchors (createlistinginput.marketplace / idempotencyKey / sku / options,
-// createlistingproductinput.title / description / categories / imageUrls /
-// itemCondition / aspects, createlistingitemsinput.items, ...termsinput
-// .listingFormat / itemLocation / paymentTerms / returnTerms,
-// fulfillmenttermsinput.shippingTerms, updatelistinginput.listingIdentifier,
-// endlistinginput.endListingReason) checked 2026-12-01. Nested names that
-// eBay's pages don't spell out (price/quantity inside items, package
-// weight/size, best-offer amounts, schedule time) mirror the shape the
-// read queries return. The first real step of the test plan is a VALIDATE
-// call (no listing is made): eBay answers a wrong field name with a schema
-// error, which shows up here as a failed check with the exact message.
+// SCHEMA: field names and input shapes are checked against eBay's published
+// GraphQL schema (schema/eBay_Graph.graphqls, see schema-check.test.ts) as of
+// 2026-12-04; the first version guessed several names from the docs pages.
+// The first real step of the test plan is still a VALIDATE call (no listing
+// is made), since the schema can't check eBay's business rules.
 //
 // Results are returned in the Trading result shape (TradingResult) so the
 // existing publish / retry / link code (trading-publish.ts) is unchanged.
@@ -34,13 +27,16 @@ export type ListingWriteCall = "AddFixedPriceItem" | "VerifyAddFixedPriceItem" |
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null);
-const money = (v: number) => ({ value: v.toFixed(2), currency: "USD" });
+/** eBay's Decimal scalar: a string such as "19.99". */
+const dec = (v: number) => v.toFixed(2);
+
+const VIOLATIONS = `errorCode errorMessage violations { violationCode violationDescription inputPath }`;
 
 const RESULT_FIELDS = `
     __typename
-    ... on CreateListingSuccess { listingId }
-    ... on CreateListingValidationSuccess { listingId }
-    ... on CreateListingValidationError { violations { code message } }
+    ... on CreateListingSuccess { listing { listingId } }
+    ... on CreateListingValidationSuccess { listing { listingId } }
+    ... on CreateListingValidationError { ${VIOLATIONS} }
 `;
 
 export const CREATE_LISTING = `mutation CreateListing($input: CreateListingInput!) {
@@ -50,24 +46,26 @@ export const CREATE_LISTING = `mutation CreateListing($input: CreateListingInput
 export const UPDATE_LISTING = `mutation UpdateListing($input: UpdateListingInput!) {
   updateListing(input: $input) {
     __typename
-    ... on UpdateListingSuccess { listingId }
-    ... on UpdateListingValidationError { violations { code message } }
+    ... on UpdateListingSuccess { listing { listingId } }
+    ... on UpdateListingValidationSuccess { listing { listingId } }
+    ... on UpdateListingValidationError { ${VIOLATIONS} }
   }
 }`;
 
 export const END_LISTING = `mutation EndListing($input: EndListingInput!) {
   endListing(input: $input) {
     __typename
-    ... on EndListingSuccess { listingId }
-    ... on EndListingValidationError { violations { code message } }
+    ... on EndListingSuccess { listing { listingId } }
+    ... on EndListingValidationError { ${VIOLATIONS} }
   }
 }`;
 
 export const RELIST_LISTING = `mutation RelistListing($input: RelistListingInput!) {
   relistListing(input: $input) {
     __typename
-    ... on RelistListingSuccess { listingId }
-    ... on RelistListingValidationError { violations { code message } }
+    ... on RelistListingSuccess { listing { listingId } }
+    ... on RelistListingValidationSuccess { listing { listingId } }
+    ... on RelistListingValidationError { ${VIOLATIONS} }
   }
 }`;
 
@@ -77,8 +75,8 @@ export function productInput(i: TradingItemInput): Obj {
   if (i.title) p.title = i.title.slice(0, 80);
   if (i.descriptionHtml) p.description = i.descriptionHtml;
   const categories: Obj = {};
-  if (i.categoryId) categories.primaryCategory = { categoryId: i.categoryId };
-  if (i.storeCategoryId) categories.primaryStoreCategory = { categoryId: i.storeCategoryId };
+  if (i.categoryId) categories.primaryCategoryId = i.categoryId;
+  if (i.storeCategoryId) categories.storePrimaryCategoryId = i.storeCategoryId;
   if (Object.keys(categories).length) p.categories = categories;
   if (i.pictureUrls?.length) p.imageUrls = i.pictureUrls.slice(0, 24);
   if (i.conditionId) {
@@ -98,8 +96,8 @@ export function productInput(i: TradingItemInput): Obj {
 function itemsInput(i: TradingItemInput): Obj | null {
   if (i.price === undefined && i.quantity === undefined) return null;
   const itemTerms: Obj = {};
-  if (i.quantity !== undefined) itemTerms.availability = { quantity: Math.max(0, Math.floor(i.quantity)) };
-  if (i.price !== undefined) itemTerms.pricingTerms = { fixedPrice: money(i.price) };
+  if (i.quantity !== undefined) itemTerms.availability = { quantityAvailable: Math.max(0, Math.floor(i.quantity)) };
+  if (i.price !== undefined) itemTerms.pricingTerms = { fixedPrice: dec(i.price) };
   const item: Obj = { itemTerms };
   if (i.sku) item.sku = i.sku.slice(0, 50);
   return { items: [item] };
@@ -108,70 +106,98 @@ function itemsInput(i: TradingItemInput): Obj | null {
 /** Best Offer with the same guards as the Trading builder (amounts under the price, decline < accept). */
 export function bestOfferInput(i: TradingItemInput): Obj | null {
   if (!i.bestOffer) return null;
-  if (!i.bestOffer.enabled) return { acceptBestOffer: false };
+  if (!i.bestOffer.enabled) return { bestOfferEnabled: false };
   const price = i.price;
   const okUnder = (v: number | undefined): v is number => typeof v === "number" && Number.isFinite(v) && v > 0 && (price === undefined || v < price);
-  const out: Obj = { acceptBestOffer: true };
-  if (okUnder(i.bestOffer.autoAccept)) out.autoAcceptThresholdAmount = money(i.bestOffer.autoAccept);
+  const out: Obj = { bestOfferEnabled: true };
+  if (okUnder(i.bestOffer.autoAccept)) out.autoAcceptThreshold = dec(i.bestOffer.autoAccept);
   if (okUnder(i.bestOffer.autoDecline) && (!okUnder(i.bestOffer.autoAccept) || i.bestOffer.autoDecline < i.bestOffer.autoAccept)) {
-    out.autoDeclineThresholdAmount = money(i.bestOffer.autoDecline);
+    out.autoDeclineThreshold = dec(i.bestOffer.autoDecline);
   }
   return out;
 }
 
-/** Package weight/size: same rounding as Trading (whole inches, at least 1; oz rounded up). */
+/** Listflow's package types (shipping.ts) -> eBay's ListingPackageType enum. Unknown ones are left out. */
+const PACKAGE_TYPES: Record<string, string> = {
+  PACKAGE_THICK_ENVELOPE: "PACKAGE_THICK_ENVELOPE",
+  PARCEL_OR_PADDED_ENVELOPE: "PARCEL_OR_PADDED_ENVELOPE",
+  MAILING_BOX: "MAILING_BOXES",
+  MAILING_BOXES: "MAILING_BOXES",
+  LETTER: "LETTER",
+  LARGE_ENVELOPE: "LARGE_ENVELOPE",
+  PADDED_BAGS: "PADDED_BAGS",
+  TOUGH_BAGS: "TOUGH_BAGS",
+  USPS_FLAT_RATE_ENVELOPE: "USPS_FLAT_RATE_ENVELOPE",
+  USPS_LARGE_PACK: "USPS_LARGE_PACK",
+  EXTRA_LARGE_PACK: "EXTRA_LARGE_PACK",
+  VERY_LARGE_PACK: "VERY_LARGE_PACK",
+  BULKY_GOODS: "BULKY_GOODS",
+};
+
+/** Package weight/size (packageSpecifications): same rounding as Trading (whole inches, at least 1; oz rounded up, as lb + oz). */
 export function packageInput(i: TradingItemInput): Obj | null {
   if (!i.package) return null;
   const p = i.package;
+  const oz = Math.max(1, Math.ceil(p.weightOz));
   const out: Obj = {
-    weight: { value: Math.max(1, Math.ceil(p.weightOz)), unit: "OUNCE" },
-    dimensions: { length: Math.max(1, Math.round(p.lengthIn)), width: Math.max(1, Math.round(p.widthIn)), height: Math.max(1, Math.round(p.heightIn)), unit: "INCH" },
+    measurementSystem: "ENGLISH",
+    packageWeight: { majorUnit: Math.floor(oz / 16), minorUnit: oz % 16 },
+    packageDimensions: { length: Math.max(1, Math.round(p.lengthIn)), width: Math.max(1, Math.round(p.widthIn)), height: Math.max(1, Math.round(p.heightIn)) },
   };
-  if (p.packageType) out.packageType = p.packageType;
+  const type = p.packageType ? PACKAGE_TYPES[p.packageType] : undefined;
+  if (type) out.packageType = type;
   return out;
 }
 
 /** createListing input. validate = the "Check with eBay" dry run (nothing is listed). */
 export function createListingInput(i: TradingItemInput, opts: { validate: boolean }): Obj {
-  const listingTerms: Obj = { listingFormat: "FIXED_PRICE" };
-  if (i.scheduleTime) listingTerms.lifecycleTerms = { scheduledStartAt: i.scheduleTime };
-  listingTerms.itemLocation = { country: "US", ...(i.postalCode ? { postalCode: i.postalCode } : {}) };
+  const listingTerms: Obj = {
+    listingFormat: "FIXED_PRICE",
+    // Trading's FixedPriceItem default: Good 'Til Cancelled.
+    lifecycleTerms: { listingDurationInDays: "GTC", ...(i.scheduleTime ? { scheduledToStartAt: i.scheduleTime } : {}) },
+    itemLocation: { country: "US", ...(i.postalCode ? { postalCode: i.postalCode } : {}) },
+  };
+  const fulfillment: Obj = {};
   if (i.policies) {
-    const fulfillment: Obj = { shippingTerms: { shippingPolicyId: i.policies.shippingProfileId } };
-    const pkg = packageInput(i);
-    if (pkg) fulfillment.packageTerms = pkg;
-    listingTerms.fulfillmentTerms = fulfillment;
-    if (i.policies.paymentProfileId) listingTerms.paymentTerms = { paymentPolicyId: i.policies.paymentProfileId };
-    if (i.policies.returnProfileId) listingTerms.returnTerms = { returnPolicyId: i.policies.returnProfileId };
-  } else {
-    const pkg = packageInput(i);
-    if (pkg) listingTerms.fulfillmentTerms = { packageTerms: pkg };
+    fulfillment.shippingTerms = { businessPolicy: { businessPolicyId: i.policies.shippingProfileId } };
+    if (i.policies.paymentProfileId) listingTerms.paymentTerms = { businessPolicyId: i.policies.paymentProfileId };
+    if (i.policies.returnProfileId) listingTerms.returnTerms = { businessPolicyId: i.policies.returnProfileId };
   }
+  const pkg = packageInput(i);
+  if (pkg) fulfillment.packageSpecifications = pkg;
+  if (Object.keys(fulfillment).length) listingTerms.fulfillmentTerms = fulfillment;
   const bo = bestOfferInput(i);
   if (bo) listingTerms.bestOfferTerms = bo;
+  const item: Obj = {
+    itemTerms: {
+      availability: { quantityAvailable: Math.max(0, Math.floor(i.quantity ?? 1)) },
+      pricingTerms: { fixedPrice: dec(i.price ?? 0) },
+    },
+  };
+  // SKU goes on the item (eBay's Custom label). Not as the listing-level sku:
+  // Listflow's SKUs are labels that may repeat, so no SKU-based tracking.
+  if (i.sku) item.sku = i.sku.slice(0, 50);
   const input: Obj = {
     marketplace: "EBAY_US",
     product: productInput(i),
     listingTerms,
+    listingItems: { items: [item] },
+    // Same 32-hex duplicate guard as Trading's UUID: a retried publish of the
+    // same draft round can't create a second listing. Required by eBay.
+    idempotencyKey: (i.uuid ?? cryptoRandomHex()).toLowerCase(),
   };
-  const items = itemsInput(i);
-  if (items) input.listingItems = items;
-  if (i.sku) input.sku = i.sku.slice(0, 50);
-  // Trading's default is tracking by item number (SKUs are just labels and may
-  // repeat, e.g. imported listings). eBay's listing-creation guide: the
-  // Listing API tracks by SKU unless inventoryTrackingBySku is false.
-  input.inventoryTrackingBySku = false;
-  // Same 32-hex duplicate guard as Trading's UUID: a retried publish of the
-  // same draft round can't create a second listing.
-  if (i.uuid) input.idempotencyKey = i.uuid.toLowerCase();
   if (opts.validate) input.options = { operationMode: "VALIDATE" };
   return input;
+}
+
+function cryptoRandomHex(): string {
+  return globalThis.crypto.randomUUID().replace(/-/g, "");
 }
 
 /** updateListing input: only what the item carries (Listflow always sends full photo/specific lists). */
 export function updateListingInput(i: TradingItemInput): Obj {
   if (!i.itemId) throw new ModernApiError("business", "updateListing needs the eBay item number");
-  const input: Obj = { listingIdentifier: { listingId: i.itemId } };
+  const input: Obj = { marketplace: "EBAY_US", listingIdentifier: { listingId: i.itemId } };
   const product = productInput(i);
   if (Object.keys(product).length) input.product = product;
   const items = itemsInput(i);
@@ -180,18 +206,18 @@ export function updateListingInput(i: TradingItemInput): Obj {
   const bo = bestOfferInput(i);
   if (bo) listingTerms.bestOfferTerms = bo;
   const pkg = packageInput(i);
-  if (pkg) listingTerms.fulfillmentTerms = { packageTerms: pkg };
+  if (pkg) listingTerms.fulfillmentTerms = { packageSpecifications: pkg };
   if (Object.keys(listingTerms).length) input.listingTerms = listingTerms;
   return input;
 }
 
 /** EndItem's NotAvailable -> the Listing API reason enum. */
-export function endListingInput(listingId: string, reason: "NOT_AVAILABLE" | "INCORRECT" | "LOST_OR_BROKEN" | "OTHER_LISTING_ERROR" = "NOT_AVAILABLE"): Obj {
+export function endListingInput(listingId: string, reason: "NOT_AVAILABLE" | "ERROR_IN_LISTING" | "ERROR_IN_PRICE" | "LOST" = "NOT_AVAILABLE"): Obj {
   return { listingIdentifier: { listingId }, endListingReason: reason };
 }
 
 export function relistListingInput(listingId: string): Obj {
-  return { listingIdentifier: { listingId } };
+  return { marketplace: "EBAY_US", listingIdentifier: { listingId } };
 }
 
 /** Any of the mutation answers -> TradingResult (what the publish code reads). */
@@ -199,18 +225,17 @@ export function toTradingResult(payload: unknown): TradingResult {
   const r = obj(payload);
   const type = str(r.__typename) ?? "";
   const violations = (Array.isArray(r.violations) ? r.violations : []).map(obj);
-  const errors: TradingError[] = violations.map((v) => ({
-    code: str(v.code) ?? "",
-    severity: "Error",
-    short: str(v.message) ?? "eBay rejected the listing",
-    long: str(v.message) ?? "",
-    params: [],
-  }));
+  const errors: TradingError[] = violations.map((v) => {
+    const msg = str(v.violationDescription) ?? str(v.message) ?? "";
+    const where = Array.isArray(v.inputPath) && v.inputPath.length ? ` (${v.inputPath.join(".")})` : "";
+    return { code: str(v.violationCode) ?? str(v.code) ?? "", severity: "Error", short: msg || "eBay rejected the listing", long: msg + where, params: [] };
+  });
+  if (!errors.length && str(r.errorMessage)) errors.push({ code: str(r.errorCode) ?? "", severity: "Error", short: str(r.errorMessage)!, long: str(r.errorMessage)!, params: [] });
   const failed = /Error$/.test(type) || errors.length > 0;
   return {
     ack: failed ? "Failure" : "Success",
     ok: !failed,
-    itemId: failed ? null : str(r.listingId),
+    itemId: failed ? null : str(obj(r.listing).listingId) ?? str(r.listingId),
     errors: failed && !errors.length ? [{ code: "", severity: "Error", short: `eBay answered ${type || "nothing"}`, long: "", params: [] }] : errors,
     warnings: [],
     feesTotal: null,

@@ -23,7 +23,13 @@ export function shimComparator(call: string, requestXml: string, compatLevel: st
         if (page !== 1 || pages > 1) return null;
         // OrderID only uses the new order-id format at compat level 1225+.
         const gaps = Number(compatLevel) >= 1225 ? [] : ["orderId"];
-        return compareRecords("Sales", parseTransactions(txBlocks(l.body)) as never, parseTransactions(txBlocks(m.body)) as never, (r: Record<string, unknown>) => String(r.key), ["listingId", "orderId", "title", "sku", "price", "qty", "shippingPaid", "taxPaid", "soldAt", "paidAt", "status"], gaps);
+        const legacyTx = parseTransactions(txBlocks(l.body));
+        const modernTx = parseTransactions(txBlocks(m.body));
+        // The old call often leaves eBay-collected sales tax out (0); the new
+        // one reports it. Not a disagreement, so only real conflicts count.
+        const modernTax = new Map(modernTx.map((t) => [String(t.key), t.taxPaid]));
+        for (const t of legacyTx) if (!t.taxPaid && modernTax.get(String(t.key))) t.taxPaid = modernTax.get(String(t.key))!;
+        return compareRecords("Sales", legacyTx as never, modernTx as never, (r: Record<string, unknown>) => String(r.key), ["listingId", "orderId", "title", "sku", "price", "qty", "shippingPaid", "taxPaid", "soldAt", "paidAt", "status"], gaps);
       };
     case "GetSellerEvents":
       return (l, m) => {

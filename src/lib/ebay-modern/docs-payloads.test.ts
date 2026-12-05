@@ -8,7 +8,7 @@
 // container ({errors:[{errorId, domain, category, message, longMessage}]}).
 import { describe, it, expect, vi } from "vitest";
 import { classifyGraphqlFailure } from "./graphql";
-import { SELLER_LISTING_SEARCH, SELLER_LISTINGS, listingSearchInput } from "./listings";
+import { SELLER_LISTING_SEARCH_ACTIVE, SELLER_LISTINGS, listingSearchInput } from "./listings";
 import { createListingInput, endListingInput, CREATE_LISTING } from "./listing-writes";
 import { compatTransactionsFromOrder, modernTradingCall } from "./trading-shim";
 import { shimComparator } from "./shim-compare";
@@ -23,21 +23,22 @@ describe("GraphQL error format (eBay guide example)", () => {
   });
 });
 
-describe("Listing API names from eBay's reference anchors", () => {
-  it("search uses SellerActiveListingSearchInput with filter + pagination", () => {
-    expect(SELLER_LISTING_SEARCH).toContain("$input: SellerActiveListingSearchInput!");
-    expect(SELLER_LISTING_SEARCH).toMatch(/activeListings[\s\S]*endedListings[\s\S]*scheduledListings/);
-    const i = listingSearchInput("UnsoldList", 2, new Date("2026-12-01T00:00:00Z")) as { filter: Record<string, unknown>; pagination: Record<string, number> };
-    expect(i.filter).toMatchObject({ formatType: "FIXED_PRICE", endAtRange: { from: "2026-10-02T00:00:00.000Z", to: "2026-12-01T00:00:00.000Z" } });
-    expect(i.pagination).toEqual({ limit: 200, offset: 200 });
+// Exact names are checked against eBay's schema in schema-check.test.ts; these pin the shapes.
+describe("Listing API names from eBay's schema", () => {
+  it("search: per-bucket searchInput with filters + maxPageSize", () => {
+    expect(SELLER_LISTING_SEARCH_ACTIVE).toContain("activeListings(searchInput: $searchInput)");
+    const i = listingSearchInput("UnsoldList", null, 1, new Date("2026-12-01T00:00:00Z")) as { filters: Record<string, unknown>; pagination: Record<string, number> };
+    expect(i.filters).toMatchObject({ formatType: "FIXED_PRICE", endAtRange: { startAt: "2026-10-02T00:00:00.000Z", endAt: "2026-12-01T00:00:00.000Z" } });
+    expect(i.pagination).toEqual({ maxPageSize: 100 });
   });
-  it("one listing uses SellerListingInput.listingId", () => {
-    expect(SELLER_LISTINGS).toContain("$input: SellerListingInput!");
+  it("one listing uses SellerListingsInput.listings[].listingId", () => {
+    expect(SELLER_LISTINGS).toContain("$input: SellerListingsInput!");
   });
-  it("createListing: marketplace, VALIDATE option, idempotency key, item-number tracking like Trading", () => {
+  it("createListing: marketplace, VALIDATE option, idempotency key, SKU on the item, GTC", () => {
     expect(CREATE_LISTING).toContain("createListing(input: $input)");
     const input = createListingInput({ title: "Nike Hoodie", descriptionHtml: "<p>x</p>", price: 34.99, quantity: 1, sku: "1750", uuid: "ABCDEF0123456789ABCDEF0123456789", categoryId: "155183", pictureUrls: ["https://i.ebayimg.com/a.jpg"], conditionId: 3000 } as never, { validate: true });
-    expect(input).toMatchObject({ marketplace: "EBAY_US", options: { operationMode: "VALIDATE" }, idempotencyKey: "abcdef0123456789abcdef0123456789", inventoryTrackingBySku: false, sku: "1750" });
+    expect(input).toMatchObject({ marketplace: "EBAY_US", options: { operationMode: "VALIDATE" }, idempotencyKey: "abcdef0123456789abcdef0123456789", listingItems: { items: [{ sku: "1750", itemTerms: { availability: { quantityAvailable: 1 }, pricingTerms: { fixedPrice: "34.99" } } }] }, listingTerms: { lifecycleTerms: { listingDurationInDays: "GTC" } } });
+    expect(input).not.toHaveProperty("sku");
     expect(createListingInput({ title: "x", descriptionHtml: "" } as never, { validate: false })).not.toHaveProperty("options");
   });
   it("endListing needs listingIdentifier + endListingReason", () => {

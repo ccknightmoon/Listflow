@@ -18,7 +18,11 @@ export interface ParitySection {
 
 export const MAX_LIST = 25; // ids/mismatches kept per section (the counts stay exact)
 
-/** Values that mean the same thing compare equal: numbers by cents, times by the second, text trimmed. */
+/**
+ * Values that mean the same thing compare equal: numbers by cents, times
+ * within 5 seconds (eBay's two systems stamp e.g. a payment up to ~2 s
+ * apart: seen in shadow mode, Dec 2026), text trimmed.
+ */
 export function sameValue(a: unknown, b: unknown): boolean {
   if (a == null || a === "") return b == null || b === "";
   if (b == null || b === "") return false;
@@ -29,7 +33,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
     return sameValue(ka, kb) && ka.every((k) => sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
   }
   const ta = Date.parse(String(a)), tb = Date.parse(String(b));
-  if (/^\d{4}-\d\d-\d\dT/.test(String(a)) && Number.isFinite(ta) && Number.isFinite(tb)) return Math.floor(ta / 1000) === Math.floor(tb / 1000);
+  if (/^\d{4}-\d\d-\d\dT/.test(String(a)) && Number.isFinite(ta) && Number.isFinite(tb)) return Math.abs(ta - tb) <= 5000;
   return String(a).trim() === String(b).trim();
 }
 

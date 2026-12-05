@@ -63,7 +63,9 @@ export const EBAY_MODERN_SCOPES = {
   // Application Keys page before reconnecting with ?scopes=modern.
   listing: "https://api.ebay.com/oauth/api_scope/sell.listing",
   identity: "https://api.ebay.com/oauth/api_scope/commerce.identity.readonly",
-  stores: "https://api.ebay.com/oauth/api_scope/sell.stores.readonly",
+  // Stores getStoreCategories needs sell.stores (eBay's Stores spec lists no
+  // read-only scope for it); .readonly was refused in shadow mode, Dec 2026.
+  stores: "https://api.ebay.com/oauth/api_scope/sell.stores",
 } as const;
 export const EBAY_MODERN_SCOPE_LIST = [...EBAY_EXTENDED_SCOPE_LIST, ...Object.values(EBAY_MODERN_SCOPES)];
 export const EBAY_MODERN_SCOPE_STRING = EBAY_MODERN_SCOPE_LIST.join(" ");
