@@ -97,7 +97,7 @@ describe("one-time bulk floor for live listings", () => {
     expect(html).toContain("$27.99 → floor $21.99");
     expect(html).toContain("Preview only");
     const sw = automationSwitches({});
-    for (const k of ["BULK_FLOOR_ENABLED", "AUTO_LIST_ENABLED", "AI_FAST_VISION_MODEL", "AI_TAG_FINDER"]) expect(sw.find((s) => s.env === k)?.on).toBe(false);
+    for (const k of ["BULK_FLOOR_ENABLED", "AUTO_LIST_ENABLED", "AI_FAST_VISION_MODEL", "AI_TAG_FINDER=0"]) expect(sw.find((s) => s.env === k)?.on).toBe(false);
   });
   it("Batch upload asks for own-history prices and follows the floor %", () => {
     const page = readFileSync("src/app/batch-upload/page.tsx", "utf8");

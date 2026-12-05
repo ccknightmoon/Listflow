@@ -32,9 +32,15 @@ export function imagePart(img: InImage, detail: Detail) {
   return { type: "image_url" as const, image_url: { url, detail } };
 }
 
-/** The pre-read tag finder: off unless AI_TAG_FINDER=1 (speed plan P1-3). */
+/**
+ * The pre-read tag finder (a cheap low-detail call that says which photos
+ * show tags). Dec 2026: back ON by default -- without it only the first two
+ * and last three photos were read at full detail, so a label in the middle
+ * (photo 5 of 10 on Sel's M-65 jacket) was too blurry to read and the title
+ * lost the model, size and era. AI_TAG_FINDER=0 turns it off (faster).
+ */
 export function tagFinderOn(env: Record<string, string | undefined> = process.env): boolean {
-  return env.AI_TAG_FINDER === "1";
+  return env.AI_TAG_FINDER?.trim() !== "0";
 }
 
 /** Cheap low-detail pass: which photo is the front, which show tags/tape. */
@@ -60,10 +66,9 @@ async function findTags(apiKey: string, images: InImage[]): Promise<TagFinderAns
 export async function analyzeGroup(apiKey: string, imagesIn: InImage[], timings: Record<string, number>, opts: { model?: string } = {}) {
   const images = imagesIn.slice(0, MAX_ANALYSIS_PHOTOS);
   let t = Date.now();
-  // Speed plan P1-3: no separate "where are the tags?" call before the main
-  // read (it added a whole AI round trip per item). The front shots and the
-  // last shots (where tags/tape usually are, now that the SKU card is out of
-  // the photos) go at full detail. AI_TAG_FINDER=1 brings the old call back.
+  // Over 6 photos, a cheap "where are the tags?" call picks which photos go
+  // at full detail (tags can be anywhere). If it fails, or AI_TAG_FINDER=0,
+  // the front shots and the last shots go at full detail.
   const finder = images.length > ALL_HIGH_UP_TO && tagFinderOn() ? await findTags(apiKey, images) : null;
   timings.tagFinderMs = Date.now() - t;
   const plan = planDetail(images.length, finder);

@@ -30,7 +30,8 @@ import { ArrowLeft, Loader2, Check, Trash2, Upload, ExternalLink, Sparkles, Badg
 import { estimateShipping, type ShippingMode } from "@/lib/shipping";
 import { apiFetch } from "@/lib/api";
 import { uploadThumbnail } from "@/lib/storage";
-import { AiResult } from "@/lib/ai-result";
+import { AiResult, storedSpecificsFrom } from "@/lib/ai-result";
+import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
 import { matchStoreCategoryByKeyword, StoreCategoryLite } from "@/lib/store-category-match";
 import AIDisclaimer from "@/components/AIDisclaimer";
 import FinishOnEbaySheet from "@/components/FinishOnEbaySheet";
@@ -719,16 +720,27 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   }
 
   async function handleReanalyze() {
-    if (reanalyzePhotos.length === 0) return;
+    if (reanalyzePhotos.length === 0 && photoUrls.length === 0) return;
     setReanalyzing(true);
     setError(null);
     try {
+      // Dec 2026: the AI reads EVERY photo of the draft (labels can be in any
+      // of them), plus any new ones -- not just the new ones.
+      const images = [
+        ...photoUrls.map((url) => ({ url })),
+        ...reanalyzePhotos.map((p) => ({ data: p.data, mediaType: p.mediaType })),
+      ].slice(-MAX_ANALYSIS_PHOTOS);
       const data = await apiFetch<AiResult>("/api/analyze-item", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ images: reanalyzePhotos.map((p) => ({ data: p.data, mediaType: p.mediaType })) }),
+        body: JSON.stringify({ images }),
       });
       if (data.suggestedTitle) setTitle(data.suggestedTitle);
+      const fresh = storedSpecificsFrom(data);
+      if (fresh && Object.keys(fresh.aspects).length) {
+        specificsTouched.current = true;
+        setSpecifics((prev) => ({ ...fresh, measurements: fresh.measurements.length ? fresh.measurements : prev?.measurements ?? [] }));
+      }
       if (data.brand) setBrand(data.brand);
       if (data.color) setColor(data.color);
       if (data.size) setSize(data.size);
@@ -1382,7 +1394,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       {/* Re-analyze with new photos */}
       <div className="card p-3 mb-4">
         <p className="text-xs text-[var(--text-secondary)] mb-2 flex items-center gap-1">
-          <Sparkles className="w-3.5 h-3.5" /> Re-analyze with new photos
+          <Sparkles className="w-3.5 h-3.5" /> Re-analyze all photos (add new ones if you like)
         </p>
         <div className="flex gap-2 mb-2">
           {reanalyzePhotos.map((p, i) => (
@@ -1406,7 +1418,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         </div>
         <button
           onClick={handleReanalyze}
-          disabled={reanalyzePhotos.length === 0 || reanalyzing}
+          disabled={(reanalyzePhotos.length === 0 && photoUrls.length === 0) || reanalyzing}
           className="btn w-full text-sm"
         >
           {reanalyzing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}

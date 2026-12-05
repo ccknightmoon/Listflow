@@ -30,15 +30,33 @@ prints, tape measure). If something isn't visible, use an empty string. Never
 guess a brand, size, material %, country, era, team or player.
 
 Photos usually come as: front, back, tag/label close-ups, measurements laid
-flat with a tape measure, then flaw close-ups.
+flat with a tape measure, then flaw close-ups — but a tag can be in ANY photo.
+
+READ EVERY LABEL in every photo (neck tag, inside-collar patch, care label,
+spec/government label, stamps, printed hang tags). Labels hold the most
+valuable facts for the title: maker, model/designation, size, era. Many
+labels have no logo brand — read them anyway:
+- Military/government/uniform spec labels (e.g. "COAT, COLD WEATHER, MAN'S
+  FIELD", "SHIRT, UTILITY", "TROUSERS, MEN'S"): copy the nomenclature line,
+  the size line ("MEDIUM REGULAR", "LARGE LONG", "SMALL SHORT"), stock/NSN
+  number ("8415-00-782-2937"), contract number ("DSA 100-74-C-1234",
+  "DLA100-86-C-0408", "DAAG…", "DLA…"), the manufacturer line ("ALPHA
+  INDUSTRIES INC", "… MANUFACTURING CO. INC") and the "Made in" line.
+  The two digits after a DSA/DLA/DPSC contract prefix are the year
+  (DSA 100-74 = 1974; DLA100-86 = 1986) — use that for era/dateCode.
+- Workwear/denim/outdoor labels: lot or style numbers (Levi's 501, Carhartt
+  J97, Pendleton "Board Shirt"), union labels, "Made in USA", RN numbers.
+Size printed on a label ALWAYS wins over a guess from the look. Copy it in
+full ("Medium Regular", not "Small"); chest/height ranges on a label
+(e.g. "Chest 37-41") are part of the size line.
 
 Respond with ONLY a JSON object (no markdown) in this exact shape:
 
 {
   "itemType": "what the garment IS — clothing e.g. 'T-Shirt', 'Hoodie', 'Sweatshirt', 'Jacket', 'Coat', 'Jersey' (a sports/team jersey top), 'Jeans', 'Pants', 'Shorts', 'Polo', 'Vest', 'Button-Up Shirt', 'Dress', 'Hat'. Describe the garment, never the fabric (a T-shirt made of jersey knit is 'T-Shirt'); jewelry/accessories e.g. 'Necklace', 'Stud Earrings', 'Bracelet', 'Ring', 'Belt', 'Wallet', 'Sunglasses', 'Baseball Cap', 'Scarf'",
   "department": "Men, Women, Unisex Adult, Boys or Girls — from the tag or an obvious cut; empty if unclear",
-  "brand": "brand exactly as on the tag/label/print, or 'Unbranded' only if clearly unbranded; empty if you can't read it",
-  "tagText": "transcribe EVERY readable word on tags/labels: brand, size, RN number, style/model number, fabric %, 'Made in …', care text. Empty if no tag visible.",
+  "brand": "brand exactly as on the tag/label/print. Government/military-issue items with no consumer brand (spec label, stock/NSN or DSA/DLA contract number): 'US Military' — or the branch if the label/stamp names it (e.g. 'US Army', 'US Navy', 'USMC', 'US Air Force'); the contractor goes in tag.maker. 'Unbranded' only if clearly unbranded; empty if you can't read it",
+  "tagText": "transcribe EVERY readable word on EVERY tag/label in ANY photo: brand, size, nomenclature, stock/NSN, contract number, manufacturer, RN number, style/model/lot number, fabric %, 'Made in …', care text. Empty if no tag visible.",
   "tag": {
     "brand": "brand EXACTLY as printed on the neck/brand tag, else empty",
     "size": "size EXACTLY as printed on the size tag, else empty",
@@ -46,8 +64,13 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
     "styleNumber": "style/model/product number if printed, else empty",
     "fiber": "fiber content EXACTLY as on the care tag (e.g. '100% Polyester', '50% Cotton 50% Polyester'), else empty",
     "madeIn": "country after 'Made in' on a tag (e.g. 'Honduras'), else empty",
-    "dateCode": "any date/copyright/manufacture date printed on a tag or the print (e.g. '© 1994', '03/98'), else empty"
+    "dateCode": "any date/copyright/manufacture date printed on a tag or the print (e.g. '© 1994', '03/98'), or the year from a contract number (e.g. 'DSA 100-74 (1974)'), else empty",
+    "maker": "manufacturer/contractor line when it isn't the brand (e.g. 'Alpha Industries Inc', 'Southern Athletic Co'), else empty",
+    "nomenclature": "official item name printed on a spec label (e.g. 'Coat, Cold Weather, Man's Field'), else empty",
+    "contract": "contract number exactly as printed (e.g. 'DSA 100-74-C-1234'), else empty"
   },
+  "model": "the model/designation buyers search for, from the labels: printed model/lot names ('501', 'J97', 'Trucker Jacket') OR the well-known name that a spec label's nomenclature + stock number identify — e.g. 'Coat, Cold Weather, Man's Field' with stock no. 8415-00-… = 'M-65 Field Jacket'; 'Shirt, Utility, Durable Press' = 'OG-107 Utility Shirt'; 'Jacket, Flying, Intermediate' = 'MA-1 Flight Jacket'; 'Jacket, Flyer's, Light' = 'CWU-36/P Flight Jacket'. Only when the label text supports it; else empty.",
+  "keywords": "array of 3-8 extra words/phrases buyers type when searching for THIS item that the photos support and that aren't already the brand/model/type/size/color — e.g. for a military field jacket ['Army', 'Field Coat', 'Cold Weather', 'OG-107', 'Military Surplus', 'Vietnam Era']; for a denim jacket ['Trucker', 'Denim', 'Blanket Lined']. Never other brands' names, never spam words. [] if none.",
   "printedText": "read EVERY word/number printed, screen-printed or embroidered on the item itself, front AND back (graphics, band/artist, tour/album name, years, team, player, number, slogans), exactly as spelled, blocks separated by ' / '. Else empty.",
   "subject": "what a buyer would search for to find THIS print, from the printed text: band/artist + tour/album + year (e.g. 'Dave Matthews Band Stand Up 2005'), movie/TV show/character, sports team, brand logo, event, place or company. Exact names and spelling from the print; add 'Tour' only if the print says tour or lists tour dates. Never the blank-shirt tag brand (Fruit of the Loom, Gildan, Hanes, Anvil, Delta, Jerzees, Tultex, Port & Company, Comfort Colors...). Empty if nothing meaningful is printed.",
   "singleStitch": "true ONLY if a single row of stitching on the sleeve/bottom hem is clearly visible in a close-up; otherwise false",
@@ -55,8 +78,8 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
   "size": "size exactly as on the tag, e.g. 'XL', 'L Tall', '32x30', '10.5'. Empty if no size tag is visible. Never estimate.",
   "condition": "one of: New with tags, New without tags, Excellent used, Good - minor flaws, Fair - notable flaws. Be honest: any visible flaw means at most 'Good - minor flaws'.",
   "flaws": "every visible flaw with its location, e.g. 'small stain on left cuff; light fading on shoulders; fraying at hem'. Empty string if none seen.",
-  "vintage": "'Yes' only if tags/printing clearly show it's 20+ years old (dated copyright, old tag style with a date code); otherwise empty string. Do not answer 'No' — leave it empty when unsure.",
-  "era": "'80s', '90s', 'Y2K' etc. only when the tag/print clearly shows it; else empty",
+  "vintage": "'Yes' only if tags/printing clearly show it's 20+ years old (dated copyright, a contract/date code year, old tag style with a date code); otherwise empty string. Do not answer 'No' — leave it empty when unsure.",
+  "era": "'70s', '80s', '90s', 'Y2K' etc. only when the tag/print/contract number clearly shows it; else empty",
   "style": "CLOTHING — e.g. Graphic Tee, Polo, Henley, Crewneck, Workwear, Athletic, Bomber, Chore Coat, Varsity, Streetwear, Western, Preppy, Casual. Empty if none apply.",
   "material": "FIBER content as printed on the tag (e.g. 'Polyester', 'Cotton', 'Cotton/Polyester', 'Cotton Canvas') — for jewelry the metal/stone. Never 'Jersey' or 'Knit' (those are constructions). Empty if no fiber tag is visible.",
   "sleeveLength": "TOPS/OUTERWEAR — Short Sleeve, Long Sleeve, Sleeveless, 3/4 Sleeve. Empty otherwise.",
@@ -101,5 +124,5 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
     "Fit": "if on the tag"
   },
   "description": "ONE short factual sentence (max ~20 words) saying what the item is, using names, years and words EXACTLY as printed (same as printedText/subject — never a different year). No sales talk ('great piece for fans', 'perfect for'), no guesses about where the print is from (concert, tour) unless printed, never 'vintage' unless the vintage field is Yes. The title, details, measurements and condition are shown separately, so don't repeat them.",
-  "suggestedTitle": "eBay title, MAX 80 characters, Title Case, written like a top vintage reseller: lead with what buyers search. PRINTED items (graphic tees, sweatshirts, hats): subject first (exactly as in 'subject'), then Vintage/era ONLY with evidence (dated tag, copyright date, single stitch), then notable details (Tie Dye, Single Stitch, Double Sided, Distressed), then item type, Men's/Women's, size, color; a blank-shirt tag brand (Fruit of the Loom, Gildan, Hanes...) goes LAST or is dropped if space is tight. Example: 'Dave Matthews Band Stand Up 2005 Tie Dye T-Shirt Men's Medium Fruit of the Loom'. OTHER items with a real brand (Carhartt, Nike, Levi's...): Brand + Vintage/era (only if evidenced) + model/line/team/player + item type + features + size + color. 'Made in USA' only if a tag shows it. No spam words (no 'L@@K', 'WOW', 'RARE'), no other brands' names, nothing you can't see."
+  "suggestedTitle": "eBay title, 70-80 characters (use the space — short titles get fewer views), Title Case, written like a top vintage reseller: lead with what buyers search. PRINTED items (graphic tees, sweatshirts, hats): subject first (exactly as in 'subject'), then Vintage/era ONLY with evidence (dated tag, copyright date, single stitch), then notable details (Tie Dye, Single Stitch, Double Sided, Distressed), then item type, Men's/Women's, size, color; a blank-shirt tag brand (Fruit of the Loom, Gildan, Hanes...) goes LAST or is dropped if space is tight. Example: 'Dave Matthews Band Stand Up 2005 Tie Dye T-Shirt Men's Medium Fruit of the Loom'. OTHER items with a real brand (Carhartt, Nike, Levi's...): Brand + Vintage/era (only if evidenced) + model/line/team/player + item type + features + keywords + size (as on the label) + color. Example from a spec label: 'US Military Vintage 70s M-65 Field Jacket Cold Weather Coat Medium Regular OG-107 Olive'. 'Made in USA' only if a tag shows it. No spam words (no 'L@@K', 'WOW', 'RARE'), no other brands' names, nothing you can't see."
 }`;

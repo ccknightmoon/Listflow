@@ -38,5 +38,8 @@ export function planDetail(n: number, finder?: TagFinderAnswer | null): Detail[]
 
 export const TAG_FINDER_PROMPT = `These are photos of ONE secondhand item, numbered from 0 in order.
 Which photo is the best full front view, and which photos show a tag or label
-(brand tag, size tag, care/fiber tag, "Made in", RN number) or a tape measure?
+with writing on it (brand tag, size tag, care/fiber tag, "Made in", RN number,
+an inside-collar patch, a military/government spec label with stock or
+contract numbers, a stamp, a hang tag) or a tape measure? A tag can be in any
+photo, including the middle ones. List the tag photos most readable first.
 Answer JSON only: {"front": <index>, "tags": [<indexes>]}`;

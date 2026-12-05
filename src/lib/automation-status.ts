@@ -24,7 +24,7 @@ export function automationSwitches(env: Env = process.env): Switch[] {
     { env: "BULK_FLOOR_ENABLED", label: "One-time bulk Best Offer floors can be sent to live listings", on: one("BULK_FLOOR_ENABLED") },
     { env: "AUTO_LIST_ENABLED", label: "Ready items can be auto-listed (also needs Settings → Listing speed)", on: one("AUTO_LIST_ENABLED") },
     { env: "AI_FAST_VISION_MODEL", label: "Faster AI model for easy items (hard ones re-read)", on: set("AI_FAST_VISION_MODEL") },
-    { env: "AI_TAG_FINDER", label: "Separate tag-finder AI call before each read", on: one("AI_TAG_FINDER") },
+    { env: "AI_TAG_FINDER=0", label: "Tag-finder call skipped (faster, but labels in the middle photos may be missed)", on: env.AI_TAG_FINDER?.trim() === "0" },
     { env: "BILLING_ENABLED", label: "Billing (Stripe test mode)", on: one("BILLING_ENABLED") || env.BILLING_ENABLED === "true" },
   ];
 }

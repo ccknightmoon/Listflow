@@ -23,9 +23,12 @@ describe("speed plan P1-3: faster AI path", () => {
     const ctx = await loadAnalyzeContext({} as never, "u3", 0, { rules: async () => { throw new Error("x"); }, history: async () => { throw new Error("y"); } } as never);
     expect(ctx).toEqual({ rules: [], history: null });
   });
-  it("no tag-finder round trip by default; front + last shots at full detail", () => {
-    expect(tagFinderOn({})).toBe(false);
+  it("tag finder on by default (labels can be in any photo); AI_TAG_FINDER=0 skips it", () => {
+    expect(tagFinderOn({})).toBe(true);
     expect(tagFinderOn({ AI_TAG_FINDER: "1" })).toBe(true);
+    expect(tagFinderOn({ AI_TAG_FINDER: "0" })).toBe(false);
+  });
+  it("without a tag-finder answer: front + last shots at full detail", () => {
     const plan = planDetail(10, null);
     expect(plan.filter((d) => d === "high")).toHaveLength(6);
     expect([0, 1, 9, 8, 7].every((i) => plan[i] === "high")).toBe(true);

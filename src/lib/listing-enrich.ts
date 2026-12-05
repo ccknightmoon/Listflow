@@ -217,10 +217,41 @@ FACTS:
 ${JSON.stringify(facts, null, 1)}`;
 }
 
-/** Vintage/decade only with evidence: the vision step said vintage AND gave an era/date. */
-export function vintageEvidence(v: Vision): boolean {
+/**
+ * Year from a US government contract number on a spec label: the two digits
+ * after the DSA/DLA/DPSC/SPO prefix (DSA 100-74-C-1234 = 1974,
+ * DLA100-86-C-0408 = 1986). null when there's none.
+ */
+export function contractYear(v: Vision, now = new Date()): number | null {
+  const text = [str(tagOf(v).contract), str(tagOf(v).dateCode), str(v.tagText)].join(" ");
+  const m = text.match(/\b(?:DSA|DLA|DPSC|SPO)\s*-?\s*\d{3,4}\s*-\s*(\d{2})\b/i);
+  if (!m) return null;
+  const yy = Number(m[1]);
+  const year = yy + (yy + 2000 > now.getFullYear() ? 1900 : 2000);
+  return year >= 1950 && year <= now.getFullYear() ? year : null;
+}
+
+/** 1974 → "70s"; 2003 → "Y2K"; 2015 → null (not vintage-era wording). */
+export function eraFromYear(year: number | null): string | null {
+  if (!year) return null;
+  if (year >= 1950 && year < 2000) return `${String(year).slice(2, 3)}0s`;
+  if (year >= 2000 && year < 2005) return "Y2K";
+  return null;
+}
+
+/** Vintage/decade only with evidence: the vision step said vintage AND gave an era/date, or a contract year is 20+ years old. */
+export function vintageEvidence(v: Vision, now = new Date()): boolean {
+  const cy = contractYear(v, now);
+  if (cy && now.getFullYear() - cy >= 20) return true;
   const yes = /^y/i.test(str(v.vintage));
   return yes && !!(str(v.era) || str(v.yearManufactured) || str(tagOf(v).dateCode) || /(©|\(c\)|copyright)\s*(19|20)\d\d|\b(19[5-9]\d)\b/i.test(str(v.tagText)));
+}
+
+/** The label's model/designation and extra buyer search words, for the title. */
+export function titleExtras(v: Vision): { model: string | null; keywords: string[] } {
+  const model = str(v.model) || null;
+  const keywords = Array.isArray(v.keywords) ? (v.keywords as unknown[]).map(str).filter(Boolean).slice(0, 8) : [];
+  return { model, keywords };
 }
 
 const specific = (v: Vision, k: string) => str(((v.specifics ?? {}) as Record<string, unknown>)[k]);
@@ -256,7 +287,7 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
   // the Pass A facts only. Anything without evidence comes back null.
   let ai: Aspects = {};
   const passAFacts = {
-    ...facts, tag: tagOf(v), tagText: str(v.tagText), printedText: str(v.printedText), era: str(v.era), flaws: str(v.flaws),
+    ...facts, tag: tagOf(v), tagText: str(v.tagText), printedText: str(v.printedText), era: str(v.era) || eraFromYear(contractYear(v)) || "", model: str(v.model), flaws: str(v.flaws),
     seenFeatures: photoFeatures, specifics: v.specifics ?? {}, measurements: measurementLines(ms),
   };
   // "AI learns your history" (off by default): the seller's own similar listings, as wording reference only.
@@ -298,7 +329,8 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
   const ev = tagEvidence(v);
   const subject = titleSubject({ subject: str(v.subject), printedText: str(v.printedText), aspects: merged.aspects });
   const evWithSubject = { ...ev, subject: subject || null };
-  const composed = seoTitle(merged.aspects, { vintage: evidence, era: evidence ? str(v.era) || null : null, singleStitch: ev.singleStitch, graphic: /graphic/i.test(str(v.pattern)) || !!str(v.printedText) && kind === "top", subject });
+  const era = evidence ? str(v.era) || eraFromYear(contractYear(v)) : null;
+  const composed = seoTitle(merged.aspects, { vintage: evidence, era, singleStitch: ev.singleStitch, graphic: /graphic/i.test(str(v.pattern)) || !!str(v.printedText) && kind === "top", subject, ...titleExtras(v) });
   const finalTitle = ensureSubjectInTitle(composed.split(" ").length >= 4 ? composed : chooseTitle(v, merged.aspects), subject, merged.aspects["Brand"]?.[0]);
   return {
     categoryId,

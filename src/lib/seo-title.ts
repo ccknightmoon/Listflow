@@ -25,6 +25,8 @@ export function deCaps(s: string): string {
   return s.split(/(\s+)/).map((w) => {
     const core = w.replace(/[^A-Za-z0-9]/g, "");
     if (!core || KEEP_UPPER.has(core.toUpperCase()) && core === core.toUpperCase()) return w;
+    // Model codes keep their caps: M-65, OG-107, MA-1, CWU-45P, 501XX.
+    if (/\d/.test(core)) return w;
     if (core.length > 3 && core === core.toUpperCase() && /[A-Z]/.test(core)) return w.charAt(0) + w.slice(1).toLowerCase();
     return w;
   }).join("");
@@ -39,6 +41,27 @@ export interface TitleEvidence {
   graphic?: boolean;
   /** What the print says (title-subject.ts): band/tour/year, movie, team, event... */
   subject?: string | null;
+  /** Model/designation read from the labels (e.g. "M-65 Field Jacket", "501"). */
+  model?: string | null;
+  /** Extra buyer search words the photos support (fill the space up to 80). */
+  keywords?: string[] | null;
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Keywords whose words aren't all in the title already (no repeats, no spam). */
+export function newKeywords(title: string, keywords: unknown): string[] {
+  const have = new Set(norm(title).split(" "));
+  const out: string[] = [];
+  for (const raw of Array.isArray(keywords) ? keywords : []) {
+    const k = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+    if (!k || k.length > 30 || /\b(l@@k|wow|rare|must see|htf)\b/i.test(k)) continue;
+    const words = norm(k).split(" ").filter(Boolean);
+    if (!words.length || words.every((w) => have.has(w))) continue;
+    out.push(k);
+    for (const w of words) have.add(w);
+  }
+  return out;
 }
 
 const LETTER_SIZE_WORD: Record<string, string> = { XS: "XS", S: "Small", SM: "Small", M: "Medium", MD: "Medium", MED: "Medium", L: "Large", LG: "Large" };
@@ -100,6 +123,7 @@ function subjectTitle(a: Aspects, ev: TitleEvidence, subject: string): string {
   add(usa, 11, 8);
   add(color, 10, 9);
   add(blank, 12, 10);
+  for (const k of newKeywords(all.map((p) => p.text).join(" "), ev.keywords)) add(k, 6, 9.5);
 
   const render = (ps: Part[]) => [...ps].sort((x, y) => x.order - y.order).map((p) => p.text).join(" ");
   const chosen = all.filter((p) => p.prio === 0);
@@ -133,6 +157,9 @@ export function seoTitle(a: Aspects, ev: TitleEvidence = {}): string {
     [first(a, "Product Line"), first(a, "Model")].filter(Boolean).join(" ") || null,
     ev.singleStitch ? "Single Stitch" : null,
   ].filter(Boolean) as string[];
+  // The label's model/designation goes first among the descriptors, unless the aspects already say it.
+  const model = ev.model?.trim();
+  if (model && !descriptors.some((d) => norm(d).includes(norm(model)) || norm(model).includes(norm(d)))) descriptors.unshift(model);
   const features = [...(a["Features"] ?? []), ...(a["Theme"] ?? [])].filter((f) => !/^(pockets?|lined)$/i.test(f)).slice(0, 3);
   const size = first(a, "Size", "US Shoe Size");
   const color = first(a, "Color");
@@ -141,13 +168,21 @@ export function seoTitle(a: Aspects, ev: TitleEvidence = {}): string {
   // If a descriptor already names the type ("Detroit Jacket"), don't repeat
   // it; the department then goes with the size ("Men's Size XL").
   const redundant = !!term && descriptors.some((d) => d.toLowerCase().includes(term.toLowerCase()));
-  const tail = [redundant ? deptWord : null, size ? `Size ${size.replace(/^size\s*/i, "")}` : null, color].filter(Boolean) as string[];
+  // A spelled-out label size ("Medium Regular", "Large Long") reads fine without "Size".
+  const sizeBare = size ? size.replace(/^size\s*/i, "") : "";
+  const sizeText = !size ? null : /^(x{0,3}-?(small|large)|medium|petite|tall)\b/i.test(sizeBare) ? sizeBare : `Size ${sizeBare}`;
+  const tail = [redundant ? deptWord : null, sizeText, color].filter(Boolean) as string[];
   const core = (redundant ? [] : [deptWord, term]).filter(Boolean) as string[];
   const parts: string[] = [];
   const fits = (extra: string[]) => [...head, ...parts, ...extra, ...core, ...tail].join(" ").length <= TITLE_MAX;
   for (const d of descriptors) if (fits([d])) parts.push(d);
   const featureParts: string[] = [];
   for (const f of features) if ([...head, ...parts, ...core, ...featureParts, f, ...tail].join(" ").length <= TITLE_MAX) featureParts.push(f);
+  // Use the rest of the 80 characters for buyer search words (Dec 2026, Sel:
+  // "very minimal words"). Each one only if it isn't already in the title.
+  for (const k of newKeywords([...head, ...parts, ...core, ...featureParts, ...tail].join(" "), ev.keywords)) {
+    if ([...head, ...parts, ...core, ...featureParts, k, ...tail].join(" ").length <= TITLE_MAX) featureParts.push(k);
+  }
   return fitTitle(deCaps([...head, ...parts, ...core, ...featureParts, ...tail].join(" ")));
 }
 

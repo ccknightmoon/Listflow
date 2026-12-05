@@ -1,12 +1,12 @@
 import { imageListError } from "@/lib/input-validation";
 import { logStepTiming } from "@/lib/step-timing";
-import { visionModel } from "@/lib/ai-models";
 import { NextRequest, NextResponse } from "next/server";
 import { loadSellerHistory } from "@/lib/seller-history-server";
-import { openAIPost } from "@/lib/openai-request";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
-import { ITEM_VISION_PROMPT } from "@/lib/vision-prompt";
+import { analyzeGroupSmart, type InImage } from "@/lib/analyze-core";
+import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
+import { resolveImagesForOpenAI } from "@/lib/private-photos-server";
 import { checkAndConsumeAiUsage, AI_USAGE_LIMIT_MESSAGE } from "@/lib/ai-usage";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
@@ -31,7 +31,10 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { images?: { data: string; mediaType: string }[] };
+  // Images inline ({data, mediaType}) or the draft's own uploaded photos by
+  // link ({url}) -- Re-analyze sends every photo of the draft (Dec 2026), so
+  // the AI reads the label wherever it is, not just the newly added shots.
+  let body: { images?: InImage[] };
 
   try {
     body = await req.json();
@@ -40,51 +43,31 @@ export async function POST(req: NextRequest) {
   }
 
   const images = body.images ?? [];
-  const badImages = imageListError(images, 24);
-  if (badImages && images.length > 0) return NextResponse.json({ error: badImages }, { status: 400 });
-
   if (images.length === 0) {
     return NextResponse.json(
       { error: "At least one image is required." },
       { status: 400 }
     );
   }
+  const badImages = imageListError(images, MAX_ANALYSIS_PHOTOS);
+  if (badImages) return NextResponse.json({ error: badImages }, { status: 400 });
 
   const usage = await checkAndConsumeAiUsage(auth.user.id, 1);
   if (!usage.allowed) {
     return NextResponse.json({ error: usage.message || AI_USAGE_LIMIT_MESSAGE }, { status: 429 });
   }
 
-  const imageContent = images.map((img) => ({
-    type: "image_url" as const,
-    image_url: { url: `data:${img.mediaType};base64,${img.data}` },
-  }));
-
   const fillStart = Date.now();
   try {
-    const data = await openAIPost(apiKey, {
-      model: visionModel(),
-      max_tokens: 2000,
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "user",
-          content: [{ type: "text", text: ITEM_VISION_PROMPT }, ...imageContent],
-        },
-      ],
-    }) as { choices?: { message?: { content?: string } }[] };
-
-    const rawText = data.choices?.[0]?.message?.content ?? "";
-    const cleaned = rawText.replace(/```json|```/g, "").trim();
-
+    const resolved = await resolveImagesForOpenAI(images, auth.user.id);
+    if (resolved.length === 0) return NextResponse.json({ error: "None of these photos could be read." }, { status: 400 });
     let parsed;
     try {
-      parsed = JSON.parse(cleaned);
-    } catch {
-      return NextResponse.json(
-        { error: "Could not parse OpenAI's response.", raw: rawText },
-        { status: 502 }
-      );
+      // Same read as batch upload: tag finder picks the label shots for full detail.
+      parsed = await analyzeGroupSmart(apiKey, resolved, {});
+    } catch (err) {
+      if (err instanceof SyntaxError) return NextResponse.json({ error: "Could not parse OpenAI's response." }, { status: 502 });
+      throw err;
     }
 
     // Category item specifics, measurements, fitted title (listing quality).
