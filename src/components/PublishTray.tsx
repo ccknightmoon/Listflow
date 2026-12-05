@@ -7,6 +7,7 @@ import { useAnyOverlayOpen } from "@/components/Sheet";
 import { Z } from "@/lib/z-layers";
 import { CheckCircle2, ChevronDown, ChevronUp, ExternalLink, Loader2, RotateCw, XCircle } from "lucide-react";
 import { getPublishQueue, summarizeQueue, type PublishItem } from "@/lib/publish-queue";
+import { resumePriceRuns } from "@/lib/price-runs";
 
 const EMPTY: PublishItem[] = [];
 
@@ -24,6 +25,18 @@ export default function PublishTray() {
   const overlayOpen = useAnyOverlayOpen();
   const ref = useRef<HTMLDivElement | null>(null);
   const visible = Boolean(queue && items.length > 0);
+
+  // Bulk price runs happen on the server: pick their progress back up when
+  // the app opens or comes back to the front.
+  useEffect(() => {
+    const t = window.setTimeout(resumePriceRuns, 1500);
+    const onVisible = () => document.visibilityState === "visible" && resumePriceRuns();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
 
   // Reserve space so the tray never covers content: pages get extra bottom
   // padding, and bottom action bars read --tray-offset to sit above it.

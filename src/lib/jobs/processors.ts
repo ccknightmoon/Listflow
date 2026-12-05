@@ -36,6 +36,9 @@ import { cachedOwnSales } from "@/lib/own-sales-cache";
 import { findDuplicates, type DupRow } from "@/lib/duplicates";
 import { selectAllRows } from "@/lib/db-pages";
 import type { Processor, ProcessorContext } from "./worker";
+import { processPrice, type PriceJobDeps } from "./price-job";
+import { reviseListingPrice } from "@/lib/ebay-price";
+import { invalidateListings } from "@/lib/ebay-listings";
 
 export interface DraftWriter {
   /** Draft already made by this job (idempotency), or null. */
@@ -73,6 +76,8 @@ export interface ProcessorDeps {
   duplicates?(userId: string, q: { title: string | null; brand: string | null; size: string | null }, excludeId: string): Promise<number>;
   /** Speed plan: the draft as it is now (auto-list re-checks before publishing). Optional. */
   draftState?(userId: string, draftId: string): Promise<{ updatedAt: string | null; listed: boolean } | null>;
+  /** Bulk price changes (Dec 2026). Optional = price jobs go to "needs a look". */
+  priceJobs?: PriceJobDeps;
   env?: Record<string, string | undefined>;
 }
 
@@ -266,6 +271,7 @@ export function makeProcessors(deps: ProcessorDeps): Record<JobKind, Processor> 
     analyze: (job, ctx) => processAnalyze(job, ctx, deps),
     publish: (job, ctx) => processPublish(job, ctx, deps),
     group: (job, ctx) => processGroup(job, ctx, deps),
+    price: (job) => (deps.priceJobs ? processPrice(job, deps.priceJobs) : Promise.resolve<Outcome>({ type: "dead", error: "Price changes aren't set up on the server." })),
   };
 }
 
@@ -327,6 +333,23 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
       return { status: res.status, json: (await res.json()) as Record<string, unknown> };
     },
     groupChunk: groupPhotosCore,
+    priceJobs: {
+      ebayConnection: (userId) => ebayConnectionForUser(db, userId),
+      async draftPriceInfo(userId, draftId) {
+        const first = await db.from("drafts").select("cost_basis, best_offer_floor, custom_sku").eq("id", draftId).eq("user_id", userId).maybeSingle();
+        let row = first.data as { cost_basis?: unknown; best_offer_floor?: unknown; custom_sku?: unknown } | null;
+        // Before migration 035 there's no floor column.
+        if (first.error) row = (await db.from("drafts").select("cost_basis, custom_sku").eq("id", draftId).eq("user_id", userId).maybeSingle()).data;
+        if (!row) return null;
+        const n = (v: unknown) => (v != null && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+        return { costBasis: n(row.cost_basis), offerFloor: n(row.best_offer_floor), sku: typeof row.custom_sku === "string" && row.custom_sku ? row.custom_sku : null };
+      },
+      revisePrice: (connection, listingId, price, sku) => ebayContext.run(connection, () => reviseListingPrice(listingId, price, sku)),
+      async savePrice(userId, draftId, price) {
+        invalidateListings(userId);
+        return db.from("drafts").update({ suggested_price: price }).eq("id", draftId).eq("user_id", userId);
+      },
+    },
     learnedRules: (userId) => loadLearnedRules(db, userId),
     sellerHistory: (userId) => loadSellerHistory(db, userId),
     logTiming: (userId, step, ms, detail) => logStepTiming(db, userId, step, ms, detail, "server"),

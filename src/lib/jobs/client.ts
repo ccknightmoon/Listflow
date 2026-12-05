@@ -19,11 +19,11 @@ export interface JobRow {
   id: string;
   batch_id: string;
   item_key: string;
-  kind: "group" | "analyze" | "publish";
+  kind: "group" | "analyze" | "publish" | "price";
   status: "queued" | "running" | "done" | "dead" | "canceled";
   attempts: number;
   max_attempts: number;
-  result: { title?: string; thumbnail?: string; price?: number; ready?: boolean; reasons?: string[]; url?: string | null; items?: number } | null;
+  result: { title?: string; thumbnail?: string | null; price?: number; from?: number | null; to?: number; listingId?: string; ready?: boolean; reasons?: string[]; url?: string | null; items?: number } | null;
   draft_id: string | null;
   error: string | null;
   created_at: string;

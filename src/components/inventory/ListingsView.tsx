@@ -10,6 +10,7 @@ import { useIsDesktop } from "@/lib/use-is-desktop";
 import PriceSheet from "@/components/PriceSheet";
 import { getPublishQueue } from "@/lib/publish-queue";
 import type { CutRow } from "@/lib/price-cut";
+import { startServerPriceRun, PRICE_CHANGED_EVENT } from "@/lib/price-runs";
 import { ListSkeleton } from "@/components/ui";
 import { confirmAction } from "@/lib/confirm";
 import { formatMoney } from "@/lib/format";
@@ -194,6 +195,16 @@ export default function ListingsView() {
   useEffect(() => { loadAll(); }, []);
   // Background eBay sync saw sold / ended / edited items: refresh quietly.
   useEffect(() => onEbayChanged(() => { void loadAll(true); }), []);
+  // Bulk price runs on the server report each new price as it lands.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ listingId?: string; price?: number }>).detail;
+      if (!d?.listingId || typeof d.price !== "number") return;
+      setListings((prev) => prev.map((x) => (x.listingId === d.listingId ? { ...x, price: d.price as number } : x)));
+    };
+    window.addEventListener(PRICE_CHANGED_EVENT, on);
+    return () => window.removeEventListener(PRICE_CHANGED_EVENT, on);
+  }, []);
   // Deep link from the Dashboard's "Needs attention": /store?filter=stale
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -376,10 +387,39 @@ export default function ListingsView() {
     setTimeout(() => setBulkSuccessMsg(""), 4000);
   }
 
-  function applyPriceCut(rows: CutRow[]) {
-    const queue = getPublishQueue();
+  async function applyPriceCut(rows: CutRow[]) {
     const byId = new Map(listings.map((l) => [l.listingId, l]));
     const bulk = rows.length > 1;
+    if (bulk) {
+      // Dec 2026: bulk runs go to the server, so they finish with the app
+      // closed. Falls back to the in-app queue when the server queue is off.
+      const items = rows.flatMap((r) => {
+        const l = byId.get(r.id);
+        return l && r.to != null ? [{ listingId: l.listingId, to: r.to, from: r.from, draftId: l.draftId ?? null, minPrice: r.min ?? null, title: l.title, thumbnail: l.thumbnail ?? null }] : [];
+      });
+      const started = await startServerPriceRun(items, true);
+      if (started.available) {
+        setSelected(new Set());
+        setSelectMode(false);
+        if (started.error) {
+          setError(started.error);
+          return;
+        }
+        const skipped = new Set(started.skippedIds ?? []);
+        rememberPriceChange(rows.filter((r) => !skipped.has(r.id)));
+        const n = started.queued ?? 0;
+        setBulkSuccessMsg(n
+          ? `Changing ${n.toLocaleString("en-US")} price${n !== 1 ? "s" : ""} — you can close the app${skipped.size ? `. ${skipped.size.toLocaleString("en-US")} skipped (already lowered in the last 24 hours)` : ""}`
+          : `Nothing to change — ${skipped.size.toLocaleString("en-US")} already lowered in the last 24 hours`);
+        setTimeout(() => setBulkSuccessMsg(""), 6000);
+        return;
+      }
+    }
+    runPriceCutInApp(rows, byId, bulk);
+  }
+
+  function runPriceCutInApp(rows: CutRow[], byId: Map<string, StoreListing>, bulk: boolean) {
+    const queue = getPublishQueue();
     rememberPriceChange(rows);
     for (const r of rows) {
       const l = byId.get(r.id);

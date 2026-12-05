@@ -29,6 +29,7 @@ export const TRADING_CALLS: Record<string, TradingCallInfo> = {
   AddFixedPriceItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API createListing (GraphQL)", usedFor: "publish" },
   VerifyAddFixedPriceItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API createListing with options VALIDATE", usedFor: "Check with eBay (dry run)" },
   ReviseFixedPriceItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API updateListing", usedFor: "edit in place, price changes, store category" },
+  ReviseInventoryStatus: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API updateListing (price only)", usedFor: "price changes (price-only, skips item-specific re-checks)" },
   RelistFixedPriceItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API relistListing", usedFor: "relist ended" },
   EndItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API endListing", usedFor: "delist" },
   GetItem: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Listing API sellerListings", usedFor: "two-way sync, import, thumbnails" },

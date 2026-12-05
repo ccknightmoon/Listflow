@@ -1,7 +1,7 @@
 // Server-side background job queue (Volume Phase 3, migration 029).
 // Shared types; no runtime imports so the browser can use them too.
 
-export type JobKind = "group" | "analyze" | "publish";
+export type JobKind = "group" | "analyze" | "publish" | "price";
 export type JobStatus = "queued" | "running" | "done" | "dead" | "canceled";
 
 export interface Job {

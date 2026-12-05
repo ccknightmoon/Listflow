@@ -96,7 +96,7 @@ describe("outcomes", () => {
 describe("runWorker (self-chaining)", () => {
   const fastDeps = (s: MemoryJobStore, processors: Partial<Record<JobKind, Processor>>, clock: { t: number }) => ({
     store: s,
-    processors: { analyze: async () => ({ type: "done" as const }), group: async () => ({ type: "done" as const }), publish: async () => ({ type: "done" as const }), ...processors },
+    processors: { analyze: async () => ({ type: "done" as const }), group: async () => ({ type: "done" as const }), publish: async () => ({ type: "done" as const }), price: async () => ({ type: "done" as const }), ...processors },
     now: () => clock.t,
     sleep: async (ms: number) => {
       clock.t += ms;

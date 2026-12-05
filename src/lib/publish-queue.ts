@@ -29,6 +29,11 @@ export interface PublishItem {
   needsConnect?: boolean;
   needsReconnect?: boolean;
   addedAt: number;
+  /**
+   * Done on the server (bulk price runs, Dec 2026): the tray shows its
+   * status, the queue never runs it, and Retry calls this instead.
+   */
+  externalRetry?: () => void;
   /** When this run started / finished (ms) -- for the batch timing panel. */
   startedAt?: number;
   finishedAt?: number;
@@ -81,7 +86,7 @@ export function createPublishQueue(publish: Publisher, concurrency = PUBLISH_CON
 
   function pump() {
     while (running < concurrency) {
-      const next = items.find((i) => i.status === "queued");
+      const next = items.find((i) => i.status === "queued" && !i.externalRetry);
       if (!next) return;
       void runOne(next);
     }
@@ -109,9 +114,33 @@ export function createPublishQueue(publish: Publisher, concurrency = PUBLISH_CON
       emit();
       pump();
     },
+    /** Show (or update) a task the server is doing; see externalRetry. */
+    setExternal(list: Array<{ id: string; title: string; thumbnail?: string | null; kind: QueueKind; note?: string; status: PublishStatus; error?: string; retry: () => void }>) {
+      if (!list.length) return;
+      const byId = new Map(list.map((x) => [x.id, x]));
+      const now = Date.now();
+      items = items.map((i) => {
+        const x = byId.get(i.draftId);
+        if (!x) return i;
+        byId.delete(i.draftId);
+        if (i.externalRetry && i.status === x.status && i.error === x.error && i.note === x.note) return i;
+        const finished = x.status === "listed" || x.status === "failed";
+        return { ...i, title: x.title || i.title, thumbnail: x.thumbnail ?? i.thumbnail, kind: x.kind, note: x.note ?? i.note, status: x.status, error: x.error, externalRetry: x.retry, run: undefined, finishedAt: finished ? i.finishedAt ?? now : undefined };
+      });
+      for (const x of byId.values()) {
+        const finished = x.status === "listed" || x.status === "failed";
+        items.push({ draftId: x.id, title: x.title || "Untitled", thumbnail: x.thumbnail ?? null, kind: x.kind, note: x.note, status: x.status, error: x.error, externalRetry: x.retry, addedAt: now, ...(finished ? { finishedAt: now } : {}) });
+      }
+      emit();
+    },
     retry(draftId: string) {
       const it = items.find((i) => i.draftId === draftId);
       if (!it || it.status !== "failed") return;
+      if (it.externalRetry) {
+        update(draftId, { status: "queued", error: undefined, finishedAt: undefined });
+        it.externalRetry();
+        return;
+      }
       update(draftId, { status: "queued", error: undefined });
       pump();
     },

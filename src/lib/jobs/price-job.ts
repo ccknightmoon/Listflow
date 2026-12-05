@@ -1,0 +1,93 @@
+// Bulk price changes on the server queue (Dec 2026): one "price" job per
+// listing, so a 500-item price drop keeps going with the phone locked or the
+// app closed. Same rules as /api/ebay/update-price: never under eBay's
+// minimum, the item's cost, the per-item minimum the sheet sent, or (bulk)
+// the Best Offer floor.
+import type { Job, Outcome } from "./types";
+import type { EbayConnectionContext } from "@/lib/ebay-request-context";
+import { MIN_PRICE, priceFloor } from "@/lib/price-floor";
+
+export interface PriceJobInput {
+  listingId: string;
+  to: number;
+  from: number | null;
+  draftId: string | null;
+  minPrice: number | null;
+  keepAboveOfferFloor: boolean;
+  title: string;
+  thumbnail: string | null;
+}
+
+export interface DraftPriceInfo { costBasis: number | null; offerFloor: number | null; sku: string | null }
+
+export interface PriceJobDeps {
+  ebayConnection(userId: string): Promise<EbayConnectionContext | null>;
+  draftPriceInfo(userId: string, draftId: string): Promise<DraftPriceInfo | null>;
+  revisePrice(connection: EbayConnectionContext, listingId: string, price: number, sku: string | null): Promise<{ ok: boolean; error?: string }>;
+  /** Keeps the Listflow draft's price in step (best-effort). */
+  savePrice(userId: string, draftId: string, price: number): Promise<unknown>;
+}
+
+const num = (v: unknown): number | null => {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+const cents = (n: number) => Math.round(n * 100);
+
+export function priceJobInput(input: Record<string, unknown>): PriceJobInput | null {
+  const listingId = typeof input.listingId === "string" ? input.listingId : "";
+  const to = num(input.to);
+  if (!/^\d{9,15}$/.test(listingId) || to == null) return null;
+  return {
+    listingId,
+    to,
+    from: num(input.from),
+    draftId: typeof input.draftId === "string" && input.draftId ? input.draftId : null,
+    minPrice: num(input.minPrice),
+    keepAboveOfferFloor: input.keepAboveOfferFloor === true,
+    title: typeof input.title === "string" ? input.title.slice(0, 200) : "",
+    thumbnail: typeof input.thumbnail === "string" ? input.thumbnail.slice(0, 1000) : null,
+  };
+}
+
+/** Why this price can't be used, or null when it's fine. */
+export function priceProblem(p: Pick<PriceJobInput, "to" | "minPrice" | "keepAboveOfferFloor">, info: DraftPriceInfo | null): string | null {
+  if (cents(p.to) < cents(MIN_PRICE)) return `eBay's minimum price is $${MIN_PRICE.toFixed(2)}.`;
+  const floor = priceFloor(info?.costBasis ?? null);
+  if (info?.costBasis && cents(p.to) < cents(floor)) return `Price can't go below what you paid ($${floor.toFixed(2)}).`;
+  if (p.minPrice != null && cents(p.to) < cents(p.minPrice)) return `Price can't go below your minimum ($${p.minPrice.toFixed(2)}).`;
+  if (p.keepAboveOfferFloor && info?.offerFloor != null && cents(p.to) <= cents(info.offerFloor)) return `Price must stay above your Best Offer floor ($${info.offerFloor.toFixed(2)}).`;
+  return null;
+}
+
+const isRate = (msg: string) => /rate limit|\b429\b|too many requests|call usage/i.test(msg);
+const isTransient = (msg: string) => /fetch failed|network|timed? ?out|ECONN|ETIMEDOUT|socket hang up|\b50[0-4]\b|temporarily|system error|internal error/i.test(msg);
+
+export async function processPrice(job: Job, deps: PriceJobDeps): Promise<Outcome> {
+  const p = priceJobInput(job.input);
+  if (!p) return { type: "dead", error: "This price change is missing its listing or price." };
+  const shown = { title: p.title, thumbnail: p.thumbnail, from: p.from, to: p.to, listingId: p.listingId };
+  const connection = await deps.ebayConnection(job.user_id).catch(() => null);
+  if (!connection) return { type: "dead", error: "eBay isn't connected. Connect it in Settings, then retry.", result: shown };
+  const info = p.draftId ? await deps.draftPriceInfo(job.user_id, p.draftId).catch(() => null) : null;
+  const problem = priceProblem(p, info);
+  if (problem) return { type: "dead", error: problem, result: shown };
+
+  let r: { ok: boolean; error?: string };
+  try {
+    r = await deps.revisePrice(connection, p.listingId, p.to, info?.sku ?? null);
+  } catch (e) {
+    const msg = (e as Error)?.message || "Couldn't reach eBay.";
+    return { type: "retry", error: msg, rateLimited: isRate(msg) || !!(e as { isRateLimit?: boolean })?.isRateLimit };
+  }
+  if (r.ok) {
+    if (p.draftId) await deps.savePrice(job.user_id, p.draftId, p.to).catch(() => null);
+    return { type: "done", result: shown };
+  }
+  const error = r.error || "eBay didn't accept the price.";
+  // eBay busy / limits / network: try again later. Anything else is about the
+  // listing itself (retrying won't change it): straight to "needs a look".
+  if (isRate(error)) return { type: "retry", error, rateLimited: true };
+  if (isTransient(error)) return { type: "retry", error };
+  return { type: "dead", error, result: shown };
+}

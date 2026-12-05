@@ -15,7 +15,7 @@ export function summarizeBatches(rows: JobRowLite[]): BatchProgress[] {
   for (const r of rows) {
     let b = map.get(r.batch_id);
     if (!b) {
-      b = { batchId: r.batch_id, createdAt: r.created_at, total: 0, byKind: { group: emptyKind(), analyze: emptyKind(), publish: emptyKind() } };
+      b = { batchId: r.batch_id, createdAt: r.created_at, total: 0, byKind: { group: emptyKind(), analyze: emptyKind(), publish: emptyKind(), price: emptyKind() } };
       map.set(r.batch_id, b);
     }
     if (r.created_at < b.createdAt) b.createdAt = r.created_at;
@@ -30,7 +30,7 @@ export function summarizeBatches(rows: JobRowLite[]): BatchProgress[] {
 }
 
 export function isBatchActive(b: BatchProgress): boolean {
-  return b.byKind.group.active + b.byKind.analyze.active + b.byKind.publish.active > 0;
+  return b.byKind.group.active + b.byKind.analyze.active + b.byKind.publish.active + (b.byKind.price?.active ?? 0) > 0;
 }
 
 /** One line for the tray, e.g. "Analyzing 23/50…". */
@@ -38,6 +38,11 @@ export function progressLine(b: BatchProgress): string {
   const g = b.byKind.group;
   const a = b.byKind.analyze;
   const p = b.byKind.publish;
+  const pr = b.byKind.price ?? emptyKind();
+  if (pr.total > 0 && pr.total === b.total) {
+    if (pr.active > 0) return `Changing prices ${pr.done + pr.dead}/${pr.total}…`;
+    return `${pr.done} price${pr.done === 1 ? "" : "s"} changed${pr.dead ? ` · ${pr.dead} need${pr.dead === 1 ? "s" : ""} a look` : ""}`;
+  }
   if (g.active > 0) return "Grouping photos into items…";
   if (a.active > 0) return `Analyzing ${a.done + a.dead}/${a.total}…`;
   if (p.active > 0) return `Listing on eBay ${p.done + p.dead}/${p.total}…`;

@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { tradingRequest, isValidEbayItemId } from "@/lib/ebay-inventory";
+import { isValidEbayItemId } from "@/lib/ebay-inventory";
 import { requireUser } from "@/lib/auth";
 import { invalidateListingsAround } from "@/lib/ebay-listings";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { MIN_PRICE, priceFloor } from "@/lib/price-floor";
-import { isInventoryModelResponse, updateInventoryListingPrice } from "@/lib/legacy-inventory";
+import { reviseListingPrice } from "@/lib/ebay-price";
 
 export const runtime = "nodejs";
 
@@ -38,10 +38,11 @@ export async function POST(req: NextRequest) {
     let floor = MIN_PRICE;
     let costBasis: number | null = null;
     let offerFloor: number | null = null;
+    let sku: string | null = null;
     if (draftId) {
       const first = await supabase
         .from("drafts")
-        .select("cost_basis, best_offer_floor")
+        .select("cost_basis, best_offer_floor, custom_sku")
         .eq("id", draftId)
         .eq("user_id", auth.user.id)
         .maybeSingle();
@@ -50,7 +51,8 @@ export async function POST(req: NextRequest) {
       if (first.error && /best_offer_floor/.test(first.error.message)) {
         draft = (await supabase.from("drafts").select("cost_basis").eq("id", draftId).eq("user_id", auth.user.id).maybeSingle()).data;
       }
-      const row = (draft ?? null) as { cost_basis?: unknown; best_offer_floor?: unknown } | null;
+      const row = (draft ?? null) as { cost_basis?: unknown; best_offer_floor?: unknown; custom_sku?: unknown } | null;
+      if (typeof row?.custom_sku === "string" && row.custom_sku) sku = row.custom_sku;
       const c = row?.cost_basis != null ? Number(row.cost_basis) : NaN;
       if (Number.isFinite(c) && c > 0) costBasis = c;
       const f = row?.best_offer_floor != null ? Number(row.best_offer_floor) : NaN;
@@ -74,27 +76,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Price must stay above your Best Offer floor ($${offerFloor.toFixed(2)}).`, floor: offerFloor }, { status: 400 });
     }
 
-    const result = await tradingRequest(
-      "ReviseFixedPriceItem",
-      `<?xml version="1.0" encoding="utf-8"?><ReviseFixedPriceItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><Item><ItemID>${listingId}</ItemID><StartPrice>${numPrice.toFixed(2)}</StartPrice></Item></ReviseFixedPriceItemRequest>`
-    );
-
-    // Listings made earlier with the Inventory API can't be revised through
-    // Trading (error 21919474): change the price through their offer.
-    if (isInventoryModelResponse(result.body)) {
-      let sku: string | null = null;
-      if (draftId) {
-        const { data: d } = await supabase.from("drafts").select("custom_sku").eq("id", draftId).eq("user_id", auth.user.id).maybeSingle();
-        sku = (d?.custom_sku as string | null) ?? null;
-      }
-      const inv = await updateInventoryListingPrice(String(listingId), numPrice, sku);
-      if (!inv.success) return NextResponse.json({ error: inv.error }, { status: 400 });
-    } else if (!result.body.includes("<Ack>Success</Ack>") && !result.body.includes("<Ack>Warning</Ack>")) {
-      const errMsg = result.body.match(/<LongMessage>([\s\S]*?)<\/LongMessage>/)?.[1]?.trim()
-        || result.body.match(/<ShortMessage>([\s\S]*?)<\/ShortMessage>/)?.[1]?.trim()
-        || "eBay update failed";
-      return NextResponse.json({ error: errMsg }, { status: 400 });
-    }
+    // Price-only change first (no re-check of item specifics); see ebay-price.ts.
+    const result = await reviseListingPrice(String(listingId), numPrice, sku);
+    if (!result.ok) return NextResponse.json({ error: result.error ?? "eBay update failed" }, { status: 400 });
 
     // Keep Supabase in sync for Listflow items
     if (draftId) {
