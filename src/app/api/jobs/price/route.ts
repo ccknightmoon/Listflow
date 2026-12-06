@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
   const connection = await requireEbayConnection(auth);
   if (!connection) return NextResponse.json({ error: "eBay not connected. Authorize your account first.", connect: true }, { status: 400 });
 
-  let body: { items?: unknown; keepAboveOfferFloor?: unknown };
+  let body: { items?: unknown; keepAboveOfferFloor?: unknown; undo?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -38,6 +38,10 @@ export async function POST(req: NextRequest) {
   if (!Array.isArray(body.items) || body.items.length === 0) return NextResponse.json({ error: "No items." }, { status: 400 });
   if (body.items.length > MAX_PRICE_ITEMS) return NextResponse.json({ error: `Up to ${MAX_PRICE_ITEMS.toLocaleString("en-US")} listings at a time.` }, { status: 400 });
   const keepAboveOfferFloor = body.keepAboveOfferFloor === true;
+  // "Undo last price change" (no work lost, Dec 2026: now on the server too):
+  // puts back prices a run just changed, so the 24-hour rule doesn't apply --
+  // only a change still in progress is skipped.
+  const undo = body.undo === true;
 
   const seen = new Set<string>();
   const items: Array<{ listingId: string; to: number; from: number | null; draftId: string | null; minPrice: number | null; title: string; thumbnail: string | null }> = [];
@@ -75,7 +79,7 @@ export async function POST(req: NextRequest) {
       .eq("user_id", userId)
       .eq("kind", "price")
       .in("item_key", keys)
-      .in("status", ["queued", "running", "done"])
+      .in("status", undo ? ["queued", "running"] : ["queued", "running", "done"])
       .gte("updated_at", since);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     for (const r of data ?? []) busy.add(r.item_key as string);

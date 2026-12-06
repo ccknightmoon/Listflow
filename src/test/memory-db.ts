@@ -34,6 +34,7 @@ export function memoryDb(init: Record<string, Row[]> = {}, opts: { unique?: Uniq
     let range: [number, number] | null = null;
     let limit: number | null = null;
     let orderCol: string | null = null;
+    let orderDesc = false;
     let selectCols: string | null = null;
 
     const run = () => {
@@ -73,7 +74,7 @@ export function memoryDb(init: Record<string, Row[]> = {}, opts: { unique?: Uniq
         log.push({ table, op });
         return { data: returning ? rows.map(project) : null, error: null };
       }
-      if (orderCol) rows = [...rows].sort((a, b) => String(a[orderCol!]).localeCompare(String(b[orderCol!])));
+      if (orderCol) rows = [...rows].sort((a, b) => String(a[orderCol!]).localeCompare(String(b[orderCol!])) * (orderDesc ? -1 : 1));
       if (range) rows = rows.slice(range[0], range[1] + 1);
       if (limit != null) rows = rows.slice(0, limit);
       rows = rows.slice(0, maxRows);
@@ -95,6 +96,8 @@ export function memoryDb(init: Record<string, Row[]> = {}, opts: { unique?: Uniq
       is: (k: string, v: unknown) => (filters.push((r) => (r[k] ?? null) === v), b),
       lt: (k: string, v: unknown) => (filters.push((r) => r[k] != null && String(r[k]) < String(v)), b),
       gt: (k: string, v: unknown) => (filters.push((r) => r[k] != null && String(r[k]) > String(v)), b),
+      gte: (k: string, v: unknown) => (filters.push((r) => r[k] != null && String(r[k]) >= String(v)), b),
+      lte: (k: string, v: unknown) => (filters.push((r) => r[k] != null && String(r[k]) <= String(v)), b),
       not: (k: string, _o: string, v: unknown) => (filters.push((r) => (r[k] ?? null) !== v), b),
       or: (expr: string) => {
         const parts = expr.split(/,(?=\w+\.)/);
@@ -107,7 +110,7 @@ export function memoryDb(init: Record<string, Row[]> = {}, opts: { unique?: Uniq
         }));
         return b;
       },
-      order: (c: string) => ((orderCol = c), b),
+      order: (c: string, o?: { ascending?: boolean }) => ((orderCol = c), (orderDesc = o?.ascending === false), b),
       range: (a: number, z: number) => ((range = [a, z]), b),
       limit: (n: number) => ((limit = n), b),
       insert: (rows: Row | Row[]) => ((op = "insert"), (payload = Array.isArray(rows) ? rows : [rows]), b),

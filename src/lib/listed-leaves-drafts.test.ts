@@ -111,7 +111,8 @@ describe("resume list is built from the server, listed items excluded", () => {
     const c = checkRecovery(snapshot({ listedUrls: { 0: "https://www.ebay.com/itm/168888305919" } }), null);
     expect(c?.unfinished).toBe(1);
     expect(listedFromServer({ 0: A }, [], { 0: "u" })).toEqual({ 0: "u" });
-    expect(unfinishedCount([{}, { pending: true }, { error: "x" }, {}], { 3: true })).toBe(1);
+    // An item still being analysed when the page died counts too (no work lost, Dec 2026).
+    expect(unfinishedCount([{}, { pending: true }, { error: "x" }, {}], { 3: true })).toBe(2);
   });
   it("a batch still at the upload step is kept", () => {
     expect(checkRecovery(snapshot({ step: "upload", results: [], draftIds: {} }), null)).not.toBeNull();

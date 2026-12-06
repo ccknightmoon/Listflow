@@ -21,6 +21,8 @@ export async function GET(req: NextRequest) {
       .from("listing_jobs")
       .select("id, batch_id, item_key, kind, status, attempts, max_attempts, result, draft_id, error, created_at, updated_at, finished_at, run_after")
       .eq("batch_id", batchId)
+      // Analysis backstops the page hasn't needed (no work lost, Dec 2026) stay out of sight.
+      .is("input->backstop", null)
       .order("item_key")
       .limit(2000);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -32,6 +34,7 @@ export async function GET(req: NextRequest) {
     .from("listing_jobs")
     .select("batch_id, kind, status, created_at")
     .gte("created_at", since)
+    .is("input->backstop", null)
     .order("created_at", { ascending: false })
     .limit(5000);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

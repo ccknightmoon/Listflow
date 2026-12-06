@@ -1,0 +1,139 @@
+// No work lost (Dec 2026): the server copy of an in-progress batch.
+//
+// The phone keeps its full copy in IndexedDB (src/lib/batch-recovery.ts,
+// photo files included). The same copy, minus the photo files (their
+// storage links instead), goes to the server every few seconds
+// (batch_sessions, migration 058), so a batch survives a dead phone, a
+// cleared browser or moving to another device.
+//
+// Pure helpers only (browser + server safe); the fetch side is in
+// batch-session-client.ts and the routes in /api/batch-session.
+import type { BatchRecoverySnapshot } from "@/lib/batch-recovery";
+
+/** The server copy is ignored after this long (orphan photo cleanup removes unused photos after 7 days). */
+export const SESSION_MAX_AGE_MS = 6 * 86400_000;
+/** The page is considered alive while its last heartbeat is younger than this. */
+export const HEARTBEAT_STALE_MS = 75_000;
+/** How often the open page says it is alive while items are still being analysed. */
+export const HEARTBEAT_EVERY_MS = 25_000;
+/** A backstop re-checks this often while the page is alive. */
+export const BACKSTOP_RECHECK_MS = 60_000;
+/** A backstop never waits longer than this for a page (then it gives up quietly). */
+export const BACKSTOP_MAX_WAIT_MS = 3 * 3600_000;
+/** First check of a backstop after it is queued. */
+export const BACKSTOP_FIRST_CHECK_MS = 60_000;
+/** Server copies bigger than this are refused (the page keeps its own copy). */
+export const SESSION_MAX_BYTES = 3_000_000;
+
+/** The item key the queue uses for item i (same as the hide hand-off). */
+export function itemKey(i: number): string {
+  return String(i).padStart(4, "0");
+}
+
+export interface ServerPhoto {
+  url?: string;
+  mediaType: string;
+  previewUrl: string;
+  takenAt?: number | null;
+  fileTime?: number | null;
+  coverScore?: number;
+  hash?: string | null;
+}
+
+/** What the batch page keeps on the server (and in IndexedDB) beyond the old snapshot. */
+export interface SessionExtras {
+  /** This batch's session id (batch_sessions.id). */
+  sessionId?: string;
+  /** When this copy was made (ms). Newest copy wins between phone and server. */
+  savedAt?: number;
+  /** Server queue batch id used for backstops / hand-offs of this batch. */
+  serverBatchId?: string | null;
+  /** Item keys that have a backstop waiting on the server. */
+  backstopKeys?: string[];
+  /** Item indices the server took over (hand-off), shown as "Finishing on the server". */
+  handedOff?: number[];
+}
+
+export type SessionSnapshot = BatchRecoverySnapshot & SessionExtras;
+
+type PhotoLike = { url?: string; mediaType?: string; previewUrl?: string; takenAt?: number | null; fileTime?: number | null; coverScore?: number; hash?: string | null };
+
+/** The phone copy -> the server copy: no photo files, only their storage links. */
+export function toServerSnapshot(s: SessionSnapshot): SessionSnapshot {
+  const photos = (s.photos as PhotoLike[]).map((p): ServerPhoto => ({
+    ...(p.url ? { url: p.url } : {}),
+    mediaType: p.mediaType || "image/jpeg",
+    previewUrl: p.url ?? "",
+    ...(p.takenAt != null ? { takenAt: p.takenAt } : {}),
+    ...(p.fileTime != null ? { fileTime: p.fileTime } : {}),
+    ...(typeof p.coverScore === "number" ? { coverScore: p.coverScore } : {}),
+    ...(p.hash ? { hash: p.hash } : {}),
+  }));
+  return { ...s, photos };
+}
+
+/**
+ * A server copy opened on a device that doesn't have the photo files:
+ * photos that never finished uploading can't come back. They are dropped
+ * and every group is renumbered; an item left with no photos keeps its
+ * place only if it already has an AI answer or a draft.
+ */
+export function fromServerSnapshot(s: SessionSnapshot): { snapshot: SessionSnapshot; missingPhotos: number } {
+  const photos = s.photos as PhotoLike[];
+  const keep: number[] = [];
+  const newIndex = new Map<number, number>();
+  photos.forEach((p, i) => {
+    if (p?.url) {
+      newIndex.set(i, keep.length);
+      keep.push(i);
+    }
+  });
+  const missingPhotos = photos.length - keep.length;
+  const restored = keep.map((i) => ({ ...photos[i], previewUrl: photos[i].url! }));
+  const groups = (s.groups ?? []).map((g) => g.map((i) => newIndex.get(i)).filter((i): i is number => i !== undefined));
+  return { snapshot: { ...s, photos: restored, groups }, missingPhotos };
+}
+
+/** Items the page has finished with (an AI answer or an error): a backstop never redoes them. */
+export function doneKeysOf(results: unknown[]): string[] {
+  const out: string[] = [];
+  results.forEach((r, i) => {
+    const x = (r ?? {}) as { pending?: unknown };
+    if (r && !x.pending) out.push(itemKey(i));
+  });
+  return out;
+}
+
+/** Phone copy vs server copy: the newer one wins (a copy without a time counts as oldest). */
+export function pickNewer<T extends { savedAt?: number } | null | undefined>(local: T, server: T): { pick: T; from: "local" | "server" | null } {
+  if (!local && !server) return { pick: local, from: null };
+  if (!server) return { pick: local, from: "local" };
+  if (!local) return { pick: server, from: "server" };
+  return (server.savedAt ?? 0) > (local.savedAt ?? 0) ? { pick: server, from: "server" } : { pick: local, from: "local" };
+}
+
+export interface SessionStatus {
+  closed: boolean;
+  heartbeatAt: string | null;
+  doneKeys: string[];
+}
+
+export type BackstopDecision = "skip" | "wait" | "run";
+
+/**
+ * What a waiting analysis backstop does now.
+ *   skip: the batch was closed/discarded, the page already finished the item, or it waited too long
+ *   wait: the page is alive and still working on it
+ *   run:  the page went quiet (phone died, tab killed): finish it on the server
+ * `session` undefined = couldn't read it (try again later); null = no row.
+ */
+export function backstopDecision(session: SessionStatus | null | undefined, key: string, jobCreatedAt: string, now: number): BackstopDecision {
+  const age = now - Date.parse(jobCreatedAt);
+  if (session === undefined) return age > BACKSTOP_MAX_WAIT_MS ? "skip" : "wait";
+  if (session === null) return age > 3 * 60_000 ? "run" : "wait";
+  if (session.closed) return "skip";
+  if (session.doneKeys.includes(key)) return "skip";
+  const beat = session.heartbeatAt ? Date.parse(session.heartbeatAt) : 0;
+  if (now - beat < HEARTBEAT_STALE_MS) return age > BACKSTOP_MAX_WAIT_MS ? "skip" : "wait";
+  return "run";
+}

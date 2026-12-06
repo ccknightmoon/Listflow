@@ -356,6 +356,26 @@ export default function ListingsView() {
       confirmLabel: `Restore ${restore.length.toLocaleString("en-US")} price${restore.length !== 1 ? "s" : ""}`,
     });
     if (!ok) return;
+    const doneMsg = () => {
+      const undone = { ...rec, undoneAt: new Date().toISOString() };
+      setLastChange(null);
+      saveLocalPriceChange(undone);
+      if (lastChangeServer) void fetch("/api/ebay/price-changes", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: rec.id }) }).catch(() => {});
+    };
+    // No work lost (Dec 2026): the restore runs on the server (finishes with
+    // the app closed); the in-app queue only when the server queue is off.
+    const serverItems = restore.map((it) => {
+      const l = listings.find((x) => x.listingId === it.listingId);
+      return { listingId: it.listingId, to: it.from, from: it.to, draftId: it.draftId ?? l?.draftId ?? null, minPrice: null, title: it.title || l?.title || it.listingId, thumbnail: l?.thumbnail ?? null };
+    });
+    const started = await startServerPriceRun(serverItems, false, { undo: true });
+    if (started.available) {
+      if (started.error) { setError(started.error); return; }
+      doneMsg();
+      setBulkSuccessMsg(`Restoring ${(started.queued ?? 0).toLocaleString("en-US")} price${started.queued !== 1 ? "s" : ""} — you can close the app`);
+      setTimeout(() => setBulkSuccessMsg(""), 5000);
+      return;
+    }
     const queue = getPublishQueue();
     for (const it of restore) {
       const l = listings.find((x) => x.listingId === it.listingId);

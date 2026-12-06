@@ -9,7 +9,7 @@ import { takePendingPhotos } from "@/lib/pending-photos";
 import PhotoDropZone from "@/components/PhotoDropZone";
 import PhotoViewer from "@/components/PhotoViewer";
 import { useIsDesktop } from "@/lib/use-is-desktop";
-import { getPublishQueue } from "@/lib/publish-queue";
+import { publishInBackground } from "@/lib/publish-durable";
 import { formatMoney } from "@/lib/format";
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
@@ -201,12 +201,53 @@ export default function NewListingPage() {
     if (!savedDraftId || loading || listStatus === "listing") return;
     if (autosaveTimer.current !== null) window.clearTimeout(autosaveTimer.current);
     autosaveTimer.current = window.setTimeout(() => {
+      autosaveTimer.current = null;
       void handleSaveDraft();
     }, 900);
     return () => {
       if (autosaveTimer.current !== null) window.clearTimeout(autosaveTimer.current);
     };
   }, [newListingSignature, savedDraftId, loading, listStatus]);
+
+  // No work lost (Dec 2026): the item becomes a draft the moment the AI
+  // answers -- before, nothing reached the server until Save / List, so a
+  // closed tab or dead phone lost the photos, the AI answer (already paid
+  // for) and every edit. The autosave above keeps it current after that.
+  const autoSavedAnalysis = useRef<unknown>(null);
+  useEffect(() => {
+    if (!aiResult || savedDraftId || loading || pricingLoading || listStatus === "listing") return;
+    if (autoSavedAnalysis.current === aiResult) return;
+    autoSavedAnalysis.current = aiResult;
+    void handleSaveDraft();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per AI answer
+  }, [aiResult, savedDraftId, loading, pricingLoading, listStatus]);
+
+  // An edit typed just before the app is hidden / the tab closes is saved
+  // now instead of being lost with the 0.9 s autosave wait; a save that
+  // failed offline is retried when the connection is back.
+  const saveNowRef = useRef<() => void>(() => {});
+  saveNowRef.current = () => {
+    if (autosaveTimer.current === null) return;
+    window.clearTimeout(autosaveTimer.current);
+    autosaveTimer.current = null;
+    void handleSaveDraft();
+  };
+  const retryRef = useRef<() => void>(() => {});
+  retryRef.current = () => { if (saveStatus === "error" && savedIdRef.current) void handleSaveDraft(); };
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") saveNowRef.current(); };
+    const onLeave = () => saveNowRef.current();
+    const onOnline = () => retryRef.current();
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onLeave);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onLeave);
+      window.removeEventListener("online", onOnline);
+      saveNowRef.current(); // leaving the page inside the app
+    };
+  }, []);
 
   async function requestStoreCategoryAi(item: {
     title: string | null;
@@ -518,7 +559,18 @@ export default function NewListingPage() {
     }
   }
 
+  // One save at a time (no work lost, Dec 2026): the automatic first save
+  // after analysis, the autosave and List can overlap; overlapping saves made
+  // two drafts (both POSTed) or conflicted on the draft's version.
+  const saveChain = useRef<Promise<unknown>>(Promise.resolve());
+  const savedIdRef = useRef<string | null>(null);
+  useEffect(() => { savedIdRef.current = savedDraftId; }, [savedDraftId]);
   async function handleSaveDraft(): Promise<string | null> {
+    const run = saveChain.current.catch(() => {}).then(() => saveDraftNow());
+    saveChain.current = run;
+    return run;
+  }
+  async function saveDraftNow(): Promise<string | null> {
     // NOTE: this used to short-circuit with `if (savedDraftId) return
     // savedDraftId;` — meaning a second save (or the re-save that
     // handleListOnEbay does before listing) was a silent no-op that threw
@@ -614,7 +666,7 @@ export default function NewListingPage() {
         shippingCost: shippingMode === "buyer_pays" && shippingCost ? Number(shippingCost) : null,
       };
 
-      let id = savedDraftId;
+      let id = savedDraftId ?? savedIdRef.current;
       if (id) {
         const data = await apiFetch<{ draft?: { updated_at?: string } }>(`/api/drafts/${id}`, {
           method: "PATCH",
@@ -632,6 +684,7 @@ export default function NewListingPage() {
         draftUpdatedAt.current = data.draft?.updated_at ?? null;
       }
 
+      savedIdRef.current = id;
       setSavedDraftId(id);
       setSaveStatus("saved");
       return id;
@@ -710,7 +763,7 @@ export default function NewListingPage() {
     try {
       const draftId = await handleSaveDraft();
       if (!draftId) throw new Error("Couldn't save this item — check your connection and try again.");
-      getPublishQueue().enqueue({ draftId, title, thumbnail: photos[0]?.previewUrl ?? null });
+      void publishInBackground({ draftId, title, thumbnail: photos[0]?.uploadedUrl ?? photos[0]?.previewUrl ?? null });
       resetForOtherItem();
     } catch (err) {
       setListStatus("error");
@@ -747,6 +800,8 @@ export default function NewListingPage() {
     setError(null);
     setSaveStatus("idle");
     setSavedDraftId(null);
+    savedIdRef.current = null;
+    autoSavedAnalysis.current = null;
     setPhotoUploadWarning(null);
     setListStatus("idle");
     setListError(null);
@@ -1226,7 +1281,7 @@ export default function NewListingPage() {
                   <button
                     className="btn flex-1"
                     onClick={handleSaveDraftAndRedirect}
-                    disabled={saveStatus === "saving" || saveStatus === "saved" || listStatus === "listing"}
+                    disabled={saveStatus === "saving" || listStatus === "listing"}
                   >
                     {saveStatus === "saving" ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -1235,7 +1290,7 @@ export default function NewListingPage() {
                     ) : (
                       <FileText className="w-4 h-4" />
                     )}
-                    {saveStatus === "saved" ? "Saved!" : saveStatus === "saving" ? "Saving..." : "Save draft"}
+                    {saveStatus === "saved" ? "Saved · open Drafts" : saveStatus === "saving" ? "Saving..." : "Save draft"}
                   </button>
                   <button
                     className="btn btn-primary flex-1"

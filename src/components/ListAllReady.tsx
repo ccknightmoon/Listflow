@@ -7,6 +7,7 @@ import { useRef, useState } from "react";
 import { Rocket, RotateCw, CheckCircle2, XCircle, Loader2, MinusCircle } from "lucide-react";
 import Sheet from "@/components/Sheet";
 import { getPublishQueue } from "@/lib/publish-queue";
+import { publishInBackground, sentToServer } from "@/lib/publish-durable";
 import { initialRows, runListAllReady, summarizeRows, type ReadyDraft, type ReadyRow } from "@/lib/list-all-ready";
 
 async function fetchAllReady(): Promise<ReadyDraft[]> {
@@ -28,7 +29,7 @@ async function checkWithEbay(draftId: string) {
   return data;
 }
 
-const inQueue = (id: string) => getPublishQueue().getItems().some((i) => i.draftId === id && i.status !== "failed");
+const inQueue = (id: string) => sentToServer(id) || getPublishQueue().getItems().some((i) => i.draftId === id && i.status !== "failed");
 
 export function ReadyRowsView({ rows, onRetry }: { rows: ReadyRow[]; onRetry?: (id: string) => void }) {
   const icon = (r: ReadyRow) =>
@@ -67,7 +68,7 @@ export default function ListAllReady() {
     try {
       await runListAllReady(target, {
         check: checkWithEbay,
-        enqueue: (d) => getPublishQueue().enqueue(d),
+        enqueue: (d) => void publishInBackground(d),
         inQueue,
         onUpdate: (r) => setRows((all) => all.map((x) => r.find((y) => y.id === x.id) ?? x)),
         cancelled: () => cancelled.current,

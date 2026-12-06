@@ -1,4 +1,4 @@
--- 056 "Undo last price change" (Dec 2026, branch fix/stale-age-filter). NOT APPLIED yet -- additive, idempotent; the app works without it (undo copy stays on the device that made the change).
+-- 056 "Undo last price change" (Dec 2026, branch fix/stale-age-filter). APPLIED to live 2026-12-07 (verified) -- additive, idempotent.
 -- One row per bulk price drop: the previous + new price of every listing in
 -- it (items jsonb: [{listingId, draftId, title, from, to}]). The app offers
 -- Undo for 7 days; rows older than that are ignored (and can be deleted).

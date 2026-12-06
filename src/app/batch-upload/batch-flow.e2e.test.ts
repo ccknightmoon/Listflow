@@ -380,6 +380,99 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
   }, 60_000);
 
+  // ---- no work lost (Dec 2026): server copy, backstops, resume, edit sync ----
+  const backstops = () => server.jobs.filter((j) => j.kind === "analyze" && j.input.backstop);
+
+  it("phone DIES mid-analysis: server copy + backstops; reopened on ANOTHER device the batch is back and the server finishes the rest", async () => {
+    start({ queue: true, analyzeMs: 3000 });
+    setPendingPhotos("batch", batchFiles(12, 2, "last"));
+    mount();
+    await until(() => backstops().length >= 8, "analysis under way, backstops waiting", 30_000);
+    await until(() => [...server.sessions.values()].some((v) => ((v.state as { results?: unknown[] }).results ?? []).length === 12), "server copy written");
+    // Backstops wait out the first minute and are hidden from the tray.
+    expect(backstops().every((j) => j.run_after && Date.parse(j.run_after) > Date.now())).toBe(true);
+    expect(((await (await server.route("GET", "/api/jobs", null)).json()) as { jobs: unknown[] }).jobs.length).toBe(0);
+    await settle(20, 10);
+    const draftsAtDeath = server.drafts.size;
+    const aiAtDeath = server.aiCalls;
+    unmount(); // the phone dies: no pagehide, no flush
+    recovery.snap = null; // ...and it's another device: nothing in IndexedDB
+    const sess = [...server.sessions.values()][0];
+    expect(sess.closed).toBe(false);
+    // The server: the page went quiet, so every backstop for an unfinished item runs (takes over).
+    const done = new Set(sess.doneKeys);
+    for (const j of backstops()) {
+      if (done.has(j.item_key)) { j.status = "done"; continue; }
+      delete j.input.backstop;
+      j.status = "running";
+    }
+    const takenOver = server.jobs.filter((j) => j.kind === "analyze" && !j.input.backstop && j.status === "running").map((j) => j.item_key);
+    expect(takenOver.length).toBeGreaterThan(0);
+    mount();
+    await until(() => /Finishing on the server/.test(text()), "taken-over items shown as finishing on the server", 20_000);
+    await settle(30, 30);
+    // Nothing the server took over is analysed again here; nothing is lost.
+    expect(server.aiCalls - aiAtDeath).toBeLessThanOrEqual(12 - takenOver.length - draftsAtDeath + 2);
+    expect(host.querySelectorAll('[data-testid="handed-off"]').length).toBe(takenOver.length);
+    expect(server.drafts.size + takenOver.length).toBeGreaterThanOrEqual(12);
+    // Each item exactly once: no page draft for a server item.
+    expect(server.drafts.size + takenOver.length).toBeLessThanOrEqual(12);
+  }, 90_000);
+
+  it("reload mid-analysis (no server queue): unfinished items are analysed again here -- no endless spinner, nothing duplicated", async () => {
+    start({ analyzeMs: 700 });
+    setPendingPhotos("batch", batchFiles(14, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 3, "3 drafts");
+    await settle(20, 10);
+    const hardCopy = JSON.parse(JSON.stringify(recovery.snap, (_k, v) => (v instanceof Blob ? undefined : v)));
+    unmount();
+    recovery.snap = hardCopy;
+    const pendingAtDeath = (hardCopy.results as Array<{ pending?: boolean }>).filter((r) => r?.pending).length;
+    expect(pendingAtDeath).toBeGreaterThan(0);
+    mount();
+    await until(() => !/Analyzing item/.test(text()) && server.drafts.size >= 14, "every item finished", 40_000);
+    await settle(30, 20);
+    expect(server.drafts.size).toBe(14);
+  }, 90_000);
+
+  it("a batch killed before ANY item finished is still offered (was thrown away as 'nothing to finish')", async () => {
+    start({ analyzeMs: 5000 });
+    setPendingPhotos("batch", batchFiles(4, 2, "last"));
+    mount();
+    await until(() => (recovery.snap as { step?: string } | null)?.step === "results", "analysis started");
+    await settle(20, 5);
+    const hardCopy = JSON.parse(JSON.stringify(recovery.snap, (_k, v) => (v instanceof Blob ? undefined : v)));
+    expect((hardCopy.results as Array<{ pending?: boolean }>).every((r) => r.pending)).toBe(true);
+    unmount();
+    recovery.snap = hardCopy;
+    server = makeServer({ speed: { autoStart: true }, analyzeMs: 5 });
+    vi.stubGlobal("fetch", server.fetchImpl);
+    window.fetch = server.fetchImpl as unknown as typeof fetch;
+    mount();
+    await until(() => server.drafts.size >= 4, "all 4 items finished after the reload", 30_000);
+  }, 60_000);
+
+  it("review edits reach the draft without pressing Save (and survive a dead phone)", async () => {
+    start();
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 2, "2 drafts");
+    await settle(20, 5);
+    const everything = buttons(/^Everything$/)[0];
+    if (everything) await click(everything, "Everything");
+    await settle(20, 3);
+    const price = host.querySelector<HTMLInputElement>("#batch-1-price");
+    expect(price).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(price, "41.50");
+      price!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await until(() => savedDrafts().some((d) => String(d.suggestedPrice) === "41.5"), "edit written to the draft", 10_000);
+    expect(server.drafts.size).toBe(2); // updated, never a second draft
+  }, 60_000);
+
   // ---- templates (Settings -> Listing speed) ----
   it("templates: the item type's fixed specifics fill empty ones (AI wins) and its floor % sets the floor", async () => {
     start({ speed: { autoStart: true, templates: { "t-shirt": { floorPercent: 70, specifics: { Department: "Unisex Adults", Theme: "Sports" } } } } });

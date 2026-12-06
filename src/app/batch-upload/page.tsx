@@ -19,7 +19,9 @@ import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
 import { retryDelayMs } from "@/lib/backoff";
 import { newTimings, recordItemServer, recordSpan, timed, type BatchTimings, type ItemServerTiming } from "@/lib/batch-timings";
 import BatchTimingsPanel, { type PublishSpan } from "@/components/BatchTimingsPanel";
-import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueGroup, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
+import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqueueGroup, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
+import { doneKeysOf, fromServerSnapshot, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
+import { closeSession, createSessionSync, fetchLatestSession, type SessionPayload } from "@/lib/batch-session-client";
 import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
 import { splitHaulCost } from "@/lib/hauls";
 import { cardFor, finishedGroups, groupKey } from "@/lib/camera-session";
@@ -224,6 +226,8 @@ const UPLOAD_WAIT_MS = 20_000;
 // Items analyzed at once (was 3). analyze-batch backs off on OpenAI rate
 // limits, and the page retries a rate-limited item up to twice more.
 const ANALYSIS_CONCURRENCY = 6;
+/** Review edits are written to the draft this long after the last change. */
+const EDIT_SYNC_MS = 2000;
 /** Price lookups at once (eBay Browse API limits). */
 const PRICING_CONCURRENCY = 3;
 const ANALYSIS_RATE_LIMIT_RETRIES = 2;
@@ -416,6 +420,27 @@ export default function BatchUploadPage() {
   const removedRef = useRef<Record<number, true>>({});
   const recoveryHydrated = useRef(false);
   const recoveryWriteTimer = useRef<number | null>(null);
+  // No work lost (Dec 2026): this batch's server copy (batch_sessions) so it
+  // reopens on any device, and the analysis backstops waiting on the server.
+  const sessionIdRef = useRef<string>(typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : "00000000-0000-4000-8000-000000000000");
+  const sessionSync = useRef(createSessionSync());
+  const sessionClosed = useRef(false);
+  // Builds the server copy from the latest render (refs read at write time).
+  const sessionPayload = useRef<(() => SessionPayload) | null>(null);
+  const backstopKeys = useRef<Set<string>>(new Set());
+  const [missingPhotosNote, setMissingPhotosNote] = useState<string | null>(null);
+  // Items left mid-analysis by a reload / crash, resumed once (see the effect below).
+  const [resumePending, setResumePending] = useState<number[] | null>(null);
+  // Draft ids readable synchronously (a queued save must not create a second draft).
+  const draftIdRef = useRef<Record<number, string>>({});
+  // Review edits waiting to be written to their drafts (edit sync).
+  const editDirty = useRef<Set<number>>(new Set());
+  const editSyncTimer = useRef<number | null>(null);
+  // One save at a time per item (two PATCHes with the same version would conflict).
+  const saveChain = useRef<Record<number, Promise<unknown>>>({});
+  const runEditSyncRef = useRef<() => void>(() => {});
+  const saveDraftRef = useRef<(index: number, opts?: { silent?: boolean }) => Promise<string | null>>(async () => null);
+  useEffect(() => { draftIdRef.current = { ...draftIdRef.current, ...draftIds }; }, [draftIds]);
   const [listingAllProgress, setListingAllProgress] = useState<{ done: number; total: number } | null>(null);
   const [analyzingProgress, setAnalyzingProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -559,6 +584,15 @@ export default function BatchUploadPage() {
   const [serverHandoff, setServerHandoff] = useState<{ batchId: string; count: number } | null>(null);
   useEffect(() => { resultsRef.current = results; }, [results]);
   function startSession() {
+    // A brand-new batch: its own server copy, queue batch and backstops.
+    sessionIdRef.current = crypto.randomUUID();
+    sessionClosed.current = false;
+    sessionSync.current.cancel();
+    backstopKeys.current = new Set();
+    serverBatchId.current = null;
+    handedOff.current = new Set();
+    setServerHandoff(null);
+    setMissingPhotosNote(null);
     const old = summarizeSession(sessionRef.current);
     if (old.items > 0) reportSession(old, true);
     sessionRef.current = newSession();
@@ -628,6 +662,9 @@ export default function BatchUploadPage() {
   // Server-side background processing (Volume Phase 3, migration 029).
   // null = unknown yet; false = not switched on (today's in-app flow only).
   const [bgAvailable, setBgAvailable] = useState<boolean | null>(null);
+  // Readable from callbacks made before the answer came back (auto-start timers).
+  const bgRef = useRef<boolean | null>(null);
+  useEffect(() => { bgRef.current = bgAvailable; }, [bgAvailable]);
   const [handoff, setHandoff] = useState<string | null>(null);
   useEffect(() => {
     fetchBatches()
@@ -655,8 +692,26 @@ export default function BatchUploadPage() {
 
   useEffect(() => {
     let cancelled = false;
-    void loadBatchRecovery().then(async (raw) => {
+    // The phone's copy and the server's copy (no work lost, Dec 2026): the
+    // newer one opens. The server copy is what brings a batch back after a
+    // dead phone, a cleared browser or on another device.
+    void Promise.all([
+      loadBatchRecovery().catch(() => null),
+      fetchLatestSession(),
+    ]).then(async ([local, server]) => {
       if (cancelled) return;
+      const serverSnap = server ? ({ ...(server.state as SessionSnapshot), sessionId: server.id, savedAt: (server.state as SessionSnapshot).savedAt ?? (server.savedAt ? Date.parse(server.savedAt) : 0) }) : null;
+      const chosen = pickNewer<SessionSnapshot | null>(local as SessionSnapshot | null, serverSnap);
+      let raw = chosen.pick;
+      if (raw && chosen.from === "server") {
+        const { snapshot, missingPhotos } = fromServerSnapshot(raw);
+        raw = snapshot;
+        if (missingPhotos > 0) setMissingPhotosNote(`${missingPhotos} photo${missingPhotos === 1 ? "" : "s"} hadn't finished uploading on the other device, so ${missingPhotos === 1 ? "it" : "they"} couldn't come back. Add ${missingPhotos === 1 ? "it" : "them"} again if needed.`);
+      }
+      // The phone's own copy of an OLDER batch that the server copy replaced: close that one.
+      if (local && raw !== local && (local as SessionSnapshot).sessionId && (local as SessionSnapshot).sessionId !== raw?.sessionId) {
+        void clearBatchRecovery().catch(() => {});
+      }
       // Re-check with the server before offering anything (Dec 1, 2026 bug:
       // an item listed from here came back as "unfinished" after reopening,
       // and the stale copy was saved over the listed item's row).
@@ -671,7 +726,11 @@ export default function BatchUploadPage() {
       }
       if (cancelled) return;
       const checked = checkRecovery(raw, statuses);
-      if (raw && !checked) void dropRecovery();
+      if (raw && !checked) {
+        // Nothing left to finish: close that batch everywhere.
+        if (raw.sessionId) sessionIdRef.current = raw.sessionId;
+        void dropRecovery();
+      }
       const snapshot = checked?.snapshot ?? null;
       // Only required photos.length to be truthy -- previously this also
       // required snapshot.groups.length, so a crash/close any time
@@ -700,7 +759,18 @@ export default function BatchUploadPage() {
           restoredPhotos.map((p, i) => ({ idx: i, photo: p })).filter(({ photo }) => !photo.url)
         );
         setGroups(snapshot.groups);
+        groupsRef.current = snapshot.groups;
         setResults(snapshot.results as AiResult[]);
+        resultsRef.current = snapshot.results as AiResult[];
+        // This batch's server copy + server queue bookkeeping carry on.
+        const extra = snapshot as SessionSnapshot;
+        if (extra.sessionId) sessionIdRef.current = extra.sessionId;
+        sessionClosed.current = false;
+        if (extra.serverBatchId) serverBatchId.current = extra.serverBatchId;
+        backstopKeys.current = new Set(extra.backstopKeys ?? []);
+        handedOff.current = new Set(extra.handedOff ?? []);
+        if (extra.serverBatchId && handedOff.current.size) setServerHandoff({ batchId: extra.serverBatchId, count: handedOff.current.size });
+        if (snapshot.costs) setCosts(snapshot.costs);
         setCustomPrices(snapshot.customPrices);
         if (snapshot.customFloors) setCustomFloors(snapshot.customFloors);
         setCustomSkus(snapshot.customSkus);
@@ -727,6 +797,10 @@ export default function BatchUploadPage() {
           }
         }
         if (checked && checked.unfinished > 0) setRecoveredBatch(checked.unfinished);
+        // Items that were still being analysed when the page died: finish them
+        // (before this, they spun on "Analyzing item…" forever).
+        const stuck = (snapshot.results as AiResult[]).map((r, i) => (r?.pending && !handedOff.current.has(i) ? i : -1)).filter((i) => i >= 0);
+        if (hasGroups && stuck.length) setResumePending(stuck);
       }
       recoveryHydrated.current = true;
     }).catch(() => {
@@ -745,6 +819,11 @@ export default function BatchUploadPage() {
   // change (throttle), and an immediate write when the page is hidden or left.
   function dropRecovery(): Promise<void> {
     recoveryLatest.current = null;
+    // The server copy too (waiting backstops stand down); later changes on
+    // this page start a fresh copy, like the phone's own one.
+    sessionSync.current.cancel();
+    if (!sessionClosed.current) closeSession(sessionIdRef.current);
+    sessionClosed.current = true;
     if (recoveryWriteTimer.current !== null) { window.clearTimeout(recoveryWriteTimer.current); recoveryWriteTimer.current = null; }
     return clearBatchRecovery().catch(() => {});
   }
@@ -757,12 +836,13 @@ export default function BatchUploadPage() {
     if (build) void saveBatchRecovery(build()).catch(() => {
       // Draft rows remain the durable fallback if browser recovery storage fails.
     });
+    void sessionSync.current.flush();
   };
   useEffect(() => {
     if (!recoveryHydrated.current) return;
     if (photos.length === 0) { recoveryLatest.current = null; return; } // batch cleared: never write an old one back
     const listedNow = Object.fromEntries(Object.entries(listedUrls).filter(([k]) => listStatus[Number(k)] === "listed"));
-    recoveryLatest.current = () => ({
+    const build = (): SessionSnapshot => ({
       step,
       photos,
       groups,
@@ -776,14 +856,34 @@ export default function BatchUploadPage() {
       shippingModes,
       storeCategoryChoice,
       listedUrls: listedNow,
+      costs,
+      sessionId: sessionIdRef.current,
+      savedAt: Date.now(),
+      serverBatchId: serverBatchId.current,
+      backstopKeys: [...backstopKeys.current],
+      handedOff: [...handedOff.current],
     });
+    recoveryLatest.current = build;
+    // The server copy (no work lost, Dec 2026): same data, photo links
+    // instead of photo files, at most every 3 s. Not after the batch was
+    // closed (finished / handed to the server / discarded).
+    const sid = sessionIdRef.current;
+    sessionPayload.current = () => {
+      const snap = build();
+      return { state: toServerSnapshot(snap), doneKeys: doneKeysOf(snap.results), step: snap.step, itemCount: snap.groups.length, savedAt: snap.savedAt ?? Date.now() };
+    };
+    if (!sessionClosed.current) sessionSync.current.schedule(sid, sessionPayload.current);
     if (recoveryWriteTimer.current === null) {
       recoveryWriteTimer.current = window.setTimeout(() => { recoveryWriteTimer.current = null; flushRecovery.current(); }, 750);
     }
-  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, shippingCosts, shippingModes, storeCategoryChoice, listedUrls, listStatus]);
+  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, shippingCosts, shippingModes, storeCategoryChoice, listedUrls, listStatus, costs, serverHandoff]);
   useEffect(() => {
-    const onHide = () => { if (document.visibilityState === "hidden") flushRecovery.current(); };
-    const onLeave = () => flushRecovery.current();
+    const onHide = () => {
+      if (document.visibilityState !== "hidden") return;
+      flushRecovery.current();
+      if (editDirty.current.size) runEditSyncRef.current();
+    };
+    const onLeave = () => { flushRecovery.current(); if (editDirty.current.size) runEditSyncRef.current(); };
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", onLeave);
     return () => {
@@ -847,6 +947,9 @@ export default function BatchUploadPage() {
     setRetryingPricing({});
     autoSavedForIndex.current = new Set();
     autoSavingForIndex.current = new Set();
+    draftIdRef.current = {};
+    editDirty.current.clear();
+    saveChain.current = {};
     listedRef.current = {};
     removedRef.current = {};
     draftUpdatedAt.current = {};
@@ -870,6 +973,7 @@ export default function BatchUploadPage() {
   // Any edit to an item: a confirmed "Saved" becomes "Backed up" again (the
   // edit isn't in the draft yet), and old eBay field errors are cleared.
   function markEdited(i: number) {
+    queueEditSync(i);
     // An edit restarts the auto-list wait (it is re-checked with eBay first).
     editGen.current[i] = (editGen.current[i] ?? 0) + 1;
     dropServerAutoList(i);
@@ -1388,7 +1492,7 @@ export default function BatchUploadPage() {
     // cleared the recovery snapshot, so the seller's next new batch
     // opened to a stale "Recovered an unfinished batch" banner for a
     // batch that had actually already been fully saved.
-    if (successCount === indices.length && !results.some((r) => r.error)) {
+    if (successCount === indices.length && !results.some((r) => r.error || r.pending)) {
       void dropRecovery();
     }
     if (successCount > 0) setTimeout(() => router.push("/inventory?status=draft"), 1200);
@@ -2080,6 +2184,115 @@ export default function BatchUploadPage() {
     };
   });
 
+  // ---- No work lost (Dec 2026): analysis backstops ----
+  // While this page analyses items itself, each item (once its photos are
+  // uploaded) also waits on the server as a backstop. The server leaves it
+  // alone while this page is alive (heartbeat) and finishes it only if the
+  // page goes quiet: phone died, tab killed, app crashed.
+  const backstopBuffer = useRef<Array<{ i: number; key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }>>([]);
+  const backstopTimer = useRef<number | null>(null);
+  function skuForItem(i: number, groupList: number[][] = groupsRef.current): string | undefined {
+    const sku = customSkus[i] || (groupList[i] ?? []).map((idx) => skuByPhoto.current[idx]).find(Boolean);
+    return sku && /^[A-Za-z0-9]{1,50}$/.test(sku) ? sku : undefined;
+  }
+  async function flushBackstops(): Promise<void> {
+    backstopTimer.current = null;
+    if (sessionClosed.current || bgRef.current !== true) { backstopBuffer.current = []; return; }
+    const sid = sessionIdRef.current;
+    // A backstop must be able to find this batch's server copy, or it would
+    // think the page is gone. No copy yet (or the table isn't there): wait.
+    if (!sessionSync.current.written(sid)) {
+      await sessionSync.current.flush();
+      if (!sessionSync.current.written(sid)) {
+        if (backstopBuffer.current.length) backstopTimer.current = window.setTimeout(() => void flushBackstops(), 5000);
+        return;
+      }
+    }
+    const items = backstopBuffer.current.splice(0).filter((it) =>
+      resultsRef.current[it.i]?.pending && !handedOff.current.has(it.i) && !backstopKeys.current.has(it.key));
+    if (!items.length) return;
+    const batchId = serverBatchId.current ?? (serverBatchId.current = crypto.randomUUID());
+    try {
+      const r = await enqueueBackstops(batchId, sid, items.map(({ key, photoUrls, sku, skuCards }) => ({ key, photoUrls, ...(sku ? { sku } : {}), ...(skuCards ? { skuCards } : {}) })));
+      if (r?.available === false) return;
+      for (const it of items) backstopKeys.current.add(it.key);
+      // The server copy must know the queue batch, or a reopened batch can't find its backstops.
+      if (sessionPayload.current) { sessionSync.current.schedule(sid, sessionPayload.current); void sessionSync.current.flush(); }
+    } catch {
+      // Offline: put them back and try again shortly.
+      backstopBuffer.current.push(...items);
+      if (!backstopTimer.current) backstopTimer.current = window.setTimeout(() => void flushBackstops(), 10_000);
+    }
+  }
+  function armBackstops(indices: number[], groupList: number[][]) {
+    if (bgRef.current !== true || sessionClosed.current) return;
+    for (const i of indices) {
+      const key = itemKey(i);
+      const g = (groupList[i] ?? []).slice(0, MAX_ANALYSIS_PHOTOS);
+      if (!g.length || backstopKeys.current.has(key)) continue;
+      void Promise.all(g.map((idx) => waitForPhotoUrl(idx, 180_000))).then((urls) => {
+        if (urls.some((u) => !u)) return; // photos never uploaded: nothing the server could do
+        if (!resultsRef.current[i]?.pending) return; // already finished here
+        backstopBuffer.current.push({ i, key, photoUrls: urls as string[], sku: skuForItem(i, groupList), skuCards: skuCardsOn });
+        if (!backstopTimer.current) backstopTimer.current = window.setTimeout(() => void flushBackstops(), 1500);
+      });
+    }
+  }
+  // "Still here" while items are being analysed, so backstops keep waiting.
+  const anyPending = step === "results" && results.some((r) => r?.pending);
+  useEffect(() => {
+    if (!anyPending || bgAvailable !== true) return;
+    const t = window.setInterval(() => {
+      if (document.visibilityState !== "visible" || sessionClosed.current) return;
+      const sid = sessionIdRef.current;
+      if (!sessionSync.current.written(sid)) return;
+      void sessionSync.current.heartbeat(sid, doneKeysOf(resultsRef.current));
+    }, HEARTBEAT_EVERY_MS);
+    return () => window.clearInterval(t);
+  }, [anyPending, bgAvailable]);
+
+  // Items a reload / crash left mid-analysis: the ones the server already
+  // took over show as "Finishing on the server"; the rest are analysed here
+  // again (with fresh backstops). Runs once per recovered batch.
+  useEffect(() => {
+    if (!resumePending || bgAvailable === null) return;
+    const idxs = resumePending;
+    setResumePending(null);
+    void (async () => {
+      const serverHas = new Set<string>();
+      if (bgAvailable && serverBatchId.current) {
+        try {
+          const d = await fetchBatches(serverBatchId.current);
+          for (const j of d.jobs ?? []) if (j.kind === "analyze" && j.status !== "canceled") serverHas.add(j.item_key);
+        } catch {
+          /* offline: analyse here */
+        }
+      }
+      const taken = idxs.filter((i) => serverHas.has(itemKey(i)));
+      if (taken.length && serverBatchId.current) {
+        for (const i of taken) handedOff.current.add(i);
+        setServerHandoff({ batchId: serverBatchId.current, count: handedOff.current.size });
+      }
+      const local = idxs.filter((i) => !serverHas.has(itemKey(i)) && resultsRef.current[i]?.pending);
+      if (!local.length) return;
+      armBackstops(local, groupsRef.current);
+      let done = 0;
+      setAnalyzingProgress({ done: 0, total: local.length });
+      await mapLimit(local, ANALYSIS_CONCURRENCY, async (i) => {
+        if (handedOff.current.has(i)) return;
+        const data = await analyzeItem(groupsRef.current[i] ?? [], photosForRetry.current);
+        if (handedOff.current.has(i)) return;
+        const raw: AiResult = data.results?.[0] ?? { itemType: "", brand: "", color: "", size: "", condition: "Good - minor flaws", flaws: "", suggestedTitle: "", error: data.error || "Analysis failed" };
+        const result: AiResult = raw.error ? raw : applyTemplateSpecifics(raw, templateFor(speed, raw.itemType));
+        setResults((prev) => { const next = [...prev]; next[i] = result; return next; });
+        if (!result.error) finishItem(result, i);
+        setAnalyzingProgress({ done: ++done, total: local.length });
+      });
+      setAnalyzingProgress(null);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot per recovered batch
+  }, [resumePending, bgAvailable]);
+
   // groupsArg: the auto-start passes the groups it just made (state hasn't re-rendered yet).
   async function handleAnalyzeBatch(groupsArg?: number[][]) {
     const groups = groupsArg ?? groupsRef.current ?? [];
@@ -2130,8 +2343,15 @@ export default function BatchUploadPage() {
       pending: true,
     };
     setResults(groups.map(() => ({ ...pendingResult })));
+    resultsRef.current = groups.map(() => ({ ...pendingResult }));
     setStep("results");
     setUndoGroups(null);
+    // No work lost: if the phone dies mid-analysis, the server finishes the rest.
+    // A fresh queue batch per analysis run (old backstops would carry old groups).
+    if (serverBatchId.current && backstopKeys.current.size && handedOff.current.size === 0) void cancelServerBatch(serverBatchId.current).catch(() => {});
+    if (handedOff.current.size === 0) serverBatchId.current = null;
+    backstopKeys.current = new Set();
+    armBackstops(groups.map((_, i) => i), groups);
 
     // A few items analyzed at once instead of strictly one at a time — the
     // same bounded worker-pool pattern already used for pricing lookups
@@ -2379,7 +2599,41 @@ export default function BatchUploadPage() {
   // distracted, navigates away, or loses their connection before ever
   // touching "Save draft".
   async function handleSaveDraft(index: number, opts?: { silent?: boolean }): Promise<string | null> {
-    return timed(timingsRef.current, "save", () => handleSaveDraftInner(index, opts)).finally(bumpTimings);
+    // One save at a time per item (no work lost, Dec 2026): edits now sync in
+    // the background, and two overlapping saves of the same draft would
+    // conflict on its version (or, before it exists, make two drafts).
+    const prev = saveChain.current[index] ?? Promise.resolve();
+    const run = prev.catch(() => {}).then(() => timed(timingsRef.current, "save", () => handleSaveDraftInner(index, opts)).finally(bumpTimings));
+    saveChain.current[index] = run;
+    return run;
+  }
+  saveDraftRef.current = handleSaveDraft;
+  runEditSyncRef.current = runEditSync;
+
+  // ---- No work lost (Dec 2026): review edits go to the draft as you type ----
+  // Before, an edit on the review screen stayed on the phone ("Backed up")
+  // until Save / List. Now it is written to the item's draft ~2 s after the
+  // last keystroke (silently: fields stay editable), and right away when the
+  // app is hidden.
+  function queueEditSync(i: number) {
+    editDirty.current.add(i);
+    if (editSyncTimer.current !== null) window.clearTimeout(editSyncTimer.current);
+    editSyncTimer.current = window.setTimeout(runEditSync, EDIT_SYNC_MS);
+  }
+  function runEditSync() {
+    if (editSyncTimer.current !== null) { window.clearTimeout(editSyncTimer.current); editSyncTimer.current = null; }
+    const items = [...editDirty.current];
+    editDirty.current.clear();
+    for (const i of items) {
+      if (listedRef.current[i] || removedRef.current[i]) continue;
+      if (!draftIdRef.current[i]) continue; // its first save (right after analysis) carries the edit
+      void saveDraftRef.current(i, { silent: true }).then((id) => {
+        if (id) return;
+        // Offline / server hiccup: keep it and try again.
+        editDirty.current.add(i);
+        if (editSyncTimer.current === null) editSyncTimer.current = window.setTimeout(runEditSync, 15_000);
+      });
+    }
   }
   async function handleSaveDraftInner(index: number, opts?: { silent?: boolean }): Promise<string | null> {
     // NOTE: this used to short-circuit with `if (draftIds[index]) return
@@ -2406,7 +2660,7 @@ export default function BatchUploadPage() {
     try {
       const result = results[index];
       const group = groups[index] ?? [];
-      const existingId = draftIds[index];
+      const existingId = draftIds[index] ?? draftIdRef.current[index];
 
       const hasRealPricing = result.pricing && !result.pricing.noData;
       const suggestion: PriceSuggestion =
@@ -2558,6 +2812,7 @@ export default function BatchUploadPage() {
       }
 
       if (!id) throw new Error("Failed to save draft");
+      draftIdRef.current[index] = id;
       setSaveErrors((prev) => {
         const next = { ...prev };
         delete next[index];
@@ -2921,7 +3176,7 @@ export default function BatchUploadPage() {
     const split = splitHaulCost(total, idx.map((i) => ({ id: String(i), price: parseMoneyText(priceTextFor(i)) })), "price");
     setCosts((prev) => ({ ...prev, ...Object.fromEntries(idx.map((i) => [i, String(split[String(i)])])) }));
     idx.forEach(markEdited);
-    setHaulMsg(`$${total.toFixed(2)} split across ${idx.length} item${idx.length === 1 ? "" : "s"} by price. Saved when you list or save.`);
+    setHaulMsg(`$${total.toFixed(2)} split across ${idx.length} item${idx.length === 1 ? "" : "s"} by price. Saved to the drafts automatically.`);
   }
 
   function undoAutoList(i: number) {
@@ -2957,8 +3212,28 @@ export default function BatchUploadPage() {
     const SAVE_CONCURRENCY = 3;
     // Speed plan P2: with the server queue available, publishing runs on the
     // server (keeps going with the phone locked); otherwise the in-app queue.
-    const viaServer = bgAvailable === true;
-    const serverIds: Array<{ idx: number; draftId: string }> = [];
+    let viaServer = bgAvailable === true;
+    // No work lost (Dec 2026): each item goes to the server the moment it is
+    // checked and saved -- not all at the end -- so a phone that dies halfway
+    // through "List all" still gets everything it prepared listed.
+    const publishBatchId = crypto.randomUUID();
+    let announced = false;
+    const inAppQueue = (idx: number, draftId: string) =>
+      queue.enqueue({ draftId, title: results[idx].suggestedTitle ?? "Untitled", thumbnail: (groups[idx]?.[0] !== undefined ? photos[groups[idx][0]]?.previewUrl : null) ?? null });
+    async function handToServer(idx: number, draftId: string) {
+      if (viaServer) {
+        try {
+          const r = await publishReady(publishBatchId, [draftId]);
+          if (r?.available === false) throw new Error("unavailable");
+          setServerPublish((prev) => ({ batchId: publishBatchId, byDraft: { ...(prev?.byDraft ?? {}), [draftId]: idx } }));
+          if (!announced) { announced = true; window.dispatchEvent(new Event("listflow:jobs-started")); }
+          return;
+        } catch {
+          viaServer = false; // server queue didn't take it: publish from the app instead
+        }
+      }
+      inAppQueue(idx, draftId);
+    }
 
     async function worker() {
       while (cursor < indices.length) {
@@ -2972,8 +3247,7 @@ export default function BatchUploadPage() {
         const idx = indices[cursor++];
         const draftId = await handleListOnEbay(idx, undefined, true);
         if (draftId) {
-          if (viaServer) serverIds.push({ idx, draftId });
-          else queue.enqueue({ draftId, title: results[idx].suggestedTitle ?? "Untitled", thumbnail: (groups[idx]?.[0] !== undefined ? photos[groups[idx][0]]?.previewUrl : null) ?? null });
+          await handToServer(idx, draftId);
           setListStatus((prev) => ({ ...prev, [idx]: "listing" }));
           queued++;
         } else {
@@ -2985,18 +3259,6 @@ export default function BatchUploadPage() {
     }
 
     await Promise.all(Array.from({ length: Math.min(SAVE_CONCURRENCY, indices.length) }, () => worker()));
-    if (viaServer && serverIds.length) {
-      const batchId = crypto.randomUUID();
-      try {
-        const r = await publishReady(batchId, serverIds.map((x) => x.draftId));
-        if (r?.available === false) throw new Error("unavailable");
-        setServerPublish((prev) => ({ batchId, byDraft: { ...(prev?.byDraft ?? {}), ...Object.fromEntries(serverIds.map((x) => [x.draftId, x.idx])) } }));
-        window.dispatchEvent(new Event("listflow:jobs-started"));
-      } catch {
-        // Server queue didn't take them: publish from the app instead.
-        for (const { idx, draftId } of serverIds) queue.enqueue({ draftId, title: results[idx].suggestedTitle ?? "Untitled", thumbnail: (groups[idx]?.[0] !== undefined ? photos[groups[idx][0]]?.previewUrl : null) ?? null });
-      }
-    }
 
     setListingAll(false);
     setBatchPaused(false);
@@ -3192,12 +3454,14 @@ export default function BatchUploadPage() {
     const targets = getSelectableIndices().filter((i) => selected[i]);
     if (targets.length === 0) return;
     const targetSet = new Set(targets);
+    targets.forEach(markEdited);
     setResults((prev) => prev.map((r, i) => (targetSet.has(i) ? { ...r, condition: bulkCondition } : r)));
   }
 
   function applyBulkShipping() {
     const targets = getSelectableIndices().filter((i) => selected[i]);
     if (targets.length === 0) return;
+    targets.forEach(markEdited);
     setHeavyItems((prev) => {
       const next = { ...prev };
       targets.forEach((i) => {
@@ -3219,6 +3483,7 @@ export default function BatchUploadPage() {
     const targets = getSelectableIndices().filter((i) => selected[i]);
     if (targets.length === 0) return;
     const chosen = storeCategories.find((c) => c.id === bulkStoreCategoryId) ?? null;
+    targets.forEach(markEdited);
     setStoreCategoryChoice((prev) => {
       const next = { ...prev };
       targets.forEach((i) => {
@@ -3279,6 +3544,12 @@ export default function BatchUploadPage() {
           <button type="button" onClick={discardRecoveredBatch} className="underline font-medium whitespace-nowrap">
             Start fresh
           </button>
+        </div>
+      )}
+
+      {missingPhotosNote && (
+        <div className="card p-3 mb-4 text-sm" style={{ background: "var(--warning-bg)", borderColor: "var(--warning-border)" }} data-testid="missing-photos">
+          {missingPhotosNote}
         </div>
       )}
 

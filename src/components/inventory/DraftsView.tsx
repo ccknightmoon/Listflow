@@ -13,7 +13,7 @@ import SwipeRow from "@/components/SwipeRow";
 import DataTable from "@/components/DataTable";
 import type { RowAction } from "@/components/RowMenu";
 import { useIsDesktop } from "@/lib/use-is-desktop";
-import { getPublishQueue } from "@/lib/publish-queue";
+import { publishInBackground } from "@/lib/publish-durable";
 import ListAllReady from "@/components/ListAllReady";
 import type { BulkEdit } from "@/lib/bulk-edit";
 import Toast from "@/components/Toast";
@@ -414,7 +414,7 @@ export default function DraftsView() {
 
   // Swipe actions (one draft at a time).
   function listOneInBackground(d: Draft) {
-    getPublishQueue().enqueue({ draftId: d.id, title: d.title ?? "Untitled", thumbnail: d.thumbnail_url });
+    void publishInBackground({ draftId: d.id, title: d.title ?? "Untitled", thumbnail: d.thumbnail_url });
   }
   async function deleteOne(d: Draft) {
     if (!binAvailable && !(await confirmAction({ title: "Delete this draft?", message: `${d.title ? d.title + " — " : ""}permanently deleted with its photos. This can't be undone.`, confirmLabel: "Delete", destructive: true }))) return;

@@ -29,6 +29,7 @@ import Link from "next/link";
 import { ArrowLeft, Loader2, Check, Trash2, Upload, ExternalLink, Sparkles, BadgeCheck, Camera, X, RefreshCw, Copy, ChevronLeft, ChevronRight, GripVertical, ShieldCheck, CalendarClock } from "lucide-react";
 import { estimateShipping, type ShippingMode } from "@/lib/shipping";
 import { apiFetch } from "@/lib/api";
+import { backupAction, clearEditBackup, readEditBackup, writeEditBackup } from "@/lib/edit-backup";
 import { uploadThumbnail } from "@/lib/storage";
 import { AiResult, storedSpecificsFrom } from "@/lib/ai-result";
 import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
@@ -231,6 +232,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const draftLoadedRef = useRef(false);
   const autosaveTimer = useRef<number | null>(null);
   const draftSaveQueue = useRef(Promise.resolve());
+  const [restoredEdits, setRestoredEdits] = useState(false);
 
   useEffect(() => {
     async function load() {
@@ -238,7 +240,24 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       const str = (v: string | null | undefined) => (v == null || v === "null" ? "" : v);
       try {
         const data = await apiFetch<{ draft: Draft; error?: string }>(`/api/drafts/${id}`);
-        const d: Draft = data.draft;
+        let d: Draft = data.draft;
+        // No work lost (Dec 2026): an edit that never reached the server last
+        // time (tab closed inside the autosave wait, or made offline) is sent now.
+        const backup = readEditBackup(id);
+        const action = backupAction(backup, d.updated_at, !!d.ebay_listing_id);
+        if (action === "apply" && backup) {
+          try {
+            const r = await apiFetch<{ draft?: Draft }>(`/api/drafts/${id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ ...backup.payload, expectedUpdatedAt: d.updated_at }),
+            });
+            if (r.draft) { d = r.draft; setRestoredEdits(true); }
+            clearEditBackup(id);
+          } catch {
+            /* keep it for the next open */
+          }
+        } else if (action === "drop") clearEditBackup(id);
         setDraft(d);
         draftUpdatedAt.current = d.updated_at;
         setPhotoUrls(d.photo_urls ?? []);
@@ -347,21 +366,56 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     storeCategoryId, storeCategoryName, shippingMode, isHeavy, shippingCost, pkg,
   });
 
+  // The last form state the server confirmed (no backup needed for it).
+  const syncedSig = useRef<string | null>(null);
+  function autosaveNow() {
+    if (autosaveTimer.current !== null) { window.clearTimeout(autosaveTimer.current); autosaveTimer.current = null; }
+    const sig = formSignature;
+    void saveDraft().then(() => {
+      syncedSig.current = sig;
+      clearEditBackup(id, sig);
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 2000);
+    }).catch((err) => {
+      // Offline: the edit is kept on this device and sent when the connection is back.
+      setError(typeof navigator !== "undefined" && navigator.onLine === false
+        ? "You're offline. Your changes are kept on this device and save as soon as you're back online."
+        : (err as Error).message);
+    });
+  }
   useEffect(() => {
     if (!draftLoadedRef.current || loading || listing || saving || reanalyzing) return;
+    if (syncedSig.current === null) { syncedSig.current = formSignature; return; } // just loaded: nothing changed yet
+    if (syncedSig.current === formSignature) return;
+    // Kept on the device right away, until the server has it.
+    if (!draft?.ebay_listing_id) writeEditBackup(id, { payload: getDraftPayload(), base: draftUpdatedAt.current, sig: formSignature, at: Date.now() });
     if (autosaveTimer.current !== null) window.clearTimeout(autosaveTimer.current);
-    autosaveTimer.current = window.setTimeout(() => {
-      void saveDraft().then(() => {
-        setSaved(true);
-        window.setTimeout(() => setSaved(false), 2000);
-      }).catch((err) => {
-        setError((err as Error).message);
-      });
-    }, 800);
+    autosaveTimer.current = window.setTimeout(() => { autosaveTimer.current = null; autosaveNow(); }, 800);
     return () => {
       if (autosaveTimer.current !== null) window.clearTimeout(autosaveTimer.current);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the form's content
   }, [formSignature, loading, listing, saving, reanalyzing]);
+  // Hidden / closed inside the autosave wait: save now. Back online: send what's waiting.
+  const flushEditsRef = useRef<() => void>(() => {});
+  flushEditsRef.current = () => {
+    if (autosaveTimer.current !== null) autosaveNow();
+    else if (readEditBackup(id) && syncedSig.current !== formSignature && draftLoadedRef.current) autosaveNow();
+  };
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") flushEditsRef.current(); };
+    const onLeave = () => flushEditsRef.current();
+    const onOnline = () => { setError(null); flushEditsRef.current(); };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onLeave);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onLeave);
+      window.removeEventListener("online", onOnline);
+      if (autosaveTimer.current !== null) flushEditsRef.current(); // leaving inside the app
+    };
+  }, []);
 
   async function requestStoreCategoryAi(d: {
     title: string | null;
@@ -485,6 +539,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
 
   async function saveDraft(extra: Record<string, unknown> = {}) {
     const payload = getDraftPayload();
+    const sigAtCall = formSignature;
     const save = draftSaveQueue.current.catch(() => undefined).then(async () => {
       const response = await apiFetch<{ draft?: Draft }>(`/api/drafts/${id}`, {
         method: "PATCH",
@@ -496,6 +551,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         setDraft((current) => current ? { ...current, updated_at: response.draft!.updated_at } : current);
       }
       initialCustomSku.current = customSku.trim() || null;
+      syncedSig.current = sigAtCall;
+      clearEditBackup(id, sigAtCall);
     });
     draftSaveQueue.current = save.then(() => undefined, () => undefined);
     await save;
@@ -1141,6 +1198,12 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           </button>
         </div>
       </div>
+
+      {restoredEdits && (
+        <div className="card p-3 mb-4 text-sm" data-testid="restored-edits">
+          Your last changes hadn&apos;t saved before the app closed. They&apos;re back and saved now.
+        </div>
+      )}
 
       {error && (
         <div className="card p-3 mb-4 text-sm" style={{ color: "var(--danger)" }}>

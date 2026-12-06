@@ -29,6 +29,25 @@ interface BuyerQuestion {
 }
 
 const MAX_REPLY_LEN = 2000; // Matches eBay's own limit on a reply's Body field.
+const REPLY_DRAFTS_KEY = "listflow-reply-drafts";
+function loadReplyDrafts(): Record<string, string> {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    const raw = JSON.parse(localStorage.getItem(REPLY_DRAFTS_KEY) ?? "{}") as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === "string" && v.trim()).slice(0, 100)) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+function saveReplyDrafts(drafts: Record<string, string>) {
+  try {
+    const keep = Object.fromEntries(Object.entries(drafts).filter(([, v]) => v.trim()).slice(-100));
+    if (Object.keys(keep).length) localStorage.setItem(REPLY_DRAFTS_KEY, JSON.stringify(keep));
+    else localStorage.removeItem(REPLY_DRAFTS_KEY);
+  } catch {
+    /* private mode / full: typing still works */
+  }
+}
 
 function questionKey(q: BuyerQuestion): string {
   return q.messageId;
@@ -57,7 +76,20 @@ export default function MessagesPage() {
   const [needsReconnect, setNeedsReconnect] = useState(false);
   const [replying, setReplying] = useState<Set<string>>(new Set());
   const [openKey, setOpenKey] = useState<string | null>(null);
+  // No work lost (Dec 2026): half-written replies are kept on the device
+  // (they used to vanish with a closed tab or a dead phone).
   const [replyText, setReplyText] = useState<Record<string, string>>({});
+  const replyDraftsLoaded = useRef(false);
+  useEffect(() => {
+    if (!replyDraftsLoaded.current) {
+      replyDraftsLoaded.current = true;
+      const saved = loadReplyDrafts();
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time restore from the device
+      if (Object.keys(saved).length) setReplyText((prev) => ({ ...saved, ...prev }));
+      return;
+    }
+    saveReplyDrafts(replyText);
+  }, [replyText]);
   // Desktop (lg): list on the left, the selected question + reply on the right.
   const isDesktop = useIsDesktop();
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -141,6 +173,7 @@ export default function MessagesPage() {
         }),
       });
       if (data.error) throw new Error(data.error);
+      setReplyText((prev) => { const next = { ...prev }; delete next[key]; return next; });
       setQuestions((prev) => prev.filter((item) => questionKey(item) !== key));
       setOpenKey((k) => (k === key ? null : k));
     } catch (err) {

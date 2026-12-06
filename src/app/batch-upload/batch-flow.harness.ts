@@ -36,6 +36,8 @@ export function makeServer(opts: FakeServerOptions = {}) {
   const drafts = new Map<string, Record<string, unknown>>();
   const jobs: FakeJob[] = [];
   const ebayListings = new Map<string, string>(); // draftId -> itemId
+  // No work lost (Dec 2026): batch_sessions rows (the server copy of a batch).
+  const sessions = new Map<string, { state: unknown; doneKeys: string[]; heartbeatAt: number; savedAt: number | null; closed: boolean; updatedAt: number }>();
   let ebayAddCalls = 0;
   let aiCalls = 0;
   let inflightAi = 0;
@@ -84,6 +86,24 @@ export function makeServer(opts: FakeServerOptions = {}) {
       const groups = (body as { groups: Array<{ images: Array<{ data?: string; url?: string }> }> }).groups;
       return json(200, { results: groups.map((g) => aiFor(g.images)) });
     }
+    if (p === "/api/batch-session" && method === "GET") {
+      const open = [...sessions.entries()].filter(([, v]) => !v.closed).sort((a, b) => b[1].updatedAt - a[1].updatedAt)[0];
+      return json(200, { available: true, session: open ? { id: open[0], state: open[1].state, savedAt: open[1].savedAt ? new Date(open[1].savedAt).toISOString() : null, heartbeatAt: new Date(open[1].heartbeatAt).toISOString() } : null });
+    }
+    const sm = p.match(/^\/api\/batch-session\/([0-9a-f-]{36})$/);
+    if (sm) {
+      const cur = sessions.get(sm[1]);
+      if (method === "DELETE") { if (cur) { cur.closed = true; cur.state = {}; } return json(200, { ok: true }); }
+      const b = (body ?? {}) as { state?: unknown; doneKeys?: string[]; savedAt?: number };
+      if (cur?.closed) return json(200, { ok: false });
+      if (!cur && !b.state) return json(200, { ok: false, missing: true });
+      const next = cur ?? { state: {}, doneKeys: [], heartbeatAt: 0, savedAt: null, closed: false, updatedAt: 0 };
+      if (b.state) { next.state = JSON.parse(JSON.stringify(b.state)); next.savedAt = b.savedAt ?? null; }
+      if (b.doneKeys) next.doneKeys = b.doneKeys;
+      next.heartbeatAt = Date.now(); next.updatedAt = Date.now() + ++seq;
+      sessions.set(sm[1], next);
+      return json(200, { ok: true });
+    }
     if (p === "/api/pricing/suggest") return json(200, { suggestedPrice: 24.99, avgSold: 25, activeRangeLow: 20, activeRangeHigh: 30, sellOdds: "High", comparableSoldCount: 0, comparableActiveCount: 8, priceSource: "comps", priceSourceLabel: "From 8 eBay listings" });
     if (p === "/api/drafts/duplicates") return json(200, { matches: [] });
     if (p === "/api/drafts/status") {
@@ -118,10 +138,15 @@ export function makeServer(opts: FakeServerOptions = {}) {
     if (p.startsWith("/api/jobs")) {
       if (!opts.queue) return json(200, { available: false });
       if (p === "/api/jobs/enqueue") {
-        const b = body as { batchId: string; items?: Array<{ key: string; photoUrls: string[]; sku?: string }> };
+        const b = body as { batchId: string; items?: Array<{ key: string; photoUrls: string[]; sku?: string }>; backstop?: { sessionId: string } };
         for (const it of b.items ?? []) {
-          if (!jobs.some((j) => j.batch_id === b.batchId && j.item_key === it.key && j.kind === "analyze")) {
-            jobs.push({ id: `j${++seq}`, batch_id: b.batchId, item_key: it.key, kind: "analyze", status: "queued", input: it as unknown as Record<string, unknown>, attempts: 0 });
+          const existing = jobs.find((j) => j.batch_id === b.batchId && j.item_key === it.key && j.kind === "analyze");
+          if (!existing) {
+            jobs.push({ id: `j${++seq}`, batch_id: b.batchId, item_key: it.key, kind: "analyze", status: "queued", input: { ...(it as unknown as Record<string, unknown>), ...(b.backstop ? { backstop: b.backstop } : {}) }, attempts: 0, ...(b.backstop ? { run_after: new Date(Date.now() + 60_000).toISOString() } : {}) });
+          } else if (!b.backstop && existing.status === "queued" && existing.input.backstop) {
+            // Promotion: a waiting backstop becomes a normal job.
+            existing.input = it as unknown as Record<string, unknown>;
+            existing.run_after = undefined;
           }
         }
         return json(200, { available: true, enqueued: b.items?.length ?? 0, batchId: b.batchId });
@@ -152,7 +177,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
       }
       if (p === "/api/jobs") {
         const batchId = new URL(`http://x${path}`).searchParams.get("batchId");
-        return json(200, { available: true, jobs: jobs.filter((j) => !batchId || j.batch_id === batchId) });
+        return json(200, { available: true, jobs: jobs.filter((j) => (!batchId || j.batch_id === batchId) && !j.input.backstop) });
       }
       if (p === "/api/jobs/kick" || p === "/api/jobs/worker") return json(200, { available: true });
       return json(200, { available: true });
@@ -191,7 +216,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
   });
 
   return {
-    calls, drafts, jobs, ebayListings, fetchImpl, runServerJobs, route,
+    calls, drafts, jobs, ebayListings, sessions, fetchImpl, runServerJobs, route,
     get ebayAddCalls() { return ebayAddCalls; },
     get aiCalls() { return aiCalls; },
     get maxInflightAi() { return maxInflightAi; },

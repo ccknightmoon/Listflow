@@ -39,6 +39,7 @@ import type { Processor, ProcessorContext } from "./worker";
 import { processPrice, type PriceJobDeps } from "./price-job";
 import { reviseListingPrice } from "@/lib/ebay-price";
 import { invalidateListings } from "@/lib/ebay-listings";
+import { backstopDecision, BACKSTOP_RECHECK_MS, type SessionStatus } from "@/lib/batch-session";
 
 export interface DraftWriter {
   /** Draft already made by this job (idempotency), or null. */
@@ -78,6 +79,14 @@ export interface ProcessorDeps {
   draftState?(userId: string, draftId: string): Promise<{ updatedAt: string | null; listed: boolean } | null>;
   /** Bulk price changes (Dec 2026). Optional = price jobs go to "needs a look". */
   priceJobs?: PriceJobDeps;
+  /**
+   * No work lost (Dec 2026): the batch page's server copy, for analysis
+   * backstops. undefined = couldn't read; null = no such batch. Optional =
+   * backstops run straight away.
+   */
+  batchSession?(userId: string, sessionId: string): Promise<SessionStatus | null | undefined>;
+  /** A backstop the server takes over becomes a normal job (shown in the tray / Batches). */
+  takeOverBackstop?(job: Job): Promise<void>;
   env?: Record<string, string | undefined>;
 }
 
@@ -95,6 +104,17 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
   // Idempotent: a draft made by an earlier (interrupted) run is reused.
   const existing = job.draft_id ?? (await deps.drafts.findBySourceJob(job.id, userId));
   if (existing) return { type: "done", draftId: existing, result: { ...(job.result ?? {}), analysis: undefined } };
+
+  // No work lost (Dec 2026): a backstop waits while the batch page is alive
+  // and finishes the item here only if the page went quiet mid-analysis.
+  const backstop = job.input.backstop as { sessionId?: unknown } | undefined;
+  if (backstop && typeof backstop === "object" && typeof backstop.sessionId === "string" && deps.batchSession) {
+    const session = await deps.batchSession(userId, backstop.sessionId).catch(() => undefined);
+    const decision = backstopDecision(session, job.item_key, job.created_at, Date.now());
+    if (decision === "skip") return { type: "done", result: { skipped: "Finished in the app" } };
+    if (decision === "wait") return { type: "later", ms: BACKSTOP_RECHECK_MS };
+    await deps.takeOverBackstop?.(job).catch(() => {});
+  }
 
   const urls = photoUrlsOf(job.input);
   if (urls.length === 0) return { type: "dead", error: "No uploaded photos for this item." };
@@ -328,6 +348,17 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     price: computePriceSuggestion,
     fetchImageBase64: fetchOwnPhotoBase64,
     ebayConnection: (userId) => ebayConnectionForUser(db, userId),
+    batchSession: async (userId, sessionId) => {
+      const { data, error } = await db.from("batch_sessions").select("closed_at, heartbeat_at, done_keys").eq("id", sessionId).eq("user_id", userId).maybeSingle();
+      if (error) return undefined;
+      if (!data) return null;
+      return { closed: !!data.closed_at, heartbeatAt: (data.heartbeat_at as string | null) ?? null, doneKeys: (data.done_keys as string[] | null) ?? [] };
+    },
+    takeOverBackstop: async (job) => {
+      const rest = { ...job.input };
+      delete rest.backstop;
+      await db.from("listing_jobs").update({ input: { ...rest, tookOver: true } }).eq("id", job.id).eq("user_id", job.user_id);
+    },
     async publish(ctx, draftId, opts) {
       const res = await publishDraft({ ...ctx, supabase: db }, { draftId, ...(opts?.verifyOnly ? { verifyOnly: true } : {}) });
       return { status: res.status, json: (await res.json()) as Record<string, unknown> };

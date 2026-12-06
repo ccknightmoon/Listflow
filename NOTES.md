@@ -1,5 +1,22 @@
 # Listflow — change notes
 
+## Dec 6, 2026 — no work lost (on top of label-titles) — every in-progress thing survives a dead phone, a closed tab or no signal
+
+_Sel: "make sure nothing gets lost even if the device dies". Audit first, then fixes by impact. Nothing sent to eBay. Migrations 058 + 056 (additive) APPLIED to live 2026-12-07, verified._
+
+**What could be lost before, and what happens now**
+- **Batch in progress lived only on the phone** (IndexedDB). Now also on the server (`batch_sessions`, migration 058; `/api/batch-session`), written every ≤3 s and when the app is hidden: photo links instead of photo files. On open, the newer of phone/server copy wins, so a batch reopens on another device or after a cleared browser (photos that never finished uploading are dropped and groups renumbered, with a note). Typed costs are now kept too (were lost on reload).
+- **Phone dies mid-analysis.** While the page analyses, each item (once its photos are uploaded) also waits on the server as a *backstop* analyze job (`input.backstop`, first check after 60 s). It waits (`Outcome "later"`, no attempt used) while the page sends heartbeats (every 25 s while items are pending), skips items the page finished (`done_keys`) or batches closed/discarded, and takes over if the page goes quiet for 75 s. Waiting/skipped backstops are hidden from the tray and Batches. The hide hand-off re-sends the same items without `backstop`, which promotes the waiting jobs to run now (`/api/jobs/enqueue`).
+- **Reload mid-analysis left items spinning forever** ("Analyzing item…" never resumed), and a batch killed before any item finished was thrown away. Now: items the server already took over show "Finishing on the server"; the rest are analysed again on the page (with fresh backstops). `unfinishedCount` counts pending items.
+- **Review edits stayed on the phone until Save/List.** Now written to the item's draft 2 s after the last change (silent save, fields stay editable) and right away when the app is hidden; bulk condition/shipping/shelf and haul cost count as edits. Saves per item run one at a time (no version conflicts, no second draft).
+- **"List all" handed items to the server only at the end.** Now each item goes to the server queue the moment it's checked and saved.
+- **Single listing (`/new-listing`)**: nothing reached the server until Save/List. Now it becomes a draft the moment the AI answers; autosave keeps it current, flushes on hide, retries when back online. Save button reads "Saved · open Drafts".
+- **Draft editor**: an edit made in the 0.8 s autosave wait or offline was lost with the tab. Now kept on the device (`src/lib/edit-backup.ts`) until the server confirms; sent on the next open if the draft hasn't changed elsewhere; flushed on hide; retried when back online.
+- **"List" taps outside batches** (draft swipe, List all ready, List & next) and **price Undo** ran in the in-app queue only (stopped when the app closed). Now on the server queue (`src/lib/publish-durable.ts`; `/api/jobs/price` `undo: true` skips the 24-hour rule), in-app only as a fallback.
+- **Half-written buyer replies** are kept on the device until sent.
+
+**Tests**: batch e2e (phone dies → reopened on another device, server finishes the rest; reload mid-analysis resumes; batch killed before any answer still offered; edits reach the draft without Save), `batch-session.test.ts` (copy/restore, backstop decisions, processor + `later`), `batch-session-route.test.ts`, `edit-backup.test.ts`, `publish-durable.test.ts`.
+
 ## Dec 4, 2026 — `fix/stale-age-filter` (from `main` b644bb6) — stale age chips + safer bulk price drops
 
 _Sel's report: Inventory → Live "Showing stale only" + "Lower prices on all 1,019 stale" was the fixed 30+ day filter, not 90+; he nearly cut 15% off 1,019 items ($7,832) with no floor. Nothing sent to eBay, nothing deployed, no migration applied._

@@ -115,10 +115,10 @@ async function pollRun(batchId: string) {
 }
 
 /** Hand a bulk price change to the server. */
-export async function startServerPriceRun(items: PriceRunItem[], keepAboveOfferFloor: boolean): Promise<StartResult> {
+export async function startServerPriceRun(items: PriceRunItem[], keepAboveOfferFloor: boolean, opts: { undo?: boolean } = {}): Promise<StartResult> {
   let res: Response;
   try {
-    res = await fetch("/api/jobs/price", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items, keepAboveOfferFloor }) });
+    res = await fetch("/api/jobs/price", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items, keepAboveOfferFloor, ...(opts.undo ? { undo: true } : {}) }) });
   } catch {
     return { available: false };
   }

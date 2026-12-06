@@ -23,6 +23,14 @@ export interface BatchRecoverySnapshot {
   storeCategoryChoice?: Record<number, StoreCategoryLite | null>;
   /** Items already on eBay: index -> listing link (absent in older snapshots). */
   listedUrls?: Record<number, string>;
+  /** What each item cost (typed or haul split); absent in older snapshots (was lost on reload). */
+  costs?: Record<number, string>;
+  /** No work lost (Dec 2026): server copy bookkeeping, see batch-session.ts. */
+  sessionId?: string;
+  savedAt?: number;
+  serverBatchId?: string | null;
+  backstopKeys?: string[];
+  handedOff?: number[];
 }
 
 // ---- Re-checking a recovered batch against the server (Dec 1, 2026) ----
@@ -84,11 +92,15 @@ export function listedFromServer(draftIds: Record<number, string>, statuses: Dra
   return out;
 }
 
-/** Pure: analyzed items not on eBay yet. */
+/**
+ * Pure: items not on eBay yet -- analysed ones, and ones still being
+ * analysed when the page died (no work lost, Dec 2026: a batch killed early
+ * in analysis used to count as "nothing to finish" and was thrown away).
+ */
 export function unfinishedCount(results: unknown[], listed: Record<number, unknown>): number {
   return results.filter((r, i) => {
     const x = (r ?? {}) as { error?: unknown; pending?: unknown };
-    return !x.error && !x.pending && !(i in listed);
+    return !x.error && !(i in listed);
   }).length;
 }
 

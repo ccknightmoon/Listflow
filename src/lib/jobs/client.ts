@@ -92,6 +92,9 @@ export function beaconEnqueue(batchId: string, items: { key: string; photoUrls: 
   }
   return sent;
 }
+/** No work lost (Dec 2026): items the page is analysing itself, kept on the server as backstops. */
+export const enqueueBackstops = (batchId: string, sessionId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }[]) =>
+  post("/api/jobs/enqueue", { batchId, items, backstop: { sessionId } });
 export const enqueueGroup = (batchId: string, photoUrls: string[]) => post("/api/jobs/enqueue", { batchId, group: { photoUrls } });
 export const publishReady = (batchId: string, draftIds?: string[], opts: { auto?: boolean } = {}) => post("/api/jobs/publish-ready", { batchId, ...(draftIds ? { draftIds } : {}), ...(opts.auto ? { auto: true } : {}) });
 export const retryJob = (jobId: string) => post("/api/jobs/action", { action: "retry", jobId });

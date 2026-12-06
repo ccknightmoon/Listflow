@@ -1,0 +1,74 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireUser } from "@/lib/auth";
+import { SESSION_MAX_BYTES } from "@/lib/batch-session";
+import { UUID_RE } from "@/lib/jobs/server";
+
+export const runtime = "nodejs";
+
+type Params = { params: Promise<{ id: string }> };
+
+// PUT { state?, doneKeys?, step?, itemCount?, savedAt? }
+//   With state: saves the batch copy (and says the page is alive).
+//   Without state: heartbeat only (and doneKeys if sent).
+// Never reopens a closed batch.
+export async function PUT(req: NextRequest, { params }: Params) {
+  const auth = await requireUser();
+  if (!auth.user) return auth.unauthorized;
+  const { id } = await params;
+  if (!UUID_RE.test(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+  const raw = await req.text();
+  if (raw.length > SESSION_MAX_BYTES) return NextResponse.json({ error: "Batch copy too large." }, { status: 413 });
+  let body: { state?: unknown; doneKeys?: unknown; step?: unknown; itemCount?: unknown; savedAt?: unknown };
+  try {
+    body = JSON.parse(raw || "{}");
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+  const now = new Date().toISOString();
+  const doneKeys = Array.isArray(body.doneKeys) ? body.doneKeys.filter((k): k is string => typeof k === "string" && /^\d{1,6}$/.test(k)).slice(0, 2000) : undefined;
+  const patch: Record<string, unknown> = { heartbeat_at: now, updated_at: now };
+  if (doneKeys) patch.done_keys = doneKeys;
+  const hasState = body.state && typeof body.state === "object" && !Array.isArray(body.state);
+  if (hasState) {
+    patch.state = body.state;
+    if (typeof body.step === "string") patch.step = body.step.slice(0, 20);
+    if (typeof body.itemCount === "number" && Number.isFinite(body.itemCount)) patch.item_count = Math.max(0, Math.floor(body.itemCount));
+    if (typeof body.savedAt === "number" && Number.isFinite(body.savedAt)) patch.saved_at = new Date(body.savedAt).toISOString();
+  }
+
+  // Update first (the usual case); create on the first save only.
+  const { data: updated, error: uErr } = await auth.supabase
+    .from("batch_sessions")
+    .update(patch)
+    .eq("id", id)
+    .eq("user_id", auth.user.id)
+    .is("closed_at", null)
+    .select("id");
+  if (uErr) return NextResponse.json({ error: uErr.message }, { status: 500 });
+  if (updated?.length) return NextResponse.json({ ok: true });
+  if (!hasState) return NextResponse.json({ ok: false, missing: true });
+
+  const { error: iErr } = await auth.supabase
+    .from("batch_sessions")
+    .insert([{ id, user_id: auth.user.id, ...patch, created_at: now }]);
+  // 23505: it exists but is closed (or was just created by a parallel save) -- never reopen.
+  if (iErr && iErr.code !== "23505") return NextResponse.json({ error: iErr.message }, { status: 500 });
+  return NextResponse.json({ ok: !iErr });
+}
+
+// Closes the batch: it is never offered again, and waiting backstops stand down.
+export async function DELETE(_req: NextRequest, { params }: Params) {
+  const auth = await requireUser();
+  if (!auth.user) return auth.unauthorized;
+  const { id } = await params;
+  if (!UUID_RE.test(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+  const now = new Date().toISOString();
+  const { error } = await auth.supabase
+    .from("batch_sessions")
+    .update({ closed_at: now, updated_at: now, state: {} })
+    .eq("id", id)
+    .eq("user_id", auth.user.id)
+    .is("closed_at", null);
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ ok: true });
+}

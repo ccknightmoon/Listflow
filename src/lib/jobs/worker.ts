@@ -58,6 +58,11 @@ export async function applyOutcome(store: JobStore, job: Job, outcome: Outcome, 
       patch = { status: "dead", error: outcome.error, ...(outcome.result ? { result: outcome.result } : {}) };
       label = "dead";
       break;
+    case "later":
+      // Waiting is not a failure: give back the attempt the claim used.
+      patch = { status: "queued", attempts: Math.max(0, job.attempts - 1), run_after: new Date(now + outcome.ms).toISOString() };
+      label = "queued";
+      break;
   }
   const ok = await store.settle(job, patch);
   return ok ? label : "lost";
