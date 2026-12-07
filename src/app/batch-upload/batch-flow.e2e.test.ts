@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react";
-import { makeServer, installBrowserStubs, batchFiles, b64 } from "./batch-flow.harness";
+import { makeServer, installBrowserStubs, batchFiles, b64, photo } from "./batch-flow.harness";
 
 // ---- module fakes (only what happy-dom can't do) ----
 const shared = vi.hoisted(() => {
@@ -318,12 +318,19 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     (globalThis as { __cameraScene?: string }).__cameraScene = scene;
     const btn = host.querySelector(`button[aria-label="${card ? "Shoot the SKU card" : "Take photo"}"]`) ?? document.querySelector(`button[aria-label="${card ? "Shoot the SKU card" : "Take photo"}"]`);
     await click(btn ?? undefined, card ? "SKU card button" : "shutter");
+    // The iPhone Camera app returns one photo to the hidden capture input.
+    const input = document.querySelector<HTMLInputElement>('[data-testid="iphone-camera-input"]');
+    expect(input).not.toBeNull();
+    await act(async () => {
+      Object.defineProperty(input!, "files", { value: [photo(scene, Date.now())], configurable: true });
+      input!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     await settle(5, 2);
   }
   async function openCamera() {
     await until(() => buttons(/Shoot with the batch camera/).length > 0, "camera button");
     await click(buttons(/Shoot with the batch camera/)[0], "camera");
-    await until(() => !!document.querySelector('button[aria-label="Take photo"]'), `live camera (mediaDevices: ${typeof navigator.mediaDevices?.getUserMedia}; dialog: ${!!document.querySelector('[aria-label="Batch camera"]')}; ${(document.querySelector('[aria-label="Batch camera"]')?.textContent ?? "").slice(0, 300)})`);
+    await until(() => !!document.querySelector('button[aria-label="Take photo"]'), `camera (dialog: ${!!document.querySelector('[aria-label="Batch camera"]')})`);
   }
 
   for (const order of ["last", "first"] as const) {

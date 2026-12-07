@@ -31,12 +31,12 @@ describe("camera mode (speed plan Phase 3)", () => {
     expect(cardFor([0, 1, 2], new Map())).toBeNull();
     expect(groupKey([3, 1, 2])).toBe(groupKey([1, 2, 3]));
   });
-  it("wired: camera shoots Blobs + SKU card button + wake lock; page analyses finished items while shooting", () => {
+  it("wired: iPhone camera shots + SKU card button + wake lock; page analyses finished items while shooting", () => {
     const cam = readFileSync("src/components/BatchCamera.tsx", "utf8");
     expect(cam).toContain('aria-label="Shoot the SKU card"');
-    expect(cam).toContain('canvas.toBlob(done, "image/jpeg", 0.82)');
+    expect(cam).toContain('capture="environment"');
     expect(cam).toContain('wakeLock?.request("screen")');
-    expect(cam).toContain('playsInline');
+    expect(cam).not.toContain("getUserMedia");
     const page = readFileSync("src/app/batch-upload/page.tsx", "utf8");
     expect(page).toContain("preAnalyzeFinished(idx + 1, photo);");
     expect(page).toContain("const early = preAnalyzed.current.get(groupKey(groups[i]));");

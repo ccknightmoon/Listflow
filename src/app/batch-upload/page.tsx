@@ -77,7 +77,7 @@ import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPrese
 import { fillFromPreset, packageOverrideFor, presetFor } from "@/lib/shipping-presets";
 import { pickCover, withCoverFirst } from "@/lib/photo-enhance";
 import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
-import { DECODE_CONCURRENCY, LISTING_MAX_DIM, photoKey } from "@/lib/photo-pipeline";
+import { DECODE_CONCURRENCY, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
 import { buildSkuGroups, inferCardPosition, isCleanSplit, skuSplitNotice, type Marker } from "@/lib/sku-markers";
 import { applyTemplateSpecifics, defaultCostFor, floorPercentFor, parseSpeedSettings, SPEED_DEFAULTS, templateFor, type SpeedSettings } from "@/lib/speed-settings";
@@ -192,8 +192,6 @@ const CONDITIONS: Condition[] = [
   "Fair - notable flaws",
 ];
 
-// Speed plan P1-5: 1600 px (eBay zoom size), one JPEG save (photo-pipeline.ts).
-const MAX_DIMENSION = LISTING_MAX_DIM;
 const THUMB_DIMENSION = 256;
 const THUMB_QUALITY = 0.5;
 // Was 100 -- too tight for the app's own "list 40 items in a session"
@@ -1283,22 +1281,13 @@ export default function BatchUploadPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the last shot lands
   }, [cameraFinishing, photos.length]);
 
-  // Camera fallback (the phone's own camera, one shot at a time).
-  async function addCameraFiles(files: File[], newItem: boolean) {
-    const room = MAX_PHOTOS - photoCountRef.current;
-    const take = files.slice(0, Math.max(room, 0));
-    if (take.length === 0) return;
-    const start = photoCountRef.current;
-    photoCountRef.current += take.length;
-    try {
-      const resized = await compressFiles(take);
-      setPhotos((prev) => [...prev, ...resized]);
-      if (newItem) setNewItemStarts((prev) => new Set(prev).add(start));
-      startBackgroundUploads(resized.map((photo, k) => ({ idx: start + k, photo })));
-    } catch (err) {
-      setError(`Could not process that photo: ${(err as Error).message}`);
-    }
+  // The iPhone camera's full-size photo -> the same listing JPEG as camera-roll
+  // photos (<= 1600 px, auto-fix if on), with its real capture time.
+  async function prepareCameraPhoto(file: File): Promise<{ blob: Blob; takenAt: number | null }> {
+    const [px, takenAt] = await Promise.all([processPhoto(file, { fix: photoFixOn.current }), readCaptureTimeMs(file)]);
+    return { blob: px.blob, takenAt };
   }
+
 
   async function handleFilesSelected(files: FileList | File[] | null) {
     if (!files || files.length === 0) return;
@@ -3642,11 +3631,10 @@ export default function BatchUploadPage() {
           </button>
           <BatchCamera
             open={cameraOpen}
-            maxDimension={MAX_DIMENSION}
             existingCount={photos.length}
             maxPhotos={MAX_PHOTOS}
             onShot={addCameraShot}
-            onFiles={(files, newItem) => void addCameraFiles(files, newItem)}
+            prepare={prepareCameraPhoto}
             onClose={() => { setCameraOpen(false); if (camStarts.current.size || camCards.current.size) setCameraFinishing(true); }}
             cardMode={speed.skuCardMode}
           />
