@@ -17,6 +17,7 @@ import { publishInBackground } from "@/lib/publish-durable";
 import ListAllReady from "@/components/ListAllReady";
 import type { BulkEdit } from "@/lib/bulk-edit";
 import Toast from "@/components/Toast";
+import { DRAFTS_WAITING_KEY } from "@/lib/schedule-time";
 import { apiFetch } from "@/lib/api";
 import { morphNavigate } from "@/lib/view-transition";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
@@ -98,6 +99,17 @@ function resolveShippingCost(id: string, draft: Draft | undefined): number | und
 
 export default function DraftsView() {
   const embed = useInventoryEmbed();
+  // "Done for now" on batch results lands here with a short note.
+  const [waitingNote, setWaitingNote] = useState<string | null>(null);
+  useEffect(() => {
+    let n: string | null = null;
+    try { n = sessionStorage.getItem(DRAFTS_WAITING_KEY); sessionStorage.removeItem(DRAFTS_WAITING_KEY); } catch { /* private mode */ }
+    const count = Number(n);
+    if (!count) return;
+    const t0 = setTimeout(() => setWaitingNote(`${count} draft${count === 1 ? "" : "s"} waiting. Pick up anytime.`), 0);
+    const t1 = setTimeout(() => setWaitingNote(null), 5000);
+    return () => { clearTimeout(t0); clearTimeout(t1); };
+  }, []);
   // Recycle bin (migration 037): deletes can be undone for 7 days.
   const [binAvailable, setBinAvailable] = useState(false);
   const [binKey, setBinKey] = useState(0);
@@ -664,6 +676,7 @@ export default function DraftsView() {
         </div>
       )}
 
+      <Toast type="success" message={waitingNote} onClose={() => setWaitingNote(null)} />
       <Toast
         type="error"
         message={

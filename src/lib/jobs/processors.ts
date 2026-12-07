@@ -59,7 +59,7 @@ export interface ProcessorDeps {
   price(input: PriceInput): Promise<PriceSuggestion>;
   fetchImageBase64(url: string, userId?: string): Promise<string | undefined>;
   ebayConnection(userId: string): Promise<EbayConnectionContext | null>;
-  publish(ctx: Omit<PublishContext, "supabase">, draftId: string, opts?: { verifyOnly?: boolean }): Promise<{ status: number; json: Record<string, unknown> }>;
+  publish(ctx: Omit<PublishContext, "supabase">, draftId: string, opts?: { verifyOnly?: boolean; scheduleAt?: string }): Promise<{ status: number; json: Record<string, unknown> }>;
   groupChunk(apiKey: string, parts: GroupImagePart[]): Promise<GroupChunkResult>;
   /** "Learn my fixes" rules for a seller ([] when off). Optional. */
   learnedRules?(userId: string): Promise<Correction[]>;
@@ -228,7 +228,8 @@ export async function processPublish(job: Job, _ctx: ProcessorContext, deps: Pro
   }
   let res: { status: number; json: Record<string, unknown> };
   try {
-    res = await deps.publish({ userId: job.user_id, connection }, draftId);
+    const scheduleAt = typeof job.input.scheduleAt === "string" ? job.input.scheduleAt : undefined;
+    res = await deps.publish({ userId: job.user_id, connection }, draftId, scheduleAt ? { scheduleAt } : undefined);
   } catch (e) {
     return { type: "retry", error: errMsg(e), rateLimited: isRate(e) };
   }
@@ -360,7 +361,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
       await db.from("listing_jobs").update({ input: { ...rest, tookOver: true } }).eq("id", job.id).eq("user_id", job.user_id);
     },
     async publish(ctx, draftId, opts) {
-      const res = await publishDraft({ ...ctx, supabase: db }, { draftId, ...(opts?.verifyOnly ? { verifyOnly: true } : {}) });
+      const res = await publishDraft({ ...ctx, supabase: db }, { draftId, ...(opts?.verifyOnly ? { verifyOnly: true } : {}), ...(opts?.scheduleAt ? { scheduleAt: opts.scheduleAt } : {}) });
       return { status: res.status, json: (await res.json()) as Record<string, unknown> };
     },
     groupChunk: groupPhotosCore,

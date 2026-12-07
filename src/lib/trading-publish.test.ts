@@ -85,6 +85,13 @@ describe("publishDraftTrading", () => {
     expect(json.scheduledFor).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/);
     expect((call.mock.calls[1] as unknown as [string, TradingItemInput])[1].scheduleTime).toBe(json.scheduledFor);
   });
+
+  it("schedules at an exact picked time", async () => {
+    const call = vi.fn(async (c: string) => (c === "AddFixedPriceItem" ? ok("256000000003") : ok()));
+    const json = await (await publishDraftTrading(args({ scheduleAt: "2026-12-09T00:00:00.000Z" }), call as never)).json();
+    expect(json.scheduledFor).toBe("2026-12-09T00:00:00.000Z");
+    expect((call.mock.calls[0] as unknown as [string, TradingItemInput])[1].scheduleTime).toBe("2026-12-09T00:00:00.000Z");
+  });
 });
 
 describe("verifyWithFixes", () => {

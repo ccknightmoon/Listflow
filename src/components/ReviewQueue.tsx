@@ -8,7 +8,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Check, ChevronLeft, Loader2, Pencil, Send, X } from "lucide-react";
+import { AlertTriangle, CalendarClock, Check, ChevronLeft, Loader2, Pencil, Send, X } from "lucide-react";
+import { formatScheduled, parseScheduleAt, scheduleQuickPicks, toLocalInputValue } from "@/lib/schedule-time";
 import { Z } from "@/lib/z-layers";
 import { formatMoney } from "@/lib/format";
 import PriceFloorFields from "@/components/PriceFloorFields";
@@ -27,7 +28,8 @@ interface Props {
   onDecide: (draftId: string, d: Decision | null) => void;
   /** Saves a new price + Best Offer floor (null = no offers); returns an error message or null. */
   onSavePrice: (draftId: string, price: number, floor: number | null) => Promise<string | null>;
-  onListAll: (draftIds: string[]) => void;
+  /** scheduleAt (ISO) = eBay puts them live at that time instead of now. */
+  onListAll: (draftIds: string[], scheduleAt?: string) => void;
   listing: boolean;
   onClose: () => void;
 }
@@ -43,11 +45,16 @@ export default function ReviewQueue({ open, items, decisions, onDecide, onSavePr
   const [savingPrice, setSavingPrice] = useState(false);
   // What was last saved per draft this session (price + floor).
   const [prices, setPrices] = useState<Record<string, { price: number; floor: number | null }>>({});
+  // Final step: List now, or Schedule… (pick a time).
+  const [scheduling, setScheduling] = useState(false);
+  const [customTime, setCustomTime] = useState("");
+  const [pickedAt, setPickedAt] = useState<Date | null>(null);
 
   // Start at the first undecided card each time the queue opens.
   const [openedFor, setOpenedFor] = useState(false);
   if (open && !openedFor) {
     setOpenedFor(true);
+    setScheduling(false);
     const first = nextUndecided(items, decisions);
     setIndex(first === -1 ? items.length : first);
   } else if (!open && openedFor) {
@@ -200,9 +207,27 @@ export default function ReviewQueue({ open, items, decisions, onDecide, onSavePr
             <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
               {toList.length} item{toList.length === 1 ? "" : "s"} ready to list · {items.length - toList.length} held back or still need a look.
             </p>
-            <button type="button" className="btn btn-primary w-full min-h-[48px] mt-4" disabled={!toList.length || listing} onClick={() => onListAll(toList)}>
-              {listing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} List all Ready ({toList.length})
-            </button>
+            {!scheduling ? (
+              <>
+                <button type="button" className="btn btn-primary w-full min-h-[48px] mt-4" disabled={!toList.length || listing} onClick={() => onListAll(toList)}>
+                  {listing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} List now ({toList.length})
+                </button>
+                <button type="button" className="btn w-full min-h-[48px] mt-2" disabled={!toList.length || listing} onClick={() => { setScheduling(true); setPickedAt(null); setCustomTime(""); }}>
+                  <CalendarClock className="w-4 h-4" /> Schedule…
+                </button>
+              </>
+            ) : (
+              <SchedulePicker
+                count={toList.length}
+                pickedAt={pickedAt}
+                customTime={customTime}
+                busy={listing}
+                onPick={(d) => { setPickedAt(d); setCustomTime(""); }}
+                onCustom={(v) => { setCustomTime(v); setPickedAt(v ? new Date(v) : null); }}
+                onBack={() => setScheduling(false)}
+                onConfirm={(iso) => { setScheduling(false); onListAll(toList, iso); }}
+              />
+            )}
           </div>
         )}
       </div>
@@ -221,6 +246,53 @@ export default function ReviewQueue({ open, items, decisions, onDecide, onSavePr
           </p>
         </div>
       )}
+    </div>
+  );
+}
+
+function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, onBack, onConfirm }: {
+  count: number;
+  pickedAt: Date | null;
+  customTime: string;
+  busy: boolean;
+  onPick: (d: Date) => void;
+  onCustom: (v: string) => void;
+  onBack: () => void;
+  onConfirm: (iso: string) => void;
+}) {
+  const now = new Date();
+  const picks = scheduleQuickPicks(now);
+  const check = pickedAt ? parseScheduleAt(pickedAt.toISOString(), now.getTime()) : null;
+  const max = new Date(now.getTime() + 21 * 86_400_000);
+  return (
+    <div className="mt-4 text-left">
+      <p className="text-sm font-semibold mb-2">When should they go live?</p>
+      <div className="grid grid-cols-2 gap-2">
+        {picks.map((p) => {
+          const on = !customTime && pickedAt?.getTime() === p.at.getTime();
+          return (
+            <button key={p.label} type="button" className="btn min-h-[48px]" aria-pressed={on}
+              style={on ? { borderColor: "var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, transparent)" } : undefined}
+              onClick={() => onPick(p.at)}>
+              {p.label}
+            </button>
+          );
+        })}
+      </div>
+      <label className="block text-xs mt-3" style={{ color: "var(--text-secondary)" }}>
+        Or pick a time
+        <input type="datetime-local" className="input w-full mt-1 min-h-[44px]" value={customTime}
+          min={toLocalInputValue(new Date(now.getTime() + 15 * 60_000))} max={toLocalInputValue(max)}
+          onChange={(e) => onCustom(e.target.value)} />
+      </label>
+      {check && !check.ok && <p className="text-xs mt-2" role="alert" style={{ color: "var(--danger)" }}>{check.error}</p>}
+      <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>eBay holds them and puts them live then. Scheduling is free. Up to 3 weeks ahead.</p>
+      <button type="button" className="btn btn-primary w-full min-h-[48px] mt-3" disabled={!check?.ok || busy}
+        onClick={() => check?.ok && onConfirm(check.iso)}>
+        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />}
+        {check?.ok ? ` Schedule ${count} for ${formatScheduled(check.iso, now)}` : ` Schedule ${count}`}
+      </button>
+      <button type="button" className="btn w-full min-h-[44px] mt-2" onClick={onBack}>Back</button>
     </div>
   );
 }

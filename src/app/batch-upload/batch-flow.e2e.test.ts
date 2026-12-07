@@ -217,6 +217,30 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     }, 60_000);
   }
 
+  it("saved line, then Review & list → approve all → Schedule: publish jobs carry the picked time", async () => {
+    start({ queue: true });
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 3, "3 drafts");
+    await until(() => /All 3 saved to Drafts/.test(text()), "saved line");
+    expect(buttons(/^Done for now$/).length).toBe(1);
+    await until(() => buttons(/Review & list/).length > 0, "Review & list");
+    await click(buttons(/Review & list/)[0], "Review & list");
+    for (let k = 0; k < 3; k++) {
+      await until(() => buttons(/Approve/).length > 0 || /All reviewed/.test(text()), "approve button");
+      if (/All reviewed/.test(text())) break;
+      await click(buttons(/Approve/)[0], "Approve");
+    }
+    await until(() => /All reviewed/.test(text()), "all reviewed");
+    await click(buttons(/Schedule…/)[0], "Schedule…");
+    await click(buttons(/^Tomorrow 8 AM$/)[0], "Tomorrow 8 AM");
+    await until(() => buttons(/Schedule 3 for/).length > 0, "confirm schedule");
+    await click(buttons(/Schedule 3 for/)[0], "Schedule 3");
+    await until(() => server.jobs.filter((j) => j.kind === "publish").length >= 3, "3 publish jobs");
+    const want = new Date(); want.setDate(want.getDate() + 1); want.setHours(8, 0, 0, 0);
+    for (const j of server.jobs.filter((x) => x.kind === "publish")) expect(j.input.scheduleAt).toBe(want.toISOString());
+  }, 60_000);
+
   it("reload after the batch (page left normally): recovered items keep their drafts, nothing re-analysed", async () => {
     start({ analyzeMs: 40 });
     setPendingPhotos("batch", batchFiles(8, 2, "last"));

@@ -279,6 +279,8 @@ export interface TradingPublishArgs {
   verifyOnly?: boolean;
   /** Days ahead for a scheduled ("Finish on eBay") listing. */
   scheduleDays?: number | null;
+  /** Exact ISO time for a scheduled listing (checked by parseScheduleAt). */
+  scheduleAt?: string | null;
 }
 
 /** New listing via VerifyAddFixedPriceItem → AddFixedPriceItem. */
@@ -288,7 +290,7 @@ export async function publishDraftTrading(a: TradingPublishArgs, call: (c: Tradi
     uuid: listingUuid(a.draft.id, a.draft.ebay_listing_id ?? null),
     policies: { shippingProfileId: a.shippingProfileId, returnProfileId: profiles.returnProfileId, paymentProfileId: profiles.paymentProfileId },
     postalCode: listingPostalCode(),
-    ...(a.scheduleDays ? { scheduleTime: scheduleTimeFromNow(a.scheduleDays) } : {}),
+    ...(a.scheduleAt ? { scheduleTime: a.scheduleAt } : a.scheduleDays ? { scheduleTime: scheduleTimeFromNow(a.scheduleDays) } : {}),
   };
   const v = await verifyWithFixes(a.draft, { categoryId: a.categoryId, sku: a.sku, storeFooter: a.storeFooter, descPrefs: a.descPrefs }, addFields, call);
   const warnings = v.result.warnings.map((w) => w.long || w.short).filter(Boolean);
@@ -312,7 +314,7 @@ export async function publishDraftTrading(a: TradingPublishArgs, call: (c: Tradi
   if (!itemId) return NextResponse.json({ error: describeTradingErrors(add, "eBay didn't confirm the listing"), missingRequiredAspects }, { status: 400 });
 
   const link = await saveListingLink(a.supabase, a.userId, a.draft.id, itemId, { shipping_mode: "calculated" });
-  if (a.scheduleDays) {
+  if (addFields.scheduleTime) {
     await a.supabase.from("drafts").update({ ebay_scheduled_for: addFields.scheduleTime }).eq("id", a.draft.id).eq("user_id", a.userId); // migration 034; ignored before
   }
   return NextResponse.json({

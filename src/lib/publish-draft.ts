@@ -3,6 +3,7 @@
 // with the service-role client -- so EVERY drafts query below is scoped to
 // ctx.userId explicitly, not left to RLS.
 import { loadDescriptionSettings } from "@/lib/description-settings-server";
+import { parseScheduleAt } from "@/lib/schedule-time";
 import { logStepTiming } from "@/lib/step-timing";
 import { packageOverrideFor, presetsFromRow } from "@/lib/shipping-presets";
 import { storedFloorError } from "@/lib/offer-floor";
@@ -91,6 +92,8 @@ export interface PublishBody {
   verifyOnly?: unknown;
   /** "Finish on eBay": list as a scheduled listing this many days ahead (1–21). */
   scheduleDays?: unknown;
+  /** Exact time to go live (ISO, 15 min to 3 weeks ahead). */
+  scheduleAt?: unknown;
   /** Live listing fingerprint when the editor opened (two-way sync). */
   baseHash?: unknown;
   /** Replace eBay-side changes anyway (after the seller confirmed). */
@@ -131,6 +134,9 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
   const verifyOnly = body.verifyOnly === true;
   const scheduleDays = typeof body.scheduleDays === "number" && Number.isInteger(body.scheduleDays) && body.scheduleDays >= 1 && body.scheduleDays <= 21 ? body.scheduleDays : null;
   if (!draftId) return NextResponse.json({ error: "draftId required" }, { status: 400 });
+  const schedule = parseScheduleAt(body.scheduleAt);
+  if (schedule && !schedule.ok) return NextResponse.json({ error: schedule.error }, { status: 400 });
+  const scheduleAt = schedule?.ok ? schedule.iso : null;
   // Publishing changes listings (route and background queue alike): drop the
   // cached listings now and again once the response is sent, so the next
   // Listings view reads fresh from eBay.
@@ -376,10 +382,10 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
           supabase, userId, draft: draft as DraftRow, sku, categoryId, storeFooter, descPrefs,
           shippingProfileId: connection.policies.shippingCalculatedId as string,
           savedReturnProfileId: connection.policies.returnPolicyId,
-          verifyOnly, scheduleDays,
+          verifyOnly, scheduleDays, scheduleAt,
         });
       }
-    } else if (verifyOnly || scheduleDays) {
+    } else if (verifyOnly || scheduleDays || scheduleAt) {
       return NextResponse.json({ error: "Checking with eBay and scheduled listings need the Trading API (PUBLISH_API=trading)." }, { status: 400 });
     }
 

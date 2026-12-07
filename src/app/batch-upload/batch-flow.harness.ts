@@ -152,14 +152,14 @@ export function makeServer(opts: FakeServerOptions = {}) {
         return json(200, { available: true, enqueued: b.items?.length ?? 0, batchId: b.batchId });
       }
       if (p === "/api/jobs/publish-ready") {
-        const b = body as { batchId: string; draftIds: string[]; auto?: boolean };
+        const b = body as { batchId: string; draftIds: string[]; auto?: boolean; scheduleAt?: string };
         if (b.auto && !opts.autoListLive) return json(409, { error: "Auto-list is off.", off: true });
         for (const id of b.draftIds) {
           const key = b.auto ? `auto-${id}` : id;
           if (!jobs.some((j) => j.batch_id === b.batchId && j.item_key === key && j.kind === "publish")) {
             jobs.push({
               id: `00000000-0000-4000-9000-${String(++seq).padStart(12, "0")}`, batch_id: b.batchId, item_key: key, kind: "publish", status: "queued", attempts: 0,
-              input: { draftId: id, ...(b.auto ? { auto: true, draftUpdatedAt: drafts.get(id)?.updated_at ?? null } : {}) },
+              input: { draftId: id, ...(b.auto ? { auto: true, draftUpdatedAt: drafts.get(id)?.updated_at ?? null } : {}), ...(b.scheduleAt ? { scheduleAt: b.scheduleAt } : {}) },
               ...(b.auto ? { run_after: new Date(Date.now() + 600_000).toISOString() } : {}),
             });
           }

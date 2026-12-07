@@ -34,6 +34,8 @@ export interface PublishItem {
    * status, the queue never runs it, and Retry calls this instead.
    */
   externalRetry?: () => void;
+  /** Scheduled listing: eBay puts it live at this ISO time. */
+  scheduleAt?: string;
   /** When this run started / finished (ms) -- for the batch timing panel. */
   startedAt?: number;
   finishedAt?: number;
@@ -47,7 +49,7 @@ export interface ListResponse {
   url?: string | null;
 }
 
-export type Publisher = (draftId: string) => Promise<ListResponse>;
+export type Publisher = (draftId: string, opts?: { scheduleAt?: string }) => Promise<ListResponse>;
 
 export const PUBLISH_CONCURRENCY = 2;
 
@@ -65,7 +67,7 @@ export function createPublishQueue(publish: Publisher, concurrency = PUBLISH_CON
     running++;
     update(item.draftId, { status: "listing", error: undefined, startedAt: Date.now(), finishedAt: undefined });
     try {
-      const r = await (item.run ? item.run() : publish(item.draftId));
+      const r = await (item.run ? item.run() : publish(item.draftId, item.scheduleAt ? { scheduleAt: item.scheduleAt } : undefined));
       if (r.error || r.connect || r.reconnect) {
         update(item.draftId, { status: "failed", error: r.error ?? "eBay didn't accept this listing.", needsConnect: !!r.connect, needsReconnect: !!r.reconnect, finishedAt: Date.now() });
       } else {
@@ -93,12 +95,12 @@ export function createPublishQueue(publish: Publisher, concurrency = PUBLISH_CON
   }
 
   return {
-    enqueue(input: { draftId: string; title: string; thumbnail?: string | null }) {
+    enqueue(input: { draftId: string; title: string; thumbnail?: string | null; scheduleAt?: string }) {
       const existing = items.find((i) => i.draftId === input.draftId);
       if (existing && existing.status !== "failed") return; // already queued/listing/listed
       items = [
         ...items.filter((i) => i.draftId !== input.draftId),
-        { draftId: input.draftId, title: input.title || "Untitled", thumbnail: input.thumbnail ?? null, status: "queued", addedAt: Date.now() },
+        { draftId: input.draftId, title: input.title || "Untitled", thumbnail: input.thumbnail ?? null, ...(input.scheduleAt ? { scheduleAt: input.scheduleAt, note: "Scheduled" } : {}), status: "queued", addedAt: Date.now() },
       ];
       emit();
       pump();
@@ -162,11 +164,11 @@ export type PublishQueue = ReturnType<typeof createPublishQueue>;
 let appQueue: PublishQueue | null = null;
 export function getPublishQueue(): PublishQueue {
   if (!appQueue) {
-    appQueue = createPublishQueue(async (draftId) => {
+    appQueue = createPublishQueue(async (draftId, opts) => {
       const res = await fetch("/api/ebay/list", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draftId }),
+        body: JSON.stringify({ draftId, ...(opts?.scheduleAt ? { scheduleAt: opts.scheduleAt } : {}) }),
       });
       let data: ListResponse = {};
       try { data = (await res.json()) as ListResponse; } catch { /* non-JSON */ }

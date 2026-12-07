@@ -9,6 +9,8 @@ import { apiFetch } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
 import { useInventoryEmbed } from "@/components/inventory/InventoryEmbed";
 import { onEbayChanged } from "@/lib/ebay-sync-client";
+import { confirmAction } from "@/lib/confirm";
+import { formatScheduled, parseScheduleAt, toLocalInputValue } from "@/lib/schedule-time";
 
 interface Scheduled { listingId: string; title: string; price: number | null; thumbnail: string | null; startTime: string | null; draftId: string | null }
 
@@ -19,6 +21,44 @@ export default function ScheduledView() {
   const [items, setItems] = useState<Scheduled[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ebayNote = signedInAsNote(useEbayUsername());
+  // Change time / cancel (Dec 2026).
+  const [editing, setEditing] = useState<string | null>(null);
+  const [newTime, setNewTime] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [rowError, setRowError] = useState<Record<string, string>>({});
+
+  async function saveTime(listingId: string) {
+    const check = newTime ? parseScheduleAt(new Date(newTime).toISOString()) : null;
+    if (!check?.ok) { setRowError((p) => ({ ...p, [listingId]: check && !check.ok ? check.error : "Pick a time." })); return; }
+    setBusy(listingId);
+    try {
+      const res = await fetch("/api/ebay/scheduled", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listingId, scheduleAt: check.iso }) });
+      const j = (await res.json().catch(() => ({}))) as { error?: string; scheduledFor?: string };
+      if (!res.ok || j.error) throw new Error(j.error || "eBay didn't accept the new time.");
+      setItems((prev) => prev?.map((x) => (x.listingId === listingId ? { ...x, startTime: j.scheduledFor ?? check.iso } : x)) ?? prev);
+      setEditing(null);
+      setRowError((p) => { const n = { ...p }; delete n[listingId]; return n; });
+    } catch (e) {
+      setRowError((p) => ({ ...p, [listingId]: (e as Error).message }));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function cancel(i: Scheduled) {
+    if (!(await confirmAction({ title: "Cancel this scheduled listing?", message: "It won't go live. You can relist it later from Ended.", confirmLabel: "Cancel listing" }))) return;
+    setBusy(i.listingId);
+    try {
+      const res = await fetch("/api/ebay/delist", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listingId: i.listingId }) });
+      const j = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok || j.error) throw new Error(j.error || "eBay didn't cancel it.");
+      setItems((prev) => prev?.filter((x) => x.listingId !== i.listingId) ?? prev);
+    } catch (e) {
+      setRowError((p) => ({ ...p, [i.listingId]: (e as Error).message }));
+    } finally {
+      setBusy(null);
+    }
+  }
 
   const [rev, setRev] = useState(0);
   useEffect(() => {
@@ -51,7 +91,8 @@ export default function ScheduledView() {
       {items && items.length === 0 && <div className="card p-4 text-sm">Nothing scheduled right now.</div>}
       <ul className="flex flex-col gap-2">
         {items?.map((i) => (
-          <li key={i.listingId} className="card p-3 flex gap-3 items-center">
+          <li key={i.listingId} className="card p-3">
+          <div className="flex gap-3 items-center">
             {i.thumbnail ? (
               // eslint-disable-next-line @next/next/no-img-element -- eBay thumbnail
               <img src={i.thumbnail} alt="" loading="lazy" decoding="async" className="w-14 h-14 rounded-lg object-cover shrink-0" />
@@ -60,7 +101,7 @@ export default function ScheduledView() {
               <p className="text-sm font-semibold truncate">{i.title}</p>
               <p className="text-xs flex items-center gap-1" style={{ color: "var(--text-secondary)" }}>
                 <CalendarClock className="w-3.5 h-3.5" />
-                {i.startTime ? `Goes live ${new Date(i.startTime).toLocaleDateString([], { month: "short", day: "numeric" })}` : "Scheduled"}
+                {i.startTime ? `Goes live ${formatScheduled(i.startTime)}` : "Scheduled"}
                 {i.price != null ? ` · ${formatMoney(i.price)}` : ""}
               </p>
             </div>
@@ -72,6 +113,31 @@ export default function ScheduledView() {
               <a href={ebayItemUrl(i.listingId)!} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
             ) : null}
             <Link href={i.draftId ? `/drafts/${i.draftId}` : `/store/edit/${i.listingId}`} className="btn text-xs">Finish <ChevronRight className="w-3.5 h-3.5" /></Link>
+          </div>
+          {editing === i.listingId ? (
+            <div className="mt-3 flex flex-col gap-2">
+              <input type="datetime-local" className="input w-full min-h-[44px]" value={newTime} aria-label="New go-live time"
+                min={toLocalInputValue(new Date(Date.now() + 15 * 60_000))} max={toLocalInputValue(new Date(Date.now() + 21 * 86_400_000))}
+                onChange={(e) => setNewTime(e.target.value)} />
+              <div className="flex gap-2">
+                <button type="button" className="btn btn-primary flex-1 min-h-[44px]" disabled={busy === i.listingId} onClick={() => void saveTime(i.listingId)}>
+                  {busy === i.listingId ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Save time
+                </button>
+                <button type="button" className="btn flex-1 min-h-[44px]" onClick={() => setEditing(null)}>Back</button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-2 flex gap-4 text-xs">
+              <button type="button" className="underline py-1" style={{ color: "var(--accent)" }} disabled={busy === i.listingId}
+                onClick={() => { setEditing(i.listingId); setNewTime(i.startTime ? toLocalInputValue(new Date(i.startTime)) : ""); }}>
+                Change time
+              </button>
+              <button type="button" className="underline py-1" style={{ color: "var(--danger)" }} disabled={busy === i.listingId} onClick={() => void cancel(i)}>
+                {busy === i.listingId ? "Working…" : "Cancel"}
+              </button>
+            </div>
+          )}
+          {rowError[i.listingId] && <p className="text-xs mt-1" role="alert" style={{ color: "var(--danger)" }}>{rowError[i.listingId]}</p>}
           </li>
         ))}
       </ul>

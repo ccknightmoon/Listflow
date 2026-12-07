@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { formatScheduled, parseScheduleAt, scheduleQuickPicks, toLocalInputValue } from "./schedule-time";
+
+const NOW = Date.parse("2026-12-07T15:00:00Z");
+
+describe("parseScheduleAt", () => {
+  it("is null when nothing is asked", () => {
+    expect(parseScheduleAt(undefined, NOW)).toBeNull();
+    expect(parseScheduleAt("", NOW)).toBeNull();
+  });
+  it("accepts 15 min to 3 weeks ahead, rounded to the minute", () => {
+    expect(parseScheduleAt("2026-12-08T00:00:42.500Z", NOW)).toEqual({ ok: true, iso: "2026-12-08T00:00:00.000Z" });
+    expect(parseScheduleAt("2026-12-07T15:15:00Z", NOW)).toMatchObject({ ok: true });
+  });
+  it("refuses past, too-soon, too-far and junk", () => {
+    expect(parseScheduleAt("2026-12-07T14:00:00Z", NOW)).toMatchObject({ ok: false });
+    expect(parseScheduleAt("2026-12-07T15:05:00Z", NOW)).toMatchObject({ ok: false });
+    expect(parseScheduleAt("2026-12-29T15:00:00Z", NOW)).toMatchObject({ ok: false, error: expect.stringContaining("3 weeks") });
+    expect(parseScheduleAt("soon", NOW)).toMatchObject({ ok: false });
+    expect(parseScheduleAt(5, NOW)).toMatchObject({ ok: false });
+  });
+});
+
+describe("scheduleQuickPicks", () => {
+  it("offers tonight 7 PM and tomorrow 8 AM in the morning", () => {
+    const now = new Date(2026, 11, 7, 10, 0);
+    const p = scheduleQuickPicks(now);
+    expect(p.map((x) => x.label)).toEqual(["Tonight 7 PM", "Tomorrow 8 AM"]);
+    expect(p[0].at.getHours()).toBe(19);
+    expect(p[0].at.getDate()).toBe(7);
+  });
+  it("moves the evening pick to tomorrow once it's late", () => {
+    const p = scheduleQuickPicks(new Date(2026, 11, 7, 18, 50));
+    expect(p.map((x) => x.label)).toEqual(["Tomorrow 8 AM", "Tomorrow 7 PM"]);
+  });
+});
+
+describe("formatting", () => {
+  it("shows weekday and time", () => {
+    const d = new Date(2026, 11, 8, 19, 0);
+    expect(formatScheduled(d, new Date(2026, 11, 7, 10))).toBe("Tue 7:00 PM");
+    expect(formatScheduled(d, new Date(2026, 11, 1, 10))).toBe("Tue, Dec 8 7:00 PM");
+    expect(toLocalInputValue(d)).toBe("2026-12-08T19:00");
+  });
+});
+
+describe("rescheduleXml", () => {
+  it("only sends the item id and new time", async () => {
+    const { rescheduleXml } = await import("./schedule-time");
+    expect(rescheduleXml("123456789012", "2026-12-08T00:00:00.000Z")).toContain("<Item><ItemID>123456789012</ItemID><ScheduleTime>2026-12-08T00:00:00.000Z</ScheduleTime></Item>");
+  });
+});

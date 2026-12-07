@@ -4,6 +4,7 @@ import type { NewJob } from "@/lib/jobs/types";
 import { jobStore, kickWorkerAfterResponse, queueAvailable, QUEUE_UNAVAILABLE, UUID_RE } from "@/lib/jobs/server";
 import { AUTO_LIST_DELAY_MS, parseSpeedSettings } from "@/lib/speed-settings";
 import { autoListLive } from "@/lib/jobs/processors";
+import { parseScheduleAt } from "@/lib/schedule-time";
 
 export const runtime = "nodejs";
 
@@ -17,7 +18,7 @@ export async function POST(req: NextRequest) {
   if (!(await queueAvailable())) return NextResponse.json(QUEUE_UNAVAILABLE);
   const userId = auth.user.id;
 
-  let body: { batchId?: unknown; draftIds?: unknown; auto?: unknown };
+  let body: { batchId?: unknown; draftIds?: unknown; auto?: unknown; scheduleAt?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -25,6 +26,10 @@ export async function POST(req: NextRequest) {
   }
   const batchId = typeof body.batchId === "string" && UUID_RE.test(body.batchId) ? body.batchId : null;
   if (!batchId) return NextResponse.json({ error: "batchId must be a UUID." }, { status: 400 });
+  // Scheduled listing: eBay puts these live at this time (checked again at publish).
+  const schedule = parseScheduleAt(body.scheduleAt);
+  if (schedule && !schedule.ok) return NextResponse.json({ error: schedule.error }, { status: 400 });
+  const scheduleAt = schedule?.ok ? schedule.iso : null;
 
   let draftIds: string[];
   if (Array.isArray(body.draftIds)) {
@@ -68,7 +73,7 @@ export async function POST(req: NextRequest) {
     batch_id: batchId,
     item_key: auto ? `auto-${d.id as string}` : (d.id as string),
     kind: "publish",
-    input: auto ? { draftId: d.id, title: d.title ?? "", auto: true, draftUpdatedAt: stampOf.get(d.id as string) ?? null } : { draftId: d.id, title: d.title ?? "" },
+    input: auto ? { draftId: d.id, title: d.title ?? "", auto: true, draftUpdatedAt: stampOf.get(d.id as string) ?? null } : { draftId: d.id, title: d.title ?? "", ...(scheduleAt ? { scheduleAt } : {}) },
     ...(auto ? { run_after: runAfter } : {}),
   }));
   try {

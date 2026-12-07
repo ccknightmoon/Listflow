@@ -55,7 +55,9 @@ import {
   AlertTriangle,
   Layers,
   Download,
+  CalendarClock,
 } from "lucide-react";
+import { DRAFTS_WAITING_KEY, formatScheduled } from "@/lib/schedule-time";
 import { getPriceSuggestion, Condition, PriceSuggestion } from "@/lib/pricing";
 import { dataUrlToBlob, uploadThumbnail } from "@/lib/storage";
 import { apiFetch } from "@/lib/api";
@@ -350,6 +352,8 @@ export default function BatchUploadPage() {
   const [retrying, setRetrying] = useState<Record<number, boolean>>({});
   const [retryingPricing, setRetryingPricing] = useState<Record<number, boolean>>({});
   const [saveStatus, setSaveStatus] = useState<Record<number, SaveStatus>>({});
+  // Items sent with a schedule (ISO time eBay puts them live).
+  const [scheduledFor, setScheduledFor] = useState<Record<number, string>>({});
   const [saveErrors, setSaveErrors] = useState<Record<number, string>>({});
   const [photoUploadWarnings, setPhotoUploadWarnings] = useState<Record<number, string>>({});
   const [savingAll, setSavingAll] = useState(false);
@@ -937,6 +941,7 @@ export default function BatchUploadPage() {
     setCustomPrices({});
     setCustomFloors({});
     setExpandedCards({});
+    setScheduledFor({});
     setQueueDecisions({});
     setCosts({});
     setCustomSkus({});
@@ -3231,7 +3236,7 @@ export default function BatchUploadPage() {
     setAutoListAt((prev) => { const n = { ...prev }; delete n[i]; return n; });
   }
 
-  async function handleListAllOnEbay(onlyReady = false, only?: number[]) {
+  async function handleListAllOnEbay(onlyReady = false, only?: number[], scheduleAt?: string) {
     const indices = results
       .map((_, i) => i)
       .filter((i) => !results[i].error && !results[i].pending && listStatus[i] !== "listed" && listStatus[i] !== "listing")
@@ -3266,11 +3271,11 @@ export default function BatchUploadPage() {
     const publishBatchId = crypto.randomUUID();
     let announced = false;
     const inAppQueue = (idx: number, draftId: string) =>
-      queue.enqueue({ draftId, title: results[idx].suggestedTitle ?? "Untitled", thumbnail: (groups[idx]?.[0] !== undefined ? photos[groups[idx][0]]?.previewUrl : null) ?? null });
+      queue.enqueue({ draftId, title: results[idx].suggestedTitle ?? "Untitled", thumbnail: (groups[idx]?.[0] !== undefined ? photos[groups[idx][0]]?.previewUrl : null) ?? null, ...(scheduleAt ? { scheduleAt } : {}) });
     async function handToServer(idx: number, draftId: string) {
       if (viaServer) {
         try {
-          const r = await publishReady(publishBatchId, [draftId]);
+          const r = await publishReady(publishBatchId, [draftId], scheduleAt ? { scheduleAt } : {});
           if (r?.available === false) throw new Error("unavailable");
           setServerPublish((prev) => ({ batchId: publishBatchId, byDraft: { ...(prev?.byDraft ?? {}), [draftId]: idx } }));
           if (!announced) { announced = true; window.dispatchEvent(new Event("listflow:jobs-started")); }
@@ -3296,6 +3301,7 @@ export default function BatchUploadPage() {
         if (draftId) {
           await handToServer(idx, draftId);
           setListStatus((prev) => ({ ...prev, [idx]: "listing" }));
+          if (scheduleAt) setScheduledFor((prev) => ({ ...prev, [idx]: scheduleAt }));
           queued++;
         } else {
           notReady++;
@@ -4135,8 +4141,26 @@ export default function BatchUploadPage() {
             const failedListingCount = results.filter((r, i) => !r.error && listStatus[i] === "error").length;
             const anyRetrying = Object.values(retrying).some(Boolean);
             const readyCount = results.filter((r, i) => !r.error && !r.pending && listStatus[i] !== "listed" && listStatus[i] !== "listing" && isReadyItem(i)).length;
+            // One line instead of per-card save buttons: drafts save by themselves.
+            const live = results.map((r, i) => i).filter((i) => !results[i].error && !results[i].pending && listStatus[i] !== "listed");
+            const savingN = live.filter((i) => saveStatus[i] === "saving").length;
+            const saveFailN = live.filter((i) => saveStatus[i] === "error").length;
+            const savedN = live.filter((i) => !!draftIds[i] && saveStatus[i] !== "saving" && saveStatus[i] !== "error").length;
+            const waitingDrafts = savedN;
             return (
               <div className="flex flex-col gap-2">
+                {live.length > 0 && (
+                  <p className="text-xs flex items-center gap-1.5" data-testid="saved-line" role="status"
+                    style={{ color: saveFailN ? "var(--danger)" : "var(--text-secondary)" }}>
+                    {saveFailN > 0 ? (
+                      <><AlertTriangle className="w-3.5 h-3.5" /> {saveFailN} not saved yet. Tap Retry on {saveFailN === 1 ? "that card" : "those cards"}.</>
+                    ) : savingN > 0 || savedN < live.length ? (
+                      <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Saving to Drafts… ({savedN} of {live.length})</>
+                    ) : (
+                      <><Check className="w-3.5 h-3.5" style={{ color: "var(--success)" }} /> All {live.length} saved to Drafts · edits save automatically</>
+                    )}
+                  </p>
+                )}
                 {unlistedCount > 0 && !listingAll && (
                   <button
                     type="button"
@@ -4146,6 +4170,21 @@ export default function BatchUploadPage() {
                   >
                     <Layers className="w-4 h-4" /> Review &amp; list ({reviewItemsNow().length})
                     <span className="text-xs font-normal opacity-80">· swipe right to approve</span>
+                  </button>
+                )}
+                {waitingDrafts > 0 && !listingAll && saveFailN === 0 && savingN === 0 && (
+                  <button
+                    type="button"
+                    className="text-sm underline self-center py-2"
+                    style={{ color: "var(--text-secondary)" }}
+                    onClick={() => {
+                      if (editDirty.current.size) runEditSyncRef.current(); // send any last edit first
+                      flushRecovery.current();
+                      try { sessionStorage.setItem(DRAFTS_WAITING_KEY, String(waitingDrafts)); } catch { /* private mode */ }
+                      router.push("/inventory?status=draft");
+                    }}
+                  >
+                    Done for now
                   </button>
                 )}
                 {readyCount > 0 && !allListed && (
@@ -4368,7 +4407,7 @@ export default function BatchUploadPage() {
                     )}
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold flex items-center gap-1" style={{ color: "var(--success)" }}>
-                        <Check className="w-4 h-4" /> Listed ✓
+                        {scheduledFor[i] ? <><CalendarClock className="w-4 h-4" /> Scheduled · {formatScheduled(scheduledFor[i])}</> : <><Check className="w-4 h-4" /> Listed ✓</>}
                       </p>
                       <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>{result.suggestedTitle || `Item ${i + 1}`}</p>
                     </div>
@@ -5014,10 +5053,10 @@ export default function BatchUploadPage() {
             return null;
           }}
           listing={listingAll}
-          onListAll={(ids) => {
+          onListAll={(ids, scheduleAt) => {
             const idx = ids.map(queueIndexOf).filter((i) => i >= 0);
             setQueueOpen(false);
-            if (idx.length) void handleListAllOnEbay(false, idx);
+            if (idx.length) void handleListAllOnEbay(false, idx, scheduleAt);
           }}
           onClose={() => setQueueOpen(false)}
         />

@@ -200,10 +200,10 @@ function BatchesInner() {
           onDecide={decide}
           onSavePrice={savePrice}
           listing={busy === "publish"}
-          onListAll={async (ids) => {
-            if (!(await confirmAction({ title: `List ${ids.length} item${ids.length === 1 ? "" : "s"} on eBay?`, message: "They'll be published in the background, even if you close the app.", confirmLabel: "List them" }))) return;
+          onListAll={async (ids, scheduleAt) => {
+            if (!scheduleAt && !(await confirmAction({ title: `List ${ids.length} item${ids.length === 1 ? "" : "s"} on eBay?`, message: "They'll be published in the background, even if you close the app.", confirmLabel: "List them" }))) return;
             setReviewOpen(false);
-            void run("publish", () => publishReady(current.batchId, ids));
+            void run("publish", () => publishReady(current.batchId, ids, scheduleAt ? { scheduleAt } : {}));
           }}
           onClose={() => setReviewOpen(false)}
         />
