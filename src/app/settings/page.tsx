@@ -1241,7 +1241,7 @@ const GROUPS: { id: GroupId; title: string; summary: string; icon: React.Element
   { id: "automation", title: "Automation", summary: "Offers, price drops, relisting, bundles", icon: Sparkles },
   { id: "alerts", title: "Alerts & money", summary: "Weekly summary, fee estimate", icon: Mail },
   { id: "appearance", title: "Appearance", summary: "Accent color, light or dark", icon: Palette },
-  { id: "health", title: "App health", summary: "", icon: Activity },
+  { id: "health", title: "App health & speed", summary: "Where the time goes, problems, accuracy test", icon: Activity },
   { id: "account", title: "Account", summary: "", icon: UserCircle },
 ];
 
@@ -1267,6 +1267,9 @@ function SettingsMenu({ onOpen, ebay, healthProblems }: { onOpen: (id: GroupId) 
     const g = GROUPS.find((x) => x.id === id)!;
     const Icon = g.icon;
     let summary: React.ReactNode = g.summary;
+    if (id === "health" && healthProblems > 0) {
+      summary = <span style={{ color: "var(--danger)" }}>{healthProblems === 1 ? "1 problem to look at" : `${healthProblems} problems to look at`}</span>;
+    }
     if (id === "ebay" && ebay !== "loading") {
       summary = ebay === "disconnected" ? <span style={{ color: "var(--danger)" }}>Not connected</span> : "Connected · policies, imports";
     }
@@ -1288,6 +1291,7 @@ function SettingsMenu({ onOpen, ebay, healthProblems }: { onOpen: (id: GroupId) 
           <span className="block text-[15px] font-semibold text-[var(--text-primary)]">{g.title}</span>
           <span className="block text-xs text-[var(--text-tertiary)] mt-0.5 truncate">{summary}</span>
         </span>
+        {id === "health" && healthProblems > 0 && <span aria-label="has problems" className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: "var(--danger)" }} />}
         <ChevronRight className="w-4 h-4 flex-shrink-0 text-[var(--text-tertiary)]" />
       </button>
     );
@@ -1319,11 +1323,11 @@ function SettingsMenu({ onOpen, ebay, healthProblems }: { onOpen: (id: GroupId) 
         {(["ebay", "listing", "photos", "shipping", "automation", "alerts", "appearance"] as GroupId[]).map((id, i) => row(id, i === 0))}
       </nav>
 
+      <nav className="card stagger p-0 mb-5 overflow-hidden" aria-label="App health">
+        {row("health", true)}
+      </nav>
+
       <div className="flex items-center justify-center gap-5 text-sm mb-3">
-        <button type="button" onClick={() => onOpen("health")} className="flex items-center gap-1.5 text-[var(--text-secondary)] underline-offset-2 hover:underline">
-          App health
-          {healthProblems > 0 && <span aria-label="has problems" className="w-2 h-2 rounded-full" style={{ background: "var(--danger)" }} />}
-        </button>
         <button type="button" onClick={() => onOpen("account")} className="text-[var(--text-secondary)] underline-offset-2 hover:underline">
           Account &amp; sign out
         </button>
