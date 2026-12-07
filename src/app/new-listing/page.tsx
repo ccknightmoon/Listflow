@@ -306,7 +306,7 @@ export default function NewListingPage() {
     // One tap only when the item is Ready; otherwise stop on the review
     // screen with the exact fields to check.
     const c = currentConfidence({ ...aiResult, suggestedTitle: title, itemSpecifics: specifics?.aspects ?? aiResult.itemSpecifics, missingRequired: missingSpecifics }, photos.length);
-    if (c.ready || !aiResult.confidence) void handleListOnEbay();
+    if (c.ready || !aiResult.confidence) void handleListOnEbay({ direct: true });
     else {
       setListError(`Needs a look before listing: ${c.reasons.filter((r) => r.blocking || r.points >= 15).map((r) => `${r.field} — ${r.message}`).join(" • ")}`);
       setListStatus("error");
@@ -694,7 +694,7 @@ export default function NewListingPage() {
     }
   }
 
-  async function handleListOnEbay() {
+  async function handleListOnEbay(opts: { direct?: boolean } = {}) {
     if (photoUploadWarning) {
       setListError("Some photos have not uploaded yet. Retry saving until all photos finish uploading before listing.");
       setListStatus("error");
@@ -716,6 +716,8 @@ export default function NewListingPage() {
       setListStatus("error");
       return;
     }
+    // Every check passed after a one-tap "List": no extra review sheet.
+    if (opts.direct) { void handlePublish(); return; }
     setShowPublishReview(true);
   }
 
@@ -980,7 +982,7 @@ export default function NewListingPage() {
           className={`btn w-full ${photos.length > 0 ? "flex-1" : "btn-primary"}`}
         >
           {loading && !autoList ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-          {loading && !autoList ? "Analyzing…" : "Analyze & price"}
+          {loading && !autoList ? "Filling in…" : "Fill in details"}
         </button>
         {photos.length > 0 && (
           <button
@@ -989,7 +991,7 @@ export default function NewListingPage() {
             className="btn btn-primary flex-1"
           >
             {autoList ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-            {autoList ? "Getting it ready…" : "Analyze & list"}
+            {autoList ? "Getting it ready…" : "List"}
           </button>
         )}
       </div>
@@ -1003,21 +1005,21 @@ export default function NewListingPage() {
       <Sheet
         open={showPublishReview}
         onClose={() => setShowPublishReview(false)}
-        title="Review before publishing"
+        title="List on eBay?"
         footer={
           <>
             <button type="button" onClick={() => void handleListAndNext()} disabled={listStatus === "listing"} className="btn btn-primary w-full mb-2">
-              <Camera className="w-4 h-4" /> List it &amp; snap the next item
+              <Camera className="w-4 h-4" /> List &amp; shoot the next item
             </button>
             <div className="flex gap-2">
               <button type="button" onClick={() => setShowPublishReview(false)} className="btn flex-1">Back to edit</button>
               <button type="button" onClick={() => void handlePublish()} disabled={listStatus === "listing"} className="btn flex-1">
                 {listStatus === "listing" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                {listStatus === "listing" ? "Publishing..." : "Publish & stay"}
+                {listStatus === "listing" ? "Listing…" : "List"}
               </button>
             </div>
             <p className="text-[11px] mt-2 text-center" style={{ color: "var(--text-tertiary)" }}>
-              &ldquo;List it &amp; snap next&rdquo; publishes in the background — progress shows at the bottom of every page.
+              &ldquo;List &amp; shoot next&rdquo; lists in the background — progress shows at the bottom of every page.
             </p>
           </>
         }
@@ -1294,7 +1296,7 @@ export default function NewListingPage() {
                   </button>
                   <button
                     className="btn btn-primary flex-1"
-                    onClick={handleListOnEbay}
+                    onClick={() => void handleListOnEbay()}
                     disabled={listStatus === "listing"}
                   >
                     {listStatus === "listing" ? (

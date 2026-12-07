@@ -26,7 +26,7 @@ import { formatMoney } from "@/lib/format";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Loader2, Check, Trash2, Upload, ExternalLink, Sparkles, BadgeCheck, Camera, X, RefreshCw, Copy, ChevronLeft, ChevronRight, GripVertical, ShieldCheck, CalendarClock } from "lucide-react";
+import { ArrowLeft, Loader2, Trash2, Upload, ExternalLink, Sparkles, BadgeCheck, Camera, X, RefreshCw, Copy, ChevronLeft, ChevronRight, GripVertical, ShieldCheck, CalendarClock, MoreHorizontal } from "lucide-react";
 import { estimateShipping, type ShippingMode } from "@/lib/shipping";
 import { apiFetch } from "@/lib/api";
 import { backupAction, clearEditBackup, readEditBackup, writeEditBackup } from "@/lib/edit-backup";
@@ -112,8 +112,9 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const [draft, setDraft] = useState<Draft | null>(null);
   const draftUpdatedAt = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [saving] = useState(false); // edits autosave (see autosaveNow); kept for the disabled states
   const [saved, setSaved] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
   const [listing, setListing] = useState(false);
@@ -556,20 +557,6 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     });
     draftSaveQueue.current = save.then(() => undefined, () => undefined);
     await save;
-  }
-
-  async function handleSave() {
-    setSaving(true);
-    setSaved(false);
-    try {
-      await saveDraft();
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSaving(false);
-    }
   }
 
   async function handleList() {
@@ -1270,13 +1257,13 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       <Sheet
         open={showPublishReview}
         onClose={() => setShowPublishReview(false)}
-        title={listingUrl ? "Review relist/update" : "Review before publishing"}
+        title={listingUrl ? "Update on eBay?" : "List on eBay?"}
         footer={
             <div className="flex gap-2">
               <button type="button" onClick={() => setShowPublishReview(false)} className="btn flex-1">Back to edit</button>
               <button type="button" onClick={() => void handlePublish()} disabled={listing} className="btn btn-primary flex-1">
                 {listing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                {listing ? "Saving..." : listingUrl ? "Save and relist on eBay" : "Publish on eBay"}
+                {listing ? (listingUrl ? "Updating…" : "Listing…") : listingUrl ? "Update" : "List"}
               </button>
             </div>
         }
@@ -1867,38 +1854,47 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               </a>
             </div>
           )}
+          {/* One action that fits the item: List (not on eBay yet) or Update
+              (live). Edits save by themselves; the rest is under More. */}
           <div className="flex gap-2">
-            <button onClick={handleSave} disabled={saving || saved} className="btn flex-1">
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : saved ? <Check className="w-4 h-4" /> : null}
-              {saving ? "Saving..." : saved ? "Saved!" : "Save changes"}
+            <button
+              onClick={handleList}
+              disabled={checking || listing}
+              className="btn btn-primary flex-1 min-h-[52px] text-[15px]"
+            >
+              {listing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+              {listingUrl ? (listing ? "Updating…" : "Update") : (listing ? "Listing…" : "List")}
             </button>
-            {listingUrl ? (
-              <button onClick={handleList} disabled={listing} className="btn btn-primary flex-1">
-                {listing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                {listing ? "Updating..." : "Update on eBay"}
-              </button>
-            ) : (
-              // Main hand-off: finish it in the eBay app (scheduled listing).
-              <button type="button" onClick={() => void handleFinishOnEbay()} disabled={checking || listing} className="btn btn-primary flex-1">
-                {listing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />}
-                {listing ? "Sending to eBay..." : "Finish on eBay"}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setMoreOpen((o) => !o)}
+              aria-expanded={moreOpen}
+              aria-label="More actions"
+              className="btn min-h-[52px] min-w-[52px] px-3"
+            >
+              <MoreHorizontal className="w-5 h-5" />
+            </button>
           </div>
-          {listingUrl && (
-            <button type="button" onClick={() => void openRefresh()} disabled={listing || saving} className="btn w-full text-xs py-2">
-              <Sparkles className="w-3.5 h-3.5" /> Refresh listing (upgrade to today&apos;s rules)
-            </button>
-          )}
-          {!listingUrl && (
-            <div className="flex gap-2">
-              <button type="button" onClick={handleList} disabled={checking || listing} className="btn flex-1 text-xs py-2">
-                <Upload className="w-3.5 h-3.5" /> List now instead
-              </button>
-              <button type="button" onClick={() => void handleCheckWithEbay()} disabled={checking || listing} className="btn flex-1 text-xs py-2">
-                {checking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-                {checking ? "Checking..." : "Check with eBay"}
-              </button>
+          <p className="text-xs text-center" style={{ color: "var(--text-tertiary)" }} role="status" aria-live="polite">
+            {saving ? "Saving…" : saved ? "Saved" : "Changes save by themselves"}
+          </p>
+          {moreOpen && (
+            <div className="flex flex-col gap-2">
+              {listingUrl ? (
+                <button type="button" onClick={() => { setMoreOpen(false); void openRefresh(); }} disabled={listing || saving} className="btn w-full min-h-[44px] text-sm">
+                  <Sparkles className="w-4 h-4" /> Refresh with today&apos;s rules
+                </button>
+              ) : (
+                <>
+                  <button type="button" onClick={() => { setMoreOpen(false); void handleFinishOnEbay(); }} disabled={checking || listing} className="btn w-full min-h-[44px] text-sm">
+                    <CalendarClock className="w-4 h-4" /> Finish in the eBay app instead
+                  </button>
+                  <button type="button" onClick={() => void handleCheckWithEbay()} disabled={checking || listing} className="btn w-full min-h-[44px] text-sm">
+                    {checking ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                    {checking ? "Checking…" : "Check with eBay (nothing is listed)"}
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>

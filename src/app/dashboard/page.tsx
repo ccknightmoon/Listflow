@@ -8,7 +8,9 @@ import HealthAlert from "@/components/HealthAlert";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import { getPublishQueue, type PublishItem } from "@/lib/publish-queue";
 import Link from "next/link";
-import { Plus, ImagePlus, FileText, BarChart2, TrendingUp } from "lucide-react";
+import { Camera, ImagePlus, FileText, BarChart2, TrendingUp, ListChecks } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { setPendingPhotos } from "@/lib/pending-photos";
 import MorphLink from "@/components/MorphLink";
 import { loadSnapshot, saveSnapshot, clearSnapshots } from "@/lib/persisted-snapshot";
 import { apiFetch } from "@/lib/api";
@@ -113,6 +115,7 @@ function greeting(hour: number) {
 }
 
 export default function DashboardPage() {
+  const router = useRouter();
   const [stats, setStats] = useState<Stats | null>(() => getPageCache<Stats>(STATS_CACHE_KEY) ?? null);
   const [statsLoaded, setStatsLoaded] = useState(() => getPageCache<Stats>(STATS_CACHE_KEY) !== undefined);
   const [shipCount, setShipCount] = useState<number | null>(() => getPageCache<number>(SHIP_COUNT_CACHE_KEY) ?? null);
@@ -405,17 +408,38 @@ export default function DashboardPage() {
 
         <WeeklyChart trend={trend} trendMax={trendMax} />
 
-        <Link
-          href="/new-listing"
-          className="btn btn-primary d4 stagger col-span-2 py-3.5 text-[14.5px] lg:col-start-1 lg:col-span-3 lg:row-start-3 lg:h-full"
-          style={{ boxShadow: "0 16px 28px -16px var(--accent-tint)" }}
-        >
-          <Plus className="w-4 h-4" />
-          New listing
-        </Link>
+        <div className="col-span-2 grid grid-cols-[1fr_auto] gap-2 lg:col-start-1 lg:col-span-3 lg:row-start-3">
+          <Link
+            href="/batch-upload?camera=1"
+            className="btn btn-primary d4 stagger py-3.5 min-h-[52px] text-[14.5px]"
+            style={{ boxShadow: "0 16px 28px -16px var(--accent-tint)" }}
+          >
+            <Camera className="w-4 h-4" />
+            Take photos
+          </Link>
+          <label
+            className="btn d4 stagger py-3.5 min-h-[52px] px-4 text-[14.5px] cursor-pointer"
+            aria-label="Upload photos from camera roll"
+          >
+            <ImagePlus className="w-4 h-4" />
+            Upload
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? []);
+                if (!files.length) return;
+                setPendingPhotos("batch", files);
+                router.push("/batch-upload");
+              }}
+            />
+          </label>
+        </div>
 
         <div className="col-span-2 grid grid-cols-4 gap-2 lg:col-start-4 lg:col-span-5 lg:row-start-3">
-          <ActionTile href="/batch-upload" viewTransitionName="batch-panel" icon={ImagePlus} title="Batch upload" delay="d5" />
+          <ActionTile href="/batches" viewTransitionName="batch-panel" icon={ListChecks} title="Batches" delay="d5" />
           <ActionTile href="/inventory?status=draft" viewTransitionName="drafts-panel" icon={FileText} title="Review drafts" delay="d6" />
           <ActionTile href="/inventory?status=live" viewTransitionName="store-panel" icon={BarChart2} title="View store" delay="d6" />
           <ActionTile href="/sales" viewTransitionName="sales-panel" icon={TrendingUp} title="Sales history" delay="d6" />

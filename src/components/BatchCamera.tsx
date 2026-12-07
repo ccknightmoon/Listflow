@@ -40,7 +40,8 @@ interface Props {
   onShot: (shot: CapturedShot) => void;
   /** Turns the iPhone camera's full-size photo into the listing JPEG (resize + auto-fix). */
   prepare: (file: File) => Promise<{ blob: Blob; takenAt?: number | null }>;
-  onClose: () => void;
+  /** Done/Close. `originals` = the full-quality iPhone photos of this session (SKU cards left out), so the page can offer to save them to Photos. */
+  onClose: (originals: File[]) => void;
   /** Settings -> SKU card (auto/first/last/off). Decides whether a card after photos ends this item or starts the next. */
   cardMode?: string;
 }
@@ -60,6 +61,8 @@ export default function BatchCamera({ open, existingCount, maxPhotos, onShot, pr
   const learnedCardMode = useRef<"first" | "last" | null>(null);
   // Shots are prepared one after another so they reach the page in the order taken.
   const queue = useRef<Promise<void>>(Promise.resolve());
+  // Full-quality originals (iOS keeps them on disk; this only holds references).
+  const originals = useRef<File[]>([]);
 
   const shotsThisSession = items.reduce((a, b) => a + b, 0);
   const atCap = existingCount >= maxPhotos;
@@ -77,6 +80,7 @@ export default function BatchCamera({ open, existingCount, maxPhotos, onShot, pr
     if (!open) return;
     nextIsNewItem.current = true;
     learnedCardMode.current = null;
+    originals.current = [];
   }, [open]);
 
   const openCamera = useCallback((card = false) => {
@@ -89,6 +93,7 @@ export default function BatchCamera({ open, existingCount, maxPhotos, onShot, pr
   const addShot = useCallback((file: File) => {
     const card = pendingCard.current;
     pendingCard.current = false;
+    if (!card) originals.current.push(file);
     const takenAtTap = Date.now();
     const inItem = items[items.length - 1];
     // A card shot after the item's photos ends that item; before any photo it
@@ -142,7 +147,7 @@ export default function BatchCamera({ open, existingCount, maxPhotos, onShot, pr
   return (
     <div className="fixed inset-0 flex flex-col" style={{ zIndex: Z.sheet, background: "#000", color: "#fff" }} role="dialog" aria-modal="true" aria-label="Batch camera">
       <div className="flex items-center justify-between px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-2">
-        <button type="button" onClick={onClose} disabled={processing > 0} className="rounded-full px-4 py-2.5 text-sm font-semibold flex items-center gap-1 disabled:opacity-60" style={{ background: "rgba(255,255,255,0.15)" }} aria-label="Done">
+        <button type="button" onClick={() => onClose(originals.current.slice())} disabled={processing > 0} className="rounded-full px-4 py-2.5 text-sm font-semibold flex items-center gap-1 disabled:opacity-60" style={{ background: "rgba(255,255,255,0.15)" }} aria-label="Done">
           {processing > 0 ? <Loader2 className="w-4 h-4 animate-spin" /> : shotsThisSession > 0 ? <Check className="w-4 h-4" /> : <X className="w-4 h-4" />} {shotsThisSession > 0 ? "Done" : "Close"}
         </button>
         <div className="text-sm font-semibold tabular-nums" aria-live="polite">

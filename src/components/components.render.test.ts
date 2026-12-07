@@ -17,10 +17,11 @@ describe("shared UI renders", () => {
     expect(html).toContain("min-h-[48px]");
     expect(html).toContain("safe-area-inset-bottom");
   });
-  it("new-listing sheet opens the camera directly (capture input) and offers batch", () => {
+  it("new-listing sheet: Take photos (in-app camera) + camera roll picker, both via batch", () => {
     const html = renderToString(createElement(NewListingSheet, { open: true, onClose: () => {} }));
-    expect(html).toContain('capture="environment"');
-    expect(html).toContain("Batch from photos");
+    expect(html).toContain("Take photos");
+    expect(html).toContain("Upload from camera roll");
+    expect(html).toContain('multiple=""');
     expect(renderToString(createElement(NewListingSheet, { open: false, onClose: () => {} }))).toBe("");
   });
   it("skeleton and empty state", () => {
