@@ -3,14 +3,13 @@
 import { clearSnapshots } from "@/lib/persisted-snapshot";
 import { clearOfflineCaches } from "@/lib/sw-register";
 import { confirmAction } from "@/lib/confirm";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import { createBrowserClient } from "@supabase/ssr";
 import {
   ArrowLeft,
   Check,
   Loader2,
-  PackageCheck,
   Sun,
   Moon,
   MonitorSmartphone,
@@ -32,9 +31,11 @@ import {
   HardDrive,
   Package,
   Activity,
+  ChevronRight,
+  AlertTriangle,
 } from "lucide-react";
 import AutomationSettings from "@/components/AutomationSettings";
-import SpeedSettingsCard from "@/components/SpeedSettings";
+import SpeedSettingsCard, { QuickSwitches } from "@/components/SpeedSettings";
 import AppHealth from "@/components/AppHealth";
 import StorageSettingsCard from "@/components/StorageSettings";
 import ShippingPresetsCard from "@/components/ShippingPresets";
@@ -84,6 +85,50 @@ interface EbayPolicy {
 }
 
 export default function SettingsPage() {
+  // Settings opens to a short menu of groups; tapping one shows only that
+  // group's cards. The open group lives in ?s= so the phone's back gesture
+  // returns to the menu. Every card's state stays in this component, so
+  // moving between groups never loses an unsaved edit.
+  const [group, setGroup] = useState<GroupId | null>(null);
+
+  useEffect(() => {
+    const fromUrl = () => {
+      const q = new URLSearchParams(window.location.search).get("s");
+      if (window.location.hash === "#app-health") return "help" as GroupId;
+      return GROUPS.some((g) => g.id === q) ? (q as GroupId) : null;
+    };
+    setGroup((cur) => cur ?? fromUrl());
+    const onPop = () => setGroup(fromUrl());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  // App health problem count, for the warning strip and the dot on the
+  // App health link (same summary the Home alert uses).
+  const [healthProblems, setHealthProblems] = useState(0);
+  useEffect(() => {
+    fetch("/api/app-health?summary=1")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d && typeof d.problems === "number") setHealthProblems(d.problems); })
+      .catch(() => {});
+  }, []);
+
+  function openGroup(id: GroupId) {
+    window.history.pushState({ lfSettings: id }, "", `/settings?s=${id}`);
+    setGroup(id);
+    window.scrollTo(0, 0);
+  }
+
+  function closeGroup() {
+    if (window.history.state?.lfSettings && window.history.length > 1) {
+      window.history.back();
+    } else {
+      window.history.replaceState({}, "", "/settings");
+      setGroup(null);
+    }
+    window.scrollTo(0, 0);
+  }
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -466,10 +511,12 @@ export default function SettingsPage() {
     const ebayResult = params.get("ebay");
     if (ebayResult === "connected") {
       setEbayBanner({ type: "success", message: "eBay connected!" });
-      window.history.replaceState({}, "", "/settings");
+      window.history.replaceState({ lfSettings: "ebay" }, "", "/settings?s=ebay");
+      setGroup("ebay");
     } else if (ebayResult === "error") {
       setEbayBanner({ type: "error", message: params.get("message") || "Couldn't connect eBay — please try again." });
-      window.history.replaceState({}, "", "/settings");
+      window.history.replaceState({ lfSettings: "ebay" }, "", "/settings?s=ebay");
+      setGroup("ebay");
     }
 
     fetch("/api/ebay/policies")
@@ -604,21 +651,50 @@ export default function SettingsPage() {
       />
 
       <div className="relative flex items-center gap-3 mb-6">
-        <Link
-          href="/dashboard"
-          aria-label="Back to Home"
-          className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center flex-none lg:hidden"
-          style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
-        >
-          <ArrowLeft className="w-4 h-4" />
-        </Link>
-        <h1 className="font-display text-xl font-bold">Settings</h1>
+        {group ? (
+          <button
+            type="button"
+            onClick={closeGroup}
+            aria-label="Back to Settings"
+            className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center flex-none"
+            style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+        ) : (
+          <Link
+            href="/dashboard"
+            aria-label="Back to Home"
+            className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center flex-none lg:hidden"
+            style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </Link>
+        )}
+        <div className="min-w-0">
+          {group && <p className="text-xs text-[var(--text-tertiary)] leading-none mb-1">Settings</p>}
+          <h1 className="font-display text-xl font-bold leading-tight">
+            {group ? GROUPS.find((g) => g.id === group)?.title : "Settings"}
+          </h1>
+        </div>
       </div>
+
+      {error && <p className="text-xs mb-3" style={{ color: "var(--danger)" }} role="alert">{error}</p>}
+
+      {!group && (
+        <SettingsMenu
+          onOpen={openGroup}
+          ebay={ebayLoading ? "loading" : ebayConnected ? (needsPolicySetup ? "attention" : "connected") : "disconnected"}
+          healthProblems={healthProblems}
+        />
+      )}
+
+      <OpenGroupContext.Provider value={group}>
 
       <SettingsSection
         delay="d1"
-        title="Appearance"
-        description="Pick an accent color for the whole app — buttons, tiles, and highlights update everywhere, on every device you're signed into. Theme is per-device; &quot;System&quot; follows your phone or computer's own light/dark setting automatically."
+        group="appearance" title="Appearance"
+        description="Accent color follows you to every device. Theme is per device; System matches your phone."
         icon={Palette}
       >
         <p className="text-xs font-semibold text-[var(--text-secondary)] mb-2.5">Accent color</p>
@@ -687,8 +763,8 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d2b"
-        title="Photo editing layout"
-        description="Choose how photos appear when you edit a draft. Carousel keeps the eBay-style swipe view; Overview shows every photo at once in a compact grid so you can organize a larger set quickly."
+        group="photos" title="Photo editing layout"
+        description="How photos show when you edit a draft."
         icon={Images}
       >
         <div className="flex flex-col gap-3">
@@ -711,72 +787,34 @@ export default function SettingsPage() {
         {photoLayoutSaved && <p className="text-xs mt-2" style={{ color: "var(--success)" }}><Check className="inline w-3 h-3" /> Saved</p>}
       </SettingsSection>
 
-      <SettingsSection
-        delay="d2"
-        title="Shipping"
-        description="Every listing (New Listing, Batch Upload, Drafts) uses calculated shipping — the buyer pays the real rate for their location."
-        icon={Truck}
-      >
-        {loading ? (
-          <div className="card p-8 text-center">
-            <Loader2 className="w-5 h-5 mx-auto animate-spin text-[var(--text-secondary)]" />
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            <OptionCard
-              icon={PackageCheck}
-              title="Calculated shipping"
-              description="eBay quotes each buyer their own real shipping rate at checkout, based on the item's package weight/size and the buyer's zip code. This is the only shipping option Listflow uses."
-              selected
-              onClick={() => {}}
-            />
-          </div>
-        )}
-
-        {!loading && (
-          <div
-            className="card p-3 mt-3 text-xs text-[var(--text-secondary)]"
-            style={{ background: "var(--warning-bg)", borderColor: "var(--warning-border)" }}
-          >
-            Needs a &quot;Calculated: cost varies by buyer location&quot; shipping
-            policy in eBay Seller Hub (Account → Business policies). Listflow picks
-            it automatically when you list (your choice under eBay Connection below
-            wins if you set one). If none exists, listing stops with an error
-            explaining how to create it.
-          </div>
-        )}
-
-        {error && (
-          <p className="text-xs mt-2" style={{ color: "var(--danger)" }}>{error}</p>
-        )}
-      </SettingsSection>
 
       <SettingsSection
         delay="d3"
-        title="Photo storage"
+        group="photos" title="Photo storage"
         description="Free storage is 1 GB. Listed items' photos can be cleared from Listflow's storage after a while, since eBay hosts its own copies."
         icon={HardDrive}
       >
         <PhotoCleanupSettings />
       </SettingsSection>
 
-      <SettingsSection delay="d3" title="Photos" description="How new photos are prepared before the AI and eBay see them." icon={HardDrive}>
+      <SettingsSection delay="d3" group="photos" title="Photos" description="How new photos are prepared before the AI and eBay see them." icon={HardDrive}>
         <PhotoFixSettings />
       </SettingsSection>
 
       <SettingsSection
         delay="d3"
-        title="Listing speed"
-        description="SKU cards, starting by itself, your default lowest offer, auto-listing and optional costs. You can still tap a photo as an item's marker on the upload screen any time."
+        group="listing" title="Listing speed"
+        description="SKU cards, starting by itself, default lowest offer, auto-listing and costs."
         icon={ScanLine}
       >
         <SpeedSettingsCard onSkuModeChange={(m) => { if (m === "off" && autoDetectDividers) handleAutoDetectToggle(false); }} />
         {autoDetectError && <p className="text-xs mt-2" style={{ color: "var(--danger)" }}>{autoDetectError}</p>}
       </SettingsSection>
 
+      <GroupHeading group="listing">Descriptions</GroupHeading>
       <SettingsSection
         delay="d4"
-        title="Store intro"
+        group="listing" title="Store intro"
         description="Shown at the top of every eBay description."
         icon={MessageSquareText}
         action={<Switch checked={introEnabled} disabled={introSaving} onChange={handleIntroToggle} label="Store intro on" />}
@@ -819,7 +857,7 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d4"
-        title="Measurements: see photos"
+        group="listing" title="Measurements: see photos"
         description="Say “See photos for measurements.” instead of listing them."
         icon={Ruler}
         action={<Switch checked={measSeePhotos} disabled={measSaving} onChange={handleMeasToggle} label="Measurements: see photos" />}
@@ -829,7 +867,7 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d4"
-        title="Shipping & returns notes"
+        group="listing" title="Shipping & returns notes"
         description="Added at the bottom of every eBay description, under “Shipping & returns”. Leave it empty or turn it off to leave that section out."
         icon={FileText}
         action={footerToggleAvailable ? <Switch checked={footerOn} disabled={footerToggleSaving} onChange={handleFooterToggle} label="Include in listings" /> : undefined}
@@ -857,8 +895,8 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d5"
-        title="eBay Connection"
-        description="Each account connects its own eBay seller account — your listings, categories, and shipping/return policies are yours alone, never shared with anyone else signed in."
+        group="ebay" title="eBay Connection"
+        description="Your eBay seller account and the policies new listings use."
         icon={Store}
       >
         {ebayBanner && (
@@ -920,6 +958,10 @@ export default function SettingsPage() {
                   expectedCostType="CALCULATED"
                   onChange={(v) => { setShippingCalculatedId(v); savePolicies({ shippingCalculatedId: v }); }}
                 />
+                <p className="text-xs text-[var(--text-tertiary)] -mt-1">
+                  Listflow always uses calculated shipping (the buyer pays their real rate). If you leave this on
+                  Automatic, it uses your default calculated policy.
+                </p>
                 {fulfillmentPolicies.length > 0 && !fulfillmentPolicies.some((p) => (p.costType ?? "").toUpperCase() === "CALCULATED") && (
                   <div
                     className="card p-3 text-xs"
@@ -950,8 +992,8 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d6"
-        title="Store category suggestions"
-        description="A free keyword match always suggests one of your real eBay Store Categories automatically wherever you review an item -- no setup, no AI cost. Turn AI suggestions on too for a smarter pick (worth it for categories that don't share obvious words with the item itself) -- it costs one extra AI call per item, counted against your monthly AI usage. Either way, tap the category chip next to an item's SKU field any time to change it yourself."
+        group="listing" title="Store category suggestions"
+        description="Every item gets a free keyword-match suggestion from your store shelves. AI adds a smarter pick for one extra AI call per item. You can always tap the category chip to change it."
         icon={Tags}
       >
         <div className="flex flex-col gap-3">
@@ -988,8 +1030,8 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d7"
-        title="Fee estimate"
-        description={`Sales history shows an estimated eBay fee and net profit per sale, using eBay's standard final value fee (${EBAY_STANDARD_FEE_PERCENT}% of the sale total, most categories) plus their per-order fee. If you know your actual effective rate differs -- a different category, a Store subscription discount, a seller promotion -- enter it here instead. This never reflects your real eBay invoice; eBay doesn't give this app access to that.`}
+        group="alerts" title="Fee estimate"
+        description={`Used only when eBay hasn't reported a sale's real fee. Standard is ${EBAY_STANDARD_FEE_PERCENT}% plus the per-order fee; enter your own rate if yours differs.`}
         icon={DollarSign}
       >
         <div className="flex items-center gap-2">
@@ -1045,8 +1087,8 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d8"
-        title={EMAIL_DIGEST_LIVE ? "Email alerts" : "Email alerts (coming soon)"}
-        description="Once a day, if something needs your attention -- an order to ship, a pending offer, an unanswered buyer question, or a listing sitting 30+ days with no sale -- Listflow sends you one summary email. No email if there's nothing to report."
+        group={EMAIL_DIGEST_LIVE ? "alerts" : "hidden"} title="Email alerts"
+        description="One email a day when something needs you: an order to ship, an offer, a buyer question or a stale listing."
         icon={Mail}
       >
         {!EMAIL_DIGEST_LIVE ? (
@@ -1102,20 +1144,22 @@ export default function SettingsPage() {
         </>)}
       </SettingsSection>
 
-      <div id="app-health" />
-      <SettingsSection delay="d8" title="App health" description="Is everything working? Last eBay sync, imports, today's self-check and any recent problems — in plain English." icon={Activity}>
+      <SettingsSection delay="d8" group="health" title="App health" description="Is everything working? Last eBay sync, imports, today's self-check and any recent problems — in plain English." icon={Activity}>
         <AppHealth />
       </SettingsSection>
 
-      <SettingsSection delay="d8" title="Shipping presets" description="Weight and package by item type, filled in on new items. On by default; anything you type on an item wins." icon={Package}>
+      <SettingsSection delay="d8" group="shipping" title="Shipping presets" description="Weight and package by item type, filled in on new items. On by default; anything you type on an item wins." icon={Package}>
         <ShippingPresetsCard />
       </SettingsSection>
 
-      <SettingsSection delay="d8" title="Storage & pick list" description="Where your items live, so To-ship can tell you where to grab each one. Off by default." icon={Package}>
+      <SettingsSection delay="d8" group="shipping" title="Storage & pick list" description="Where your items live, so To-ship can tell you where to grab each one. Off by default." icon={Package}>
         <StorageSettingsCard />
       </SettingsSection>
 
-      <SettingsSection delay="d8" title="Automation" description="Things Listflow can do for you on a schedule. All off until you turn them on." icon={Sparkles}>
+      <SettingsSection delay="d8" group="automation" title="Automation" description="Things Listflow can do for you on a schedule. All off until you turn them on." icon={Sparkles}>
+        <div className="mb-3 pb-1 border-b" style={{ borderColor: "var(--glass-line)" }}>
+          <QuickSwitches only="pause" />
+        </div>
         <AutomationSettings />
         <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
           <SmartRelistSettings />
@@ -1125,25 +1169,25 @@ export default function SettingsPage() {
         </div>
       </SettingsSection>
 
-      <SettingsSection delay="d8" title="Weekly summary" description="Your week in one look." icon={Activity}>
+      <SettingsSection delay="d8" group="alerts" title="Weekly summary" description="Your week in one look." icon={Activity}>
         <WeeklySummarySettings />
       </SettingsSection>
 
-      <SettingsSection delay="d8" title="AI" description="How the AI fills new items." icon={Sparkles}>
+      <SettingsSection delay="d8" group="listing" title="AI" description="How the AI fills new items." icon={Sparkles}>
         <AiHistorySettings />
       </SettingsSection>
 
-      <SettingsSection delay="d8" title="Listing accuracy" description="Test the listing AI against your own live listings (read-only — nothing on eBay changes)." icon={Sparkles}>
+      <SettingsSection delay="d8" group="health" title="Listing accuracy" description="Test the listing AI against your own live listings (read-only — nothing on eBay changes)." icon={Sparkles}>
         <Link href="/benchmark" className="btn text-sm">Open the accuracy benchmark</Link>
       </SettingsSection>
 
       {process.env.NEXT_PUBLIC_BILLING_ENABLED === "1" && (
-        <SettingsSection delay="d8" title="Membership" description="Your plan, helper seats and billing (Stripe test mode)." icon={Sparkles}>
+        <SettingsSection delay="d8" group="account" title="Membership" description="Your plan, helper seats and billing (Stripe test mode)." icon={Sparkles}>
           <Link href="/membership" className="btn text-sm">Plans &amp; billing</Link>
         </SettingsSection>
       )}
 
-      <SettingsSection delay="d8" title="Account" icon={UserCircle}>
+      <SettingsSection delay="d8" group="account" title="Account" icon={UserCircle}>
         <button
           onClick={handleSignOut}
           disabled={signingOut}
@@ -1176,16 +1220,120 @@ export default function SettingsPage() {
         </div>
       </SettingsSection>
 
-      <footer className="flex items-center justify-center gap-3 text-xs text-[var(--text-tertiary)] mt-2 mb-4">
+      </OpenGroupContext.Provider>
+
+      {!group && <footer className="flex items-center justify-center gap-3 text-xs text-[var(--text-tertiary)] mt-2 mb-4">
         <Link href="/terms" className="underline">Terms</Link>
         <span>&middot;</span>
         <Link href="/privacy" className="underline">Privacy</Link>
-      </footer>
+      </footer>}
     </main>
   );
 }
 
+type GroupId = "ebay" | "listing" | "photos" | "shipping" | "automation" | "alerts" | "appearance" | "health" | "account" | "hidden";
+
+const GROUPS: { id: GroupId; title: string; summary: string; icon: React.ElementType }[] = [
+  { id: "ebay", title: "eBay", summary: "Connection, policies, imports", icon: Store },
+  { id: "listing", title: "Listing", summary: "SKU cards, lowest offer, descriptions, categories", icon: ScanLine },
+  { id: "photos", title: "Photos", summary: "Auto-fix, editing layout, storage", icon: Images },
+  { id: "shipping", title: "Shipping & storage", summary: "Weight presets, pick list", icon: Truck },
+  { id: "automation", title: "Automation", summary: "Offers, price drops, relisting, bundles", icon: Sparkles },
+  { id: "alerts", title: "Alerts & money", summary: "Weekly summary, fee estimate", icon: Mail },
+  { id: "appearance", title: "Appearance", summary: "Accent color, light or dark", icon: Palette },
+  { id: "health", title: "App health", summary: "", icon: Activity },
+  { id: "account", title: "Account", summary: "", icon: UserCircle },
+];
+
+const OpenGroupContext = createContext<GroupId | null>(null);
+
+/** A small label between cards inside one group (e.g. "Descriptions"). */
+function GroupHeading({ group, children }: { group: GroupId; children: React.ReactNode }) {
+  const open = useContext(OpenGroupContext);
+  if (open !== group) return null;
+  return <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-tertiary)] mt-6 mb-2 px-1">{children}</p>;
+}
+
+type EbayState = "loading" | "connected" | "attention" | "disconnected";
+
+function SettingsMenu({ onOpen, ebay, healthProblems }: { onOpen: (id: GroupId) => void; ebay: EbayState; healthProblems: number }) {
+  // Warning strip: only when something needs fixing, each tap goes to the fix.
+  const alerts: { text: string; to: GroupId }[] = [];
+  if (ebay === "disconnected") alerts.push({ text: "eBay isn't connected. Tap to connect.", to: "ebay" });
+  if (ebay === "attention") alerts.push({ text: "No shipping or return policy found on eBay.", to: "ebay" });
+  if (healthProblems > 0) alerts.push({ text: `Listflow found ${healthProblems === 1 ? "a problem" : `${healthProblems} problems`}. Tap to see.`, to: "health" });
+
+  const row = (id: GroupId, first: boolean) => {
+    const g = GROUPS.find((x) => x.id === id)!;
+    const Icon = g.icon;
+    let summary: React.ReactNode = g.summary;
+    if (id === "ebay" && ebay !== "loading") {
+      summary = ebay === "disconnected" ? <span style={{ color: "var(--danger)" }}>Not connected</span> : "Connected · policies, imports";
+    }
+    return (
+      <button
+        key={id}
+        type="button"
+        onClick={() => onOpen(id)}
+        className="w-full flex items-center gap-3 px-4 py-3 min-h-[60px] text-left active:opacity-70"
+        style={first ? undefined : { borderTop: "1px solid var(--glass-line)" }}
+      >
+        <span
+          className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
+          style={{ background: "color-mix(in srgb, var(--accent) 14%, var(--bg-surface))" }}
+        >
+          <Icon className="w-[18px] h-[18px]" style={{ color: "var(--accent)" }} />
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-[15px] font-semibold text-[var(--text-primary)]">{g.title}</span>
+          <span className="block text-xs text-[var(--text-tertiary)] mt-0.5 truncate">{summary}</span>
+        </span>
+        <ChevronRight className="w-4 h-4 flex-shrink-0 text-[var(--text-tertiary)]" />
+      </button>
+    );
+  };
+
+  return (
+    <div className="relative">
+      {alerts.map((a) => (
+        <button
+          key={a.text}
+          type="button"
+          onClick={() => onOpen(a.to)}
+          className="card w-full p-3 mb-3 flex items-center gap-2 text-sm text-left"
+          style={{ background: "var(--warning-bg)", borderColor: "var(--warning-border)" }}
+          role="status"
+        >
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" style={{ color: "var(--danger)" }} />
+          <span className="flex-1">{a.text}</span>
+          <ChevronRight className="w-4 h-4 flex-shrink-0 text-[var(--text-tertiary)]" />
+        </button>
+      ))}
+
+      <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-tertiary)] mb-2 px-1">Quick switches</p>
+      <section className="card stagger px-4 py-1 mb-5">
+        <QuickSwitches />
+      </section>
+
+      <nav className="card stagger p-0 mb-5 overflow-hidden" aria-label="Settings groups">
+        {(["ebay", "listing", "photos", "shipping", "automation", "alerts", "appearance"] as GroupId[]).map((id, i) => row(id, i === 0))}
+      </nav>
+
+      <div className="flex items-center justify-center gap-5 text-sm mb-3">
+        <button type="button" onClick={() => onOpen("health")} className="flex items-center gap-1.5 text-[var(--text-secondary)] underline-offset-2 hover:underline">
+          App health
+          {healthProblems > 0 && <span aria-label="has problems" className="w-2 h-2 rounded-full" style={{ background: "var(--danger)" }} />}
+        </button>
+        <button type="button" onClick={() => onOpen("account")} className="text-[var(--text-secondary)] underline-offset-2 hover:underline">
+          Account &amp; sign out
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function SettingsSection({
+  group,
   title,
   description,
   icon: Icon,
@@ -1193,6 +1341,7 @@ function SettingsSection({
   delay,
   action,
 }: {
+  group: GroupId;
   title: string;
   description?: string;
   icon: React.ElementType;
@@ -1201,8 +1350,10 @@ function SettingsSection({
   /** Right side of the title row (e.g. an On/Off switch). */
   action?: React.ReactNode;
 }) {
+  const open = useContext(OpenGroupContext);
+  if (open !== group) return null;
   return (
-    <section className={`card stagger p-4 mb-4 ${delay ?? ""}`}>
+    <section id={title === "App health" ? "app-health" : undefined} className={`card stagger p-4 mb-4 ${delay ?? ""}`}>
       <div className={`flex items-start gap-3 ${children ? "mb-3" : ""}`}>
         <div
           className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"

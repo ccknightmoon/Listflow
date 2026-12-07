@@ -70,7 +70,7 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
               aria-checked={s.skuCardMode === m.mode}
               onClick={() => void onSave({ skuCardMode: m.mode })}
               className="text-left rounded-lg border px-3 py-2"
-              style={{ borderColor: s.skuCardMode === m.mode ? "var(--accent)" : "var(--border)", background: s.skuCardMode === m.mode ? "var(--accent-soft, transparent)" : undefined }}
+              style={{ borderColor: s.skuCardMode === m.mode ? "var(--accent)" : "var(--border)", background: s.skuCardMode === m.mode ? "color-mix(in srgb, var(--accent) 12%, transparent)" : undefined }}
             >
               <span className="block font-medium">{m.title}</span>
               <span className="block text-xs" style={sec}>{m.sub}</span>
@@ -175,5 +175,41 @@ export default function SpeedSettingsCard({ onSkuModeChange }: { onSkuModeChange
         if (ok && p.skuCardMode) onSkuModeChange?.(p.skuCardMode);
       }}
     />
+  );
+}
+
+/** The switches a seller flips most, shown at the top of Settings. Same
+ *  saved values as the full Listing card (one /api/settings/speed row). */
+export function QuickSwitches({ only }: { only?: "pause" }) {
+  const { s, save, msg } = useSpeedSettings();
+  const pause = (
+    <Row
+      title="Pause all automations"
+      sub="Stops everything that changes eBay by itself."
+      checked={s.automationsPaused}
+      onChange={(v) => void save({ automationsPaused: v })}
+    />
+  );
+  if (only === "pause") return <div data-testid="quick-switches">{pause}{msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}</div>;
+  return (
+    <div className="flex flex-col" data-testid="quick-switches">
+      {pause}
+      <Row
+        title="Auto-list Ready items"
+        sub="Lists checked items after a 10-minute Undo."
+        checked={s.autoListReady}
+        onChange={(v) => {
+          if (!v) return void save({ autoListReady: false });
+          void confirmAction({ title: "Auto-list Ready items?", message: "Only items that pass every Listflow check and eBay's own check are listed, after a 10-minute window where you can Undo. Anything flagged still waits for you.", confirmLabel: "Turn on" }).then((ok) => ok && save({ autoListReady: true }));
+        }}
+      />
+      <Row
+        title="Start analysing by itself"
+        sub="Starts right after you pick photos with SKU cards."
+        checked={s.autoStart}
+        onChange={(v) => void save({ autoStart: v })}
+      />
+      {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
+    </div>
   );
 }
