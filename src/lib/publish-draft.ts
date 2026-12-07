@@ -3,7 +3,7 @@
 // with the service-role client -- so EVERY drafts query below is scoped to
 // ctx.userId explicitly, not left to RLS.
 import { loadDescriptionSettings } from "@/lib/description-settings-server";
-import { parseScheduleAt } from "@/lib/schedule-time";
+import { scheduleAtForPublish } from "@/lib/schedule-time";
 import { logStepTiming } from "@/lib/step-timing";
 import { packageOverrideFor, presetsFromRow } from "@/lib/shipping-presets";
 import { storedFloorError } from "@/lib/offer-floor";
@@ -134,9 +134,10 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
   const verifyOnly = body.verifyOnly === true;
   const scheduleDays = typeof body.scheduleDays === "number" && Number.isInteger(body.scheduleDays) && body.scheduleDays >= 1 && body.scheduleDays <= 21 ? body.scheduleDays : null;
   if (!draftId) return NextResponse.json({ error: "draftId required" }, { status: 400 });
-  const schedule = parseScheduleAt(body.scheduleAt);
-  if (schedule && !schedule.ok) return NextResponse.json({ error: schedule.error }, { status: 400 });
-  const scheduleAt = schedule?.ok ? schedule.iso : null;
+  // Lenient here: a queued job may run after the picked time got close.
+  const schedule = scheduleAtForPublish(body.scheduleAt);
+  if ("error" in schedule) return NextResponse.json({ error: schedule.error }, { status: 400 });
+  const scheduleAt = schedule.iso;
   // Publishing changes listings (route and background queue alike): drop the
   // cached listings now and again once the response is sent, so the next
   // Listings view reads fresh from eBay.

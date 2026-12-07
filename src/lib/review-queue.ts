@@ -21,6 +21,12 @@ export interface ReviewItem {
   ready: boolean;
   /** The flagged fields (blocking reasons), in plain English. */
   reasons: string[];
+  /** Quick facts shown as chips (the usual clothing mistakes). */
+  size?: string | null;
+  condition?: string | null;
+  brand?: string | null;
+  /** All of the item's photos, cover first (batch upload). */
+  photos?: string[];
 }
 
 /** Finished, not-yet-listed drafts from a batch's jobs, in item order. */
@@ -55,6 +61,19 @@ export function draftIdsToList(items: ReviewItem[], decisions: Decisions): strin
 export function nextUndecided(items: ReviewItem[], decisions: Decisions, from = 0): number {
   for (let i = Math.max(0, from); i < items.length; i++) if (!decisions[items[i].draftId]) return i;
   return -1;
+}
+
+/**
+ * Keeps the queue's order stable while it's open (Dec 2026 fix): items that
+ * finish later are added at the end instead of shifting every card along.
+ * Items that are gone (listed/removed) drop out; the rest keep their place.
+ */
+export function stableOrder(prev: string[], items: ReviewItem[]): string[] {
+  const now = new Set(items.map((i) => i.draftId));
+  const kept = prev.filter((id) => now.has(id));
+  const seen = new Set(kept);
+  const added = items.map((i) => i.draftId).filter((id) => !seen.has(id));
+  return added.length || kept.length !== prev.length ? [...kept, ...added] : prev;
 }
 
 /** Horizontal drag -> decision, once it's clearly sideways and far enough. */

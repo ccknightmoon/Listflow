@@ -1,6 +1,9 @@
 "use client";
 
 import { rememberDeleted } from "@/lib/deleted-drafts";
+import { publishInBackground, sentToServer } from "@/lib/publish-durable";
+import { getPublishQueue } from "@/lib/publish-queue";
+import { pickNextDraft } from "@/lib/next-draft";
 import CurrencyInput from "@/components/CurrencyInput";
 import PriceFloorFields from "@/components/PriceFloorFields";
 import DraftExtrasFields from "@/components/DraftExtrasFields";
@@ -752,6 +755,33 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     }
   }
 
+  // "List & next" (new listings only; updates to a live listing keep the
+  // conflict checks in handlePublish): save, hand the publish to the
+  // background (server queue, else the in-app queue; the tray follows it),
+  // and open the next draft right away instead of waiting on eBay.
+  async function handleListAndNext() {
+    if (listingUrl) return handlePublish();
+    setListing(true);
+    setShowPublishReview(false);
+    setError(null);
+    try {
+      await saveDraft();
+      await publishInBackground({ draftId: id, title: title || "Untitled", thumbnail: photoUrls[0] ?? null });
+      let next: string | null = null;
+      try {
+        const r = await apiFetch<{ drafts?: Array<{ id: string }> }>("/api/drafts?sort=newest&pageSize=100");
+        const queued = new Set(getPublishQueue().getItems().map((q) => q.draftId));
+        next = pickNextDraft((r.drafts ?? []).map((d) => d.id), id, (d) => sentToServer(d) || queued.has(d));
+      } catch {
+        next = null;
+      }
+      router.push(next ? `/drafts/${next}` : "/inventory?status=draft");
+    } catch (err) {
+      setError((err as Error).message);
+      setListing(false);
+    }
+  }
+
   async function handleAddReanalyzePhoto(file: File) {
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -1261,6 +1291,11 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         footer={
             <div className="flex gap-2">
               <button type="button" onClick={() => setShowPublishReview(false)} className="btn flex-1">Back to edit</button>
+              {!listingUrl && (
+                <button type="button" onClick={() => void handleListAndNext()} disabled={listing} className="btn flex-1" data-testid="list-and-next">
+                  List &amp; next
+                </button>
+              )}
               <button type="button" onClick={() => void handlePublish()} disabled={listing} className="btn btn-primary flex-1">
                 {listing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
                 {listing ? (listingUrl ? "Updating…" : "Listing…") : listingUrl ? "Update" : "List"}

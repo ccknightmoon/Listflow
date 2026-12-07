@@ -52,6 +52,7 @@ vi.mock("@/lib/photo-pipeline-client", () => ({
   processPhoto: vi.fn(async (file: Blob) => ({
     blob: new Blob([await file.text()], { type: "image/jpeg" }), original: null, width: 1200, height: 1600, changed: false,
     params: { brightness: 1, contrast: 1, saturation: 1 }, score: 0.5, hash: null,
+    thumb: new Blob([await file.text()], { type: "image/jpeg" }), // same content: grouping/AI fakes read it
   })),
   blobToBase64: vi.fn(async (b: Blob) => b64(await b.text())),
 }));
@@ -239,6 +240,87 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     await until(() => server.jobs.filter((j) => j.kind === "publish").length >= 3, "3 publish jobs");
     const want = new Date(); want.setDate(want.getDate() + 1); want.setHours(8, 0, 0, 0);
     for (const j of server.jobs.filter((x) => x.kind === "publish")) expect(j.input.scheduleAt).toBe(want.toISOString());
+  }, 60_000);
+
+  it("Retry failed retries a few at a time, each failed item once", async () => {
+    start({ aiFailFirst: 6, analyzeMs: 60 });
+    setPendingPhotos("batch", batchFiles(8, 2, "last"));
+    mount();
+    await until(() => buttons(/Retry failed \(6\)/).length > 0, "6 failed");
+    const before = server.aiCalls;
+    const inflightBefore = server.maxInflightAi;
+    await click(buttons(/Retry failed \(6\)/)[0], "Retry failed");
+    await until(() => savedDrafts().length >= 8, "all 8 drafts");
+    expect(server.aiCalls - before).toBe(6);
+    expect(server.maxInflightAi).toBeGreaterThanOrEqual(Math.min(2, inflightBefore || 2));
+  }, 60_000);
+
+  it("Done for now, then Upload new photos: a NEW batch (old photos never re-analysed, old drafts untouched)", async () => {
+    start({ analyzeMs: 20 });
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 3, "3 drafts");
+    const oldDrafts = JSON.stringify(savedDrafts().map((d) => [d.id, d.title]));
+    unmount(); // Done for now / leave the page
+    expect(server.aiCalls).toBe(3);
+    setPendingPhotos("batch", batchFiles(2, 2, "last", Date.UTC(2026, 11, 5, 15)));
+    mount();
+    await until(() => savedDrafts().length >= 5, "2 new drafts");
+    await settle(20, 20);
+    expect(server.aiCalls).toBe(5); // only the 2 new items
+    expect(server.drafts.size).toBe(5);
+    expect(JSON.stringify(savedDrafts().slice(0, 3).map((d) => [d.id, d.title]))).toBe(oldDrafts);
+    expect(host.querySelector('[data-testid="parked-note"]')?.textContent).toMatch(/last batch's 3 items are in Drafts/);
+    expect(/Review & list \(2\)/.test(text())).toBe(true);
+  }, 60_000);
+
+  it("Done for now, then Take photos: camera starts a new batch too", async () => {
+    start({ analyzeMs: 20 });
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 2, "2 drafts");
+    unmount();
+    window.history.replaceState(null, "", "/batch-upload?camera=1");
+    mount();
+    await until(() => !!host.querySelector('[data-testid="parked-note"]'), "parked note");
+    await settle(20, 10);
+    expect(server.aiCalls).toBe(2); // nothing re-analysed
+    expect(/Review & list/.test(text())).toBe(false); // old results not restored into this batch
+    window.history.replaceState(null, "", "/batch-upload");
+  }, 60_000);
+
+  it("a second pick while the first is still preparing is held off (no mixed-up photo numbers)", async () => {
+    start({ analyzeMs: 20 });
+    mount();
+    const input = [...host.querySelectorAll<HTMLInputElement>('input[type="file"][multiple]')].find((el) => el.closest('.border-dashed'))!;
+    const pick = (files: File[]) => {
+      Object.defineProperty(input, "files", { configurable: true, value: files });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    // Second pick lands while the first is still preparing.
+    await act(async () => { pick(batchFiles(3, 2, "last")); pick(batchFiles(2, 2, "last", Date.UTC(2026, 11, 5, 15))); });
+    expect(/Still preparing the last photos/.test(text())).toBe(true);
+    await until(() => savedDrafts().length >= 3, "3 drafts");
+    await settle(20, 20);
+    // Every uploaded photo key is unique and each draft's photos are its own.
+    const keys = [...uploads];
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(savedDrafts().length).toBe(3);
+  }, 60_000);
+
+  it("time-grouped batch: analysis starts while the groups are checked, Analyze reuses it (no double AI)", async () => {
+    start({ analyzeMs: 20 });
+    setPendingPhotos("batch", batchFiles(4, 2, "none"));
+    mount();
+    await until(() => buttons(/Make drafts/).length > 0, "Make drafts");
+    await click(buttons(/Make drafts/)[0], "Make drafts");
+    await until(() => buttons(/Analyze & price all/).length > 0, "group review");
+    await until(() => server.aiCalls >= 4, "4 early analyses", 10_000);
+    await settle(20, 10);
+    await click(buttons(/Analyze & price all/)[0], "Analyze");
+    await until(() => savedDrafts().length >= 4, "4 drafts");
+    await settle(20, 10);
+    expect(server.aiCalls).toBe(4); // early answers were used, nothing asked twice
   }, 60_000);
 
   it("reload after the batch (page left normally): recovered items keep their drafts, nothing re-analysed", async () => {

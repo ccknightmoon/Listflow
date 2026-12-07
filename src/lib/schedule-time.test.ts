@@ -50,3 +50,19 @@ describe("rescheduleXml", () => {
     expect(rescheduleXml("123456789012", "2026-12-08T00:00:00.000Z")).toContain("<Item><ItemID>123456789012</ItemID><ScheduleTime>2026-12-08T00:00:00.000Z</ScheduleTime></Item>");
   });
 });
+
+describe("scheduleAtForPublish (queued job runs late)", () => {
+  it("keeps a time still ahead, lists now when it's passed or under 2 min", async () => {
+    const { scheduleAtForPublish } = await import("./schedule-time");
+    expect(scheduleAtForPublish(undefined, NOW)).toEqual({ iso: null });
+    expect(scheduleAtForPublish("2026-12-07T15:05:30Z", NOW)).toEqual({ iso: "2026-12-07T15:05:00.000Z" });
+    expect(scheduleAtForPublish("2026-12-07T15:01:00Z", NOW)).toMatchObject({ iso: null, note: expect.any(String) });
+    expect(scheduleAtForPublish("2026-12-07T14:00:00Z", NOW)).toMatchObject({ iso: null });
+    expect(scheduleAtForPublish("junk", NOW)).toMatchObject({ error: expect.any(String) });
+    expect(scheduleAtForPublish("2027-01-05T15:00:00Z", NOW)).toMatchObject({ error: expect.stringContaining("3 weeks") });
+  });
+  it("quick picks need 20+ min lead", () => {
+    expect(scheduleQuickPicks(new Date(2026, 11, 7, 18, 44)).map((x) => x.label)).toEqual(["Tomorrow 8 AM", "Tomorrow 7 PM"]);
+    expect(scheduleQuickPicks(new Date(2026, 11, 7, 18, 39)).map((x) => x.label)[0]).toBe("Tonight 7 PM");
+  });
+});

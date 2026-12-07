@@ -59,3 +59,14 @@ describe("price helpers", () => {
     expect(parsePriceInput("abc")).toBeNull();
   });
 });
+
+describe("stableOrder (queue keeps its place)", () => {
+  const it_ = (id: string) => ({ draftId: id, title: id, thumbnail: null, price: 10, ready: true, reasons: [] });
+  it("adds late finishers at the end and keeps the rest in place", async () => {
+    const { stableOrder } = await import("./review-queue");
+    const prev = ["b", "c"];
+    expect(stableOrder(prev, [it_("a"), it_("b"), it_("c")])).toEqual(["b", "c", "a"]);
+    expect(stableOrder(prev, [it_("b"), it_("c")])).toBe(prev); // unchanged = same array
+    expect(stableOrder(prev, [it_("c")])).toEqual(["c"]);
+  });
+});

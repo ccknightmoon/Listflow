@@ -5,6 +5,7 @@ import NeedsAttention from "@/components/NeedsAttention";
 import OnboardingChecklist from "@/components/OnboardingChecklist";
 import { SyncIndicator, UnlinkedAlert } from "@/components/SyncStatus";
 import HealthAlert from "@/components/HealthAlert";
+import ContinueBatchCard from "@/components/ContinueBatchCard";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import { getPublishQueue, type PublishItem } from "@/lib/publish-queue";
 import Link from "next/link";
@@ -437,6 +438,8 @@ export default function DashboardPage() {
             />
           </label>
         </div>
+
+        <ContinueBatchCard />
 
         <div className="col-span-2 grid grid-cols-4 gap-2 lg:col-start-4 lg:col-span-5 lg:row-start-3">
           <ActionTile href="/batches" viewTransitionName="batch-panel" icon={ListChecks} title="Batches" delay="d5" />

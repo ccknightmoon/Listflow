@@ -22,6 +22,8 @@ export interface FakeServerOptions {
   autoListLive?: boolean;
   /** Make /api/analyze-batch return this AI result shape (merged). */
   aiExtra?: Record<string, unknown>;
+  /** The first N items analysed fail (like a rate limit); later calls work. */
+  aiFailFirst?: number;
 }
 
 export interface FakeJob { id: string; batch_id: string; item_key: string; kind: string; status: string; input: Record<string, unknown>; run_after?: string; result?: unknown; error?: string | null; draft_id?: string | null; attempts: number }
@@ -31,6 +33,7 @@ export function unb64(s: string): string { return Buffer.from(s, "base64").toStr
 
 let serverGen = 0;
 export function makeServer(opts: FakeServerOptions = {}) {
+  let aiFailed = 0;
   const gen = ++serverGen;
   const calls: Call[] = [];
   const drafts = new Map<string, Record<string, unknown>>();
@@ -84,7 +87,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
       await new Promise((r) => setTimeout(r, opts.analyzeMs ?? 5));
       inflightAi--;
       const groups = (body as { groups: Array<{ images: Array<{ data?: string; url?: string }> }> }).groups;
-      return json(200, { results: groups.map((g) => aiFor(g.images)) });
+      return json(200, { results: groups.map((g) => (aiFailed < (opts.aiFailFirst ?? 0) ? (aiFailed++, { error: "Rate limited, try again." }) : aiFor(g.images))) });
     }
     if (p === "/api/batch-session" && method === "GET") {
       const open = [...sessions.entries()].filter(([, v]) => !v.closed).sort((a, b) => b[1].updatedAt - a[1].updatedAt)[0];

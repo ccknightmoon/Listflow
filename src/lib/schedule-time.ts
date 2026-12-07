@@ -19,6 +19,25 @@ export function parseScheduleAt(v: unknown, now = Date.now()): { ok: true; iso: 
   return { ok: true, iso: d.toISOString() };
 }
 
+/**
+ * Publish-time check (lenient): the 15-minute rule applies when the time is
+ * picked; by the time a queued job runs it may be closer or past. Under 2
+ * minutes ahead (or past) lists now and says so -- never a failed item.
+ */
+export function scheduleAtForPublish(v: unknown, now = Date.now()): { iso: string | null; note?: string } | { error: string } {
+  if (v == null || v === "") return { iso: null };
+  if (typeof v !== "string" || !Number.isFinite(Date.parse(v))) return { error: "That schedule time isn't a real date." };
+  const t = Date.parse(v);
+  if (t > now + SCHEDULE_MAX_AHEAD_MS + 86_400_000) return { error: "eBay schedules up to 3 weeks ahead." };
+  if (t < now + 2 * 60_000) return { iso: null, note: "The scheduled time had passed, so it was listed right away." };
+  const d = new Date(t);
+  d.setUTCSeconds(0, 0);
+  return { iso: d.toISOString() };
+}
+
+/** Quick picks need this much lead so a big batch still queues in time. */
+export const QUICK_PICK_MIN_AHEAD_MS = 20 * 60_000;
+
 export interface QuickPick { label: string; at: Date }
 
 /** "Tonight 7 PM" (or "Tomorrow 7 PM" once it's late) and "Tomorrow 8 AM", in the phone's own time. */
@@ -30,7 +49,7 @@ export function scheduleQuickPicks(now = new Date()): QuickPick[] {
     return d;
   };
   const tonight = at(0, 19);
-  const evening = tonight.getTime() - now.getTime() >= SCHEDULE_MIN_AHEAD_MS
+  const evening = tonight.getTime() - now.getTime() >= QUICK_PICK_MIN_AHEAD_MS
     ? { label: "Tonight 7 PM", at: tonight }
     : { label: "Tomorrow 7 PM", at: at(1, 19) };
   return [evening, { label: "Tomorrow 8 AM", at: at(1, 8) }].sort((a, b) => a.at.getTime() - b.at.getTime());

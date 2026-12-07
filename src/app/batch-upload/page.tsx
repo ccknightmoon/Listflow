@@ -114,6 +114,9 @@ interface SlotImage {
   /** Cover score 0-1 (best front shot goes first) and perceptual hash (duplicate catcher). */
   coverScore?: number;
   hash?: string | null;
+  /** Small copy made once when the photo was prepared (grid + grouping). */
+  thumbBlob?: Blob;
+  thumbUrl?: string;
 }
 
 /** What to upload for a photo: its Blob (new) or its data URL (legacy/recovered). */
@@ -228,6 +231,10 @@ const UPLOAD_WAIT_MS = 20_000;
 // Items analyzed at once (was 3). analyze-batch backs off on OpenAI rate
 // limits, and the page retries a rate-limited item up to twice more.
 const ANALYSIS_CONCURRENCY = 6;
+/** Retry all failed: lanes at once (kept under the analysis lanes for rate limits). */
+const RETRY_CONCURRENCY = 3;
+/** Group review still for this long -> analysis starts in the background. */
+const REVIEW_PREANALYZE_DELAY_MS = 2000;
 /** Review edits are written to the draft this long after the last change. */
 const EDIT_SYNC_MS = 2000;
 /** Price lookups at once (eBay Browse API limits). */
@@ -433,6 +440,9 @@ export default function BatchUploadPage() {
   const sessionPayload = useRef<(() => SessionPayload) | null>(null);
   const backstopKeys = useRef<Set<string>>(new Set());
   const [missingPhotosNote, setMissingPhotosNote] = useState<string | null>(null);
+  // Arrived with new photos / the camera: don't restore the last batch into this one.
+  const freshStart = useRef(false);
+  const [parkedNote, setParkedNote] = useState<string | null>(null);
   // Items left mid-analysis by a reload / crash, resumed once (see the effect below).
   const [resumePending, setResumePending] = useState<number[] | null>(null);
   // Draft ids readable synchronously (a queued save must not create a second draft).
@@ -539,6 +549,9 @@ export default function BatchUploadPage() {
   // Index the next added photo will get -- kept in a ref so rapid shots
   // between renders still get distinct indices.
   const photoCountRef = useRef(0);
+  // A camera-roll pick is being prepared: further picks wait (photo numbering).
+  const pickBusy = useRef(false);
+  const [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null);
   useEffect(() => {
     // Photos are only ever appended (or the batch cleared / restored), so
     // never move the counter backwards past shots still being added.
@@ -730,6 +743,26 @@ export default function BatchUploadPage() {
       }
       if (cancelled) return;
       const checked = checkRecovery(raw, statuses);
+      // New photos (Upload / Take photos) always start a NEW batch (Dec 2026
+      // fix: they used to be mixed into the restored one -- junk "item 1"
+      // drafts, wasted AI, photos landing on the wrong item). The last batch
+      // is set aside, never lost: its drafts are in Drafts, and if anything
+      // in it isn't a draft yet its server copy stays open, so the server
+      // finishes it and it can be continued later.
+      if (freshStart.current && checked?.snapshot?.photos?.length) {
+        const res = (checked.snapshot.results ?? []) as AiResult[];
+        const ids = checked.snapshot.draftIds ?? {};
+        const allDrafts = res.length > 0 && res.every((r, i) => !!r?.error || !!ids[i] || i in checked.listed);
+        if (allDrafts) {
+          if (raw?.sessionId) closeSession(raw.sessionId);
+          void clearBatchRecovery().catch(() => {});
+          setParkedNote(`Your last batch's ${checked.unfinished} item${checked.unfinished === 1 ? " is" : "s are"} in Drafts. This is a new batch.`);
+        } else {
+          setParkedNote("Your last batch was set aside. This is a new batch. Find the last one's items in Drafts.");
+        }
+        recoveryHydrated.current = true;
+        return;
+      }
       if (raw && !checked) {
         // Nothing left to finish: close that batch everywhere.
         if (raw.sessionId) sessionIdRef.current = raw.sessionId;
@@ -751,9 +784,13 @@ export default function BatchUploadPage() {
         setStep(restoredStep);
         // New-style photos come back as Blobs: give each a fresh preview URL
         // (blob: URLs don't survive a reload). Legacy ones keep their data URL.
-        const restoredPhotos = (snapshot.photos as SlotImage[]).map((p) =>
-          p.blob ? { ...p, previewUrl: trackUrl(URL.createObjectURL(p.blob)) } : p
-        );
+        const restoredPhotos = (snapshot.photos as SlotImage[]).map((p) => {
+          // blob: URLs don't survive a reload: remake them (thumbnail too).
+          const { thumbUrl: _stale, ...rest } = p;
+          void _stale;
+          const fresh = rest.blob ? { ...rest, previewUrl: trackUrl(URL.createObjectURL(rest.blob)) } : rest;
+          return rest.thumbBlob ? { ...fresh, thumbUrl: trackUrl(URL.createObjectURL(rest.thumbBlob)) } : fresh;
+        });
         setPhotos(restoredPhotos);
         photoCountRef.current = restoredPhotos.length;
         restoredPhotos.forEach((p, i) => {
@@ -1081,20 +1118,28 @@ export default function BatchUploadPage() {
 
   // Compresses picked photos a few at a time (not all at once -- 500
   // full-size camera photos decoded together can exhaust phone memory).
-  async function compressFiles(fileArray: File[]): Promise<SlotImage[]> {
+  async function compressFiles(fileArray: File[], onEach?: (k: number, photo: SlotImage) => void): Promise<SlotImage[]> {
     const t = timingsRef.current;
-    const out = await mapLimit(fileArray, COMPRESS_CONCURRENCY, (file) =>
+    let done = 0;
+    setPreparing({ done: 0, total: fileArray.length });
+    const out = await mapLimit(fileArray, COMPRESS_CONCURRENCY, (file, k) =>
       timed(t, "compress", async () => {
         // EXIF time must be read from the original file (the canvas drops it).
         // One decode -> <= 1600 px -> auto-fix on the same pixels -> one JPEG Blob
         // (speed plan P1-5). Settings → Photos → Auto-fix stays respected.
-        const [px, takenAt] = await Promise.all([processPhoto(file, { fix: photoFixOn.current }), readCaptureTimeMs(file)]);
-        return {
+        const [px, takenAt] = await Promise.all([processPhoto(file, { fix: photoFixOn.current, thumbDim: THUMB_DIMENSION }), readCaptureTimeMs(file)]);
+        const photo = {
           mediaType: "image/jpeg", blob: px.blob, previewUrl: trackUrl(URL.createObjectURL(px.blob)), takenAt, fileTime: file.lastModified || null,
           ...(px.original ? { originalBlob: px.original } : {}), coverScore: px.score, hash: px.hash,
+          ...(px.thumb ? { thumbBlob: px.thumb, thumbUrl: trackUrl(URL.createObjectURL(px.thumb)) } : {}),
         } as SlotImage;
+        // Upload starts the moment each photo is ready (was: after all of them).
+        onEach?.(k, photo);
+        done++;
+        setPreparing({ done, total: fileArray.length });
+        return photo;
       })
-    );
+    ).finally(() => setPreparing(null));
     t.photos += out.length;
     bumpTimings();
     return out;
@@ -1255,6 +1300,27 @@ export default function BatchUploadPage() {
     }
   }
 
+  // Analyse while checking the groups (Dec 2026): once the group review has
+  // been still for 2 s, every group starts its analysis in the background
+  // (2 at a time). Tapping Analyze then uses these answers; a group that was
+  // merged or split since is simply analysed again (its key changed).
+  useEffect(() => {
+    if (step !== "review" || groups.length === 0) return;
+    const t = window.setTimeout(() => {
+      for (const g of groups) {
+        if (!g.length) continue;
+        const key = groupKey(g);
+        if (preAnalyzed.current.has(key)) continue;
+        const p = preLimiter.current.run(() => analyzeItem(g));
+        preAnalyzed.current.set(key, p);
+        // A failed early answer is dropped, so Analyze asks again.
+        void p.then((d) => { if (!d.results?.[0] || d.results[0].error) preAnalyzed.current.delete(key); }, () => preAnalyzed.current.delete(key));
+      }
+    }, REVIEW_PREANALYZE_DELAY_MS);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- analyzeItem reads the current photos
+  }, [step, groups]);
+
   // Camera "Done": once every shot has landed, group from the camera's own
   // marks and (when every item has its SKU, or no cards were used) go
   // straight to analysis -- items finished earlier are already analysed.
@@ -1300,6 +1366,10 @@ export default function BatchUploadPage() {
 
   async function handleFilesSelected(files: FileList | File[] | null) {
     if (!files || files.length === 0) return;
+    // One pick at a time (Dec 2026 fix): a second pick while the first was
+    // still preparing got the same photo numbers -- uploads skipped or
+    // pointed at the wrong photo.
+    if (pickBusy.current) { setError("Still preparing the last photos -- add more once they show up."); return; }
     setError(null);
     setManualDividers(new Set());
     setNewItemStarts(new Set());
@@ -1327,9 +1397,11 @@ export default function BatchUploadPage() {
       sessionRef.current.photos += fileArray.length;
       const startIndex = photos.length;
       photoCountRef.current = Math.max(photoCountRef.current, startIndex + fileArray.length);
-      const resized = await compressFiles(fileArray);
-      setPhotos((prev) => [...prev, ...resized]);
-      startBackgroundUploads(resized.map((photo, k) => ({ idx: startIndex + k, photo })));
+      pickBusy.current = true;
+      const resized = await compressFiles(fileArray, (k, photo) => startBackgroundUploads([{ idx: startIndex + k, photo }])).finally(() => { pickBusy.current = false; });
+      // Uploads that finished while the rest were preparing: keep their URL.
+      setPhotos((prev) => [...prev, ...resized.map((p, k) => (!p.url && uploadedPhotoUrls.current[startIndex + k] ? { ...p, url: uploadedPhotoUrls.current[startIndex + k] } : p))]);
+      startBackgroundUploads(resized.map((photo, k) => ({ idx: startIndex + k, photo }))); // no-op for ones already started
       // Surfaced, not silent: previously any photos past MAX_PHOTOS were
       // just dropped with the count line reading a smaller-than-expected
       // number and no explanation why.
@@ -1349,6 +1421,7 @@ export default function BatchUploadPage() {
   // Photos picked from the bottom-nav "+" sheet start immediately.
   useEffect(() => {
     const files = takePendingPhotos("batch");
+    if (files.length > 0 || new URLSearchParams(window.location.search).get("camera") === "1") freshStart.current = true;
     if (files.length > 0) void handleFilesSelected(files);
     // Home / "+" -> "Take photos": open the in-app camera right away.
     else if (new URLSearchParams(window.location.search).get("camera") === "1") {
@@ -1360,6 +1433,7 @@ export default function BatchUploadPage() {
 
   async function handleAddPhotosToGroup(gIdx: number, files: FileList | null) {
     if (!files || files.length === 0) return;
+    if (pickBusy.current) { setError("Still preparing the last photos -- add more once they show up."); return; }
     setError(null);
 
     const room = MAX_PHOTOS - photos.length;
@@ -1374,9 +1448,11 @@ export default function BatchUploadPage() {
     try {
       const startIndex = photos.length;
       photoCountRef.current = Math.max(photoCountRef.current, startIndex + fileArray.length);
-      const resized = await compressFiles(fileArray);
+      pickBusy.current = true;
+      const resized = await compressFiles(fileArray, (k, photo) => startBackgroundUploads([{ idx: startIndex + k, photo }])).finally(() => { pickBusy.current = false; });
       const newIndices = resized.map((_, k) => startIndex + k);
-      setPhotos((prev) => [...prev, ...resized]);
+      // Uploads that finished while the rest were preparing: keep their URL.
+      setPhotos((prev) => [...prev, ...resized.map((p, k) => (!p.url && uploadedPhotoUrls.current[startIndex + k] ? { ...p, url: uploadedPhotoUrls.current[startIndex + k] } : p))]);
       startBackgroundUploads(resized.map((photo, k) => ({ idx: startIndex + k, photo })));
       setGroups((prev) => {
         const next = prev.map((g) => [...g]);
@@ -1397,10 +1473,17 @@ export default function BatchUploadPage() {
       .filter(({ r }) => r.error)
       .map(({ i }) => i);
 
-    for (const i of failedIndices) {
-      await handleRetry(i);
+    // A few at a time (was one by one): after a rate limit, 20 failed items
+    // come back several times faster. handleRetry only uses functional
+    // state updates, so parallel retries can't overwrite each other.
+    let cursor = 0;
+    async function worker() {
+      while (cursor < failedIndices.length) {
+        const i = failedIndices[cursor++];
+        await handleRetry(i);
+      }
     }
-
+    await Promise.all(Array.from({ length: Math.min(RETRY_CONCURRENCY, failedIndices.length) }, () => worker()));
   }
 
   async function handleRetryFailedListings() {
@@ -1543,6 +1626,12 @@ export default function BatchUploadPage() {
   }
 
   async function makeThumb(idx: number, dim = THUMB_DIMENSION): Promise<Thumbnail> {
+    // Made once when the photo was prepared: no full-size re-open per photo.
+    const small = photos[idx]?.thumbBlob;
+    if (small && dim <= THUMB_DIMENSION) {
+      const data = await blobToBase64(small).catch(() => "");
+      if (data) return { data, mediaType: "image/jpeg" };
+    }
     const { dataUrl, mediaType } = await resizeFromDataUrl(photos[idx].previewUrl, dim, dim > THUMB_DIMENSION ? 0.7 : THUMB_QUALITY);
     return { data: dataUrl.split(",")[1], mediaType };
   }
@@ -3093,6 +3182,8 @@ export default function BatchUploadPage() {
   // over this batch's saved drafts. Approve / hold back, fix a price on the
   // card, then List — the same listing path as "List all".
   const [queueOpen, setQueueOpen] = useState(false);
+  // "Fix other fields" from the queue opens the card here; this brings you back.
+  const [backToReview, setBackToReview] = useState(false);
   const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({});
   // Photos taken in the in-app camera, full quality, waiting to be saved to
   // the iPhone's Photos (iOS only lets a web app do that through the share
@@ -3127,6 +3218,10 @@ export default function BatchUploadPage() {
         draftId,
         title: r.suggestedTitle || `Item ${i + 1}`,
         thumbnail: group.map((idx) => photos[idx]?.previewUrl).find(Boolean) ?? null,
+        photos: group.map((idx) => photos[idx]?.thumbUrl ?? photos[idx]?.previewUrl).filter((u): u is string => !!u),
+        size: r.size || null,
+        condition: r.condition || null,
+        brand: r.brand || null,
         price: parseMoneyText(priceTextFor(i)),
         floor: parseMoneyText(floorTextFor(i)),
         ready: isReadyItem(i),
@@ -3198,12 +3293,14 @@ export default function BatchUploadPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- gateFor reads this render's state
   }, [autoListOn, step, results, checkStatus, dupMatches, customSkus, customPrices, customFloors, listStatus, autoListAt]);
 
-  // One tick a second while anything is waiting; due items list now.
+  // Wake once when the next waiting item is due (Dec 2026: was a 1-second
+  // tick that redrew this whole page; each countdown now ticks on its own).
   useEffect(() => {
-    if (!Object.keys(autoListAt).length) return;
-    const t = window.setInterval(() => setNowTick(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [autoListAt]);
+    const ats = Object.values(autoListAt);
+    if (!ats.length) return;
+    const t = window.setTimeout(() => setNowTick(Date.now()), Math.max(0, Math.min(...ats) - Date.now()) + 25);
+    return () => window.clearTimeout(t);
+  }, [autoListAt, nowTick]);
   useEffect(() => {
     if (!nowTick) return;
     for (const [k, at] of Object.entries(autoListAt)) {
@@ -3546,6 +3643,9 @@ export default function BatchUploadPage() {
     });
   }
 
+  // Built once per render (was 3x: two on the button, one for the queue).
+  const reviewNow = step === "results" ? reviewItemsNow() : [];
+
   return (
     <main className="relative min-h-screen max-w-md lg:max-w-[1360px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8 pb-24 overflow-hidden" style={{ viewTransitionName: "batch-panel" }}>
       <div
@@ -3597,6 +3697,19 @@ export default function BatchUploadPage() {
           <button type="button" onClick={discardRecoveredBatch} className="underline font-medium whitespace-nowrap">
             Start fresh
           </button>
+        </div>
+      )}
+
+      {preparing && preparing.total > 1 && (
+        <div className="card p-3 mb-4 text-sm flex items-center gap-2" role="status" data-testid="preparing">
+          <Loader2 className="w-4 h-4 animate-spin" /> Preparing photos {preparing.done}/{preparing.total}… uploads start as each one is ready
+        </div>
+      )}
+
+      {parkedNote && (
+        <div className="card p-3 mb-4 text-sm flex items-start gap-2" role="status" data-testid="parked-note">
+          <span className="flex-1">{parkedNote}</span>
+          <button type="button" className="text-xs underline" onClick={() => setParkedNote(null)}>OK</button>
         </div>
       )}
 
@@ -3745,7 +3858,7 @@ export default function BatchUploadPage() {
                     <div key={i} className="relative">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={p.previewUrl}
+                        src={p.thumbUrl ?? p.previewUrl}
                         alt={`Photo ${i + 1}`}
                         loading="lazy"
                         decoding="async"
@@ -3938,7 +4051,7 @@ export default function BatchUploadPage() {
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
-                            src={photos[photoIdx].previewUrl}
+                            src={photos[photoIdx].thumbUrl ?? photos[photoIdx].previewUrl}
                             alt={`Photo ${photoIdx + 1}`}
                             loading="lazy"
                             decoding="async"
@@ -4164,11 +4277,11 @@ export default function BatchUploadPage() {
                 {unlistedCount > 0 && !listingAll && (
                   <button
                     type="button"
-                    onClick={() => setQueueOpen(true)}
-                    disabled={savingAll || reviewItemsNow().length === 0}
+                    onClick={() => { setBackToReview(false); setQueueOpen(true); }}
+                    disabled={savingAll || reviewNow.length === 0}
                     className="btn btn-primary w-full min-h-[52px] text-[15px]"
                   >
-                    <Layers className="w-4 h-4" /> Review &amp; list ({reviewItemsNow().length})
+                    <Layers className="w-4 h-4" /> Review &amp; list ({reviewNow.length})
                     <span className="text-xs font-normal opacity-80">· swipe right to approve</span>
                   </button>
                 )}
@@ -4516,7 +4629,7 @@ export default function BatchUploadPage() {
             const locked = isCardLocked(saveStatus[i], listStatus[i]);
             const storeIssue = storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[i]);
             const itemConfidence = withPriceCheck(currentConfidence(result, group.length), priceCheck);
-            const waitMs = autoListAt[i] !== undefined ? autoListAt[i] - (nowTick || autoListAt[i] - AUTO_LIST_DELAY_MS) : null;
+            const waitMs = autoListAt[i] !== undefined ? autoListAt[i] : null; // due time (ms); the countdown ticks itself
             const itemReady = itemConfidence.ready && readiness.ready && priceCheck.ok;
             // Simpler cards (Dec 7): a Ready item shows photo, title and price;
             // everything else opens with "Edit details". Items that need a look
@@ -4541,7 +4654,7 @@ export default function BatchUploadPage() {
                         ${priceTextFor(i, suggestion) || "—"}{floorTextFor(i, suggestion) ? ` · floor $${floorTextFor(i, suggestion)}` : ""}{(suggestion as AutopilotPrice).priceSourceLabel ? ` · ${(suggestion as AutopilotPrice).priceSourceLabel}` : ""}
                       </p>
                       {waitMs !== null && (
-                        <p className="text-xs font-medium" data-testid="auto-list-wait">Listing by itself in {countdown(waitMs)}</p>
+                        <p className="text-xs font-medium" data-testid="auto-list-wait">Listing by itself in <AutoListCountdown at={waitMs} /></p>
                       )}
                     </div>
                     <div className="flex flex-col gap-1 items-end">
@@ -5037,7 +5150,7 @@ export default function BatchUploadPage() {
       {step === "results" && (
         <ReviewQueue
           open={queueOpen}
-          items={queueOpen ? reviewItemsNow() : []}
+          items={queueOpen ? reviewNow : []}
           decisions={queueDecisions}
           onDecide={(draftId, d) => setQueueDecisions((prev) => {
             const next = { ...prev };
@@ -5058,11 +5171,46 @@ export default function BatchUploadPage() {
             setQueueOpen(false);
             if (idx.length) void handleListAllOnEbay(false, idx, scheduleAt);
           }}
+          onSetCover={(draftId, k) => {
+            const i = queueIndexOf(draftId);
+            if (i < 0 || groups[i]?.[k] === undefined) return;
+            setGroups((prev) => prev.map((g, gi) => (gi === i ? [g[k], ...g.filter((_, x) => x !== k)] : g)));
+            markEdited(i);
+          }}
+          onEdit={(draftId) => {
+            const i = queueIndexOf(draftId);
+            if (i < 0) return;
+            setQueueOpen(false);
+            setBackToReview(true);
+            setExpandedCards((prev) => ({ ...prev, [i]: true }));
+            setExpandedReady((prev) => new Set(prev).add(i));
+            window.setTimeout(() => document.getElementById(`result-item-${i}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+          }}
           onClose={() => setQueueOpen(false)}
         />
       )}
+      {backToReview && !queueOpen && step === "results" && (
+        <button
+          type="button"
+          className="btn btn-primary fixed left-1/2 -translate-x-1/2 bottom-[calc(20px+env(safe-area-inset-bottom))] shadow-lg min-h-[48px] px-5"
+          style={{ zIndex: 40 }}
+          onClick={() => { setBackToReview(false); setQueueOpen(true); }}
+        >
+          <Layers className="w-4 h-4" /> Back to review
+        </button>
+      )}
     </main>
   );
+}
+
+/** Ticks once a second by itself, so the big page doesn't redraw. */
+function AutoListCountdown({ at }: { at: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+  return <>{countdown(at - now)}</>;
 }
 
 function MiniStat({

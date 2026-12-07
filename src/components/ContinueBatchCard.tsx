@@ -1,0 +1,37 @@
+"use client";
+
+// Home: "Continue last batch · N to list" when a batch was left unfinished
+// (Done for now, app closed). New photos always start a new batch, so this
+// is the way back to the last one. Reads the phone's copy, then the server's.
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { Layers, ChevronRight } from "lucide-react";
+import { loadBatchRecovery, unfinishedCount } from "@/lib/batch-recovery";
+import { fetchLatestSession } from "@/lib/batch-session-client";
+import { pickNewer, type SessionSnapshot } from "@/lib/batch-session";
+
+export function unfinishedInSnapshot(s: Partial<SessionSnapshot> | null | undefined): number {
+  if (!s || (s.step !== "results" && s.step !== "review")) return 0;
+  return unfinishedCount(Array.isArray(s.results) ? s.results : [], s.listedUrls ?? {});
+}
+
+export default function ContinueBatchCard() {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let off = false;
+    void Promise.all([loadBatchRecovery().catch(() => null), fetchLatestSession()]).then(([local, server]) => {
+      if (off) return;
+      const serverSnap = server ? ({ ...(server.state as SessionSnapshot), savedAt: (server.state as SessionSnapshot).savedAt ?? 0 }) : null;
+      setCount(unfinishedInSnapshot(pickNewer<SessionSnapshot | null>(local as SessionSnapshot | null, serverSnap).pick));
+    }).catch(() => {});
+    return () => { off = true; };
+  }, []);
+  if (count <= 0) return null;
+  return (
+    <Link href="/batch-upload" className="card col-span-2 p-3 flex items-center gap-3 min-h-[52px] lg:col-start-1 lg:col-span-3 lg:row-start-4" data-testid="continue-batch">
+      <Layers className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+      <span className="flex-1 text-sm font-semibold">Continue last batch <span className="font-normal" style={{ color: "var(--text-secondary)" }}>· {count} to list</span></span>
+      <ChevronRight className="w-4 h-4" />
+    </Link>
+  );
+}

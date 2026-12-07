@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, CalendarClock, Check, ChevronLeft, Loader2, Pencil, Send, X } from "lucide-react";
 import { formatScheduled, parseScheduleAt, scheduleQuickPicks, toLocalInputValue } from "@/lib/schedule-time";
 import { Z } from "@/lib/z-layers";
@@ -16,7 +17,7 @@ import PriceFloorFields from "@/components/PriceFloorFields";
 import StoreIntroHint from "@/components/StoreIntroHint";
 import { checkPriceAndFloor, moneyText } from "@/lib/offer-floor";
 import {
-  nextUndecided, swipeDecision, willList, draftIdsToList,
+  nextUndecided, swipeDecision, willList, draftIdsToList, stableOrder,
   type Decision, type Decisions, type ReviewItem,
 } from "@/lib/review-queue";
 import TitleCounter from "@/components/TitleCounter";
@@ -30,12 +31,31 @@ interface Props {
   onSavePrice: (draftId: string, price: number, floor: number | null) => Promise<string | null>;
   /** scheduleAt (ISO) = eBay puts them live at that time instead of now. */
   onListAll: (draftIds: string[], scheduleAt?: string) => void;
+  /** Make photo k the cover (batch upload). */
+  onSetCover?: (draftId: string, k: number) => void;
+  /** Edit the rest of an item without leaving the app (batch upload: opens its card). */
+  onEdit?: (draftId: string) => void;
   listing: boolean;
   onClose: () => void;
 }
 
-export default function ReviewQueue({ open, items, decisions, onDecide, onSavePrice, onListAll, listing, onClose }: Props) {
-  const [index, setIndex] = useState(0);
+export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, listing, onClose }: Props) {
+  // The card on screen is remembered by draft id, not by position, and the
+  // order is kept while open: an item finishing mid-review joins at the end
+  // instead of swapping the card under your thumb.
+  const router = useRouter();
+  const [order, setOrder] = useState<string[]>([]);
+  const nextOrder = stableOrder(order, rawItems);
+  if (nextOrder !== order) setOrder(nextOrder);
+  const byId = useMemo(() => new Map(rawItems.map((i) => [i.draftId, i])), [rawItems]);
+  const items = useMemo(() => nextOrder.map((id) => byId.get(id)).filter((x): x is ReviewItem => !!x), [nextOrder, byId]);
+  const [curId, setCurId] = useState<string | null>(null);
+  const [openedCount, setOpenedCount] = useState(0);
+  const index = curId ? Math.max(0, items.findIndex((i) => i.draftId === curId)) : items.length;
+  const setIndex = useCallback((f: (i: number) => number) => {
+    const n = f(index);
+    setCurId(n >= 0 && n < items.length ? items[n].draftId : null);
+  }, [index, items]);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const start = useRef<{ x: number; y: number; id: number } | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -55,13 +75,22 @@ export default function ReviewQueue({ open, items, decisions, onDecide, onSavePr
   if (open && !openedFor) {
     setOpenedFor(true);
     setScheduling(false);
-    const first = nextUndecided(items, decisions);
-    setIndex(first === -1 ? items.length : first);
+    const ids = rawItems.map((i) => i.draftId);
+    setOrder(ids);
+    setOpenedCount(ids.length);
+    const first = nextUndecided(rawItems, decisions);
+    setCurId(first === -1 ? null : rawItems[first].draftId);
   } else if (!open && openedFor) {
     setOpenedFor(false);
   }
 
-  const item = index < items.length ? items[index] : null;
+  if (open && curId && !byId.has(curId)) {
+    const n = nextUndecided(items, decisions);
+    setCurId(n === -1 ? null : items[n].draftId);
+  }
+  const item = curId ? byId.get(curId) ?? null : null;
+  const newSinceOpen = Math.max(0, items.length - openedCount);
+  const undecidedLeft = items.filter((i) => !decisions[i.draftId]).length;
   const saved = useMemo(() => (item ? prices[item.draftId] ?? { price: item.price, floor: item.floor ?? null } : null), [item, prices]);
   const priceCheck = checkPriceAndFloor(priceInput, floorInput);
 
@@ -79,7 +108,7 @@ export default function ReviewQueue({ open, items, decisions, onDecide, onSavePr
       const n = nextUndecided(items, decisions, i + 1);
       return n === -1 ? Math.min(i + 1, items.length) : n;
     });
-  }, [items, decisions]);
+  }, [items, decisions, setIndex]);
 
   const decide = useCallback(async (d: Decision) => {
     if (!item) return;
@@ -113,11 +142,11 @@ export default function ReviewQueue({ open, items, decisions, onDecide, onSavePr
       if (!item) return;
       if (e.key === "Enter" || (!inField && e.key === "ArrowRight")) { e.preventDefault(); void decide("approve"); }
       else if (!inField && (e.key === "ArrowLeft" || e.key === "Backspace")) { e.preventDefault(); void decide("hold"); }
-      else if (!inField && (e.key === "e" || e.key === "E")) { e.preventDefault(); window.open(`/drafts/${item.draftId}`, "_blank"); }
+      else if (!inField && (e.key === "e" || e.key === "E")) { e.preventDefault(); if (onEdit) onEdit(item.draftId); else router.push(`/drafts/${item.draftId}`); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, item, decide, onClose]);
+  }, [open, item, decide, onClose, onEdit, router]);
 
   if (!open) return null;
 
@@ -130,7 +159,7 @@ export default function ReviewQueue({ open, items, decisions, onDecide, onSavePr
     <div className="fixed inset-0 flex flex-col" style={{ zIndex: Z.sheet, background: "var(--bg-page)" }} role="dialog" aria-modal="true" aria-label="Review items">
       <div className="flex items-center justify-between gap-2 px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 max-w-xl w-full mx-auto">
         <button type="button" onClick={onClose} className="btn text-sm" aria-label="Close review"><X className="w-4 h-4" /> Close</button>
-        <p className="text-sm font-semibold tabular-nums" aria-live="polite">{Math.min(index + 1, items.length)} / {items.length} · {decided} reviewed</p>
+        <p className="text-sm font-semibold tabular-nums" aria-live="polite">{Math.min(index + 1, items.length)} / {items.length} · {decided} reviewed{newSinceOpen > 0 ? ` · +${newSinceOpen} new` : ""}</p>
         <button type="button" className="btn text-sm" disabled={index === 0} onClick={() => setIndex((i) => Math.max(0, i - 1))} aria-label="Previous item"><ChevronLeft className="w-4 h-4" /></button>
       </div>
 
@@ -168,6 +197,27 @@ export default function ReviewQueue({ open, items, decisions, onDecide, onSavePr
             ) : (
               <div className="w-full aspect-square rounded-xl mb-3" style={{ background: "var(--glass)" }} />
             )}
+            {item.photos && item.photos.length > 1 && (
+              <div className="flex gap-1.5 overflow-x-auto -mt-1 mb-3" aria-label="Photos">
+                {item.photos.map((u, k) => (
+                  <button key={`${u}-${k}`} type="button" disabled={k === 0 || !onSetCover}
+                    onClick={() => onSetCover?.(item.draftId, k)}
+                    aria-label={k === 0 ? "Cover photo" : `Make photo ${k + 1} the cover`}
+                    className="shrink-0 rounded-md overflow-hidden"
+                    style={{ outline: k === 0 ? "2px solid var(--accent)" : undefined }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element -- local preview */}
+                    <img src={u} alt="" draggable={false} className="w-12 h-12 object-cover" />
+                  </button>
+                ))}
+              </div>
+            )}
+            {(item.size || item.condition || item.brand) && (
+              <div className="flex flex-wrap gap-1.5 mb-2" data-testid="review-chips">
+                {[item.brand && `Brand: ${item.brand}`, item.size && `Size: ${item.size}`, item.condition].filter(Boolean).map((c) => (
+                  <span key={c as string} className="text-xs rounded-full px-2 py-0.5" style={{ background: "var(--glass)" }}>{c}</span>
+                ))}
+              </div>
+            )}
             <p className="font-semibold leading-snug">{item.title}</p>
             <TitleCounter title={item.title} className="!text-left" />
             <div className="flex items-center gap-2 mt-1 text-sm">
@@ -197,9 +247,15 @@ export default function ReviewQueue({ open, items, decisions, onDecide, onSavePr
             />
             {priceError && <span className="text-xs mt-1 block" style={{ color: "var(--danger)" }} role="alert">{priceError}</span>}
             <StoreIntroHint className="mt-2" />
-            <Link href={`/drafts/${item.draftId}`} target="_blank" className="text-xs underline mt-3 inline-flex items-center gap-1" style={{ color: "var(--accent)" }}>
-              <Pencil className="w-3 h-3" /> Fix other fields in the editor (E)
-            </Link>
+            {onEdit ? (
+              <button type="button" onClick={() => onEdit(item.draftId)} className="text-xs underline mt-3 inline-flex items-center gap-1 py-1" style={{ color: "var(--accent)" }}>
+                <Pencil className="w-3 h-3" /> Fix other fields (E)
+              </button>
+            ) : (
+              <Link href={`/drafts/${item.draftId}`} className="text-xs underline mt-3 inline-flex items-center gap-1" style={{ color: "var(--accent)" }}>
+                <Pencil className="w-3 h-3" /> Fix other fields in the editor (E)
+              </Link>
+            )}
           </div>
         ) : (
           <div className="card w-full p-6 text-center">
@@ -207,6 +263,11 @@ export default function ReviewQueue({ open, items, decisions, onDecide, onSavePr
             <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
               {toList.length} item{toList.length === 1 ? "" : "s"} ready to list · {items.length - toList.length} held back or still need a look.
             </p>
+            {undecidedLeft > 0 && (
+              <button type="button" className="btn w-full min-h-[44px] mt-3" onClick={() => { const n = nextUndecided(items, decisions); if (n !== -1) setCurId(items[n].draftId); }}>
+                Review {undecidedLeft} more that just finished
+              </button>
+            )}
             {!scheduling ? (
               <>
                 <button type="button" className="btn btn-primary w-full min-h-[48px] mt-4" disabled={!toList.length || listing} onClick={() => onListAll(toList)}>

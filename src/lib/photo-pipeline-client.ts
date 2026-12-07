@@ -17,6 +17,25 @@ export interface ProcessedPhoto {
   params: EnhanceParams;
   score: number;
   hash: string | null;
+  /** Small copy (opts.thumbDim px) made from the same pixels: grid + grouping. */
+  thumb?: Blob | null;
+}
+
+async function smallCopy(src: HTMLCanvasElement, w: number, h: number, dim: number, out: HTMLCanvasElement[]): Promise<Blob | null> {
+  try {
+    const f = fitWithin(w, h, dim);
+    if (!f.width || !f.height) return null;
+    const c = document.createElement("canvas");
+    out.push(c);
+    c.width = f.width;
+    c.height = f.height;
+    const cx = c.getContext("2d");
+    if (!cx) return null;
+    cx.drawImage(src, 0, 0, f.width, f.height);
+    return await toBlob(c, 0.7);
+  } catch {
+    return null; // a thumbnail is a nice-to-have: the full photo still works
+  }
 }
 
 async function decode(file: Blob): Promise<{ src: CanvasImageSource; width: number; height: number; release: () => void }> {
@@ -51,7 +70,7 @@ function toBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
 }
 
 /** One photo from the picker/camera -> a listing-size JPEG Blob (+ original when fixed). */
-export async function processPhoto(file: Blob, opts: { fix: boolean; maxDim?: number; quality?: number } = { fix: true }): Promise<ProcessedPhoto> {
+export async function processPhoto(file: Blob, opts: { fix: boolean; maxDim?: number; quality?: number; thumbDim?: number } = { fix: true }): Promise<ProcessedPhoto> {
   const quality = opts.quality ?? LISTING_JPEG_QUALITY;
   const d = await decode(file);
   const canvases: HTMLCanvasElement[] = [];
@@ -78,12 +97,13 @@ export async function processPhoto(file: Blob, opts: { fix: boolean; maxDim?: nu
       params = NO_CHANGE;
     }
     if (isNoChange(params)) {
-      return { blob: await toBlob(base, quality), original: null, width, height, changed: false, params, score, hash: hashOf(base, width, height) };
+      const [blob, thumb] = await Promise.all([toBlob(base, quality), opts.thumbDim ? smallCopy(base, width, height, opts.thumbDim, canvases) : null]);
+      return { blob, original: null, width, height, changed: false, params, score, hash: hashOf(base, width, height), thumb };
     }
     const fixed = applyToCanvas(base, width, height, params);
     canvases.push(fixed);
-    const [blob, original] = await Promise.all([toBlob(fixed, quality), toBlob(base, quality)]);
-    return { blob, original, width: fixed.width, height: fixed.height, changed: true, params, score, hash: hashOf(fixed, fixed.width, fixed.height) };
+    const [blob, original, thumb] = await Promise.all([toBlob(fixed, quality), toBlob(base, quality), opts.thumbDim ? smallCopy(fixed, fixed.width, fixed.height, opts.thumbDim, canvases) : null]);
+    return { blob, original, width: fixed.width, height: fixed.height, changed: true, params, score, hash: hashOf(fixed, fixed.width, fixed.height), thumb };
   } finally {
     try { d.release(); } catch { /* already released */ }
     for (const c of canvases) c.width = 0; // free canvas memory now, not at GC time
