@@ -79,3 +79,78 @@ export async function reviseListingPrice(listingId: string, price: number, sku?:
   if (accepted(full.body)) return { ok: true, method: "revise" };
   return { ok: false, error: priceErrorMessage(full.body) };
 }
+
+/** eBay takes up to 4 listings in one ReviseInventoryStatus call. */
+export const PRICE_BATCH_MAX = 4;
+
+export function reviseInventoryStatusBatchXml(items: Array<{ listingId: string; price: number }>): string {
+  const body = items.map((i) => `<InventoryStatus><ItemID>${i.listingId}</ItemID><StartPrice>${i.price.toFixed(2)}</StartPrice></InventoryStatus>`).join("");
+  return `<?xml version="1.0" encoding="utf-8"?><ReviseInventoryStatusRequest xmlns="urn:ebay:apis:eBLBaseComponents">${body}</ReviseInventoryStatusRequest>`;
+}
+
+/**
+ * A 4-item call counts only as a clean Success that names every item back and
+ * has no errors at all. A partial result (one item refused, Warning/
+ * PartialFailure) sends each item again on its own, so a failed one is never
+ * reported as changed.
+ */
+export function batchAccepted(xml: string, items: Array<{ listingId: string }>): boolean {
+  if (!/<Ack>Success<\/Ack>/.test(xml) || /<Errors>/.test(xml)) return false;
+  return items.every((i) => xml.includes(`<ItemID>${i.listingId}</ItemID>`));
+}
+
+type Pending = { listingId: string; price: number; sku: string | null; resolve: (r: PriceResult) => void; reject: (e: unknown) => void };
+
+/**
+ * Bulk price drops on the server queue: price changes for the same seller
+ * that arrive together go to eBay 4 per call. If eBay doesn't accept the
+ * whole call, each one goes again on its own (same price again is
+ * harmless), with the usual fallbacks. `run` sets up that seller's eBay
+ * context; `single` is the one-at-a-time path.
+ */
+export function createPriceBatcher(opts: {
+  run: <T>(key: string, fn: () => Promise<T>) => Promise<T>;
+  send?: (xml: string) => Promise<{ body: string }>;
+  single?: (listingId: string, price: number, sku: string | null) => Promise<PriceResult>;
+  waitMs?: number;
+}) {
+  const send = opts.send ?? ((xml: string) => tradingRequest("ReviseInventoryStatus", xml));
+  const single = opts.single ?? ((id: string, price: number, sku: string | null) => reviseListingPrice(id, price, sku));
+  const queues = new Map<string, Pending[]>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  async function flush(key: string) {
+    const t = timers.get(key);
+    if (t) clearTimeout(t);
+    timers.delete(key);
+    const all = queues.get(key) ?? [];
+    queues.delete(key);
+    for (let k = 0; k < all.length; k += PRICE_BATCH_MAX) {
+      const group = all.slice(k, k + PRICE_BATCH_MAX);
+      void opts.run(key, async () => {
+        if (group.length > 1) {
+          const res = await send(reviseInventoryStatusBatchXml(group)).catch(() => null);
+          if (res && batchAccepted(res.body, group)) {
+            for (const g of group) g.resolve({ ok: true, method: "status" });
+            return;
+          }
+        }
+        await Promise.all(group.map((g) => single(g.listingId, g.price, g.sku).then(g.resolve, g.reject)));
+      }).catch((e) => { for (const g of group) g.reject(e); });
+    }
+  }
+
+  return {
+    revise(key: string, listingId: string, price: number, sku: string | null): Promise<PriceResult> {
+      if (!isValidEbayItemId(listingId)) return Promise.resolve({ ok: false, error: "Invalid eBay listing ID" });
+      if (!Number.isFinite(price) || price < MIN_PRICE) return Promise.resolve({ ok: false, error: "Price below eBay's minimum" });
+      return new Promise<PriceResult>((resolve, reject) => {
+        const q = queues.get(key) ?? [];
+        q.push({ listingId, price, sku, resolve, reject });
+        queues.set(key, q);
+        if (q.length >= PRICE_BATCH_MAX) void flush(key);
+        else if (!timers.has(key)) timers.set(key, setTimeout(() => void flush(key), opts.waitMs ?? 40));
+      });
+    },
+  };
+}

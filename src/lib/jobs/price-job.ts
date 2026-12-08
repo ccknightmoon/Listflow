@@ -6,7 +6,8 @@
 import type { Job, Outcome } from "./types";
 import type { EbayConnectionContext } from "@/lib/ebay-request-context";
 import { MIN_PRICE, priceFloor } from "@/lib/price-floor";
-import { floorForNewPrice } from "@/lib/price-autopilot";
+import { floorForNewPrice, floorFromPercent } from "@/lib/price-autopilot";
+import { OFFER_FLOOR_ERROR } from "@/lib/offer-floor-error";
 
 export interface PriceJobInput {
   listingId: string;
@@ -28,6 +29,8 @@ export interface PriceJobDeps {
   /** Keeps the Listflow draft's price in step (best-effort). */
   /** floor: undefined = leave it; a number or null = set it (null = no Best Offer). */
   savePrice(userId: string, draftId: string, price: number, floor?: number | null): Promise<unknown>;
+  /** Save only the Best Offer floor (eBay took a new floor, but not the price). */
+  saveFloor?(userId: string, draftId: string, floor: number | null): Promise<unknown>;
   /** Puts a moved Best Offer floor on eBay (best-effort; absent = skip). */
   reviseFloor?(connection: EbayConnectionContext, listingId: string, floor: number | null): Promise<boolean>;
 }
@@ -64,7 +67,7 @@ export function priceProblem(p: Pick<PriceJobInput, "to" | "minPrice" | "keepAbo
   return null;
 }
 
-const isRate = (msg: string) => /rate limit|\b429\b|too many requests|call usage/i.test(msg);
+const isRate = (msg: string) => /rate limit|\b429\b|too many requests|call usage|usage limit|\b518\b/i.test(msg);
 const isTransient = (msg: string) => /fetch failed|network|timed? ?out|ECONN|ETIMEDOUT|socket hang up|\b50[0-4]\b|temporarily|system error|internal error/i.test(msg);
 
 export async function processPrice(job: Job, deps: PriceJobDeps): Promise<Outcome> {
@@ -79,11 +82,21 @@ export async function processPrice(job: Job, deps: PriceJobDeps): Promise<Outcom
 
   // A floor at or above the new price would auto-decline every offer and can
   // make eBay refuse the price drop: move it first (it's under the old price too).
-  const floor = p.draftId && info?.offerFloor != null && cents(info.offerFloor) >= cents(p.to) ? floorForNewPrice(p.to, p.from ?? null, info.offerFloor, info.costBasis) : undefined;
-  const floorMoved = floor !== undefined && deps.reviseFloor ? (await deps.reviseFloor(connection, p.listingId, floor).catch(() => false)) === true : false;
+  let floor = p.draftId && info?.offerFloor != null && cents(info.offerFloor) >= cents(p.to) ? floorForNewPrice(p.to, p.from ?? null, info.offerFloor, info.costBasis) : undefined;
+  let floorMoved = floor !== undefined && deps.reviseFloor ? (await deps.reviseFloor(connection, p.listingId, floor).catch(() => false)) === true : false;
   let r: { ok: boolean; error?: string };
   try {
     r = await deps.revisePrice(connection, p.listingId, p.to, info?.sku ?? null);
+    // A listing made in the eBay app can carry a floor Listflow never saw:
+    // eBay refuses the drop because of it. Set a floor of 80% of the new price, then retry once.
+    if (!r.ok && !floorMoved && deps.reviseFloor && OFFER_FLOOR_ERROR.test(r.error ?? "")) {
+      const f2 = floorFromPercent(p.to, 80, info?.costBasis ?? null);
+      if ((await deps.reviseFloor(connection, p.listingId, f2).catch(() => false)) === true) {
+        floor = f2;
+        floorMoved = true;
+        r = await deps.revisePrice(connection, p.listingId, p.to, info?.sku ?? null);
+      }
+    }
   } catch (e) {
     const msg = (e as Error)?.message || "Couldn't reach eBay.";
     return { type: "retry", error: msg, rateLimited: isRate(msg) || !!(e as { isRateLimit?: boolean })?.isRateLimit };
@@ -95,6 +108,8 @@ export async function processPrice(job: Job, deps: PriceJobDeps): Promise<Outcom
     }
     return { type: "done", result: shown };
   }
+  // eBay took the new floor but not the price: the draft follows eBay's floor.
+  if (floorMoved && p.draftId && floor !== undefined && deps.saveFloor) await deps.saveFloor(job.user_id, p.draftId, floor).catch(() => null);
   const error = r.error || "eBay didn't accept the price.";
   // eBay busy / limits / network: try again later. Anything else is about the
   // listing itself (retrying won't change it): straight to "needs a look".

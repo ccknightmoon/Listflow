@@ -39,7 +39,7 @@ describe("camera mode (speed plan Phase 3)", () => {
     expect(cam).not.toContain("getUserMedia");
     const page = readFileSync("src/app/batch-upload/page.tsx", "utf8");
     expect(page).toContain("preAnalyzeFinished(idx + 1, photo);");
-    expect(page).toContain("const early = preAnalyzed.current.get(groupKey(groups[i]));");
+    expect(page).toContain("const early = preAnalyzed.current.get(gk);");
     expect(page).toContain("void readCardSku(idx, blob);");
   });
 });

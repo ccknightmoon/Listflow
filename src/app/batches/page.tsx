@@ -8,6 +8,7 @@ import { cancelBatch, fetchBatches, kickJobs, publishReady, retryJob, undoAutoLi
 import { isBatchActive, progressLine } from "@/lib/jobs/summary";
 import type { BatchProgress } from "@/lib/jobs/types";
 import { confirmAction } from "@/lib/confirm";
+import { goBack } from "@/lib/back-nav";
 import { isAutoListJob, itemsFromJobs, statusOf } from "@/lib/jobs/items";
 import ReviewQueue from "@/components/ReviewQueue";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
@@ -47,6 +48,8 @@ function BatchesInner() {
     return list.batches.some(isBatchActive);
   }, [params]);
 
+  // Bumped after an action (e.g. List all Ready) so polling restarts on a batch that was idle.
+  const [pollKick, setPollKick] = useState(0);
   useEffect(() => {
     let stopped = false;
     let timer: number | undefined;
@@ -59,7 +62,7 @@ function BatchesInner() {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [load]);
+  }, [load, pollKick]);
 
   const items = itemsFromJobs(jobs);
   const group = jobs.find((j) => j.kind === "group");
@@ -97,9 +100,8 @@ function BatchesInner() {
     try {
       await fn();
       window.dispatchEvent(new Event("listflow:jobs-started"));
-      await load();
-      // Restart polling in case the batch was idle.
-      window.setTimeout(() => void load(), 3000);
+      // Restart polling (the batch may have been idle): it keeps going while anything runs.
+      setPollKick((k) => k + 1);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -110,7 +112,7 @@ function BatchesInner() {
   return (
     <div className="max-w-3xl mx-auto px-4 py-6 flex flex-col gap-4">
       <div className="flex items-center gap-2">
-        <Link href="/batch-upload" className="p-2 -ml-2" aria-label="Back"><ArrowLeft className="w-5 h-5" /></Link>
+        <button type="button" onClick={() => goBack(router)} className="w-11 h-11 -ml-2 flex items-center justify-center" aria-label="Back"><ArrowLeft className="w-5 h-5" /></button>
         <h1 className="text-xl font-bold">Background batches</h1>
       </div>
 

@@ -17,10 +17,15 @@ export function useSpeedSettings() {
   const [s, setS] = useState<SpeedSettings>(SPEED_DEFAULTS);
   const [msg, setMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // The server switch (AUTO_LIST_ENABLED) must also be on for auto-list to list anything.
+  const [autoListLive, setAutoListLive] = useState(true);
   useEffect(() => {
     fetch("/api/settings/speed")
       .then((r) => (r.ok ? r.json() : null))
-      .then((j) => j?.settings && setS(parseSpeedSettings(j.settings)))
+      .then((j) => {
+        if (j?.settings) setS(parseSpeedSettings(j.settings));
+        if (j && typeof j.autoListLive === "boolean") setAutoListLive(j.autoListLive);
+      })
       .catch(() => {});
   }, []);
   const save = useCallback(async (patch: Partial<SpeedSettings>) => {
@@ -39,7 +44,7 @@ export function useSpeedSettings() {
     if (j?.settings) setS(parseSpeedSettings(j.settings));
     return true;
   }, [s]);
-  return { s, save, msg, saving };
+  return { s, save, msg, saving, autoListLive };
 }
 
 const MODES: Array<{ mode: SkuCardMode; title: string; sub: string }> = [
@@ -84,12 +89,7 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
         )}
       </div>
 
-      <Row
-        title="Start analyzing by itself"
-        sub="When every item has its own SKU card, analysis starts right after you pick the photos (while they upload) — no Group or Analyze taps. Anything unclear still stops so you can check the groups."
-        checked={s.autoStart}
-        onChange={(v) => void onSave({ autoStart: v })}
-      />
+      <p className="text-xs" style={sec}>Auto-list, Start analyzing by itself and Pause all automations are the switches at the top of Settings.</p>
 
       <div className="flex flex-col gap-1">
         <label className="font-medium" htmlFor="floor-pct">Default lowest offer (Best Offer floor)</label>
@@ -103,22 +103,7 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
 
       <BulkFloorCard />
 
-      <Row
-        title="Auto-list Ready items (10-minute Undo)"
-        sub="Items that pass every check AND eBay's own check are listed by themselves after 10 minutes, unless you tap Undo. Off by default — turn on after a batch you've checked by hand."
-        checked={s.autoListReady}
-        onChange={(v) => {
-          if (!v) return void onSave({ autoListReady: false });
-          void confirmAction({ title: "Auto-list Ready items?", message: "Only items that pass every Listflow check and eBay's own check are listed, after a 10-minute window where you can Undo. Anything flagged still waits for you.", confirmLabel: "Turn on" }).then((ok) => ok && onSave({ autoListReady: true }));
-        }}
-      />
 
-      <Row
-        title="Pause all automations"
-        sub="One switch that stops everything that changes eBay by itself: offers to watchers, price drops, relisting, bundle offers, auto-list and bulk floors. Every one of them is also off until you turn it on, never goes under your floor or cost, and shows a preview first (Settings → Automation)."
-        checked={s.automationsPaused}
-        onChange={(v) => void onSave({ automationsPaused: v })}
-      />
 
       <div className="flex flex-col gap-1.5">
         <p className="font-medium">Default cost by item type (optional)</p>
@@ -180,8 +165,8 @@ export default function SpeedSettingsCard({ onSkuModeChange }: { onSkuModeChange
 
 /** The switches a seller flips most, shown at the top of Settings. Same
  *  saved values as the full Listing card (one /api/settings/speed row). */
-export function QuickSwitches({ only }: { only?: "pause" }) {
-  const { s, save, msg } = useSpeedSettings();
+export function QuickSwitches() {
+  const { s, save, msg, autoListLive } = useSpeedSettings();
   const pause = (
     <Row
       title="Pause all automations"
@@ -190,13 +175,12 @@ export function QuickSwitches({ only }: { only?: "pause" }) {
       onChange={(v) => void save({ automationsPaused: v })}
     />
   );
-  if (only === "pause") return <div data-testid="quick-switches">{pause}{msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}</div>;
   return (
     <div className="flex flex-col" data-testid="quick-switches">
       {pause}
       <Row
         title="Auto-list Ready items"
-        sub="Lists checked items after a 10-minute Undo."
+        sub={autoListLive ? "Lists checked items after a 10-minute Undo." : "Switched off on the server for now, so nothing lists by itself even when this is on."}
         checked={s.autoListReady}
         onChange={(v) => {
           if (!v) return void save({ autoListReady: false });

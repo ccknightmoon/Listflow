@@ -3,7 +3,7 @@ import { ebayContext } from "@/lib/ebay-request-context";
 import { fetchEbayIdentity, storeEbayIdentity } from "@/lib/ebay-identity";
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { exchangeCodeForTokens, EBAY_OAUTH_SCOPES_COOKIE, EBAY_OAUTH_STATE_COOKIE, scopeSetFor } from "@/lib/ebay-oauth";
+import { exchangeCodeForTokens, forgetAccessToken, EBAY_OAUTH_SCOPES_COOKIE, EBAY_OAUTH_STATE_COOKIE, scopeSetFor } from "@/lib/ebay-oauth";
 import { isMissingRelation } from "@/lib/db-errors";
 import { encryptToken } from "@/lib/ebay-token-crypto";
 import { requireUser } from "@/lib/auth";
@@ -71,6 +71,8 @@ export async function GET(req: NextRequest) {
         new URL(`/settings?ebay=error&message=${encodeURIComponent(dbError.message)}`, req.url)
       );
     }
+    // The new grant applies right away (a warm server could keep the old token for up to 2 hours).
+    forgetAccessToken(auth.user.id);
 
     // Remember which eBay user this is (for eBay's account-deletion
     // notifications). Best-effort: never blocks connecting.

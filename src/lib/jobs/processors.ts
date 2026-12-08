@@ -37,7 +37,7 @@ import { findDuplicates, type DupRow } from "@/lib/duplicates";
 import { selectAllRows } from "@/lib/db-pages";
 import type { Processor, ProcessorContext } from "./worker";
 import { processPrice, type PriceJobDeps } from "./price-job";
-import { reviseListingFloor, reviseListingPrice } from "@/lib/ebay-price";
+import { createPriceBatcher, reviseListingFloor } from "@/lib/ebay-price";
 import { invalidateListings } from "@/lib/ebay-listings";
 import { backstopDecision, BACKSTOP_RECHECK_MS, type SessionStatus } from "@/lib/batch-session";
 
@@ -90,8 +90,12 @@ export interface ProcessorDeps {
   env?: Record<string, string | undefined>;
 }
 
-const errMsg = (e: unknown) => (e as Error)?.message || "Unexpected error";
-const isRate = (e: unknown) => !!(e as { isRateLimit?: boolean })?.isRateLimit || /rate limit|429|too many requests/i.test(errMsg(e));
+// Bulk price drops: one seller's price jobs that run together go to eBay 4 per call.
+const priceConnections = new Map<string, EbayConnectionContext>();
+const priceBatcher = createPriceBatcher({ run: (key, fn) => ebayContext.run(priceConnections.get(key)!, fn) });
+
+const errMsg = (e: unknown) => (typeof e === "string" ? e : (e as Error)?.message) || "Unexpected error";
+const isRate = (e: unknown) => !!(e as { isRateLimit?: boolean })?.isRateLimit || /rate limit|429|too many requests|call usage|usage limit|\b518\b/i.test(errMsg(e));
 
 export function photoUrlsOf(input: Record<string, unknown>): string[] {
   const raw = Array.isArray(input.photoUrls) ? input.photoUrls : [];
@@ -228,15 +232,8 @@ export async function processPublish(job: Job, _ctx: ProcessorContext, deps: Pro
     // Auto-list (speed plan P1-7/P2): re-check everything after the Undo window.
     const why = await autoListStillOk(job, draftId, deps);
     if (why) return { type: "done", draftId, result: { skipped: why } };
-    try {
-      const check = await deps.publish({ userId: job.user_id, connection }, draftId, { verifyOnly: true });
-      if (!check.json.verified && !check.json.success) {
-        const error = typeof check.json.error === "string" && check.json.error ? check.json.error : "eBay's check didn't pass.";
-        return { type: "dead", error: `Not auto-listed: ${error}` };
-      }
-    } catch (e) {
-      return { type: "retry", error: errMsg(e), rateLimited: isRate(e) };
-    }
+    // No separate eBay check first: publishing runs eBay's own check before
+    // it lists anything, so a failed check still stops it (one call saved).
   }
   let res: { status: number; json: Record<string, unknown> };
   try {
@@ -247,8 +244,11 @@ export async function processPublish(job: Job, _ctx: ProcessorContext, deps: Pro
   }
   const j = res.json;
   if (j.success) return { type: "done", draftId, result: { listingId: j.listingId ?? null, url: j.url ?? null, warning: j.storeCategoryWarning ?? null } };
-  const error = typeof j.error === "string" && j.error ? j.error : `eBay listing failed (HTTP ${res.status}).`;
+  const rawError = typeof j.error === "string" && j.error ? j.error : `eBay listing failed (HTTP ${res.status}).`;
+  const error = job.input.auto === true ? `Not auto-listed: ${rawError}` : rawError;
   if (j.connect || j.reconnect) return { type: "dead", error };
+  // eBay's call limit comes back as a 400 (Trading error 518): wait, don't fail it.
+  if (res.status === 429 || isRate(error)) return { type: "retry", error, rateLimited: true };
   // 4xx = something about the draft (missing price/photo, SKU clash): fix it, don't hammer eBay.
   if (res.status >= 400 && res.status < 500) return { type: "dead", error };
   return { type: "retry", error, rateLimited: isRate(error) };
@@ -388,11 +388,17 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
         const n = (v: unknown) => (v != null && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
         return { costBasis: n(row.cost_basis), offerFloor: n(row.best_offer_floor), sku: typeof row.custom_sku === "string" && row.custom_sku ? row.custom_sku : null };
       },
-      revisePrice: (connection, listingId, price, sku) => ebayContext.run(connection, () => reviseListingPrice(listingId, price, sku)),
+      revisePrice: (connection, listingId, price, sku) => {
+        priceConnections.set(connection.userId, connection);
+        return priceBatcher.revise(connection.userId, listingId, price, sku);
+      },
       reviseFloor: (connection, listingId, floor) => ebayContext.run(connection, () => reviseListingFloor(listingId, floor)),
       async savePrice(userId, draftId, price, floor) {
         invalidateListings(userId);
         return db.from("drafts").update({ suggested_price: price, ...(floor !== undefined ? { best_offer_floor: floor } : {}) }).eq("id", draftId).eq("user_id", userId);
+      },
+      async saveFloor(userId, draftId, floor) {
+        return db.from("drafts").update({ best_offer_floor: floor }).eq("id", draftId).eq("user_id", userId);
       },
     },
     learnedRules: (userId) => loadLearnedRules(db, userId),

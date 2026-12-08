@@ -14,6 +14,7 @@ import { ebayItemUrl } from "@/lib/ebay-links";
 // Inventory → Sold: what sold on eBay in the last 90 days, newest first.
 // Money detail (fees, profit, payouts) stays on the Sales page; this is
 // the item view so every item has a place in Inventory.
+interface FeedSale { listingId: string; title: string; itemTotal: number; qty: number; soldAt: string; thumbnail: string | null }
 interface SoldItem { listingId: string; title: string; total: number; qty: number; soldAt: string; thumbnail: string | null }
 const CACHE_KEY = "inventory:sold";
 const DAYS = 90;
@@ -28,17 +29,42 @@ export default function SoldView() {
   useEffect(() => onEbayChanged((s) => { if (s.sold.length) setRev((r) => r + 1); }), []);
   useEffect(() => {
     let cancelled = false;
-    apiFetch<{ sales?: SoldItem[]; error?: string; connect?: boolean; reconnect?: boolean }>(`/api/ebay/sales?days=${DAYS}`)
+    // Same cached 90-day feed the Sales page uses (server keeps it 3 min per
+    // user), so switching between Sales and Inventory → Sold costs no extra
+    // eBay calls. Cancelled/unpaid sales are already left out there.
+    apiFetch<{ sales?: FeedSale[]; error?: string; connect?: boolean; reconnect?: boolean }>(`/api/ebay/sales/analytics`)
       .then((r) => {
         if (cancelled) return;
         if (r.error) { setError({ message: r.error, connect: r.connect, reconnect: r.reconnect }); return; }
-        const list = [...(r.sales ?? [])].sort((a, b) => Date.parse(b.soldAt) - Date.parse(a.soldAt));
+        const since = Date.now() - DAYS * 86_400_000;
+        const list = (r.sales ?? [])
+          .filter((s) => Date.parse(s.soldAt) >= since)
+          .map((s) => ({ listingId: s.listingId, title: s.title, total: s.itemTotal, qty: s.qty, soldAt: s.soldAt, thumbnail: s.thumbnail }))
+          .sort((a, b) => Date.parse(b.soldAt) - Date.parse(a.soldAt));
         setItems(list);
         setPageCache(CACHE_KEY, list);
       })
       .catch((e) => { if (!cancelled) setError({ message: (e as Error).message }); });
     return () => { cancelled = true; };
   }, [rev]);
+
+  // Photos for sold items with no Listflow draft: looked up lazily, first
+  // screenful only (the route caches them for hours).
+  const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
+  const missingKey = (items ?? []).filter((i) => !i.thumbnail && !(i.listingId in thumbs)).slice(0, 24).map((i) => i.listingId).join(",");
+  useEffect(() => {
+    if (!missingKey) return;
+    let cancelled = false;
+    apiFetch<{ thumbnails?: Record<string, string | null> }>(`/api/ebay/sales/thumbnails?ids=${missingKey}`)
+      .then((r) => {
+        if (cancelled) return;
+        const got: Record<string, string | null> = {};
+        for (const id of missingKey.split(",")) got[id] = r.thumbnails?.[id] ?? null;
+        setThumbs((prev) => ({ ...prev, ...got }));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [missingKey]);
 
   return (
     <main className="relative min-h-screen max-w-md lg:max-w-[1360px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8 pb-8">
@@ -62,9 +88,9 @@ export default function SoldView() {
       <ul className="flex flex-col gap-2 lg:grid lg:grid-cols-2 lg:gap-3">
         {items?.map((i, n) => (
           <li key={`${i.listingId}-${i.soldAt}-${n}`} className="card p-3 flex gap-3 items-center">
-            {i.thumbnail ? (
+            {(i.thumbnail ?? thumbs[i.listingId]) ? (
               // eslint-disable-next-line @next/next/no-img-element -- eBay thumbnail
-              <img src={i.thumbnail} alt="" loading="lazy" decoding="async" className="w-14 h-14 rounded-lg object-cover shrink-0" />
+              <img src={(i.thumbnail ?? thumbs[i.listingId])!} alt="" loading="lazy" decoding="async" className="w-14 h-14 rounded-lg object-cover shrink-0" />
             ) : (
               <div className="w-14 h-14 rounded-lg shrink-0 flex items-center justify-center" style={{ background: "var(--glass)" }}><Shirt className="w-5 h-5 text-[var(--text-tertiary)]" /></div>
             )}

@@ -9,6 +9,7 @@ import { Layers, ChevronRight } from "lucide-react";
 import { loadBatchRecovery, unfinishedCount } from "@/lib/batch-recovery";
 import { fetchLatestSession } from "@/lib/batch-session-client";
 import { pickNewer, type SessionSnapshot } from "@/lib/batch-session";
+import { forgetParkedBatch, readParkedBatch } from "@/lib/parked-batch";
 
 export function unfinishedInSnapshot(s: Partial<SessionSnapshot> | null | undefined): number {
   if (!s || (s.step !== "results" && s.step !== "review")) return 0;
@@ -17,15 +18,26 @@ export function unfinishedInSnapshot(s: Partial<SessionSnapshot> | null | undefi
 
 export default function ContinueBatchCard() {
   const [count, setCount] = useState(0);
+  const [parked, setParked] = useState(0);
   useEffect(() => {
     let off = false;
     void Promise.all([loadBatchRecovery().catch(() => null), fetchLatestSession()]).then(([local, server]) => {
       if (off) return;
+      setParked(readParkedBatch());
       const serverSnap = server ? ({ ...(server.state as SessionSnapshot), savedAt: (server.state as SessionSnapshot).savedAt ?? 0 }) : null;
       setCount(unfinishedInSnapshot(pickNewer<SessionSnapshot | null>(local as SessionSnapshot | null, serverSnap).pick));
     }).catch(() => {});
     return () => { off = true; };
   }, []);
+  if (count <= 0 && parked > 0) {
+    return (
+      <Link href="/inventory?status=draft" onClick={forgetParkedBatch} className="card col-span-2 p-3 flex items-center gap-3 min-h-[52px] lg:col-start-1 lg:col-span-3 lg:row-start-4" data-testid="parked-batch">
+        <Layers className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+        <span className="flex-1 text-sm font-semibold">Earlier batch <span className="font-normal" style={{ color: "var(--text-secondary)" }}>· {parked} item{parked === 1 ? "" : "s"} going into Drafts</span></span>
+        <ChevronRight className="w-4 h-4" />
+      </Link>
+    );
+  }
   if (count <= 0) return null;
   return (
     <Link href="/batch-upload" className="card col-span-2 p-3 flex items-center gap-3 min-h-[52px] lg:col-start-1 lg:col-span-3 lg:row-start-4" data-testid="continue-batch">

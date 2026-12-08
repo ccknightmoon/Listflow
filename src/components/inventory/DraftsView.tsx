@@ -24,7 +24,7 @@ import { formatMoney } from "@/lib/format";
 import { morphNavigate } from "@/lib/view-transition";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
 import { forgetDeleted, readTombstones, rememberDeleted, withoutDeleted } from "@/lib/deleted-drafts";
-import { afterListedOnEbay, readListed, withoutListed } from "@/lib/listed-local";
+import { readListed, withoutListed } from "@/lib/listed-local";
 import UndoBar from "@/components/UndoBar";
 import RecycleBinPanel from "@/components/RecycleBinPanel";
 import DraftsOnEbayPanel from "@/components/DraftsOnEbayPanel";
@@ -84,31 +84,6 @@ function timeAgo(dateStr: string | null): string {
 type SortKey = "newest" | "oldest" | "edited" | "price-desc" | "price-asc";
 type DraftFilter = "all" | "ready" | "needs-photo" | "needs-price";
 
-// Resolves whether an item is heavy / its shipping cost the same way for
-// every id regardless of which page it was loaded on -- falls back to the
-// pre-migration localStorage cache (see drafts/[id]) for a draft saved
-// before is_heavy/shipping_cost were persisted server-side and never
-// re-saved since. Used both for the current page's badges and for bulk
-// "List on eBay", which can include ids selected on a page that isn't the
-// one currently loaded.
-function resolveIsHeavy(id: string, draft: Draft | undefined): boolean {
-  if (draft?.is_heavy != null) return draft.is_heavy;
-  try {
-    return JSON.parse(localStorage.getItem(`heavy-${id}`) ?? "false");
-  } catch {
-    return false;
-  }
-}
-function resolveShippingCost(id: string, draft: Draft | undefined): number | undefined {
-  if (draft?.shipping_cost != null && draft.shipping_cost > 0) return draft.shipping_cost;
-  const saved = localStorage.getItem(`shippingCost-${id}`);
-  if (saved) {
-    const n = parseFloat(saved);
-    if (n > 0) return n;
-  }
-  return undefined;
-}
-
 export default function DraftsView() {
   const embed = useInventoryEmbed();
   // "Done for now" on batch results lands here with a short note.
@@ -141,9 +116,6 @@ export default function DraftsView() {
   const [deleting, setDeleting] = useState(false);
   const [listStatus, setListStatus] = useState<ListStatus>("idle");
   const [listProgress, setListProgress] = useState(0);
-  const [needsEbayConnect, setNeedsEbayConnect] = useState(false);
-  const [needsEbayReconnect, setNeedsEbayReconnect] = useState(false);
-  const [, setHeavyIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortKey>("newest");
   const [filter, setFilter] = useState<DraftFilter>("all");
@@ -275,14 +247,6 @@ export default function DraftsView() {
 
       for (const d of loaded) draftsByIdRef.current[d.id] = d;
 
-      // Prefer the draft's own saved is_heavy/shipping_cost (now persisted
-      // by every save path -- new-listing, batch-upload, and drafts/[id])
-      // over localStorage, which only ever got set by opening this exact
-      // draft in drafts/[id] specifically -- a heavy item saved elsewhere
-      // used to silently list here as non-heavy since heavyIds only ever
-      // came from localStorage before. Still falls back to localStorage for
-      // any draft saved before this migration that hasn't been re-saved yet.
-      setHeavyIds(new Set(loaded.filter((d) => resolveIsHeavy(d.id, d)).map((d) => d.id)));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -487,104 +451,41 @@ export default function DraftsView() {
     if (ids.length === 0) return;
 
     // Cross-page safe: every selectable id was rendered on some page at
-    // some point, so it's guaranteed to be in draftsByIdRef even if that
-    // page isn't the one currently loaded into `drafts`.
-    const noPriceCount = ids.filter((id) => !draftsByIdRef.current[id]?.suggested_price).length;
-    if (noPriceCount > 0) {
-      if (!(await confirmAction({ title: `${noPriceCount} item${noPriceCount !== 1 ? "s have" : " has"} no price`, message: "eBay will reject listings without a price. List the rest anyway?", confirmLabel: "List anyway" }))) return;
+    // some point, so it's in draftsByIdRef even if that page isn't loaded.
+    // Drafts eBay would refuse (no price, no photo, bad floor...) stay put
+    // with a note instead of failing on eBay.
+    const blocked: string[] = [];
+    const ok: Draft[] = [];
+    for (const id of ids) {
+      const d = draftsByIdRef.current[id];
+      if (!d) continue;
+      if (draftFixes(d).length) blocked.push(d.title ?? "Untitled");
+      else ok.push(d);
+    }
+    if (!ok.length) {
+      setError(`None of those can list yet: ${blocked.slice(0, 3).map((t) => `"${t}"`).join(", ")}${blocked.length > 3 ? ` (+${blocked.length - 3} more)` : ""} need a price, photo or other fix first.`);
+      return;
     }
 
+    // Same path as the swipe "List": handed to the server queue, which keeps
+    // going with the app closed; the tray at the bottom follows each one.
     setListStatus("listing");
     setListProgress(0);
-    // Track every failure individually — previously each new failure
-    // overwrote the last, so only the final item's error survived even
-    // though several items could fail independently in the same batch.
-    const failures: { title: string; error: string }[] = [];
-    let successCount = 0;
-    const listedIds: string[] = [];
-    let doneCount = 0;
-
-    // A couple of listings at a time instead of strictly one at a time with
-    // an artificial 1s pause between each — same LISTING_CONCURRENCY=2
-    // pattern already proven out in batch-upload's own bulk-listing flow
-    // (handleListAllOnEbay), which hits this exact same /api/ebay/list
-    // endpoint. A single listing is already several sequential eBay calls
-    // internally (SKU cleanup, upsert, offer create/update, publish), so 2
-    // concurrent listings roughly doubles real throughput without stacking
-    // too much simultaneous load on eBay's Trading/Inventory APIs.
-    const LISTING_CONCURRENCY = 2;
-    let cursor = 0;
-
-    async function worker() {
-      while (cursor < ids.length) {
-        const i = cursor++;
-        const id = ids[i];
-        const draftInfo = draftsByIdRef.current[id];
-        const draftTitle = draftInfo?.title ?? `Item ${i + 1}`;
-        const isHeavyItem = resolveIsHeavy(id, draftInfo);
-        try {
-          const data = await apiFetch<{ connect?: boolean; reconnect?: boolean; error?: string }>("/api/ebay/list", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              draftId: id,
-              shippingMode: "calculated", // calculated-only; the server enforces this too
-              isHeavy: isHeavyItem,
-              shippingCost: resolveShippingCost(id, draftInfo),
-            }),
-          });
-          if (data.error) {
-            if (data.connect) setNeedsEbayConnect(true);
-            if (data.reconnect) setNeedsEbayReconnect(true);
-            failures.push({ title: draftTitle, error: data.error ?? "Unknown error" });
-          } else {
-            successCount++;
-            listedIds.push(id);
-            // Off the screen right away; the reload below confirms it.
-            setDrafts((prev) => prev.filter((d) => d.id !== id));
-          }
-        } catch {
-          failures.push({ title: draftTitle, error: "Network error" });
-        }
-        doneCount++;
-        setListProgress(doneCount);
-      }
+    let n = 0;
+    for (const d of ok) {
+      await publishInBackground({ draftId: d.id, title: d.title ?? "Untitled", thumbnail: d.thumbnail_url });
+      setListProgress(++n);
     }
-
-    await Promise.all(
-      Array.from({ length: Math.min(LISTING_CONCURRENCY, ids.length) }, () => worker())
-    );
-
-    // "Listed!" now only ever means every selected item actually listed —
-    // a batch with any failures shows exactly which items failed and why,
-    // instead of a blanket success message.
-    if (failures.length > 0) {
-      const summary = failures.length === ids.length
-        ? `All ${failures.length} item${failures.length !== 1 ? "s" : ""} failed to list.`
-        : `${successCount} listed, ${failures.length} failed.`;
-      const detail = failures.slice(0, 5).map((f) => `"${f.title}": ${f.error}`).join("  •  ");
-      setError(`${summary} ${detail}${failures.length > 5 ? ` (+${failures.length - 5} more)` : ""}`);
-    } else {
-      setError(null);
-    }
-
+    setError(blocked.length
+      ? `Sent ${ok.length} to list. ${blocked.length} need a fix first: ${blocked.slice(0, 3).map((t) => `"${t}"`).join(", ")}${blocked.length > 3 ? ` (+${blocked.length - 3} more)` : ""}.`
+      : null);
     setListStatus("done");
-    if (listedIds.length) afterListedOnEbay(listedIds);
-    else window.dispatchEvent(new Event("listflow:counts-changed"));
-    await loadDrafts();
-    loadNoPriceTotal();
-    setTimeout(() => {
-      setListStatus("idle");
-      setListProgress(0);
-      // Only clear the selection when every item listed — on any failure,
-      // the whole selection (including any items that did succeed) stays
-      // put so the failures are still visible for a retry, matching the
-      // list's original behavior.
-      if (failures.length === 0) {
-        setSelected(new Set());
-      }
-      if (successCount > 0 && failures.length === 0) router.push("/inventory?status=live");
-    }, failures.length > 0 ? 4000 : 1500);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const d of ok) next.delete(d.id);
+      return next;
+    });
+    setTimeout(() => { setListStatus("idle"); setListProgress(0); }, 1500);
   }
 
   const allSelected = drafts.length > 0 && drafts.every((d) => selected.has(d.id));
@@ -701,8 +602,6 @@ export default function DraftsView() {
           error ? (
             <>
               {error}
-              {needsEbayConnect && <a href="/api/ebay/connect" className="underline ml-2 font-medium">Connect eBay →</a>}
-              {needsEbayReconnect && <a href="/api/ebay/connect" className="underline ml-2 font-medium">Reconnect eBay →</a>}
             </>
           ) : null
         }
@@ -955,9 +854,9 @@ export default function DraftsView() {
                 <Upload className="w-4 h-4" />
               )}
               {listStatus === "listing"
-                ? `Listing ${listProgress}/${selected.size}...`
+                ? `Sending ${listProgress}/${selected.size}...`
                 : listStatus === "done"
-                ? "Listed!"
+                ? "Sent — follow it below"
                 : `List on eBay (${selected.size})`}
             </button>
           </div>

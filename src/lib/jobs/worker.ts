@@ -18,7 +18,7 @@ export const POOLS: Omit<ClaimOptions, "leaseSeconds">[] = [
   { kinds: ["group", "analyze"], limit: 6, perUserLimit: 6 },
   { kinds: ["publish"], limit: 4, perUserLimit: 2 },
   // Bulk price changes (Dec 2026): small price-only eBay calls.
-  { kinds: ["price"], limit: 6, perUserLimit: 4 },
+  { kinds: ["price"], limit: 8, perUserLimit: 8 }, // 8 = two eBay calls of 4 (ebay-price.ts createPriceBatcher)
 ];
 /** Longer than Vercel's 60 s limit, so an expired lease means the worker really died. */
 export const LEASE_SECONDS = 90;

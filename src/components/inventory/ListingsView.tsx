@@ -36,6 +36,9 @@ const STORE_CACHE_KEY = "store:listings";
 
 type SortKey = "newest" | "oldest" | "price-asc" | "price-desc";
 
+/** Rows drawn at a time in the phone list. */
+const ROW_PAGE = 100;
+
 function timeAgo(dateStr: string | null): string {
   if (!dateStr) return "";
   const d = Math.floor((Date.now() - new Date(dateStr).getTime()) / 86400000);
@@ -583,6 +586,19 @@ export default function ListingsView() {
       return sort === "price-asc" ? pa - pb : pb - pa;
     });
   }, [filtered, sort]);
+  // Phone list: draw 100 rows, more as you scroll (1,000+ rows at once made Live slow to open).
+  const [shown, setShown] = useState({ n: ROW_PAGE, for: sorted });
+  const shownCount = shown.for === sorted ? shown.n : ROW_PAGE;
+  if (shown.for !== sorted && shown.n !== ROW_PAGE) setShown({ n: ROW_PAGE, for: sorted });
+  const [moreRef, setMoreRef] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!moreRef || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) setShown((cur) => ({ n: (cur.for === sorted ? cur.n : ROW_PAGE) + ROW_PAGE, for: sorted }));
+    }, { rootMargin: "800px" });
+    io.observe(moreRef);
+    return () => io.disconnect();
+  }, [moreRef, sorted]);
 
   // Extra bottom clearance while the bulk-price bar is floating above
   // BottomNav (bottom-20, plus its own card height) — pb-24 alone isn't
@@ -993,7 +1009,7 @@ export default function ListingsView() {
 
       {!loading && sorted.length > 0 && !isDesktop && (
         <div className="flex flex-col gap-2">
-          {sorted.map((l, rowIndex) => (
+          {sorted.slice(0, shownCount).map((l, rowIndex) => (
             <SwipeRow
               key={l.listingId}
               actions={
@@ -1190,6 +1206,13 @@ export default function ListingsView() {
             </div>
             </SwipeRow>
           ))}
+          {shownCount < sorted.length && (
+            <div ref={setMoreRef} className="py-3 text-center">
+              <button type="button" className="btn text-xs min-h-[44px] px-4" onClick={() => setShown({ n: shownCount + ROW_PAGE, for: sorted })}>
+                Show more ({(sorted.length - shownCount).toLocaleString("en-US")} left)
+              </button>
+            </div>
+          )}
         </div>
       )}
 

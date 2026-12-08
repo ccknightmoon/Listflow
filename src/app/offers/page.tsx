@@ -247,7 +247,7 @@ export default function OffersPage() {
 
       {!loading && !error && !loadFailed && truncated && (
         <p className="text-[11px] text-[var(--text-tertiary)] mb-3 leading-relaxed">
-          Checked the first {listingsChecked} active listings for offers -- you have more than that, so a few of your newest ones weren&apos;t checked this time.
+          Partial list: eBay only let us check your first {listingsChecked} active listings this time, so some offers may be missing. Tap refresh in a minute to try again.
         </p>
       )}
 

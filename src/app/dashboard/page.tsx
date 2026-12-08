@@ -9,7 +9,8 @@ import ContinueBatchCard from "@/components/ContinueBatchCard";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import { getPublishQueue, type PublishItem } from "@/lib/publish-queue";
 import Link from "next/link";
-import { Camera, ImagePlus, TrendingUp, ListChecks, Truck, Tag, MessageCircle, UserRound } from "lucide-react";
+import { Camera, ImagePlus, TrendingUp, ListChecks, Truck, Tag, MessageCircle, UserRound, Briefcase } from "lucide-react";
+import { hasRecentServerWork } from "@/lib/jobs/client";
 import { useRouter } from "next/navigation";
 import { setPendingPhotos } from "@/lib/pending-photos";
 import MorphLink from "@/components/MorphLink";
@@ -120,6 +121,10 @@ export default function DashboardPage() {
   const [stats, setStats] = useState<Stats | null>(() => getPageCache<Stats>(STATS_CACHE_KEY) ?? null);
   const [statsLoaded, setStatsLoaded] = useState(() => getPageCache<Stats>(STATS_CACHE_KEY) !== undefined);
   const [shipCount, setShipCount] = useState<number | null>(() => getPageCache<number>(SHIP_COUNT_CACHE_KEY) ?? null);
+  // Read after mount (localStorage), so server and first client render match.
+  const [showBatches, setShowBatches] = useState(false);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- one localStorage read after hydration
+  useEffect(() => { setShowBatches(hasRecentServerWork()); }, []);
   const [displayName, setDisplayName] = useState<string | null>(() => getPageCache<string>(DISPLAY_NAME_CACHE_KEY) ?? null);
   const [eyebrow, setEyebrow] = useState("Welcome back");
   // Backs the hero tile's trend sparkline — null until loaded (or if it
@@ -441,7 +446,13 @@ export default function DashboardPage() {
           <ActionTile href="/ship" icon={Truck} title="To ship" delay="d5" />
           <ActionTile href="/offers" icon={Tag} title="Offers" delay="d6" />
           <ActionTile href="/messages" icon={MessageCircle} title="Messages" delay="d6" />
-          <ActionTile href="/batches" viewTransitionName="batch-panel" icon={ListChecks} title="Batches" delay="d6" />
+          {/* Batches only matters once the server has had work from this
+              device; until then the slot goes to Business. */}
+          {showBatches ? (
+            <ActionTile href="/batches" viewTransitionName="batch-panel" icon={ListChecks} title="Batches" delay="d6" />
+          ) : (
+            <ActionTile href="/business" icon={Briefcase} title="Business" delay="d6" />
+          )}
         </div>
 
         <div className="col-span-2 lg:col-start-9 lg:col-span-4 lg:row-start-1 lg:row-span-3 lg:self-start">

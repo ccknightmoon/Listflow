@@ -40,7 +40,7 @@ describe("title character counter (x/80)", () => {
   });
   it("every title box has the counter and blocks typing past 80", () => {
     const read = (f: string) => readFileSync(f, "utf8");
-    for (const f of ["src/app/drafts/[id]/page.tsx", "src/app/new-listing/page.tsx", "src/app/batch-upload/page.tsx"]) {
+    for (const f of ["src/app/drafts/[id]/page.tsx", "src/app/batch-upload/page.tsx"]) {
       const src = read(f);
       expect(src, f).toContain("<TitleCounter");
       expect(src, f).toMatch(/maxLength=\{80\}/);

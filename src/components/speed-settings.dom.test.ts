@@ -13,7 +13,7 @@ const confirm = vi.hoisted(() => {
 vi.mock("@/lib/confirm", () => ({ confirmAction: vi.fn(async () => confirm.answer), registerConfirmHost: vi.fn() }));
 vi.mock("@/components/BulkFloorCard", () => ({ default: () => null }));
 
-import SpeedSettingsCard from "./SpeedSettings";
+import { QuickSwitches } from "./SpeedSettings";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -45,9 +45,9 @@ const sw = (title: RegExp) => {
 };
 async function flush() { for (let i = 0; i < 5; i++) await act(async () => { await new Promise((r) => setTimeout(r, 5)); }); }
 
-describe("Settings -> Listing speed (DOM)", () => {
+describe("Settings -> Quick switches (DOM)", () => {
   it("defaults: auto-list OFF, pause OFF, auto-start ON", async () => {
-    act(() => root.render(createElement(SpeedSettingsCard)));
+    act(() => root.render(createElement(QuickSwitches)));
     await flush();
     expect(sw(/Auto-list Ready items/)?.getAttribute("aria-checked")).toBe("false");
     expect(sw(/Pause all automations/)?.getAttribute("aria-checked")).toBe("false");
@@ -55,7 +55,7 @@ describe("Settings -> Listing speed (DOM)", () => {
   });
 
   it("auto-list asks first; 'no' sends nothing, 'yes' sends only autoListReady", async () => {
-    act(() => root.render(createElement(SpeedSettingsCard)));
+    act(() => root.render(createElement(QuickSwitches)));
     await flush();
     confirm.answer = false;
     await act(async () => sw(/Auto-list Ready items/)!.click());
@@ -68,7 +68,7 @@ describe("Settings -> Listing speed (DOM)", () => {
   });
 
   it("pause all sends only automationsPaused; a failed save flips the switch back", async () => {
-    act(() => root.render(createElement(SpeedSettingsCard)));
+    act(() => root.render(createElement(QuickSwitches)));
     await flush();
     fail = true;
     await act(async () => sw(/Pause all automations/)!.click());

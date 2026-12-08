@@ -32,7 +32,33 @@ export interface JobRow {
   run_after?: string;
 }
 
+// Speed: the app-open sweep (/api/jobs/kick + /api/jobs) only matters when
+// this device has handed work to the server lately. Remember when it last
+// did; otherwise sweep at most every few hours as a safety net.
+const JOBS_AT_KEY = "listflow:jobs-at";
+const SWEEP_AT_KEY = "listflow:sweep-at";
+const RECENT_JOBS_MS = 24 * 60 * 60_000;
+const SAFETY_SWEEP_MS = 6 * 60 * 60_000;
+function readTs(key: string): number {
+  try { return Number(localStorage.getItem(key)) || 0; } catch { return 0; }
+}
+export function markJobsStarted(now = Date.now()) {
+  try { localStorage.setItem(JOBS_AT_KEY, String(now)); } catch { /* private mode */ }
+}
+export function markSwept(now = Date.now()) {
+  try { localStorage.setItem(SWEEP_AT_KEY, String(now)); } catch { /* private mode */ }
+}
+/** Has this device handed work to the server queue in the last `days`? */
+export function hasRecentServerWork(days = 14, now = Date.now()): boolean {
+  return now - readTs(JOBS_AT_KEY) < days * 86_400_000;
+}
+/** Should opening the app check the server queue? */
+export function shouldSweepOnOpen(now = Date.now()): boolean {
+  return now - readTs(JOBS_AT_KEY) < RECENT_JOBS_MS || now - readTs(SWEEP_AT_KEY) > SAFETY_SWEEP_MS;
+}
+
 async function post(path: string, body: unknown) {
+  if (path.startsWith("/api/jobs/") && path !== "/api/jobs/kick") markJobsStarted();
   const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error || `Request failed (${res.status})`);
@@ -67,6 +93,7 @@ export function beaconChunks<T>(items: T[], wrap: (chunk: T[]) => string, max = 
   return out;
 }
 export function beaconEnqueue(batchId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }[]): string[] {
+  markJobsStarted();
   if (!items.length) return [];
   const sent: string[] = [];
   let fetchBudget = BEACON_MAX_BYTES; // keepalive fetches share one 64 KB budget per page

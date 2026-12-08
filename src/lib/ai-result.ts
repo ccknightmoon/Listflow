@@ -5,7 +5,7 @@ import { titleIssues } from "@/lib/seo-title";
 // Shape of a single item's AI vision analysis, as returned by
 // /api/analyze-item and /api/analyze-batch (see src/lib/vision-prompt.ts for
 // the prompt that produces it). Previously duplicated near-identically in
-// new-listing/page.tsx and batch-upload/page.tsx.
+// batch-upload/page.tsx and the draft editor.
 export interface AiResult {
   /** "AI learns your history" (release/v3): e.g. "You've listed 4 like this before (2 sold), typical $32.00." */
   historyHint?: string;

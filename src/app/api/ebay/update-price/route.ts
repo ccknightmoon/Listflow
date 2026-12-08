@@ -6,7 +6,8 @@ import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { MIN_PRICE, priceFloor } from "@/lib/price-floor";
 import { reviseListingFloor, reviseListingPrice } from "@/lib/ebay-price";
-import { floorForNewPrice } from "@/lib/price-autopilot";
+import { floorForNewPrice, floorFromPercent } from "@/lib/price-autopilot";
+import { OFFER_FLOOR_ERROR } from "@/lib/offer-floor-error";
 
 export const runtime = "nodejs";
 
@@ -85,10 +86,19 @@ export async function POST(req: NextRequest) {
     const wantFloor = offerFloor != null && Math.round(offerFloor * 100) >= Math.round(numPrice * 100)
       ? floorForNewPrice(numPrice, oldPrice, offerFloor, costBasis)
       : undefined;
-    const movedFloor = wantFloor !== undefined && (await reviseListingFloor(String(listingId), wantFloor)) ? wantFloor : undefined;
+    let movedFloor = wantFloor !== undefined && (await reviseListingFloor(String(listingId), wantFloor)) ? wantFloor : undefined;
 
     // Price-only change (no re-check of item specifics); see ebay-price.ts.
-    const result = await reviseListingPrice(String(listingId), numPrice, sku);
+    let result = await reviseListingPrice(String(listingId), numPrice, sku);
+    // A listing made in the eBay app can carry a floor Listflow never saw:
+    // eBay refuses the drop because of it. Set a floor of 80% of the new price, then retry once.
+    if (!result.ok && movedFloor === undefined && OFFER_FLOOR_ERROR.test(result.error ?? "")) {
+      const f2 = floorFromPercent(numPrice, 80, costBasis);
+      if (await reviseListingFloor(String(listingId), f2)) {
+        movedFloor = f2;
+        result = await reviseListingPrice(String(listingId), numPrice, sku);
+      }
+    }
     if (!result.ok) {
       if (movedFloor !== undefined && draftId) await supabase.from("drafts").update({ best_offer_floor: movedFloor }).eq("id", draftId).eq("user_id", auth.user.id);
       return NextResponse.json({ error: result.error ?? "eBay update failed" }, { status: 400 });

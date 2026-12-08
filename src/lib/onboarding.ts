@@ -13,10 +13,10 @@ export interface OnboardingStep { id: string; title: string; detail: string; hre
 export function onboardingSteps(f: OnboardingFacts): OnboardingStep[] {
   return [
     { id: "connect", title: "Connect your eBay account", detail: "One tap; you approve it on eBay's own page.", href: "/api/ebay/connect", done: f.ebayConnected },
-    { id: "policies", title: "Pick your shipping and return policies", detail: "Listflow uses your own eBay Business Policies.", href: "/settings", done: f.policiesPicked },
+    { id: "policies", title: "Pick your shipping and return policies", detail: "Listflow uses your own eBay Business Policies.", href: "/settings?s=ebay", done: f.policiesPicked },
     { id: "first-draft", title: "Photograph your first item", detail: "Batch camera: shoot, tap Next item, repeat.", href: "/batch-upload", done: f.draftCount > 0 || f.listedCount > 0 },
     { id: "first-listing", title: "List it on eBay", detail: "Review what the AI filled in, then List.", href: "/inventory?status=draft", done: f.listedCount > 0 },
-    { id: "intro", title: "Add your store intro (optional)", detail: "A welcome line on top of every listing.", href: "/settings", done: f.storeIntroSet, optional: true },
+    { id: "intro", title: "Add your store intro (optional)", detail: "A welcome line on top of every listing.", href: "/settings?s=listing", done: f.storeIntroSet, optional: true },
   ];
 }
 

@@ -107,3 +107,37 @@ describe("tray rows for server price runs", () => {
     expect(d.savePrice).toHaveBeenCalledWith("u1", "d1", 20, undefined);
   });
 });
+
+describe("price jobs: Best Offer floor eBay knows but Listflow doesn't (Dec 8 review)", () => {
+  it("eBay refuses for the floor -> sets 80% of the new price, retries once, saves it", async () => {
+    const reviseFloor = vi.fn(async () => true);
+    const saveFloor = vi.fn(async () => null);
+    const revisePrice = vi.fn()
+      .mockResolvedValueOnce({ ok: false, error: "The Best Offer auto-decline price must be less than the Buy It Now price." })
+      .mockResolvedValueOnce({ ok: true });
+    const d = deps({ draftPriceInfo: async () => ({ costBasis: null, offerFloor: null, sku: null }), reviseFloor, saveFloor, revisePrice });
+    const out = await processPrice(job({ ...base, to: 20, minPrice: null, keepAboveOfferFloor: false }), d);
+    expect(out.type).toBe("done");
+    expect(reviseFloor).toHaveBeenCalledWith(conn, "123456789012", 15.99);
+    expect(revisePrice).toHaveBeenCalledTimes(2);
+    expect(d.savePrice).toHaveBeenCalledWith("u1", "d1", 20, 15.99);
+  });
+  it("floor moved on eBay but the price then failed -> the draft still learns the new floor", async () => {
+    const reviseFloor = vi.fn(async () => true);
+    const saveFloor = vi.fn(async () => null);
+    const d = deps({
+      draftPriceInfo: async () => ({ costBasis: null, offerFloor: 24, sku: null }),
+      reviseFloor, saveFloor,
+      revisePrice: async () => ({ ok: false, error: '"Regular" is not a valid Size Type' }),
+    });
+    const out = await processPrice(job({ ...base, to: 20, minPrice: null, keepAboveOfferFloor: false }), d);
+    expect(out.type).toBe("dead");
+    expect(saveFloor).toHaveBeenCalledWith("u1", "d1", 15.99);
+    expect(d.savePrice).not.toHaveBeenCalled();
+  });
+  it("'usage limit' / 518 count as eBay's call limit", async () => {
+    const out = await processPrice(job(base), deps({ revisePrice: async () => ({ ok: false, error: "Error 518: usage limit exceeded" }) }));
+    expect(out).toMatchObject({ type: "retry", rateLimited: true });
+  });
+});
+

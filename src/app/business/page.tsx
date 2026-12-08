@@ -17,8 +17,8 @@ const TABS = [{ id: "week", label: "This week" }, { id: "hauls", label: "Hauls &
 type TabId = (typeof TABS)[number]["id"];
 
 export default function BusinessPage() {
-  const [tab, setTab] = useState<TabId>("hauls");
-  // Deep link (Home's "Aging: N listings live 30+ days" -> ?tab=aging).
+  const [tab, setTab] = useState<TabId>("week");
+  // Deep link: /business?tab=<id> opens that tab.
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- read the URL once on arrival

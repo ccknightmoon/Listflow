@@ -176,6 +176,13 @@ export async function exchangeCodeForTokens(code: string) {
 // (set up by requireEbayConnection() + ebayContext.run() in each route),
 // not a shared env var.
 const tokenCacheByUser = new Map<string, { token: string; expires: number }>();
+/** A fallback token (base permissions only) is reused for this long, then the full set is tried again. */
+const NARROWED_TOKEN_TTL_MS = 5 * 60_000 + 60_000;
+
+/** After a (re)connect: drop this user's cached token so the new grant is used right away. */
+export function forgetAccessToken(userId: string) {
+  tokenCacheByUser.delete(userId);
+}
 
 // The SKU-cleanup loop in list/route.ts and delist/route.ts now fires its
 // per-SKU deletes with Promise.all instead of one at a time (see those
@@ -214,11 +221,18 @@ export async function getAccessToken(): Promise<string> {
       const wanted = scopesForRefresh(ctx.grantedScopes);
       let data = await refresh(wanted);
       // Safety net: if the extra permissions are ever refused, fall back to
-      // the original set so the connection keeps working.
-      if (!data.access_token && wanted !== EBAY_SCOPES) data = await refresh(EBAY_SCOPES);
+      // the original set so the connection keeps working -- but only for a
+      // few minutes, so a passing eBay hiccup doesn't leave features that
+      // need the extra permissions failing for the token's full 2 hours.
+      let narrowed = false;
+      if (!data.access_token && wanted !== EBAY_SCOPES) {
+        console.error("eBay token refresh with all permissions failed:", data.error, data.error_description);
+        data = await refresh(EBAY_SCOPES);
+        narrowed = true;
+      }
       if (!data.access_token) throw new Error(data.error_description ?? "Token refresh failed");
 
-      const ttlMs = (data.expires_in ?? 7200) * 1000;
+      const ttlMs = narrowed ? NARROWED_TOKEN_TTL_MS : (data.expires_in ?? 7200) * 1000;
       tokenCacheByUser.set(ctx.userId, { token: data.access_token, expires: Date.now() + ttlMs });
       return data.access_token;
     } finally {

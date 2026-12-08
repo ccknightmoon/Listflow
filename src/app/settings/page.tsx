@@ -94,7 +94,7 @@ export default function SettingsPage() {
   useEffect(() => {
     const fromUrl = () => {
       const q = new URLSearchParams(window.location.search).get("s");
-      if (window.location.hash === "#app-health") return "help" as GroupId;
+      if (window.location.hash === "#app-health") return "health" as GroupId;
       return GROUPS.some((g) => g.id === q) ? (q as GroupId) : null;
     };
     setGroup((cur) => cur ?? fromUrl());
@@ -1030,7 +1030,7 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d7"
-        group="alerts" title="Fee estimate"
+        group="alerts" title="Backup fee estimate"
         description={`Used only when eBay hasn't reported a sale's real fee. Standard is ${EBAY_STANDARD_FEE_PERCENT}% plus the per-order fee; enter your own rate if yours differs.`}
         icon={DollarSign}
       >
@@ -1157,9 +1157,6 @@ export default function SettingsPage() {
       </SettingsSection>
 
       <SettingsSection delay="d8" group="automation" title="Automation" description="Things Listflow can do for you on a schedule. All off until you turn them on." icon={Sparkles}>
-        <div className="mb-3 pb-1 border-b" style={{ borderColor: "var(--glass-line)" }}>
-          <QuickSwitches only="pause" />
-        </div>
         <AutomationSettings />
         <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
           <SmartRelistSettings />

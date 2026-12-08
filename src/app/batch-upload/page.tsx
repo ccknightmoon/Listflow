@@ -90,6 +90,7 @@ import { attentionFields, autoListGate, countdown } from "@/lib/auto-list";
 import { AUTO_LIST_DELAY_MS } from "@/lib/speed-settings";
 import { parseMoneyText } from "@/lib/offer-floor";
 import { trackServerPublish, type ServerPublishState } from "@/lib/server-publish-track";
+import { rememberParkedBatch } from "@/lib/parked-batch";
 
 interface SlotImage {
   /**
@@ -236,8 +237,12 @@ const ANALYSIS_CONCURRENCY = 6;
 const RETRY_CONCURRENCY = 3;
 /** Group review still for this long -> analysis starts in the background. */
 const REVIEW_PREANALYZE_DELAY_MS = 2000;
+/** Groups analysed early while you check them (the rest wait for Analyze). */
+const REVIEW_PREANALYZE_MAX = 4;
 /** Review edits are written to the draft this long after the last change. */
 const EDIT_SYNC_MS = 2000;
+/** Background saves that keep failing stop after this many tries (Retry still works). */
+const SAVE_RETRY_LIMIT = 5;
 /** Price lookups at once (eBay Browse API limits). */
 const PRICING_CONCURRENCY = 3;
 const ANALYSIS_RATE_LIMIT_RETRIES = 2;
@@ -357,6 +362,8 @@ export default function BatchUploadPage() {
   useEffect(() => { groupsRef.current = groups; }, [groups]);
   // SKU read from each item's card, by photo (survives merges/reorders in review).
   const skuByPhoto = useRef<Record<number, string>>({});
+  // Last SKU-card search (which photos, what it found), so a second Group tap doesn't repeat it.
+  const markerSearch = useRef<{ key: string; markers: { index: number; code: string }[] } | null>(null);
   // Full-screen photo viewer (tap any photo).
   const [viewer, setViewer] = useState<{ photos: string[]; index: number } | null>(null);
   const openViewer = (list: string[], index: number) => { if (list.length) setViewer({ photos: list, index: Math.max(0, Math.min(index, list.length - 1)) }); };
@@ -381,7 +388,8 @@ export default function BatchUploadPage() {
   const [dupDismissed, setDupDismissed] = useState<Record<number, boolean>>({});
   const dupChecked = useRef<Record<number, string>>({});
   useEffect(() => {
-    results.forEach((r, i) => {
+    // Waits for a 1 s pause so typing a title doesn't send a check per letter.
+    const t = window.setTimeout(() => results.forEach((r, i) => {
       if (!r?.suggestedTitle) return;
       const cover = groups[i]?.[0];
       const hash = cover !== undefined ? photosForRetry.current[cover]?.hash ?? null : null;
@@ -399,7 +407,8 @@ export default function BatchUploadPage() {
           setDupMatches((p) => ({ ...p, [i]: j?.matches ?? [] }));
         })
         .catch(() => {});
-    });
+    }), 1000);
+    return () => window.clearTimeout(t);
   }, [results, groups, draftIds]);
   const [listMissingAspects, setListMissingAspects] = useState<Record<number, string[]>>({});
   const [listStoreCategoryWarnings, setListStoreCategoryWarnings] = useState<Record<number, string>>({});
@@ -411,7 +420,7 @@ export default function BatchUploadPage() {
   // Public eBay item URL per listed item, straight from /api/ebay/list's
   // existing `url` field — lets the "eBay wants these fields" warning below
   // link directly to that specific listing instead of leaving the seller to
-  // go find it themselves. Same pattern as new-listing/page.tsx.
+  // go find it themselves. (Same pattern the old single-item page used.)
   const [listedUrls, setListedUrls] = useState<Record<number, string>>({});
   const [needsEbayConnect, setNeedsEbayConnect] = useState(false);
   const [needsEbayReconnect, setNeedsEbayReconnect] = useState(false);
@@ -424,10 +433,7 @@ export default function BatchUploadPage() {
   const [costs, setCosts] = useState<Record<number, string>>({});
   const [customSkus, setCustomSkus] = useState<Record<number, string>>({});
   const [heavyItems, setHeavyItems] = useState<Record<number, boolean>>({});
-  const [shippingCosts, setShippingCosts] = useState<Record<number, string>>({});
-  const [shippingModes] = useState<Record<number, ShippingMode>>({});
-  // Calculated shipping only (Nov 15, 2026). shippingModes stays empty now
-  // that the per-item picker is gone, so every item resolves to this.
+  // Calculated shipping only (Nov 15, 2026): every item uses this.
   const [defaultShippingMode, setDefaultShippingMode] = useState<ShippingMode>("calculated");
   const [listingAll, setListingAll] = useState(false);
   const [batchPaused, setBatchPaused] = useState(false);
@@ -461,6 +467,9 @@ export default function BatchUploadPage() {
   const editSyncTimer = useRef<number | null>(null);
   // One save at a time per item (two PATCHes with the same version would conflict).
   const saveChain = useRef<Record<number, Promise<unknown>>>({});
+  // Failed background saves per item: retried a few times, then left for Retry.
+  const autoSaveTries = useRef<Record<number, number>>({});
+  const editSyncTries = useRef<Record<number, number>>({});
   const runEditSyncRef = useRef<() => void>(() => {});
   const saveDraftRef = useRef<(index: number, opts?: { silent?: boolean }) => Promise<string | null>>(async () => null);
   useEffect(() => { draftIdRef.current = { ...draftIdRef.current, ...draftIds }; }, [draftIds]);
@@ -626,7 +635,7 @@ export default function BatchUploadPage() {
     touchedFields.current = {};
     // A new batch: forget the camera's marks and early answers.
     camCards.current = new Set(); camStarts.current = new Set(); camCardOwner.current = new Map();
-    camCardSku.current = {}; preAnalyzed.current = new Map(); camPhotos.current = [];
+    camCardSku.current = {}; preAnalyzed.current = new Map(); preNotStarted.current.forEach((skip) => skip()); camPhotos.current = [];
   }
   function touchField(i: number, f: ReviewField) {
     (touchedFields.current[i] ??= new Set()).add(f);
@@ -767,8 +776,10 @@ export default function BatchUploadPage() {
           void clearBatchRecovery().catch(() => {});
           setParkedNote(`Your last batch's ${checked.unfinished} item${checked.unfinished === 1 ? " is" : "s are"} in Drafts. This is a new batch.`);
         } else {
-          setParkedNote("Your last batch was set aside. This is a new batch. Find the last one's items in Drafts.");
+          setParkedNote("Your last batch was set aside. This is a new batch. Its items keep going into Drafts.");
         }
+        // Home keeps a way back to it for a few days (ContinueBatchCard).
+        rememberParkedBatch(checked.unfinished);
         recoveryHydrated.current = true;
         return;
       }
@@ -823,12 +834,14 @@ export default function BatchUploadPage() {
         if (snapshot.costs) setCosts(snapshot.costs);
         // Approve/Skip choices made in Review & list survive a reload.
         if (snapshot.queueDecisions) setQueueDecisions(snapshot.queueDecisions);
+        // SKU-card numbers read during grouping (a reload on the group check
+        // used to lose them, and auto-list then refused every item).
+        if (snapshot.skuByPhoto) skuByPhoto.current = Object.fromEntries(Object.entries(snapshot.skuByPhoto).map(([k, v]) => [Number(k), v]));
         setCustomPrices(snapshot.customPrices);
         if (snapshot.customFloors) setCustomFloors(snapshot.customFloors);
         setCustomSkus(snapshot.customSkus);
         setDraftIds(snapshot.draftIds);
         if (snapshot.heavyItems) setHeavyItems(snapshot.heavyItems);
-        if (snapshot.shippingCosts) setShippingCosts(snapshot.shippingCosts);
         // Recovered per-item shipping modes are ignored: calculated-only.
         if (snapshot.storeCategoryChoice) setStoreCategoryChoice(snapshot.storeCategoryChoice);
         // Items already on eBay come back as Listed (collapsed, never saved
@@ -904,12 +917,11 @@ export default function BatchUploadPage() {
       customSkus,
       draftIds,
       heavyItems,
-      shippingCosts,
-      shippingModes,
       storeCategoryChoice,
       listedUrls: listedNow,
       costs,
       queueDecisions,
+      skuByPhoto: skuByPhoto.current,
       sessionId: sessionIdRef.current,
       savedAt: Date.now(),
       serverBatchId: serverBatchId.current,
@@ -929,7 +941,7 @@ export default function BatchUploadPage() {
     if (recoveryWriteTimer.current === null) {
       recoveryWriteTimer.current = window.setTimeout(() => { recoveryWriteTimer.current = null; flushRecovery.current(); }, 750);
     }
-  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, shippingCosts, shippingModes, storeCategoryChoice, listedUrls, listStatus, costs, serverHandoff, queueDecisions]);
+  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, storeCategoryChoice, listedUrls, listStatus, costs, serverHandoff, queueDecisions]);
   useEffect(() => {
     const onHide = () => {
       if (document.visibilityState !== "hidden") return;
@@ -950,7 +962,7 @@ export default function BatchUploadPage() {
   function suggestionFor(i: number): PriceSuggestion {
     const r = results[i];
     return (r?.pricing && !r.pricing.noData ? r.pricing : null) ??
-      getPriceSuggestion(r?.condition, Boolean(r?.flaws && r.flaws.trim().length > 0), heavyItems[i] ?? estimateIsHeavy(r?.itemType, r?.material), r?.itemType, r?.size, shippingModes[i] ?? defaultShippingMode);
+      getPriceSuggestion(r?.condition, Boolean(r?.flaws && r.flaws.trim().length > 0), heavyItems[i] ?? estimateIsHeavy(r?.itemType, r?.material), r?.itemType, r?.size, defaultShippingMode);
   }
   function priceTextFor(i: number, s: PriceSuggestion = suggestionFor(i)): string {
     return customPrices[i] !== undefined ? customPrices[i] : moneyText(s.suggestedPrice > 0 ? s.suggestedPrice : null);
@@ -995,7 +1007,6 @@ export default function BatchUploadPage() {
     setCosts({});
     setCustomSkus({});
     setHeavyItems({});
-    setShippingCosts({});
     setStoreCategoryChoice({});
     setStoreCategoryPickerOpen(null);
     setSelected({});
@@ -1006,6 +1017,8 @@ export default function BatchUploadPage() {
     draftIdRef.current = {};
     editDirty.current.clear();
     saveChain.current = {};
+    autoSaveTries.current = {};
+    editSyncTries.current = {};
     listedRef.current = {};
     removedRef.current = {};
     draftUpdatedAt.current = {};
@@ -1029,6 +1042,7 @@ export default function BatchUploadPage() {
   // Any edit to an item: a confirmed "Saved" becomes "Backed up" again (the
   // edit isn't in the draft yet), and old eBay field errors are cleared.
   function markEdited(i: number) {
+    delete editSyncTries.current[i];
     queueEditSync(i);
     // An edit restarts the auto-list wait (it is re-checked with eBay first).
     editGen.current[i] = (editGen.current[i] ?? 0) + 1;
@@ -1285,6 +1299,23 @@ export default function BatchUploadPage() {
   // Results computed while the camera was still open, by groupKey.
   const preAnalyzed = useRef<Map<string, Promise<{ results?: AiResult[]; error?: string }>>>(new Map());
   const preLimiter = useRef(createLimiter(2));
+  // Early analyses not started yet: Analyze takes those over itself (6 at a
+  // time) instead of waiting in this slow line of 2.
+  const preNotStarted = useRef<Map<string, () => void>>(new Map());
+  function queueEarly(key: string, run: () => Promise<{ results?: AiResult[]; error?: string }>) {
+    let skip = false;
+    // Registered BEFORE run(): the limiter may start the job at once, which
+    // must clear this entry (else Analyze thinks it never started and asks
+    // the AI a second time).
+    const skipIt = () => { skip = true; preNotStarted.current.delete(key); };
+    preNotStarted.current.set(key, skipIt);
+    const p = preLimiter.current.run(() => {
+      if (preNotStarted.current.get(key) === skipIt) preNotStarted.current.delete(key);
+      return skip ? Promise.resolve({ error: "skipped" }) : run();
+    });
+    preAnalyzed.current.set(key, p);
+    return p;
+  }
   const camPhotos = useRef<SlotImage[]>([]);
 
   async function readCardSku(idx: number, blob: Blob) {
@@ -1308,7 +1339,7 @@ export default function BatchUploadPage() {
     for (const g of finishedGroups(camCards.current, camStarts.current, total)) {
       const key = groupKey(g);
       if (preAnalyzed.current.has(key)) continue;
-      preAnalyzed.current.set(key, preLimiter.current.run(() => analyzeItem(g, camPhotos.current)));
+      queueEarly(key, () => analyzeItem(g, camPhotos.current));
     }
   }
 
@@ -1319,12 +1350,13 @@ export default function BatchUploadPage() {
   useEffect(() => {
     if (step !== "review" || groups.length === 0) return;
     const t = window.setTimeout(() => {
-      for (const g of groups) {
+      // Only the first few: a merge or split restarts a group's analysis, and
+      // Analyze itself runs 6 at a time, so queueing all of them only slows it.
+      for (const g of groups.slice(0, REVIEW_PREANALYZE_MAX)) {
         if (!g.length) continue;
         const key = groupKey(g);
         if (preAnalyzed.current.has(key)) continue;
-        const p = preLimiter.current.run(() => analyzeItem(g));
-        preAnalyzed.current.set(key, p);
+        const p = queueEarly(key, () => analyzeItem(g));
         // A failed early answer is dropped, so Analyze asks again.
         void p.then((d) => { if (!d.results?.[0] || d.results[0].error) preAnalyzed.current.delete(key); }, () => preAnalyzed.current.delete(key));
       }
@@ -1471,6 +1503,8 @@ export default function BatchUploadPage() {
         next[gIdx] = [...next[gIdx], ...newIndices];
         return next;
       });
+      // On the results screen the item's draft gets the new photos too.
+      if (step === "results") markEdited(gIdx);
       if (skipped > 0) {
         setError(`Added ${fileArray.length} photo${fileArray.length === 1 ? "" : "s"} -- ${skipped} more couldn't fit under the ${MAX_PHOTOS}-photo batch limit and ${skipped === 1 ? "was" : "were"} skipped.`);
       }
@@ -1679,16 +1713,8 @@ export default function BatchUploadPage() {
       // for those). Divider-shot detection, when on, goes first (below).
       if (!skuCardsOn && (await tryTimeGrouping(makeThumb))) return null;
 
-      const thumbnails: Thumbnail[] = await mapLimit(photos, COMPRESS_CONCURRENCY,
-        async (p) => {
-          const { dataUrl, mediaType } = await resizeFromDataUrl(
-            p.previewUrl,
-            THUMB_DIMENSION,
-            THUMB_QUALITY
-          );
-          return { data: dataUrl.split(",")[1], mediaType };
-        }
-      );
+      // The small copy made when each photo was prepared (no full-size re-open).
+      const thumbnails: Thumbnail[] = await mapLimit(photos.map((_, i) => i), COMPRESS_CONCURRENCY, (i) => makeThumb(i));
 
       const totalPhotos = thumbnails.length;
 
@@ -1705,7 +1731,11 @@ export default function BatchUploadPage() {
         }
 
         const DIVIDER_DETECT_CONCURRENCY = 3;
-        const chunkMarkers: { index: number; code: string }[][] = new Array(chunks.length);
+        // Same photos already searched (e.g. auto-start found no cards, then
+        // "Make drafts"): reuse that answer instead of asking the AI again.
+        const searchKey = photos.map((p) => p.previewUrl.slice(-40)).join("|");
+        const cachedMarkers = markerSearch.current?.key === searchKey ? markerSearch.current.markers : null;
+        const chunkMarkers: { index: number; code: string }[][] = cachedMarkers ? [cachedMarkers] : new Array(chunks.length);
         let detectCursor = 0;
         async function detectWorker() {
           while (detectCursor < chunks.length) {
@@ -1723,11 +1753,14 @@ export default function BatchUploadPage() {
             chunkMarkers[c] = data.markers.map((m) => ({ index: m.index + chunk.start, code: m.code }));
           }
         }
-        await Promise.all(
-          Array.from({ length: Math.min(DIVIDER_DETECT_CONCURRENCY, chunks.length) }, () => detectWorker())
-        );
+        if (!cachedMarkers) {
+          await Promise.all(
+            Array.from({ length: Math.min(DIVIDER_DETECT_CONCURRENCY, chunks.length) }, () => detectWorker())
+          );
+        }
 
         const markers = chunkMarkers.flat();
+        markerSearch.current = { key: searchKey, markers };
 
         if (markers.length > 0) {
           // Cards open or close their items? Settings, then the batch itself
@@ -2158,7 +2191,8 @@ export default function BatchUploadPage() {
             uploaded++;
             setHandoff(`Uploading photos ${Math.min(uploaded, total)}/${total} — keep the app open until this finishes…`);
           });
-          withUrls.push({ key: String(i).padStart(4, "0"), photoUrls: urls });
+          const sku = skuForItem(i, groups);
+          withUrls.push({ key: String(i).padStart(4, "0"), photoUrls: urls, ...(sku ? { sku } : {}), skuCards: skuCardsOn });
         }
         const r = await enqueueItems(batchId, withUrls);
         if (r.available === false) throw new Error(r.message || "Background processing isn't available.");
@@ -2250,7 +2284,6 @@ export default function BatchUploadPage() {
     if (dc !== null) setCosts((prev) => (prev[i] ? prev : { ...prev, [i]: String(dc) }));
     const est = estimateShipping(result.itemType, result.size, result.material);
     setHeavyItems((prev) => ({ ...prev, [i]: est.isHeavy }));
-    if (est.isHeavy) setShippingCosts((prev) => ({ ...prev, [i]: String(est.cost) }));
     const tpl = templateFor(speed, result.itemType);
     if (tpl?.storeCategoryId) {
       // Template shelf wins over the keyword guess (Sel's own rule for this type).
@@ -2473,8 +2506,12 @@ export default function BatchUploadPage() {
     async function analyzeOne(i: number) {
       if (handedOff.current.has(i)) return;
       // Analysed while the camera was still open? Use that answer (speed plan Phase 3).
-      const early = preAnalyzed.current.get(groupKey(groups[i]));
-      if (early) preAnalyzed.current.delete(groupKey(groups[i]));
+      const gk = groupKey(groups[i]);
+      // Still waiting in the early line: skip it there and analyse here now.
+      const skipEarly = preNotStarted.current.get(gk);
+      if (skipEarly) { skipEarly(); preAnalyzed.current.delete(gk); }
+      const early = preAnalyzed.current.get(gk);
+      if (early) preAnalyzed.current.delete(gk);
       const earlyData = early ? await early.catch(() => null) : null;
       const data = earlyData?.results?.[0] && !earlyData.results[0].error ? earlyData : await analyzeItem(groups[i]);
       // Handed to the server while this was running: the server's copy wins.
@@ -2577,7 +2614,7 @@ export default function BatchUploadPage() {
           isHeavy: heavyItems[i] ?? estimateIsHeavy(result.itemType, result.material),
           itemType: result.itemType,
           size: result.size,
-          shippingMode: shippingModes[i] ?? defaultShippingMode,
+          shippingMode: defaultShippingMode,
           ownHistory: true,
         }),
       }).catch(() => null);
@@ -2603,7 +2640,7 @@ export default function BatchUploadPage() {
     pricingImageFor(index).then((image) => apiFetch<PriceSuggestion>("/api/pricing/suggest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: result.suggestedTitle, brand: result.brand, condition: result.condition, image, itemType: result.itemType, size: result.size, shippingMode: shippingModes[index] ?? defaultShippingMode, ownHistory: true }),
+      body: JSON.stringify({ title: result.suggestedTitle, brand: result.brand, condition: result.condition, image, itemType: result.itemType, size: result.size, shippingMode: defaultShippingMode, ownHistory: true }),
     })
       .then((pricing: PriceSuggestion | null) => {
         setResults((prev) => {
@@ -2671,7 +2708,7 @@ export default function BatchUploadPage() {
           image: retryImage,
           itemType: retryResult.itemType,
           size: retryResult.size,
-          shippingMode: shippingModes[index] ?? defaultShippingMode,
+          shippingMode: defaultShippingMode,
           ownHistory: true,
         }),
       })
@@ -2731,10 +2768,17 @@ export default function BatchUploadPage() {
     editDirty.current.clear();
     for (const i of items) {
       if (listedRef.current[i] || removedRef.current[i]) continue;
-      if (!draftIdRef.current[i]) continue; // its first save (right after analysis) carries the edit
+      // Not saved yet and no save running: the first save (right after
+      // analysis) is built from what's on screen then, so it carries the edit.
+      // A first save already running was built before the edit: queue
+      // another behind it (it runs as an update once the draft exists).
+      if (!draftIdRef.current[i] && !saveChain.current[i]) continue;
       void saveDraftRef.current(i, { silent: true }).then((id) => {
-        if (id) return;
-        // Offline / server hiccup: keep it and try again.
+        if (id) { delete editSyncTries.current[i]; return; }
+        // Offline / server hiccup: keep it and try again, a few times.
+        const n = (editSyncTries.current[i] ?? 0) + 1;
+        editSyncTries.current[i] = n;
+        if (n >= SAVE_RETRY_LIMIT) return;
         editDirty.current.add(i);
         if (editSyncTimer.current === null) editSyncTimer.current = window.setTimeout(runEditSync, 15_000);
       });
@@ -2770,7 +2814,7 @@ export default function BatchUploadPage() {
       const hasRealPricing = result.pricing && !result.pricing.noData;
       const suggestion: PriceSuggestion =
         (hasRealPricing ? result.pricing : null) ??
-        getPriceSuggestion(result.condition, Boolean(result.flaws && result.flaws.trim().length > 0), heavyItems[index] ?? estimateIsHeavy(result.itemType, result.material), result.itemType, result.size, shippingModes[index] ?? defaultShippingMode);
+        getPriceSuggestion(result.condition, Boolean(result.flaws && result.flaws.trim().length > 0), heavyItems[index] ?? estimateIsHeavy(result.itemType, result.material), result.itemType, result.size, defaultShippingMode);
       // What's in the Price / Lowest offer boxes. An explicit save with an
       // invalid value stops here (inline error); a silent auto-save just
       // leaves that field as it was.
@@ -2884,9 +2928,9 @@ export default function BatchUploadPage() {
         ...(storedSpecificsFrom(result) ? { itemSpecifics: storedSpecificsFrom(result) } : {}),
         storeCategoryId: storeCategoryChoice[index]?.id ?? null,
         storeCategoryName: storeCategoryChoice[index]?.path ?? null,
-        isHeavy: shippingModes[index] === "buyer_pays",
-        shippingMode: shippingModes[index] ?? defaultShippingMode,
-        shippingCost: (shippingModes[index] ?? defaultShippingMode) === "buyer_pays" && shippingCosts[index] ? Number(shippingCosts[index]) : null,
+        isHeavy: false,
+        shippingMode: defaultShippingMode,
+        shippingCost: null,
         // Typed package, plus the preset for the detected type in the empty fields (null = auto estimate).
         packageOverride: packageOverrideFor(result, shippingPresets),
       };
@@ -2969,12 +3013,18 @@ export default function BatchUploadPage() {
         autoSavingForIndex.current.delete(i);
         if (draftId) {
           autoSavedForIndex.current.add(i);
+          delete autoSaveTries.current[i];
         } else {
+          // Try again a few times, slower each time; after that the item
+          // shows its save error and waits for Retry (no endless loop).
+          const n = (autoSaveTries.current[i] ?? 0) + 1;
+          autoSaveTries.current[i] = n;
+          if (n >= SAVE_RETRY_LIMIT) return;
           window.setTimeout(() => {
             if (!autoSavedForIndex.current.has(i)) {
               setResults((current) => [...current]);
             }
-          }, 3000);
+          }, 3000 * n);
         }
       });
     });
@@ -3030,7 +3080,7 @@ export default function BatchUploadPage() {
       price: priceCheck.price,
       bestOfferFloor: floorTextFor(index),
       condition: result.condition,
-      shippingMode: shippingModes[index] ?? defaultShippingMode,
+      shippingMode: defaultShippingMode,
       missingRequiredSpecifics: result.missingRequired,
       categoryNeedsReview: result.categoryNeedsReview,
       categoryIssues: result.issues,
@@ -3081,7 +3131,7 @@ export default function BatchUploadPage() {
       const data = await apiFetch<{ connect?: boolean; reconnect?: boolean; error?: string; missingRequiredAspects?: string[]; storeCategoryWarning?: string; url?: string | null }>("/api/ebay/list", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draftId: id, shippingMode: shippingModes[index] ?? defaultShippingMode, isHeavy: (shippingModes[index] ?? defaultShippingMode) === "buyer_pays", shippingCost: (shippingModes[index] ?? defaultShippingMode) === "buyer_pays" && shippingCosts[index] ? parseFloat(shippingCosts[index]) : undefined }),
+        body: JSON.stringify({ draftId: id, shippingMode: defaultShippingMode }),
       });
       if (data.connect) { setNeedsEbayConnect(true); throw new Error(data.error ?? "Listing failed"); }
       if (data.reconnect) { setNeedsEbayReconnect(true); throw new Error(data.error ?? "Listing failed"); }
@@ -3134,7 +3184,7 @@ export default function BatchUploadPage() {
       price: priceCheckFor(index).price,
       bestOfferFloor: floorTextFor(index),
       condition: result.condition,
-      shippingMode: shippingModes[index] ?? defaultShippingMode,
+      shippingMode: defaultShippingMode,
       missingRequiredSpecifics: result.missingRequired,
       categoryNeedsReview: result.categoryNeedsReview,
       categoryIssues: result.issues,
@@ -3243,7 +3293,14 @@ export default function BatchUploadPage() {
   }
 
   // Speed plan P1-7: the auto-list gate for item i, from what's on screen now.
+  // One gate per item per render: the card, the counts, the review list and
+  // auto-list all ask, and it was being worked out ~5 times per keystroke.
+  const gateMemo = new Map<number, ReturnType<typeof computeGate>>();
   function gateFor(i: number) {
+    if (!gateMemo.has(i)) gateMemo.set(i, computeGate(i));
+    return gateMemo.get(i)!;
+  }
+  function computeGate(i: number) {
     const r = results[i];
     if (!r || r.pending || r.error) return null;
     const group = groups[i] ?? [];
@@ -3251,7 +3308,7 @@ export default function BatchUploadPage() {
     const pc = priceCheckFor(i, sug);
     const readiness = getListingReadiness({
       photoCount: group.length, title: r.suggestedTitle, price: pc.price, bestOfferFloor: floorTextFor(i, sug), condition: r.condition,
-      shippingMode: shippingModes[i] ?? defaultShippingMode, missingRequiredSpecifics: r.missingRequired, categoryNeedsReview: r.categoryNeedsReview,
+      shippingMode: defaultShippingMode, missingRequiredSpecifics: r.missingRequired, categoryNeedsReview: r.categoryNeedsReview,
       categoryIssues: r.issues, invalidSpecifics: r.invalidSpecifics,
       storeCategoryIssue: storeCategoryConflict({ title: r.suggestedTitle, itemType: r.itemType }, storeCategoryChoice[i]),
     });
@@ -4192,7 +4249,7 @@ export default function BatchUploadPage() {
               <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 stagger d1">
                 {results.map((r, i) => {
                   const group = groups[i] ?? [];
-                  const thumb = group.map((idx) => photos[idx]?.previewUrl).find(Boolean);
+                  const thumb = group.map((idx) => photos[idx]?.thumbUrl ?? photos[idx]?.previewUrl).find(Boolean);
                   return (
                     <button
                       key={i}
@@ -4475,6 +4532,8 @@ export default function BatchUploadPage() {
           {results.map((result, i) => {
             const group = groups[i] ?? [];
             const groupPhotos = group.map((idx) => photos[idx]?.previewUrl).filter(Boolean) as string[];
+            // Small copies for the grid; the viewer opens the full photos.
+            const groupThumbs = group.map((idx) => photos[idx]?.thumbUrl ?? photos[idx]?.previewUrl).filter(Boolean) as string[];
             const status = saveStatus[i] ?? "idle";
 
             // Listed: the card closes to one line. It's no longer a draft and
@@ -4576,7 +4635,7 @@ export default function BatchUploadPage() {
                 heavyItems[i] ?? estimateIsHeavy(result.itemType, result.material),
                 result.itemType,
                 result.size,
-                shippingModes[i] ?? defaultShippingMode
+                defaultShippingMode
               );
             const pricingAttempted = Boolean(result.pricing);
             const pricingReady = Boolean(livePricing);
@@ -4588,7 +4647,7 @@ export default function BatchUploadPage() {
               price: priceCheck.price,
               bestOfferFloor: floorTextFor(i, suggestion),
               condition: result.condition,
-              shippingMode: shippingModes[i] ?? defaultShippingMode,
+              shippingMode: defaultShippingMode,
               missingRequiredSpecifics: result.missingRequired,
               categoryNeedsReview: result.categoryNeedsReview,
               categoryIssues: result.issues,
@@ -4687,7 +4746,7 @@ export default function BatchUploadPage() {
                       <div key={pi} className="relative aspect-square">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={url}
+                          src={groupThumbs[pi] ?? url}
                           alt={`Photo ${pi + 1}`}
                           loading="lazy"
                           decoding="async"
@@ -4700,7 +4759,7 @@ export default function BatchUploadPage() {
                           <button
                             type="button"
                             aria-label="Delete photo"
-                            onClick={() => removePhoto(group[pi], i)}
+                            onClick={() => { removePhoto(group[pi], i); markEdited(i); }}
                             className="absolute top-1 right-1 rounded-full bg-black/60 p-2 text-white"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -4711,7 +4770,7 @@ export default function BatchUploadPage() {
                             type="button"
                             aria-label="Move photo earlier"
                             disabled={pi === 0}
-                            onClick={() => movePhotoEarlier(group[pi], i)}
+                            onClick={() => { movePhotoEarlier(group[pi], i); markEdited(i); }}
                             className="rounded-full bg-black/60 p-2 text-white disabled:opacity-30"
                           >
                             <ChevronLeft className="w-3.5 h-3.5" />
@@ -4720,7 +4779,7 @@ export default function BatchUploadPage() {
                             type="button"
                             aria-label="Move photo later"
                             disabled={pi === group.length - 1}
-                            onClick={() => movePhotoLater(group[pi], i)}
+                            onClick={() => { movePhotoLater(group[pi], i); markEdited(i); }}
                             className="rounded-full bg-black/60 p-2 text-white disabled:opacity-30"
                           >
                             <ChevronRight className="w-3.5 h-3.5" />
@@ -5019,7 +5078,7 @@ export default function BatchUploadPage() {
                     </label>
                     <CurrencyInput
                       value={costs[i] ?? ""}
-                      onChange={(v) => setCosts((prev) => ({ ...prev, [i]: v }))}
+                      onChange={(v) => { setCosts((prev) => ({ ...prev, [i]: v })); markEdited(i); }}
                       placeholder="0.00"
                       aria-label="What you paid"
                     />

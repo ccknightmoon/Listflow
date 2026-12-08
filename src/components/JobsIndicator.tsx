@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { Z } from "@/lib/z-layers";
-import { fetchBatches, kickJobs, notifyDone } from "@/lib/jobs/client";
+import { fetchBatches, kickJobs, markJobsStarted, markSwept, notifyDone, shouldSweepOnOpen } from "@/lib/jobs/client";
 import { isBatchActive, progressLine } from "@/lib/jobs/summary";
 import type { BatchProgress } from "@/lib/jobs/types";
 
@@ -36,6 +36,7 @@ export default function JobsIndicator() {
       setActive(current);
       if (wasActive.current && !current && data.batches[0]) notifyDone(progressLine(data.batches[0]));
       wasActive.current = !!current;
+      if (current) markJobsStarted(); // keep checking on later opens while work runs
       if (current) {
         void kickJobs(); // keep a dropped chain moving while the app is open
         timer = window.setTimeout(tick, ACTIVE_POLL_MS);
@@ -43,13 +44,23 @@ export default function JobsIndicator() {
     };
     // Not needed for the first paint: start the sweep a moment after open so
     // it doesn't compete with the screen's own data (on /batches, at once).
-    const startTimer = window.setTimeout(() => void kickJobs().then(tick), openedOn.current === "/batches" ? 0 : DEFER_MS);
+    // Skipped entirely when this device hasn't handed work to the server in
+    // the last day (and swept in the last few hours): saves two calls per open.
+    const sweep = () => { markSwept(); return kickJobs().then(tick); };
+    const startTimer = openedOn.current === "/batches" || shouldSweepOnOpen()
+      ? window.setTimeout(() => void sweep(), openedOn.current === "/batches" ? 0 : DEFER_MS)
+      : undefined;
     const onStart = () => {
+      markJobsStarted();
       window.clearTimeout(timer);
       void tick();
     };
     window.addEventListener("listflow:jobs-started", onStart);
-    const onVisible = () => document.visibilityState === "visible" && onStart();
+    const onVisible = () => {
+      if (document.visibilityState !== "visible" || !shouldSweepOnOpen()) return;
+      window.clearTimeout(timer);
+      void tick();
+    };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       stopped = true;

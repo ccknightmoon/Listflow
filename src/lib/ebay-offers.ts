@@ -177,19 +177,27 @@ async function fetchSellerWideOffers(): Promise<RawSellerOffer[] | null> {
 }
 
 export async function fetchPendingOffers(): Promise<FetchPendingOffersOutcome> {
+  // 1) Seller-wide first: covers 100% of listings in a handful of calls. The
+  // full active-listings read is only needed for titles/photos, so skip it
+  // entirely when nobody has made an offer.
+  const sellerWide = await fetchSellerWideOffers().catch(() => null);
+  if (sellerWide && sellerWide.length === 0) {
+    return { offers: [], listingsChecked: 0, truncated: false };
+  }
+
   const activeResult = await fetchAllOfListType("ActiveList");
-  if (isListTypeError(activeResult)) {
+  if (isListTypeError(activeResult) && !sellerWide) {
     return activeResult;
   }
 
-  const activeListings: ActiveListingInfo[] = activeResult.items
-    .map((item) => toListing(item, "active"))
-    .filter((l) => l.listingId)
-    .map((l) => ({ listingId: l.listingId, title: l.title, thumbnail: l.thumbnail, price: l.price }));
+  const activeListings: ActiveListingInfo[] = isListTypeError(activeResult)
+    ? []
+    : activeResult.items
+        .map((item) => toListing(item, "active"))
+        .filter((l) => l.listingId)
+        .map((l) => ({ listingId: l.listingId, title: l.title, thumbnail: l.thumbnail, price: l.price }));
   const byId = new Map(activeListings.map((l) => [l.listingId, l]));
 
-  // 1) Seller-wide: covers 100% of listings in a handful of calls.
-  const sellerWide = await fetchSellerWideOffers().catch(() => null);
   if (sellerWide) {
     const offers: PendingOffer[] = sellerWide.map((o) => {
       const l = byId.get(o.itemId);

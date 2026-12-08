@@ -73,13 +73,14 @@ describe("auto-list from the server queue", () => {
     expect((await scheduleAutoList(job(), "d1", sureItem as never, { ...payload, customSku: undefined }, ownPrice, sp, deps(store))).reasons).toContain("No SKU");
     expect((await scheduleAutoList(job(), "d1", sureItem as never, payload, { ...ownPrice, priceSource: "comps", comparableActiveCount: 2 }, sp, deps(store))).scheduled).toBe(false);
   });
-  it("after the wait: re-checked (still on, unedited, not listed), eBay-verified, then published", async () => {
+  it("after the wait: re-checked (still on, unedited, not listed), then published", async () => {
     const store = new MemoryJobStore();
     const pub = job({ kind: "publish", item_key: "auto-0001", input: { draftId: "d1", auto: true, draftUpdatedAt: "2026-12-04T10:00:00Z" } });
     const d = deps(store);
     const out = await processPublish(pub, {} as never, d);
     expect(out).toMatchObject({ type: "done", result: { listingId: "111" } });
-    expect((d.publish as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[2]?.verifyOnly === true)).toEqual([true, false]);
+    // No separate verify call: the real publish runs eBay's own check (Dec 8 speed).
+    expect((d.publish as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[2]?.verifyOnly === true)).toEqual([false]);
     // Edited during the wait -> stands down, nothing sent.
     const d2 = deps(store, { draftState: async () => ({ updatedAt: "2026-12-04T10:05:00Z", listed: false }) });
     expect(await processPublish(pub, {} as never, d2)).toMatchObject({ type: "done", result: { skipped: expect.stringContaining("edited") } });
@@ -229,6 +230,19 @@ describe("hand-off beacons stay under the browser's 64 KB cap (Dec 4: one big be
     const sent = beaconEnqueue("00000000-0000-4000-8000-000000000000", items);
     expect(sent).toEqual(chunks.slice(0, 2).flat().map((i) => i.key));
     vi.unstubAllGlobals();
+  });
+});
+
+describe("publish: eBay's call limit waits instead of failing (Dec 8 review)", () => {
+  it("error 518 / 'usage limit' on a 400 retries as rate-limited; other 400s stop", async () => {
+    const store = new MemoryJobStore();
+    const pub = job({ kind: "publish", item_key: "p1", input: { draftId: "d1" } });
+    const limited = deps(store, { publish: vi.fn(async () => ({ status: 400, json: { error: "eBay error 518: Call usage limit has been reached." } })) });
+    expect(await processPublish(pub, {} as never, limited)).toMatchObject({ type: "retry", rateLimited: true });
+    const thrown = deps(store, { publish: vi.fn(async () => { throw "429 Too Many Requests"; }) });
+    expect(await processPublish(pub, {} as never, thrown)).toMatchObject({ type: "retry", rateLimited: true, error: "429 Too Many Requests" });
+    const bad = deps(store, { publish: vi.fn(async () => ({ status: 400, json: { error: "Add a price first." } })) });
+    expect(await processPublish(pub, {} as never, bad)).toMatchObject({ type: "dead", error: "Add a price first." });
   });
 });
 

@@ -206,7 +206,7 @@ describe("Batch upload wiring (source contract)", () => {
     expect(src).toContain("View on eBay");
     expect(src).toContain("afterListedOnEbay([draftId])");
     expect(src).toMatch(/if \(listedRef\.current\[index\]\) return/);
-    for (const f of ["src/app/new-listing/page.tsx", "src/app/drafts/[id]/page.tsx", "src/components/inventory/DraftsView.tsx", "src/lib/publish-queue.ts"]) {
+    for (const f of ["src/app/drafts/[id]/page.tsx", "src/lib/publish-queue.ts"]) {
       expect(fs.readFileSync(path.join(process.cwd(), f), "utf8")).toContain("afterListedOnEbay(");
     }
   });

@@ -8,6 +8,7 @@ import { ITEM_VISION_PROMPT } from "@/lib/vision-prompt";
 import { visionModel, costOf } from "@/lib/ai-models";
 import { enrichVisionResult } from "@/lib/listing-enrich";
 import { scoreItem } from "@/lib/benchmark";
+import { checkAndConsumeAiUsage } from "@/lib/ai-usage";
 import { parseGetItem } from "@/lib/benchmark-gold";
 
 export const runtime = "nodejs";
@@ -36,6 +37,9 @@ export async function POST(req: NextRequest) {
     );
     const gold = parseGetItem(r.body);
     if (!gold || gold.pictures.length === 0) return NextResponse.json({ itemId, skipped: "no photos or unreadable listing" });
+    // Paid AI like every other analysis: it counts toward the monthly limit.
+    const usage = await checkAndConsumeAiUsage(auth.user!.id, 1);
+    if (!usage.allowed) return NextResponse.json({ error: usage.message }, { status: 429 });
 
     const started = Date.now();
     let visionMs = 0;
