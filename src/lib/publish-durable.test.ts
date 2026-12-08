@@ -23,7 +23,7 @@ describe("List taps go to the server queue (finish with the app closed)", () => 
   it("List again after a failed listing sends it again, in a fresh batch", async () => {
     const publish = vi.fn(async () => ({ available: true }));
     await publishInBackground(item("a"), { publish, now: () => 0 });
-    await publishInBackground(item("a"), { publish, now: () => 2 * 60_000 });
+    await publishInBackground(item("a"), { publish, now: () => 10_000 });
     expect(publish).toHaveBeenCalledTimes(2);
     const calls = publish.mock.calls as unknown as Array<[string, string[]]>;
     expect(calls[1][0]).not.toBe(calls[0][0]);

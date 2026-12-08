@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Shirt, Loader2, Trash2, Upload, Search, X, Copy, Pencil } from "lucide-react";
 import BulkEditSheet from "@/components/BulkEditSheet";
 import SwipeRow from "@/components/SwipeRow";
+import { getListingReadiness } from "@/lib/listing-readiness";
 import DataTable from "@/components/DataTable";
 import type { RowAction } from "@/components/RowMenu";
 import { useIsDesktop } from "@/lib/use-is-desktop";
@@ -57,6 +58,16 @@ interface Draft {
   shipping_mode: ShippingMode | null;
   photo_urls: string[] | null;
   custom_sku?: string | null;
+}
+
+/** What a draft still needs before it can list (same rules as listing). */
+function draftFixes(d: Draft): string[] {
+  const r = getListingReadiness({
+    photoCount: d.photo_urls?.length || (d.thumbnail_url ? 1 : 0),
+    title: d.title, price: d.suggested_price == null ? null : Number(d.suggested_price), condition: d.condition, shippingMode: "calculated",
+  });
+  const word = (b: string) => /80 characters/.test(b) ? "shorter title" : /24 photos/.test(b) ? "fewer photos" : /photo/i.test(b) ? "photo" : /price/i.test(b) ? "price" : /title/i.test(b) ? "title" : /condition/i.test(b) ? "condition" : "details";
+  return [...new Set(r.blockers.map(word))];
 }
 
 type ListStatus = "idle" | "listing" | "done";
@@ -326,7 +337,7 @@ export default function DraftsView() {
     }
   }
 
-  function toggleSelect(e: React.MouseEvent, id: string) {
+  function toggleSelect(e: React.SyntheticEvent, id: string) {
     e.stopPropagation();
     setSelected((prev) => {
       const next = new Set(prev);
@@ -428,7 +439,7 @@ export default function DraftsView() {
   // Swipe actions (one draft at a time).
   function listOneInBackground(d: Draft) {
     // Don't send what eBay would refuse anyway: say what's missing instead.
-    const missing = [!d.photo_urls?.length && !d.thumbnail_url ? "a photo" : null, d.suggested_price == null ? "a price" : null, !d.title?.trim() ? "a title" : null].filter(Boolean);
+    const missing = draftFixes(d).map((w) => (w === "details" || w === "fewer photos" ? w : `a ${w}`));
     if (missing.length) {
       setError(`Add ${missing.join(" and ")} before listing "${d.title ?? "this draft"}".`);
       return;
@@ -818,6 +829,8 @@ export default function DraftsView() {
                   <div
                     onClick={(e) => toggleSelect(e, d.id)}
                     role="checkbox"
+                    tabIndex={0}
+                    onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleSelect(e, d.id); } }}
                     aria-checked={isSelected}
                     aria-label={`Select ${d.title ?? "draft"}`}
                     className="-m-3 p-3 flex-shrink-0 flex items-center justify-center"
@@ -857,7 +870,7 @@ export default function DraftsView() {
                       <p className="text-sm font-medium truncate">{d.title ?? "Untitled item"}</p>
                     </div>
                     {(() => {
-                      const fix = [!d.photo_urls?.length && !d.thumbnail_url ? "photo" : null, d.suggested_price == null ? "price" : null, !d.title?.trim() ? "title" : null].filter(Boolean);
+                      const fix = draftFixes(d);
                       return (
                         <span className="inline-block text-[11px] font-semibold rounded-full px-2 py-0.5 mt-1" data-testid="draft-status"
                           style={fix.length ? { background: "var(--warning-bg)", color: "var(--warning-text)" } : { background: "var(--accent-tint)", color: "var(--accent)" }}>

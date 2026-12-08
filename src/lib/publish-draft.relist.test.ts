@@ -12,9 +12,11 @@ vi.mock("@/lib/ebay-item", async (orig) => ({
 }));
 vi.mock("@/lib/ebay-category", () => ({ chooseCategory: async () => ({ categoryId: "155183" }) }));
 const revise = vi.fn();
+const tradingAdd = vi.fn();
 vi.mock("@/lib/trading-publish", async (orig) => ({
   ...(await orig<typeof import("@/lib/trading-publish")>()),
   reviseDraftListing: (...a: unknown[]) => revise(...a),
+  publishDraftTrading: (...a: unknown[]) => tradingAdd(...a),
 }));
 
 import { publishDraft } from "@/lib/publish-draft";
@@ -35,5 +37,19 @@ describe("Update on eBay (Trading revise)", () => {
     expect(body.listingEnded).toBeUndefined();
     const cleared = fake.calls.some((c) => c.table === "drafts" && c.ops.some(([m, a]) => m === "update" && (a[0] as Record<string, unknown>)?.ebay_listing_id === null));
     expect(cleared).toBe(false);
+  });
+});
+
+describe("Check with eBay (verifyOnly)", () => {
+  it("never claims a SKU on the draft (an open batch screen would see it as changed elsewhere)", async () => {
+    const { NextResponse } = await import("next/server");
+    tradingAdd.mockResolvedValueOnce(NextResponse.json({ success: true, verified: true, verifyOnly: true }));
+    const fake = fakeSupabase({ drafts: { data: { ...draft, custom_sku: null, ebay_listing_id: null } } });
+    const conn = { userId: "u1", policies: { shippingCalculatedId: "S1", returnPolicyId: null } } as never;
+    const res = await publishDraft({ supabase: fake.client as never, userId: "u1", connection: conn }, { draftId: draft.id, verifyOnly: true });
+    expect((await res.json()).success).toBe(true);
+    const wroteSku = fake.calls.some((c) => c.table === "drafts" && c.ops.some(([m, a]) => m === "update" && "custom_sku" in ((a[0] as Record<string, unknown>) ?? {})));
+    expect(wroteSku).toBe(false);
+    expect((tradingAdd.mock.calls[0][0] as { sku: string }).sku).toMatch(/^CHK\d+$/);
   });
 });

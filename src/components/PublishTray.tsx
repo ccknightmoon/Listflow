@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { isNavVisible } from "@/lib/nav-config";
+import { notePath } from "@/lib/back-nav";
 import { useAnyOverlayOpen } from "@/components/Sheet";
 import { Z } from "@/lib/z-layers";
 import { CheckCircle2, ChevronDown, ChevronUp, ExternalLink, Loader2, RotateCw, XCircle } from "lucide-react";
@@ -21,7 +23,10 @@ export default function PublishTray() {
     () => EMPTY,
   );
   const [open, setOpen] = useState(false);
-  const navShown = isNavVisible(usePathname());
+  const pathname = usePathname();
+  const navShown = isNavVisible(pathname);
+  // Back buttons (src/lib/back-nav.ts) need to know if there's an in-app screen to return to.
+  useEffect(() => { if (pathname) notePath(pathname); }, [pathname]);
   const overlayOpen = useAnyOverlayOpen();
   const ref = useRef<HTMLDivElement | null>(null);
   const visible = Boolean(queue && items.length > 0);
@@ -122,7 +127,7 @@ export default function PublishTray() {
                     <span className="flex items-center gap-3">
                       {(i.kind ?? "publish") === "publish" && (
                         // Fix it first, then Retry lists it with the changes.
-                        <a href={`/drafts/${i.draftId}`} className="underline min-h-[32px] flex items-center" style={{ color: "var(--accent)" }}>Open draft</a>
+                        <Link href={`/drafts/${i.draftId}`} className="underline min-h-[32px] flex items-center" style={{ color: "var(--accent)" }}>Open draft</Link>
                       )}
                       <button type="button" onClick={() => queue.retry(i.draftId)} className="flex items-center gap-0.5 min-h-[32px]" style={{ color: "var(--accent)" }}><RotateCw className="w-3 h-3" /> Retry</button>
                     </span>

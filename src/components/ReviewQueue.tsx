@@ -72,12 +72,16 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
   const [scheduling, setScheduling] = useState(false);
   const [customTime, setCustomTime] = useState("");
   const [pickedAt, setPickedAt] = useState<Date | null>(null);
+  // Background eBay check per draft: "checking", a result, or null (hidden).
+  const [ebayChecks, setEbayChecks] = useState<Record<string, EbayCheck | "checking" | null>>({});
 
   // Start at the first undecided card each time the queue opens.
   const [openedFor, setOpenedFor] = useState(false);
   if (open && !openedFor) {
     setOpenedFor(true);
     setScheduling(false);
+    // Items may have been edited while the queue was closed: check afresh.
+    setEbayChecks({});
     const ids = rawItems.map((i) => i.draftId);
     setOrder(ids);
     setOpenedCount(ids.length);
@@ -99,7 +103,6 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
 
   // eBay's own check, run quietly for this card and the next one (one at a
   // time). A price saved from the card re-checks that item.
-  const [ebayChecks, setEbayChecks] = useState<Record<string, EbayCheck | "checking" | null>>({});
   const checkingNow = useRef(false);
   const nextId = item ? items[items.findIndex((i) => i.draftId === item.draftId) + 1]?.draftId ?? null : null;
   useEffect(() => {
@@ -110,7 +113,8 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     setEbayChecks((p) => ({ ...p, [todo]: "checking" }));
     void checkWithEbay(todo).then((r) => {
       checkingNow.current = false;
-      setEbayChecks((p) => ({ ...p, [todo]: r }));
+      // Only if nothing changed this item meanwhile (a saved price clears it).
+      setEbayChecks((p) => (p[todo] === "checking" ? { ...p, [todo]: r } : p));
     });
   }, [open, checkWithEbay, item?.draftId, nextId, ebayChecks]);
   const ebayCheck = item ? ebayChecks[item.draftId] : undefined;
@@ -158,8 +162,9 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
           return;
         }
         setPrices((prev) => ({ ...prev, [item.draftId]: { price: p, floor: f } }));
-        // The saved price changed what eBay sees: check it again.
-        setEbayChecks((prev) => { const n = { ...prev }; delete n[item.draftId]; return n; });
+        // The saved price changed what eBay sees: the old result no longer
+        // applies (null = hide it; the real List checks again).
+        setEbayChecks((prev) => ({ ...prev, [item.draftId]: null }));
       }
     }
     onDecide(item.draftId, d);

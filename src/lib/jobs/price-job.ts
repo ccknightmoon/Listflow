@@ -28,6 +28,8 @@ export interface PriceJobDeps {
   /** Keeps the Listflow draft's price in step (best-effort). */
   /** floor: undefined = leave it; a number or null = set it (null = no Best Offer). */
   savePrice(userId: string, draftId: string, price: number, floor?: number | null): Promise<unknown>;
+  /** Puts a moved Best Offer floor on eBay (best-effort; absent = skip). */
+  reviseFloor?(connection: EbayConnectionContext, listingId: string, floor: number | null): Promise<unknown>;
 }
 
 const num = (v: unknown): number | null => {
@@ -86,6 +88,7 @@ export async function processPrice(job: Job, deps: PriceJobDeps): Promise<Outcom
     if (p.draftId) {
       // A floor at or above the new price would block the next List/Update.
       const floor = info?.offerFloor != null && cents(info.offerFloor) >= cents(p.to) ? floorForNewPrice(p.to, p.from ?? null, info.offerFloor, info.costBasis) : undefined;
+      if (floor !== undefined && deps.reviseFloor) await deps.reviseFloor(connection, p.listingId, floor).catch(() => null);
       await deps.savePrice(job.user_id, p.draftId, p.to, floor).catch(() => null);
     }
     return { type: "done", result: shown };

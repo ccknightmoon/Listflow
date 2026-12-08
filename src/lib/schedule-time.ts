@@ -28,7 +28,7 @@ export function scheduleAtForPublish(v: unknown, now = Date.now()): { iso: strin
   if (v == null || v === "") return { iso: null };
   if (typeof v !== "string" || !Number.isFinite(Date.parse(v))) return { error: "That schedule time isn't a real date." };
   const t = Date.parse(v);
-  if (t > now + SCHEDULE_MAX_AHEAD_MS + 60_000) return { error: "eBay schedules up to 3 weeks ahead." };
+  if (t > now + SCHEDULE_MAX_AHEAD_MS + 5 * 60_000) return { error: "eBay schedules up to 3 weeks ahead." };
   if (t < now + 2 * 60_000) return { iso: null, note: "The scheduled time had passed, so it was listed right away." };
   const d = new Date(t);
   d.setUTCSeconds(0, 0);

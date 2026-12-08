@@ -84,6 +84,34 @@ describe("publishDraftTrading", () => {
     expect(items[1].uuid).not.toBe(items[0].uuid);
   });
 
+  it("follows the chain when the fresh round was used too (listed and ended twice)", async () => {
+    const items: TradingItemInput[] = [];
+    const call = vi.fn(async (c: string, item: TradingItemInput) => {
+      if (c !== "AddFixedPriceItem") return ok();
+      items.push(item);
+      if (items.length === 1) return fail("488", "Duplicate UUID used.", ["X", "256000000001"]);
+      if (items.length === 2) return fail("488", "Duplicate UUID used.", ["X", "256000000002"]);
+      return ok("256000000003");
+    });
+    const body = await (await publishDraftTrading(args(), call as never, async () => "Completed")).json();
+    expect(body).toMatchObject({ success: true, listingId: "256000000003" });
+    expect(new Set(items.map((i) => i.uuid)).size).toBe(3);
+  });
+
+  it("a lost answer on the fresh copy, retried, links the copy that went live", async () => {
+    let adds = 0;
+    const call = vi.fn(async (c: string) => {
+      if (c !== "AddFixedPriceItem") return ok();
+      adds++;
+      if (adds === 1) return fail("488", "Duplicate UUID used.", ["X", "256000000001"]);
+      if (adds === 2) return { ...ok(), ok: false, ack: "Failure" } as TradingResult; // no readable answer
+      return fail("488", "Duplicate UUID used.", ["X", "256000000005"]); // it did list
+    });
+    const status = async (id: string) => (id === "256000000001" ? "Completed" : "Active");
+    const body = await (await publishDraftTrading(args(), call as never, status)).json();
+    expect(body).toMatchObject({ success: true, listingId: "256000000005" });
+  });
+
   it("a duplicate UUID for a still-live listing keeps that listing", async () => {
     const call = vi.fn(async (c: string) => (c === "AddFixedPriceItem" ? fail("488", "Duplicate UUID used.", ["X", "256000000009"]) : ok()));
     const body = await (await publishDraftTrading(args(), call as never, async () => "Active")).json();

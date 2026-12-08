@@ -140,8 +140,8 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
   const scheduleAt = schedule.iso;
   // Publishing changes listings (route and background queue alike): drop the
   // cached listings now and again once the response is sent, so the next
-  // Listings view reads fresh from eBay.
-  invalidateListingsAround(userId);
+  // Listings view reads fresh from eBay. (A check changes nothing.)
+  if (!verifyOnly) invalidateListingsAround(userId);
 
   // Calculated shipping is the only mode (Nov 15, 2026). Whatever the
   // client sends (shippingMode/isHeavy/shippingCost) or the draft has saved
@@ -291,6 +291,11 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
     // "List all": the DB's UNIQUE (user_id, custom_sku) decides who wins a
     // number, losers back off and retry (see src/lib/sku-assign.ts).
     let assignedSku = (typeof requestCustomSku === "string" ? requestCustomSku.trim() : "") || (draft.custom_sku as string | null);
+    // A check with eBay (verifyOnly) never claims a SKU: writing one would
+    // change the draft row (updated_at) under an open batch screen, whose
+    // next save then fails as "changed on another device". Verify doesn't
+    // need the real number; the throwaway below is enough.
+    if (!assignedSku && verifyOnly) assignedSku = `CHK${String(parseInt(draftId.replace(/-/g, "").slice(0, 8), 16) % 1000000)}`;
     if (!assignedSku) {
       const skuOutcome = await assignSequentialSku({
         // RLS scopes this to the signed-in user; the row count stays small.

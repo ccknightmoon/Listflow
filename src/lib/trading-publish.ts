@@ -326,17 +326,20 @@ export async function publishDraftTrading(
     add = await call("AddFixedPriceItem", v.item);
     itemId = add.ok ? add.itemId : duplicateUuidItemId(add);
   }
-  if (itemId && !add.ok) {
-    // eBay matched this draft's UUID to an earlier listing. That's the
-    // retry-safety we want while it's live, but after the item was ended
-    // (delisted, or a cancelled schedule) it would hand back a dead item
-    // number. Then list a fresh copy under a new round.
+  // eBay matched this draft's UUID to an earlier listing. That's the
+  // retry-safety we want while it's live, but after it ended (delisted, a
+  // cancelled schedule) it would hand back a dead item number. Then list a
+  // fresh copy under a new round (keyed by the ended item), following the
+  // chain if that round was used too (a draft listed and ended more than
+  // once). A live match at any step is kept; an unreadable status keeps it
+  // too (never risk a second live copy).
+  for (let hop = 0; itemId && !add.ok && hop < 4; hop++) {
     const status = await statusOf(itemId);
-    if (status === "Completed" || status === "Ended") {
-      const fresh = { ...v.item, uuid: listingUuid(a.draft.id, itemId) };
-      add = await call("AddFixedPriceItem", fresh);
-      itemId = add.ok ? add.itemId : null;
-    }
+    if (status !== "Completed" && status !== "Ended") break;
+    const fresh = { ...v.item, uuid: listingUuid(a.draft.id, itemId) };
+    add = await call("AddFixedPriceItem", fresh);
+    if (!add.ok && add.errors.length === 0) add = await call("AddFixedPriceItem", fresh); // lost answer: same UUID, safe
+    itemId = add.ok ? add.itemId : duplicateUuidItemId(add);
   }
   if (!itemId) return NextResponse.json({ error: describeTradingErrors(add, "eBay didn't confirm the listing"), missingRequiredAspects }, { status: 400 });
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { goBack } from "@/lib/back-nav";
 import CurrencyInput from "@/components/CurrencyInput";
 import { formatMoney } from "@/lib/format";
 import { counterPresets } from "@/lib/counter-presets";
@@ -195,7 +196,7 @@ export default function OffersPage() {
       <div className="flex items-center gap-3 mb-6">
         <button
           type="button"
-          onClick={() => (window.history.length > 1 ? router.back() : router.push("/dashboard"))}
+          onClick={() => goBack(router)}
           aria-label="Back"
           className="w-11 h-11 rounded-[12px] flex items-center justify-center flex-none"
           style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}

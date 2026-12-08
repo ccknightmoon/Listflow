@@ -39,6 +39,28 @@ export function priceErrorMessage(xml: string): string {
 
 const accepted = (xml: string) => parseTradingResponse(xml).ok;
 
+/** Best Offer floor only (auto-decline below it); null turns Best Offer off. */
+export function reviseFloorXml(listingId: string, floor: number | null): string {
+  const inner = floor == null
+    ? `<BestOfferDetails><BestOfferEnabled>false</BestOfferEnabled></BestOfferDetails>`
+    : `<ListingDetails><MinimumBestOfferPrice currencyID="USD">${floor.toFixed(2)}</MinimumBestOfferPrice></ListingDetails>`;
+  return `<?xml version="1.0" encoding="utf-8"?><ReviseFixedPriceItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><Item><ItemID>${listingId}</ItemID>${inner}</Item></ReviseFixedPriceItemRequest>`;
+}
+
+/**
+ * After a price drop moved the floor (it was at/above the new price): put the
+ * new floor on eBay too, so offers aren't all auto-declined. Best-effort: the
+ * draft row keeps the new floor either way and the next Update sends it.
+ */
+export async function reviseListingFloor(listingId: string, floor: number | null): Promise<boolean> {
+  if (!isValidEbayItemId(listingId)) return false;
+  try {
+    return accepted((await tradingRequest("ReviseFixedPriceItem", reviseFloorXml(listingId, floor))).body);
+  } catch {
+    return false;
+  }
+}
+
 export async function reviseListingPrice(listingId: string, price: number, sku?: string | null): Promise<PriceResult> {
   if (!isValidEbayItemId(listingId)) return { ok: false, error: "Invalid eBay listing ID" };
   if (!Number.isFinite(price) || price < MIN_PRICE) return { ok: false, error: "Price below eBay's minimum" };

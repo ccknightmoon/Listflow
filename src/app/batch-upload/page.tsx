@@ -3187,7 +3187,7 @@ export default function BatchUploadPage() {
   // item as it is now (after any edits).
   const isReadyItem = (i: number) => {
     const r = results[i];
-    return !!r && !r.error && !r.pending && currentConfidence(r, groups[i]?.length).ready && priceCheckFor(i).ok;
+    return !!r && !r.error && !r.pending && currentConfidence(r, groups[i]?.length).ready && priceCheckFor(i).ok && !!gateFor(i)?.readiness.ready;
   };
 
   // One finish screen (Dec 7): the same swipe review as background batches,
@@ -3378,8 +3378,10 @@ export default function BatchUploadPage() {
     // through "List all" still gets everything it prepared listed.
     const publishBatchId = crypto.randomUUID();
     let announced = false;
+    // Tray thumbnail: the uploaded copy outlives this page (blob previews are freed on leave).
     const inAppQueue = (idx: number, draftId: string) =>
-      queue.enqueue({ draftId, title: results[idx].suggestedTitle ?? "Untitled", thumbnail: (groups[idx]?.[0] !== undefined ? photos[groups[idx][0]]?.previewUrl : null) ?? null, ...(scheduleAt ? { scheduleAt } : {}) });
+      queue.enqueue({ draftId, title: results[idx].suggestedTitle ?? "Untitled",
+        thumbnail: (groups[idx]?.[0] !== undefined ? uploadedPhotoUrls.current[groups[idx][0]] ?? photos[groups[idx][0]]?.previewUrl : null) ?? null, ...(scheduleAt ? { scheduleAt } : {}) });
     async function handToServer(idx: number, draftId: string) {
       if (viaServer) {
         try {

@@ -88,4 +88,20 @@ describe("POST /api/ebay/update-price", () => {
     expect(trading.mock.calls.map((c) => c[0])).toEqual(["ReviseInventoryStatus", "ReviseFixedPriceItem"]);
     trading.mockImplementation(async () => ({ status: 200, body: "<Ack>Success</Ack>" }));
   });
+  it("moves a Best Offer floor at/above the new price down, on eBay and in the draft", async () => {
+    const fake = fakeSupabase({ drafts: { data: { cost_basis: 2, best_offer_floor: 16, suggested_price: 20 } } });
+    state.supabase = fake.client;
+    const r = await POST(req({ listingId: ID, price: 15, draftId: "d1" }));
+    expect(await r.json()).toMatchObject({ success: true });
+    expect(trading).toHaveBeenCalledTimes(2);
+    expect(String(trading.mock.calls[1][1])).toContain("<MinimumBestOfferPrice currencyID=\"USD\">11.99</MinimumBestOfferPrice>");
+    const update = fake.calls.find((c) => c.ops.some(([op]) => op === "update"))!;
+    expect(JSON.stringify(update.ops)).toContain("\"best_offer_floor\":11.99");
+  });
+
+  it("leaves a floor that is still under the new price alone", async () => {
+    state.supabase = fakeSupabase({ drafts: { data: { cost_basis: 2, best_offer_floor: 10, suggested_price: 20 } } }).client;
+    await POST(req({ listingId: ID, price: 15, draftId: "d1" }));
+    expect(trading).toHaveBeenCalledTimes(1);
+  });
 });

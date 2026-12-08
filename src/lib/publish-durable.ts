@@ -19,12 +19,12 @@ let current: { id: string; at: number } | null = null;
 let serverOff = false;
 /**
  * Drafts handed to the server from this page session, and when. A repeat
- * tap within a minute is ignored (double tap); after that it is sent again,
+ * tap within 5 seconds is ignored (double tap); after that it is sent again,
  * e.g. after a failed listing was fixed. Re-sending is safe: the server
  * skips a draft that is already listed.
  */
 const sent = new Map<string, { batch: string; at: number }>();
-const REPEAT_TAP_MS = 60_000;
+const REPEAT_TAP_MS = 5_000;
 /** How long "List all ready" treats a sent draft as still on its way. */
 const IN_FLIGHT_MS = 5 * 60_000;
 

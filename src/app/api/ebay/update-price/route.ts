@@ -5,7 +5,8 @@ import { invalidateListingsAround } from "@/lib/ebay-listings";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { MIN_PRICE, priceFloor } from "@/lib/price-floor";
-import { reviseListingPrice } from "@/lib/ebay-price";
+import { reviseListingFloor, reviseListingPrice } from "@/lib/ebay-price";
+import { floorForNewPrice } from "@/lib/price-autopilot";
 
 export const runtime = "nodejs";
 
@@ -39,10 +40,11 @@ export async function POST(req: NextRequest) {
     let costBasis: number | null = null;
     let offerFloor: number | null = null;
     let sku: string | null = null;
+    let oldPrice: number | null = null;
     if (draftId) {
       const first = await supabase
         .from("drafts")
-        .select("cost_basis, best_offer_floor, custom_sku")
+        .select("cost_basis, best_offer_floor, custom_sku, suggested_price")
         .eq("id", draftId)
         .eq("user_id", auth.user.id)
         .maybeSingle();
@@ -51,7 +53,8 @@ export async function POST(req: NextRequest) {
       if (first.error && /best_offer_floor/.test(first.error.message)) {
         draft = (await supabase.from("drafts").select("cost_basis").eq("id", draftId).eq("user_id", auth.user.id).maybeSingle()).data;
       }
-      const row = (draft ?? null) as { cost_basis?: unknown; best_offer_floor?: unknown; custom_sku?: unknown } | null;
+      const row = (draft ?? null) as { cost_basis?: unknown; best_offer_floor?: unknown; custom_sku?: unknown; suggested_price?: unknown } | null;
+      if (row?.suggested_price != null && Number.isFinite(Number(row.suggested_price))) oldPrice = Number(row.suggested_price);
       if (typeof row?.custom_sku === "string" && row.custom_sku) sku = row.custom_sku;
       const c = row?.cost_basis != null ? Number(row.cost_basis) : NaN;
       if (Number.isFinite(c) && c > 0) costBasis = c;
@@ -81,8 +84,14 @@ export async function POST(req: NextRequest) {
     if (!result.ok) return NextResponse.json({ error: result.error ?? "eBay update failed" }, { status: 400 });
 
     // Keep Supabase in sync for Listflow items
+    // A floor at/above the new price would auto-decline every offer on eBay
+    // and block the next Update: move it down (same % of price), on eBay too.
+    const movedFloor = offerFloor != null && Math.round(offerFloor * 100) >= Math.round(numPrice * 100)
+      ? floorForNewPrice(numPrice, oldPrice, offerFloor, costBasis)
+      : undefined;
+    if (movedFloor !== undefined) await reviseListingFloor(String(listingId), movedFloor);
     if (draftId) {
-      await supabase.from("drafts").update({ suggested_price: numPrice }).eq("id", draftId).eq("user_id", auth.user.id);
+      await supabase.from("drafts").update({ suggested_price: numPrice, ...(movedFloor !== undefined ? { best_offer_floor: movedFloor } : {}) }).eq("id", draftId).eq("user_id", auth.user.id);
     }
 
     return NextResponse.json({ success: true, price: numPrice });
