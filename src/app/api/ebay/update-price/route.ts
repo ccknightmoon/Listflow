@@ -79,17 +79,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Price must stay above your Best Offer floor ($${offerFloor.toFixed(2)}).`, floor: offerFloor }, { status: 400 });
     }
 
-    // Price-only change first (no re-check of item specifics); see ebay-price.ts.
-    const result = await reviseListingPrice(String(listingId), numPrice, sku);
-    if (!result.ok) return NextResponse.json({ error: result.error ?? "eBay update failed" }, { status: 400 });
-
-    // Keep Supabase in sync for Listflow items
     // A floor at/above the new price would auto-decline every offer on eBay
-    // and block the next Update: move it down (same % of price), on eBay too.
-    const movedFloor = offerFloor != null && Math.round(offerFloor * 100) >= Math.round(numPrice * 100)
+    // and can make eBay refuse the price drop: move it down first (same % of
+    // price; it's under the old price too). Saved only if eBay took it.
+    const wantFloor = offerFloor != null && Math.round(offerFloor * 100) >= Math.round(numPrice * 100)
       ? floorForNewPrice(numPrice, oldPrice, offerFloor, costBasis)
       : undefined;
-    if (movedFloor !== undefined) await reviseListingFloor(String(listingId), movedFloor);
+    const movedFloor = wantFloor !== undefined && (await reviseListingFloor(String(listingId), wantFloor)) ? wantFloor : undefined;
+
+    // Price-only change (no re-check of item specifics); see ebay-price.ts.
+    const result = await reviseListingPrice(String(listingId), numPrice, sku);
+    if (!result.ok) {
+      if (movedFloor !== undefined && draftId) await supabase.from("drafts").update({ best_offer_floor: movedFloor }).eq("id", draftId).eq("user_id", auth.user.id);
+      return NextResponse.json({ error: result.error ?? "eBay update failed" }, { status: 400 });
+    }
+
+    // Keep Supabase in sync for Listflow items
     if (draftId) {
       await supabase.from("drafts").update({ suggested_price: numPrice, ...(movedFloor !== undefined ? { best_offer_floor: movedFloor } : {}) }).eq("id", draftId).eq("user_id", auth.user.id);
     }

@@ -3479,7 +3479,8 @@ export default function BatchUploadPage() {
           setListErrors((prev) => ({ ...prev, [idx]: j.error ?? "Listing failed" }));
         } else open++;
       }
-      if (!open) setServerPublish(null);
+      // A failed poll is not "all finished": keep following until one succeeds.
+      if (!open && all.every(Boolean)) setServerPublish(null);
     };
     const t = window.setInterval(() => void tick(), 4000);
     void tick();

@@ -98,6 +98,15 @@ describe("publishDraftTrading", () => {
     expect(new Set(items.map((i) => i.uuid)).size).toBe(3);
   });
 
+  it("never links an ended item as listed when every round matched an ended listing", async () => {
+    let n = 0;
+    const call = vi.fn(async (c: string) => (c === "AddFixedPriceItem" ? fail("488", "Duplicate UUID used.", ["X", String(256000000100 + ++n)]) : ok()));
+    const res = await publishDraftTrading(args(), call as never, async () => "Completed");
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/ended listing/);
+    expect(fake.calls.some((c) => c.ops.some(([m]) => m === "update"))).toBe(false);
+  });
+
   it("a lost answer on the fresh copy, retried, links the copy that went live", async () => {
     let adds = 0;
     const call = vi.fn(async (c: string) => {

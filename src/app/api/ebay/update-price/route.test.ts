@@ -94,7 +94,8 @@ describe("POST /api/ebay/update-price", () => {
     const r = await POST(req({ listingId: ID, price: 15, draftId: "d1" }));
     expect(await r.json()).toMatchObject({ success: true });
     expect(trading).toHaveBeenCalledTimes(2);
-    expect(String(trading.mock.calls[1][1])).toContain("<MinimumBestOfferPrice currencyID=\"USD\">11.99</MinimumBestOfferPrice>");
+    expect(String(trading.mock.calls[0][1])).toContain("<MinimumBestOfferPrice currencyID=\"USD\">11.99</MinimumBestOfferPrice>");
+    expect(String(trading.mock.calls[1][1])).toContain("<StartPrice>15.00</StartPrice>"); // price after the floor
     const update = fake.calls.find((c) => c.ops.some(([op]) => op === "update"))!;
     expect(JSON.stringify(update.ops)).toContain("\"best_offer_floor\":11.99");
   });

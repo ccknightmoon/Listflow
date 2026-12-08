@@ -29,7 +29,7 @@ export interface PriceJobDeps {
   /** floor: undefined = leave it; a number or null = set it (null = no Best Offer). */
   savePrice(userId: string, draftId: string, price: number, floor?: number | null): Promise<unknown>;
   /** Puts a moved Best Offer floor on eBay (best-effort; absent = skip). */
-  reviseFloor?(connection: EbayConnectionContext, listingId: string, floor: number | null): Promise<unknown>;
+  reviseFloor?(connection: EbayConnectionContext, listingId: string, floor: number | null): Promise<boolean>;
 }
 
 const num = (v: unknown): number | null => {
@@ -77,6 +77,10 @@ export async function processPrice(job: Job, deps: PriceJobDeps): Promise<Outcom
   const problem = priceProblem(p, info);
   if (problem) return { type: "dead", error: problem, result: shown };
 
+  // A floor at or above the new price would auto-decline every offer and can
+  // make eBay refuse the price drop: move it first (it's under the old price too).
+  const floor = p.draftId && info?.offerFloor != null && cents(info.offerFloor) >= cents(p.to) ? floorForNewPrice(p.to, p.from ?? null, info.offerFloor, info.costBasis) : undefined;
+  const floorMoved = floor !== undefined && deps.reviseFloor ? (await deps.reviseFloor(connection, p.listingId, floor).catch(() => false)) === true : false;
   let r: { ok: boolean; error?: string };
   try {
     r = await deps.revisePrice(connection, p.listingId, p.to, info?.sku ?? null);
@@ -86,10 +90,8 @@ export async function processPrice(job: Job, deps: PriceJobDeps): Promise<Outcom
   }
   if (r.ok) {
     if (p.draftId) {
-      // A floor at or above the new price would block the next List/Update.
-      const floor = info?.offerFloor != null && cents(info.offerFloor) >= cents(p.to) ? floorForNewPrice(p.to, p.from ?? null, info.offerFloor, info.costBasis) : undefined;
-      if (floor !== undefined && deps.reviseFloor) await deps.reviseFloor(connection, p.listingId, floor).catch(() => null);
-      await deps.savePrice(job.user_id, p.draftId, p.to, floor).catch(() => null);
+      // The draft keeps eBay's floor: the moved one only if eBay took it.
+      await deps.savePrice(job.user_id, p.draftId, p.to, floorMoved ? floor : undefined).catch(() => null);
     }
     return { type: "done", result: shown };
   }

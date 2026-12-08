@@ -333,15 +333,20 @@ export async function publishDraftTrading(
   // chain if that round was used too (a draft listed and ended more than
   // once). A live match at any step is kept; an unreadable status keeps it
   // too (never risk a second live copy).
-  for (let hop = 0; itemId && !add.ok && hop < 4; hop++) {
+  let keptMatch = false;
+  for (let hop = 0; itemId && !add.ok && hop < 8; hop++) {
     const status = await statusOf(itemId);
-    if (status !== "Completed" && status !== "Ended") break;
+    if (status !== "Completed" && status !== "Ended") { keptMatch = true; break; }
     const fresh = { ...v.item, uuid: listingUuid(a.draft.id, itemId) };
     add = await call("AddFixedPriceItem", fresh);
     if (!add.ok && add.errors.length === 0) add = await call("AddFixedPriceItem", fresh); // lost answer: same UUID, safe
     itemId = add.ok ? add.itemId : duplicateUuidItemId(add);
   }
   if (!itemId) return NextResponse.json({ error: describeTradingErrors(add, "eBay didn't confirm the listing"), missingRequiredAspects }, { status: 400 });
+  // Ran out of rounds while every match had ended: never link a dead item as listed.
+  if (!add.ok && !keptMatch && (await statusOf(itemId).then((st) => st === "Completed" || st === "Ended"))) {
+    return NextResponse.json({ error: "eBay still matched this item to an ended listing. Duplicate the draft and list the copy.", missingRequiredAspects }, { status: 400 });
+  }
 
   const link = await saveListingLink(a.supabase, a.userId, a.draft.id, itemId, { shipping_mode: "calculated" });
   if (addFields.scheduleTime) {

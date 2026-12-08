@@ -114,7 +114,8 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     void checkWithEbay(todo).then((r) => {
       checkingNow.current = false;
       // Only if nothing changed this item meanwhile (a saved price clears it).
-      setEbayChecks((p) => (p[todo] === "checking" ? { ...p, [todo]: r } : p));
+      // Otherwise still a new object, so the next card's check starts.
+      setEbayChecks((p) => (p[todo] === "checking" ? { ...p, [todo]: r } : { ...p }));
     });
   }, [open, checkWithEbay, item?.draftId, nextId, ebayChecks]);
   const ebayCheck = item ? ebayChecks[item.draftId] : undefined;
