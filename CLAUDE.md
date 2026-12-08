@@ -287,3 +287,12 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Back buttons on Offers/Messages: `goBack` (src/lib/back-nav.ts, paths noted by PublishTray).
 - Phone inputs are 16px unless text-lg+ (no zoom on tap); amber/teal accents darkened for white button text.
 - Not verified live: whether GetItem reads a cancelled never-started scheduled item (if not, relist keeps the old ID).
+
+### Dec 8, 2026 (round 2): deep review items 1-35 (Doc: claude.ai/artifact/F4fxxPkzJCR5PWAs9wadyJ)
+- Batch screen: results edits (photo delete/move, cost, added photos) re-sync to the draft; edit sync waits for an in-flight first save; save retries capped at 5 (`SAVE_RETRY_LIMIT`); `skuByPhoto` kept in the recovery snapshot and renumbered in `fromServerSnapshot`; early analysis only for the first 4 groups (`queueEarly` registers its skip BEFORE the limiter starts it, else Analyze asks the AI twice); stale not-started early analyses dropped after merge/split; leftover shippingModes/shippingCosts removed.
+- Recovery IndexedDB v2: photos in their own store, rewritten only when the photo array changes; one cached connection, 4 s open timeout, closes on versionchange.
+- Jobs: 429 / "usage limit" / error 518 retry as rate-limited (anchored regex); auto-list publishes without a separate verifyOnly call; price changes batch 4 per ReviseInventoryStatus (`createPriceBatcher`, `batchAccepted` needs every ItemID back and no Error-severity notes).
+- Unknown eBay Best Offer floor blocking a drop (`OFFER_FLOOR_ERROR`, auto-decline/minimum only): set 80% floor and retry once; never sends a null floor.
+- Offers: seller-wide GetBestOffers first, active listings read only when there are offers. Inventory → Sold uses the cached analytics feed. JobsIndicator sweeps on open only if this device queued server work in 24 h (or every 6 h).
+- Drafts "List selected" = publishInBackground (server queue), sent drafts hidden. /new-listing deleted (redirect stays). Home: Batches tile only with recent server work, else Business; "Earlier batch" card for a set-aside batch (`src/lib/parked-batch.ts`). Aging links → Inventory stale view; Business opens on This week.
+- AUTO_LIST_ENABLED is NOT set in Vercel: auto-list never lists even when the switch is on (Quick switches says so).
