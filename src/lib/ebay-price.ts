@@ -89,13 +89,14 @@ export function reviseInventoryStatusBatchXml(items: Array<{ listingId: string; 
 }
 
 /**
- * A 4-item call counts only as a clean Success that names every item back and
- * has no errors at all. A partial result (one item refused, Warning/
- * PartialFailure) sends each item again on its own, so a failed one is never
- * reported as changed.
+ * A 4-item call counts only when eBay names every item back and refused
+ * none (Success, or Warning with warning-level notes only). Anything else
+ * (Failure, PartialFailure, an item missing) sends each item again on its
+ * own, so a failed one is never reported as changed.
  */
 export function batchAccepted(xml: string, items: Array<{ listingId: string }>): boolean {
-  if (!/<Ack>Success<\/Ack>/.test(xml) || /<Errors>/.test(xml)) return false;
+  // Success, or Warning whose notes are all warnings (no item was refused).
+  if (!/<Ack>(Success|Warning)<\/Ack>/.test(xml) || /<SeverityCode>Error<\/SeverityCode>/.test(xml)) return false;
   return items.every((i) => xml.includes(`<ItemID>${i.listingId}</ItemID>`));
 }
 

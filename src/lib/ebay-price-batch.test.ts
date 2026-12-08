@@ -14,8 +14,9 @@ describe("bulk price drops: 4 listings per eBay call (Dec 8 review)", () => {
     const two = [{ listingId: ids[0] }, { listingId: ids[1] }];
     expect(batchAccepted(ok4([ids[0], ids[1]]), two)).toBe(true);
     expect(batchAccepted(ok4([ids[0]]), two)).toBe(false);
-    expect(batchAccepted(ok4([ids[0], ids[1]]).replace("Success", "Warning"), two)).toBe(false);
-    expect(batchAccepted(ok4([ids[0], ids[1]]).replace("</ReviseInventoryStatusResponse>", "<Errors><ShortMessage>x</ShortMessage></Errors></ReviseInventoryStatusResponse>"), two)).toBe(false);
+    expect(batchAccepted(ok4([ids[0], ids[1]]).replace("Success", "Warning").replace("</ReviseInventoryStatusResponse>", "<Errors><SeverityCode>Warning</SeverityCode></Errors></ReviseInventoryStatusResponse>"), two)).toBe(true);
+    expect(batchAccepted(ok4([ids[0], ids[1]]).replace("Success", "PartialFailure"), two)).toBe(false);
+    expect(batchAccepted(ok4([ids[0], ids[1]]).replace("Success", "Warning").replace("</ReviseInventoryStatusResponse>", "<Errors><SeverityCode>Error</SeverityCode></Errors></ReviseInventoryStatusResponse>"), two)).toBe(false);
   });
   it("5 changes together -> one 4-item call + one single; a refused group goes one by one", async () => {
     const sent: string[] = [];

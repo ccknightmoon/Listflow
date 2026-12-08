@@ -14,7 +14,7 @@ import { getListingReadiness } from "@/lib/listing-readiness";
 import DataTable from "@/components/DataTable";
 import type { RowAction } from "@/components/RowMenu";
 import { useIsDesktop } from "@/lib/use-is-desktop";
-import { publishInBackground } from "@/lib/publish-durable";
+import { publishInBackground, sentToServer } from "@/lib/publish-durable";
 import ListAllReady from "@/components/ListAllReady";
 import type { BulkEdit } from "@/lib/bulk-edit";
 import Toast from "@/components/Toast";
@@ -240,7 +240,8 @@ export default function DraftsView() {
         return loadDrafts({ page: effectiveTotalPages, search: targetSearch, sort: targetSort, filter: targetFilter });
       }
 
-      setDrafts(withoutDeleted(loaded, readTombstones()));
+      // Drafts just handed to the server to list stay off the list while they go.
+      setDrafts(withoutDeleted(loaded, readTombstones()).filter((d) => !sentToServer(d.id)));
       setPage(effectivePage);
       setTotal(data.total ?? loaded.length);
       setTotalPages(effectiveTotalPages);
@@ -409,6 +410,7 @@ export default function DraftsView() {
       return;
     }
     void publishInBackground({ draftId: d.id, title: d.title ?? "Untitled", thumbnail: d.thumbnail_url });
+    setDrafts((prev) => prev.filter((x) => x.id !== d.id));
   }
   async function deleteOne(d: Draft) {
     if (!binAvailable && !(await confirmAction({ title: "Delete this draft?", message: `${d.title ? d.title + " — " : ""}permanently deleted with its photos. This can't be undone.`, confirmLabel: "Delete", destructive: true }))) return;
@@ -479,6 +481,8 @@ export default function DraftsView() {
     setError(blocked.length
       ? `Sent ${ok.length} to list. ${blocked.length} need a fix first: ${blocked.slice(0, 3).map((t) => `"${t}"`).join(", ")}${blocked.length > 3 ? ` (+${blocked.length - 3} more)` : ""}.`
       : null);
+    const sentIds = new Set(ok.map((d) => d.id));
+    setDrafts((prev) => prev.filter((d) => !sentIds.has(d.id)));
     setListStatus("done");
     setSelected((prev) => {
       const next = new Set(prev);

@@ -51,7 +51,7 @@ export default function SoldView() {
   // Photos for sold items with no Listflow draft: looked up lazily, first
   // screenful only (the route caches them for hours).
   const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
-  const missingKey = (items ?? []).filter((i) => !i.thumbnail && !(i.listingId in thumbs)).slice(0, 24).map((i) => i.listingId).join(",");
+  const missingKey = [...new Set((items ?? []).slice(0, 24).filter((i) => !i.thumbnail && !(i.listingId in thumbs)).map((i) => i.listingId))].join(",");
   useEffect(() => {
     if (!missingKey) return;
     let cancelled = false;

@@ -59,7 +59,7 @@ export default function JobsIndicator() {
     const onVisible = () => {
       if (document.visibilityState !== "visible" || !shouldSweepOnOpen()) return;
       window.clearTimeout(timer);
-      void tick();
+      void sweep();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {

@@ -67,7 +67,7 @@ export function priceProblem(p: Pick<PriceJobInput, "to" | "minPrice" | "keepAbo
   return null;
 }
 
-const isRate = (msg: string) => /rate limit|\b429\b|too many requests|call usage|usage limit|\b518\b/i.test(msg);
+const isRate = (msg: string) => /rate limit|\b429\b|too many requests|call usage|usage limit|(?:error|code)\s*:?\s*518\b/i.test(msg);
 const isTransient = (msg: string) => /fetch failed|network|timed? ?out|ECONN|ETIMEDOUT|socket hang up|\b50[0-4]\b|temporarily|system error|internal error/i.test(msg);
 
 export async function processPrice(job: Job, deps: PriceJobDeps): Promise<Outcome> {
@@ -91,7 +91,8 @@ export async function processPrice(job: Job, deps: PriceJobDeps): Promise<Outcom
     // eBay refuses the drop because of it. Set a floor of 80% of the new price, then retry once.
     if (!r.ok && !floorMoved && deps.reviseFloor && OFFER_FLOOR_ERROR.test(r.error ?? "")) {
       const f2 = floorFromPercent(p.to, 80, info?.costBasis ?? null);
-      if ((await deps.reviseFloor(connection, p.listingId, f2).catch(() => false)) === true) {
+      // null would switch Best Offer off on eBay: never do that silently.
+      if (f2 != null && (await deps.reviseFloor(connection, p.listingId, f2).catch(() => false)) === true) {
         floor = f2;
         floorMoved = true;
         r = await deps.revisePrice(connection, p.listingId, p.to, info?.sku ?? null);

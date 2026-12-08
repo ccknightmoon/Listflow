@@ -133,3 +133,16 @@ describe("analyze job as a backstop", () => {
     expect(await store.claim({ kinds: ["analyze"], limit: 1, perUserLimit: 1, leaseSeconds: 90 })).toHaveLength(0);
   });
 });
+
+describe("server copy restore keeps SKU-card codes on the right photos (Dec 8 review)", () => {
+  it("renumbers skuByPhoto with the photos when unsent photos are dropped", () => {
+    const s = {
+      step: "results", photos: [{ url: "a" }, { url: "b" }, {}, { url: "d" }, { url: "e" }], groups: [[0, 1], [3, 4]],
+      skuByPhoto: { 1: "A1", 4: "B2", 2: "LOST" },
+    } as never;
+    const { snapshot, missingPhotos } = fromServerSnapshot(s);
+    expect(missingPhotos).toBe(1);
+    expect(snapshot.groups).toEqual([[0, 1], [2, 3]]);
+    expect((snapshot as unknown as { skuByPhoto: Record<number, string> }).skuByPhoto).toEqual({ 1: "A1", 3: "B2" });
+  });
+});

@@ -91,7 +91,15 @@ export function fromServerSnapshot(s: SessionSnapshot): { snapshot: SessionSnaps
   const missingPhotos = photos.length - keep.length;
   const restored = keep.map((i) => ({ ...photos[i], previewUrl: photos[i].url! }));
   const groups = (s.groups ?? []).map((g) => g.map((i) => newIndex.get(i)).filter((i): i is number => i !== undefined));
-  return { snapshot: { ...s, photos: restored, groups }, missingPhotos };
+  // SKU-card codes are keyed by photo index: renumber them the same way.
+  const oldSku = (s as { skuByPhoto?: Record<number | string, string> }).skuByPhoto;
+  const skuByPhoto = oldSku
+    ? Object.fromEntries(Object.entries(oldSku).flatMap(([k, v]) => {
+        const n = newIndex.get(Number(k));
+        return n === undefined ? [] : [[n, v]];
+      }))
+    : undefined;
+  return { snapshot: { ...s, photos: restored, groups, ...(skuByPhoto ? { skuByPhoto } : {}) } as SessionSnapshot, missingPhotos };
 }
 
 /** Items the page has finished with (an AI answer or an error): a backstop never redoes them. */

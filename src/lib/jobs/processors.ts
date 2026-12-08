@@ -95,7 +95,7 @@ const priceConnections = new Map<string, EbayConnectionContext>();
 const priceBatcher = createPriceBatcher({ run: (key, fn) => ebayContext.run(priceConnections.get(key)!, fn) });
 
 const errMsg = (e: unknown) => (typeof e === "string" ? e : (e as Error)?.message) || "Unexpected error";
-const isRate = (e: unknown) => !!(e as { isRateLimit?: boolean })?.isRateLimit || /rate limit|429|too many requests|call usage|usage limit|\b518\b/i.test(errMsg(e));
+const isRate = (e: unknown) => !!(e as { isRateLimit?: boolean })?.isRateLimit || /rate limit|\b429\b|too many requests|call usage|usage limit|(?:error|code)\s*:?\s*518\b/i.test(errMsg(e));
 
 export function photoUrlsOf(input: Record<string, unknown>): string[] {
   const raw = Array.isArray(input.photoUrls) ? input.photoUrls : [];

@@ -1349,6 +1349,12 @@ export default function BatchUploadPage() {
   // merged or split since is simply analysed again (its key changed).
   useEffect(() => {
     if (step !== "review" || groups.length === 0) return;
+    // A merge or split changed some groups: their old analyses that haven't
+    // started yet are dropped (no AI spent on groups that no longer exist).
+    const current = new Set(groups.map((g) => groupKey(g)));
+    for (const [key, skip] of [...preNotStarted.current]) {
+      if (!current.has(key)) { skip(); preAnalyzed.current.delete(key); }
+    }
     const t = window.setTimeout(() => {
       // Only the first few: a merge or split restarts a group's analysis, and
       // Analyze itself runs 6 at a time, so queueing all of them only slows it.

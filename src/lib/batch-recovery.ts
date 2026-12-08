@@ -128,17 +128,33 @@ const STORE_NAME = "batches";
 const PHOTO_STORE = "photos";
 const BATCH_KEY = "active";
 
+// One connection per page. A tab still running older code can block the
+// v1 -> v2 upgrade: give up after a few seconds (recovery just starts empty)
+// instead of hanging, and close ours when a newer tab needs to upgrade.
+let dbPromise: Promise<IDBDatabase> | null = null;
+const OPEN_TIMEOUT_MS = 4000;
 function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  const p = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, 2);
+    const timer = setTimeout(() => reject(new Error("Recovery storage is busy in another tab.")), OPEN_TIMEOUT_MS);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
       if (!db.objectStoreNames.contains(PHOTO_STORE)) db.createObjectStore(PHOTO_STORE);
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("Could not open recovery storage."));
+    request.onsuccess = () => {
+      clearTimeout(timer);
+      const db = request.result;
+      db.onversionchange = () => { db.close(); dbPromise = null; };
+      db.onclose = () => { dbPromise = null; };
+      resolve(db);
+    };
+    request.onerror = () => { clearTimeout(timer); reject(request.error ?? new Error("Could not open recovery storage.")); };
   });
+  dbPromise = p;
+  p.catch(() => { if (dbPromise === p) dbPromise = null; });
+  return p;
 }
 
 function getFrom<T>(db: IDBDatabase, store: string): Promise<T | undefined> {

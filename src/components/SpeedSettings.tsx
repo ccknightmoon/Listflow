@@ -184,7 +184,7 @@ export function QuickSwitches() {
         checked={s.autoListReady}
         onChange={(v) => {
           if (!v) return void save({ autoListReady: false });
-          void confirmAction({ title: "Auto-list Ready items?", message: "Only items that pass every Listflow check and eBay's own check are listed, after a 10-minute window where you can Undo. Anything flagged still waits for you.", confirmLabel: "Turn on" }).then((ok) => ok && save({ autoListReady: true }));
+          void confirmAction({ title: "Auto-list Ready items?", message: "Only items that pass every Listflow check are listed, after a 10-minute window where you can Undo. If eBay refuses one, it stays a draft with the reason. Anything flagged still waits for you.", confirmLabel: "Turn on" }).then((ok) => ok && save({ autoListReady: true }));
         }}
       />
       <Row

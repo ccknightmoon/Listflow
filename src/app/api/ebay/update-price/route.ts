@@ -94,7 +94,8 @@ export async function POST(req: NextRequest) {
     // eBay refuses the drop because of it. Set a floor of 80% of the new price, then retry once.
     if (!result.ok && movedFloor === undefined && OFFER_FLOOR_ERROR.test(result.error ?? "")) {
       const f2 = floorFromPercent(numPrice, 80, costBasis);
-      if (await reviseListingFloor(String(listingId), f2)) {
+      // null would switch Best Offer off on eBay: never do that silently.
+      if (f2 != null && await reviseListingFloor(String(listingId), f2)) {
         movedFloor = f2;
         result = await reviseListingPrice(String(listingId), numPrice, sku);
       }
