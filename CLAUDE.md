@@ -275,3 +275,15 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Camera-roll picks: one pick at a time (`pickBusy`), "Preparing n/N" banner, each photo's upload starts as soon as it's prepared; `processPhoto(..., { thumbDim })` makes a 256 px thumbnail used for the grid and grouping (`thumbBlob`/`thumbUrl`, remade on restore).
 - Group review: analysis starts in the background after 2 s still (`REVIEW_PREANALYZE_DELAY_MS`), reused by Analyze via `preAnalyzed`; changed groups are re-analysed.
 - Draft editor: "List & next" (new listings only) publishes in the background and opens the next draft (`pickNextDraft`).
+
+### Dec 8, 2026: full app review, items 1-32 (Doc: claude.ai/artifact/CdXSUnWoui13iZBvaWHQdP)
+- eBay check (`verifyOnly`) never claims a SKU or writes the draft (placeholder `CHK…` SKU); it used to bump `updated_at` and cause 409 save failures on the batch screen.
+- Relist after an end: a duplicate-UUID match to a Completed/Ended item lists a fresh copy under `listingUuid(draftId, endedItemId)`, following the chain up to 8 rounds; if every round is ended it returns an error, never links a dead item. A Trading revise failure keeps the listing linked.
+- Price drops (update-price route + server price jobs): a Best Offer floor at/above the new price is moved first (`floorForNewPrice`, same %), on eBay via `reviseListingFloor`, then the price; the draft saves the new floor only if eBay took it. Draft PATCH no longer moves floors on its own.
+- Scheduled: List now (`startNow` → DeletedField Item.ScheduleTime), Change time, Cancel (back to Drafts). Schedule slack at publish is 5 min.
+- Ready = `getListingReadiness` everywhere (batch "List N ready now", review queue, auto-list, Drafts pill/swipe via `draftFixes`).
+- Review queue runs eBay's check on the current + next card (`ebayCheckDraft`).
+- `publishInBackground` double-tap guard 5 s; server-publish tracker follows the newest run per draft and survives a failed poll.
+- Back buttons on Offers/Messages: `goBack` (src/lib/back-nav.ts, paths noted by PublishTray).
+- Phone inputs are 16px unless text-lg+ (no zoom on tap); amber/teal accents darkened for white button text.
+- Not verified live: whether GetItem reads a cancelled never-started scheduled item (if not, relist keeps the old ID).
