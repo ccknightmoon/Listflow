@@ -45,11 +45,26 @@ export default function ScheduledView() {
     }
   }
 
-  async function cancel(i: Scheduled) {
-    if (!(await confirmAction({ title: "Cancel this scheduled listing?", message: "It won't go live. You can relist it later from Ended.", confirmLabel: "Cancel listing" }))) return;
+  async function listNow(i: Scheduled) {
+    if (!(await confirmAction({ title: "List this now?", message: "It goes live on eBay right away instead of at the scheduled time.", confirmLabel: "List now" }))) return;
     setBusy(i.listingId);
     try {
-      const res = await fetch("/api/ebay/delist", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listingId: i.listingId }) });
+      const res = await fetch("/api/ebay/scheduled", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listingId: i.listingId, startNow: true }) });
+      const j = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok || j.error) throw new Error(j.error || "eBay didn't start it.");
+      setItems((prev) => prev?.filter((x) => x.listingId !== i.listingId) ?? prev);
+    } catch (e) {
+      setRowError((p) => ({ ...p, [i.listingId]: (e as Error).message }));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function cancel(i: Scheduled) {
+    if (!(await confirmAction({ title: "Cancel this scheduled listing?", message: i.draftId ? "It won't go live. The item goes back to Drafts so you can list it again anytime." : "It won't go live. You can relist it later from Ended.", confirmLabel: "Cancel listing" }))) return;
+    setBusy(i.listingId);
+    try {
+      const res = await fetch("/api/ebay/delist", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(i.draftId ? { draftId: i.draftId } : { listingId: i.listingId }) });
       const j = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok || j.error) throw new Error(j.error || "eBay didn't cancel it.");
       setItems((prev) => prev?.filter((x) => x.listingId !== i.listingId) ?? prev);
@@ -127,13 +142,16 @@ export default function ScheduledView() {
               </div>
             </div>
           ) : (
-            <div className="mt-2 flex gap-4 text-xs">
-              <button type="button" className="underline py-1" style={{ color: "var(--accent)" }} disabled={busy === i.listingId}
+            <div className="mt-2 flex flex-wrap gap-x-4 text-sm">
+              <button type="button" className="underline min-h-[44px]" style={{ color: "var(--accent)" }} disabled={busy === i.listingId} onClick={() => void listNow(i)}>
+                List now
+              </button>
+              <button type="button" className="underline min-h-[44px]" style={{ color: "var(--accent)" }} disabled={busy === i.listingId}
                 onClick={() => { setEditing(i.listingId); setNewTime(i.startTime ? toLocalInputValue(new Date(i.startTime)) : ""); }}>
                 Change time
               </button>
-              <button type="button" className="underline py-1" style={{ color: "var(--danger)" }} disabled={busy === i.listingId} onClick={() => void cancel(i)}>
-                {busy === i.listingId ? "Working…" : "Cancel"}
+              <button type="button" className="underline min-h-[44px]" style={{ color: "var(--danger)" }} disabled={busy === i.listingId} onClick={() => void cancel(i)}>
+                {busy === i.listingId ? "Working…" : i.draftId ? "Cancel (back to Drafts)" : "Cancel"}
               </button>
             </div>
           )}

@@ -75,3 +75,16 @@ export function decidePrice(comps: PriceSuggestion | null, own: OwnSummary | nul
   }
   return { ...(comps ?? { suggestedPrice: 0, avgSold: 0, activeRangeLow: 0, activeRangeHigh: 0, sellOdds: "Low", comparableSoldCount: 0, comparableActiveCount: 0, noData: true }), priceSource: "estimate" };
 }
+
+/**
+ * Floor after a price change. Unchanged while it's still under the new
+ * price; otherwise moved down keeping the same % of price it had (so a price
+ * drop never leaves a floor at or above the price, which eBay refuses at the
+ * next List/Update). null = no Best Offer (no valid floor fits).
+ */
+export function floorForNewPrice(newPrice: number, oldPrice: number | null | undefined, floor: number | null | undefined, cost?: number | null): number | null {
+  if (floor == null || !Number.isFinite(floor)) return null;
+  if (Math.round(floor * 100) < Math.round(newPrice * 100)) return floor;
+  const pct = typeof oldPrice === "number" && oldPrice > 0 && floor < oldPrice ? (floor / oldPrice) * 100 : 80;
+  return floorFromPercent(newPrice, pct, cost);
+}

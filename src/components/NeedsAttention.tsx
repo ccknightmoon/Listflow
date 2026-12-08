@@ -10,7 +10,7 @@ export default function NeedsAttention({ counts, aging }: { counts: AttentionCou
   const items = attentionItems(counts);
   const agingLine = agingSummary(aging);
   const caughtUp = allCaughtUp(counts);
-  const tone = { danger: "var(--danger)", accent: "var(--accent)", warning: "var(--warning-border)" } as const;
+  const tone = { danger: "var(--danger)", accent: "var(--accent)", warning: "var(--warning-border)" } as const; // dots/badges only (text uses --warning-text)
 
   return (
     <div className="card d6 stagger col-span-2 p-4">
@@ -44,7 +44,11 @@ export default function NeedsAttention({ counts, aging }: { counts: AttentionCou
             );
             const cls = "flex items-center gap-3 min-h-[52px] py-1.5";
             const style = idx > 0 ? { borderTop: "1px solid var(--border)" } : undefined;
-            return it.href.startsWith("#") ? (
+            return it.href === "#publish-tray" ? (
+              // Opens the listing tray at the bottom, where each failed item has
+              // Open draft (to fix it) and Retry.
+              <button key={it.key} type="button" className={`${cls} tap w-full text-left`} style={style} onClick={() => window.dispatchEvent(new Event("listflow:open-tray"))}>{row}</button>
+            ) : it.href.startsWith("#") ? (
               <div key={it.key} className={cls} style={style}>{row}</div>
             ) : (
               <Link key={it.key} href={it.href} className={`${cls} tap`} style={style}>{row}</Link>

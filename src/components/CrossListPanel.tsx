@@ -70,7 +70,7 @@ export default function CrossListPanel({ draftId, item, listedOn }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           <a href={info.sellUrl} target="_blank" rel="noopener noreferrer" className="btn text-xs py-1 px-2">Open {info.name} <ExternalLink className="w-3 h-3" /></a>
           {listedOn === undefined
-            ? <span style={{ color: "var(--text-tertiary)" }}>(Remembering where it&apos;s listed needs database update 048.)</span>
+            ? <span style={{ color: "var(--text-tertiary)" }}>(Remembering where it&apos;s listed isn&apos;t available yet.)</span>
             : <label className="flex items-center gap-1"><input type="checkbox" checked={listed.includes(platform)} onChange={(e) => void toggleListed(e.target.checked)} /> I listed it on {info.name}</label>}
         </div>
         <p style={{ color: "var(--text-tertiary)" }}>When it sells on eBay, Listflow reminds you (To-ship + the Sold! alert) to remove it from the other sites so it can&apos;t sell twice.</p>

@@ -12,9 +12,9 @@ export const ACCENT_PRESETS: { value: AccentColor; label: string; hex: string }[
   { value: "indigo", label: "Indigo", hex: "#5645FF" },
   { value: "sapphire", label: "Sapphire", hex: "#2F80ED" },
   { value: "emerald", label: "Emerald", hex: "#1E9E74" },
-  { value: "amber", label: "Amber", hex: "#D98B1E" },
+  { value: "amber", label: "Amber", hex: "#A8650B" },
   { value: "rose", label: "Rose", hex: "#E5487B" },
-  { value: "teal", label: "Teal", hex: "#16B8C4" },
+  { value: "teal", label: "Teal", hex: "#0B7F88" },
 ];
 
 const COOKIE_NAME = "accent";

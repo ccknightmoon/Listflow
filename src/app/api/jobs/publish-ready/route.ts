@@ -4,7 +4,7 @@ import type { NewJob } from "@/lib/jobs/types";
 import { jobStore, kickWorkerAfterResponse, queueAvailable, QUEUE_UNAVAILABLE, UUID_RE } from "@/lib/jobs/server";
 import { AUTO_LIST_DELAY_MS, parseSpeedSettings } from "@/lib/speed-settings";
 import { autoListLive } from "@/lib/jobs/processors";
-import { parseScheduleAt } from "@/lib/schedule-time";
+import { scheduleAtForPublish } from "@/lib/schedule-time";
 
 export const runtime = "nodejs";
 
@@ -27,9 +27,12 @@ export async function POST(req: NextRequest) {
   const batchId = typeof body.batchId === "string" && UUID_RE.test(body.batchId) ? body.batchId : null;
   if (!batchId) return NextResponse.json({ error: "batchId must be a UUID." }, { status: 400 });
   // Scheduled listing: eBay puts these live at this time (checked again at publish).
-  const schedule = parseScheduleAt(body.scheduleAt);
-  if (schedule && !schedule.ok) return NextResponse.json({ error: schedule.error }, { status: 400 });
-  const scheduleAt = schedule?.ok ? schedule.iso : null;
+  // Lenient (same as at publish): a long "List all" sends items one by one,
+  // so the picked time can get close before the last ones arrive. Too close
+  // or past = list now; only a time beyond eBay's 3 weeks is refused.
+  const schedule = scheduleAtForPublish(body.scheduleAt);
+  if ("error" in schedule) return NextResponse.json({ error: schedule.error }, { status: 400 });
+  const scheduleAt = schedule.iso;
 
   let draftIds: string[];
   if (Array.isArray(body.draftIds)) {

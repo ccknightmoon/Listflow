@@ -51,7 +51,7 @@ describe("Settings -> Listing speed (DOM)", () => {
     await flush();
     expect(sw(/Auto-list Ready items/)?.getAttribute("aria-checked")).toBe("false");
     expect(sw(/Pause all automations/)?.getAttribute("aria-checked")).toBe("false");
-    expect(sw(/Start analysing by itself/)?.getAttribute("aria-checked")).toBe("true");
+    expect(sw(/Start analyzing by itself/)?.getAttribute("aria-checked")).toBe("true");
   });
 
   it("auto-list asks first; 'no' sends nothing, 'yes' sends only autoListReady", async () => {

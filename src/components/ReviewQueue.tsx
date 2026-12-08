@@ -1,7 +1,7 @@
 "use client";
 
 // Swipe-to-approve review (one card per item). Phone: swipe right to
-// approve, left to hold back. Computer: Enter / → approve, ← hold back,
+// approve, left to skip. Computer: Enter / → approve, ← skip,
 // E open the full editor, Esc close. Only the flagged fields are shown;
 // a missing/flagged price can be fixed right on the card.
 // Pure rules live in src/lib/review-queue.ts.
@@ -21,6 +21,7 @@ import {
   type Decision, type Decisions, type ReviewItem,
 } from "@/lib/review-queue";
 import TitleCounter from "@/components/TitleCounter";
+import type { EbayCheck } from "@/lib/ebay-check-client";
 
 interface Props {
   open: boolean;
@@ -35,11 +36,13 @@ interface Props {
   onSetCover?: (draftId: string, k: number) => void;
   /** Edit the rest of an item without leaving the app (batch upload: opens its card). */
   onEdit?: (draftId: string) => void;
+  /** Background "Check with eBay" (nothing listed) for the card on screen and the next. */
+  checkWithEbay?: (draftId: string) => Promise<EbayCheck | null>;
   listing: boolean;
   onClose: () => void;
 }
 
-export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, listing, onClose }: Props) {
+export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, checkWithEbay, listing, onClose }: Props) {
   // The card on screen is remembered by draft id, not by position, and the
   // order is kept while open: an item finishing mid-review joins at the end
   // instead of swapping the card under your thumb.
@@ -94,6 +97,24 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
   const saved = useMemo(() => (item ? prices[item.draftId] ?? { price: item.price, floor: item.floor ?? null } : null), [item, prices]);
   const priceCheck = checkPriceAndFloor(priceInput, floorInput);
 
+  // eBay's own check, run quietly for this card and the next one (one at a
+  // time). A price saved from the card re-checks that item.
+  const [ebayChecks, setEbayChecks] = useState<Record<string, EbayCheck | "checking" | null>>({});
+  const checkingNow = useRef(false);
+  const nextId = item ? items[items.findIndex((i) => i.draftId === item.draftId) + 1]?.draftId ?? null : null;
+  useEffect(() => {
+    if (!open || !checkWithEbay || checkingNow.current) return;
+    const todo = [item?.draftId, nextId].find((id): id is string => !!id && !(id in ebayChecks));
+    if (!todo) return;
+    checkingNow.current = true;
+    setEbayChecks((p) => ({ ...p, [todo]: "checking" }));
+    void checkWithEbay(todo).then((r) => {
+      checkingNow.current = false;
+      setEbayChecks((p) => ({ ...p, [todo]: r }));
+    });
+  }, [open, checkWithEbay, item?.draftId, nextId, ebayChecks]);
+  const ebayCheck = item ? ebayChecks[item.draftId] : undefined;
+
   const [priceFor, setPriceFor] = useState<string | null>(null);
   if (item && priceFor !== item.draftId) {
     setPriceFor(item.draftId);
@@ -110,7 +131,16 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     });
   }, [items, decisions, setIndex]);
 
+  const deciding = useRef(false);
   const decide = useCallback(async (d: Decision) => {
+    if (!item || deciding.current) return; // a double swipe / Enter while saving
+    deciding.current = true;
+    try {
+      await decideInner(d);
+    } finally {
+      deciding.current = false;
+    }
+    async function decideInner(d: Decision) {
     if (!item) return;
     if (d === "approve") {
       if (!priceCheck.ok || priceCheck.price == null) {
@@ -128,10 +158,13 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
           return;
         }
         setPrices((prev) => ({ ...prev, [item.draftId]: { price: p, floor: f } }));
+        // The saved price changed what eBay sees: check it again.
+        setEbayChecks((prev) => { const n = { ...prev }; delete n[item.draftId]; return n; });
       }
     }
     onDecide(item.draftId, d);
     advance();
+    }
   }, [item, priceCheck, saved, onSavePrice, onDecide, advance]);
 
   useEffect(() => {
@@ -163,7 +196,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
         <button type="button" className="btn text-sm" disabled={index === 0} onClick={() => setIndex((i) => Math.max(0, i - 1))} aria-label="Previous item"><ChevronLeft className="w-4 h-4" /></button>
       </div>
 
-      <div className="flex-1 min-h-0 flex items-center justify-center px-4 max-w-xl w-full mx-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pb-2 max-w-xl w-full mx-auto" data-testid="review-scroll">
         {item ? (
           <div
             ref={cardRef}
@@ -193,9 +226,9 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
           >
             {item.thumbnail ? (
               // eslint-disable-next-line @next/next/no-img-element -- storage URL
-              <img src={item.thumbnail} alt="" draggable={false} className="w-full aspect-square object-cover rounded-xl mb-3" />
+              <img src={item.thumbnail} alt="" draggable={false} className="w-full aspect-square max-h-[34vh] object-contain rounded-xl mb-3" style={{ background: "var(--glass)" }} />
             ) : (
-              <div className="w-full aspect-square rounded-xl mb-3" style={{ background: "var(--glass)" }} />
+              <div className="w-full aspect-square max-h-[34vh] rounded-xl mb-3" style={{ background: "var(--glass)" }} />
             )}
             {item.photos && item.photos.length > 1 && (
               <div className="flex gap-1.5 overflow-x-auto -mt-1 mb-3" aria-label="Photos">
@@ -224,18 +257,9 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
               <span className="font-semibold">{priceCheck.price != null ? formatMoney(priceCheck.price) : "—"}</span>
               {priceCheck.floor != null && <span className="text-xs" style={{ color: "var(--text-secondary)" }}>offers from {formatMoney(priceCheck.floor)}</span>}
               <span className="text-xs rounded-full px-2 py-0.5" style={{ background: "var(--glass)", color: willList({ ...item }, decisions) ? "var(--success)" : "var(--text-secondary)" }}>
-                {decisions[item.draftId] === "approve" ? "Approved" : decisions[item.draftId] === "hold" ? "Held back" : item.ready ? "Ready" : "Needs a look"}
+                {decisions[item.draftId] === "approve" ? "Approved" : decisions[item.draftId] === "hold" ? "Skipped" : item.ready ? "Ready" : "Needs a look"}
               </span>
             </div>
-            {item.reasons.length > 0 && (
-              <ul className="mt-3 flex flex-col gap-1">
-                {item.reasons.map((r) => (
-                  <li key={r} className="text-xs flex items-start gap-1.5" style={{ color: "var(--warning, #b7791f)" }}>
-                    <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" /> {r}
-                  </li>
-                ))}
-              </ul>
-            )}
             <PriceFloorFields
               idPrefix={`review-${item.draftId}`}
               className="mt-3"
@@ -246,14 +270,33 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
               disabled={savingPrice}
             />
             {priceError && <span className="text-xs mt-1 block" style={{ color: "var(--danger)" }} role="alert">{priceError}</span>}
+            {ebayCheck && (
+              <p className="text-xs mt-2 flex items-start gap-1.5" data-testid="ebay-check" role="status"
+                style={{ color: ebayCheck === "checking" ? "var(--text-tertiary)" : ebayCheck.ok ? "var(--success)" : "var(--danger)" }}>
+                {ebayCheck === "checking"
+                  ? <><Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> Checking with eBay…</>
+                  : ebayCheck.ok
+                    ? <><Check className="w-3.5 h-3.5 shrink-0" /> {ebayCheck.text}</>
+                    : <><AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" /> eBay would refuse this: {ebayCheck.text}</>}
+              </p>
+            )}
+            {item.reasons.length > 0 && (
+              <ul className="mt-3 flex flex-col gap-1">
+                {item.reasons.map((r) => (
+                  <li key={r} className="text-xs flex items-start gap-1.5" style={{ color: "var(--warning-text)" }}>
+                    <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" /> {r}
+                  </li>
+                ))}
+              </ul>
+            )}
             <StoreIntroHint className="mt-2" />
             {onEdit ? (
-              <button type="button" onClick={() => onEdit(item.draftId)} className="text-xs underline mt-3 inline-flex items-center gap-1 py-1" style={{ color: "var(--accent)" }}>
-                <Pencil className="w-3 h-3" /> Fix other fields (E)
+              <button type="button" onClick={() => onEdit(item.draftId)} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent)" }}>
+                <Pencil className="w-3 h-3" /> Fix other fields<span className="hidden lg:inline"> (E)</span>
               </button>
             ) : (
-              <Link href={`/drafts/${item.draftId}`} className="text-xs underline mt-3 inline-flex items-center gap-1" style={{ color: "var(--accent)" }}>
-                <Pencil className="w-3 h-3" /> Fix other fields in the editor (E)
+              <Link href={`/drafts/${item.draftId}`} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent)" }}>
+                <Pencil className="w-3 h-3" /> Fix other fields in the editor<span className="hidden lg:inline"> (E)</span>
               </Link>
             )}
           </div>
@@ -261,7 +304,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
           <div className="card w-full p-6 text-center">
             <p className="font-semibold">All reviewed</p>
             <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
-              {toList.length} item{toList.length === 1 ? "" : "s"} ready to list · {items.length - toList.length} held back or still need a look.
+              {toList.length} item{toList.length === 1 ? "" : "s"} ready to list · {items.length - toList.length} skipped or still need a look (they stay in Drafts).
             </p>
             {undecidedLeft > 0 && (
               <button type="button" className="btn w-full min-h-[44px] mt-3" onClick={() => { const n = nextUndecided(items, decisions); if (n !== -1) setCurId(items[n].draftId); }}>
@@ -296,14 +339,14 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
       {item && (
         <div className="grid grid-cols-2 gap-3 px-4 pt-3 pb-[calc(16px+env(safe-area-inset-bottom))] max-w-xl w-full mx-auto">
           <button type="button" className="btn min-h-[52px] font-semibold" onClick={() => void decide("hold")} disabled={savingPrice}>
-            <X className="w-4 h-4" /> Hold back <span className="hidden lg:inline text-xs opacity-60">←</span>
+            <X className="w-4 h-4" /> Skip <span className="hidden lg:inline text-xs opacity-60">←</span>
           </button>
           <button type="button" className="btn btn-primary min-h-[52px] font-semibold" onClick={() => void decide("approve")} disabled={savingPrice}>
             {savingPrice ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Approve <span className="hidden lg:inline text-xs opacity-70">Enter</span>
           </button>
           <p className="col-span-2 text-center text-[11px]" style={{ color: "var(--text-tertiary)" }}>
-            <span className="lg:hidden">Swipe right to approve, left to hold back.</span>
-            <span className="hidden lg:inline">Enter / → approve · ← hold back · E editor · Esc close</span>
+            <span className="lg:hidden">Approved items list when you finish. Skipped ones stay in Drafts. Swipe right to approve, left to skip.</span>
+            <span className="hidden lg:inline">Approved items list when you finish · Enter / → approve · ← skip · E editor · Esc close</span>
           </p>
         </div>
       )}

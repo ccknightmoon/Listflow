@@ -1182,7 +1182,7 @@ export default function SettingsPage() {
       </SettingsSection>
 
       {process.env.NEXT_PUBLIC_BILLING_ENABLED === "1" && (
-        <SettingsSection delay="d8" group="account" title="Membership" description="Your plan, helper seats and billing (Stripe test mode)." icon={Sparkles}>
+        <SettingsSection delay="d8" group="account" title="Membership" description="Your plan, helper seats and billing (coming soon)." icon={Sparkles}>
           <Link href="/membership" className="btn text-sm">Plans &amp; billing</Link>
         </SettingsSection>
       )}

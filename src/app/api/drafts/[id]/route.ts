@@ -9,6 +9,7 @@ import { sanitizeStoredSpecifics } from "@/lib/item-specifics";
 import { isValidCostBasis } from "@/lib/profit";
 import { withoutMissingColumn, packageOverrideError, packageOverrideValue, photoExtrasError, photoOriginalsValue } from "@/lib/draft-row";
 import { storedFloorError } from "@/lib/offer-floor";
+import { floorForNewPrice } from "@/lib/price-autopilot";
 
 // Same guard as POST /api/drafts -- see that file for why isHeavy/
 // shippingCost are persisted here now instead of living only in
@@ -147,6 +148,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(body.photoHash !== undefined && { photo_hash: body.photoHash ?? null }),
       ...(body.photoOriginals !== undefined && { photo_originals: photoOriginalsValue(body.photoOriginals) }),
   };
+  // A price-only save that drops the price to (or under) the saved Best Offer
+  // floor would make the next List/Update fail on a floor Sel never touched:
+  // move the floor down with it, keeping its % of the price.
+  if (typeof body.suggestedPrice === "number" && body.bestOfferFloor === undefined) {
+    const { data: cur, error: curErr } = await auth.supabase.from("drafts").select("suggested_price, best_offer_floor, cost_basis").eq("id", id).eq("user_id", auth.user.id).maybeSingle();
+    const floor = !curErr && cur?.best_offer_floor != null ? Number(cur.best_offer_floor) : null;
+    if (floor != null && Math.round(floor * 100) >= Math.round(body.suggestedPrice * 100)) {
+      const cost = body.costBasis !== undefined ? body.costBasis : cur?.cost_basis;
+      (patch as Record<string, unknown>).best_offer_floor = floorForNewPrice(body.suggestedPrice, cur?.suggested_price != null ? Number(cur.suggested_price) : null, floor, cost != null ? Number(cost) : null);
+    }
+  }
   // "Learn my fixes" (migration 043): remember what the seller changed.
   // Read-only here; recorded after the response, best-effort.
   const learnCols = learnableColumnsIn(body);

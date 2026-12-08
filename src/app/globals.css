@@ -34,12 +34,15 @@
   --bg-surface: #ffffff;
   --text-primary: #1b1a24;
   --text-secondary: #5b5872;
-  --text-tertiary: #8a87a0;
+  --text-tertiary: #6f6c86; /* was #8a87a0: 3.1:1 on the page, too faint for hints */
   --border: #e4e1f0;
   --danger: #c23b52;
   --success: #1e9e74;
   --warning-bg: #fff6e5;
   --warning-border: #d98b1e;
+  /* Readable warning TEXT (the border colour is too light for words). */
+  --warning-text: #8a5a00;
+  --warning: #8a5a00;
   --shadow-card: 0 1px 2px rgba(27, 26, 36, 0.05), 0 10px 28px rgba(60, 50, 120, 0.07);
 
   /* glass surfaces — translucent card/button/input backgrounds, blur is
@@ -70,9 +73,9 @@
 
 [data-accent="sapphire"] { --accent: #2f80ed; }
 [data-accent="emerald"] { --accent: #1e9e74; }
-[data-accent="amber"] { --accent: #d98b1e; }
+[data-accent="amber"] { --accent: #a8650b; } /* darker: white button text stays readable */
 [data-accent="rose"] { --accent: #e5487b; }
-[data-accent="teal"] { --accent: #16b8c4; }
+[data-accent="teal"] { --accent: #0b7f88; } /* darker: white button text stays readable */
 
 html {
   color-scheme: light;
@@ -97,6 +100,8 @@ html {
     --success: #33d17a;
     --warning-bg: rgba(245, 185, 66, 0.12);
     --warning-border: #f5b942;
+    --warning-text: #f5b942;
+    --warning: #f5b942;
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 36px rgba(0, 0, 0, 0.35);
 
     --glass: rgba(255, 255, 255, 0.055);
@@ -130,6 +135,8 @@ html {
   --success: #33d17a;
   --warning-bg: rgba(245, 185, 66, 0.12);
   --warning-border: #f5b942;
+  --warning-text: #f5b942;
+  --warning: #f5b942;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 36px rgba(0, 0, 0, 0.35);
 
   --glass: rgba(255, 255, 255, 0.055);
@@ -415,6 +422,14 @@ img {
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* iPhone zooms into any field under 16px when it's tapped: keep fields at
+   16px on phones and tablets so editing a price never zooms the page. */
+@media (max-width: 1023px) {
+  .input, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea {
+    font-size: 16px !important;
+  }
 }
 
 .input:focus {

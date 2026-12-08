@@ -10,9 +10,10 @@ import type { BatchProgress } from "@/lib/jobs/types";
 import { confirmAction } from "@/lib/confirm";
 import { isAutoListJob, itemsFromJobs, statusOf } from "@/lib/jobs/items";
 import ReviewQueue from "@/components/ReviewQueue";
+import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import { draftIdsToList, loadDecisions, reviewItemsFromJobs, saveDecisions, type Decisions } from "@/lib/review-queue";
 
-const TONE: Record<string, string> = { busy: "var(--accent)", ok: "var(--success)", warn: "var(--warning, #b7791f)", bad: "var(--danger)", muted: "var(--text-secondary)" };
+const TONE: Record<string, string> = { busy: "var(--accent)", ok: "var(--success)", warn: "var(--warning-text)", bad: "var(--danger)", muted: "var(--text-secondary)" };
 
 function BatchesInner() {
   const params = useSearchParams();
@@ -117,7 +118,7 @@ function BatchesInner() {
       {available === null && <Loader2 className="w-5 h-5 animate-spin" />}
 
       {available && batches.length === 0 && (
-        <div className="card p-4 text-sm">No background batches in the last 7 days. Start one from <Link className="underline" href="/batch-upload">Batch Upload</Link>.</div>
+        <div className="card p-4 text-sm">No background batches in the last 7 days. To start one, take or upload photos, then tap &ldquo;Finish without me&rdquo; on the photo screen.</div>
       )}
 
       {batches.length > 1 && (
@@ -195,6 +196,7 @@ function BatchesInner() {
       {current && (
         <ReviewQueue
           open={reviewOpen}
+          checkWithEbay={ebayCheckDraft}
           items={reviewItems}
           decisions={decisions}
           onDecide={decide}

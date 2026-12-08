@@ -85,7 +85,7 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
       </div>
 
       <Row
-        title="Start analysing by itself"
+        title="Start analyzing by itself"
         sub="When every item has its own SKU card, analysis starts right after you pick the photos (while they upload) — no Group or Analyze taps. Anything unclear still stops so you can check the groups."
         checked={s.autoStart}
         onChange={(v) => void onSave({ autoStart: v })}
@@ -204,7 +204,7 @@ export function QuickSwitches({ only }: { only?: "pause" }) {
         }}
       />
       <Row
-        title="Start analysing by itself"
+        title="Start analyzing by itself"
         sub="Starts right after you pick photos with SKU cards."
         checked={s.autoStart}
         onChange={(v) => void save({ autoStart: v })}

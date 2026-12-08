@@ -12,6 +12,7 @@ import { readCaptureTimeMs } from "@/lib/exif-time";
 import { planTimeGroups, resolveTimeGroups, sameItemFromAiGroups } from "@/lib/time-grouping";
 import BatchCamera, { type CapturedShot } from "@/components/BatchCamera";
 import ReviewQueue from "@/components/ReviewQueue";
+import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import type { Decisions, ReviewItem } from "@/lib/review-queue";
 import PhotoDropZone from "@/components/PhotoDropZone";
 import PhotoViewer from "@/components/PhotoViewer";
@@ -37,7 +38,6 @@ import {
   Loader2,
   Sparkles,
   Plus,
-  FileText,
   Upload,
   GripVertical,
   RotateCw,
@@ -89,6 +89,7 @@ import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
 import { attentionFields, autoListGate, countdown } from "@/lib/auto-list";
 import { AUTO_LIST_DELAY_MS } from "@/lib/speed-settings";
 import { parseMoneyText } from "@/lib/offer-floor";
+import { trackServerPublish, type ServerPublishState } from "@/lib/server-publish-track";
 
 interface SlotImage {
   /**
@@ -330,6 +331,14 @@ export default function BatchUploadPage() {
     }
     previewUrls.current = new Set();
   }
+  // Leaving the page (Done for now, Drafts, Home...) frees every photo preview,
+  // so a second big batch in the same tab doesn't make iPhone Safari reload.
+  useEffect(() => () => {
+    for (const u of previewUrls.current) {
+      try { URL.revokeObjectURL(u); } catch { /* already gone */ }
+    }
+    previewUrls.current = new Set();
+  }, []);
   // Stable storage names per batch (a retried upload reuses its file name).
   const batchKey = useRef(Date.now().toString(36));
   useEffect(() => {
@@ -536,8 +545,6 @@ export default function BatchUploadPage() {
   // silently meaningless.
   const [selected, setSelected] = useState<Record<number, boolean>>({});
   const [bulkCondition, setBulkCondition] = useState<Condition>(CONDITIONS[2]);
-  const [bulkHeavy, setBulkHeavy] = useState(false);
-  const [bulkShippingCost, setBulkShippingCost] = useState("");
   // Bulk store category -- holds the picked category's id (a <select>
   // needs a string value); resolved back to the real StoreCategoryLite
   // object from `storeCategories` at apply time. "" means "— None —".
@@ -599,6 +606,8 @@ export default function BatchUploadPage() {
   const serverBatchId = useRef<string | null>(null);
   const handoffOnHide = useRef<(() => void) | null>(null);
   const [serverHandoff, setServerHandoff] = useState<{ batchId: string; count: number } | null>(null);
+  // Review & list Approve/Skip choices (kept in the batch snapshot too).
+  const [queueDecisions, setQueueDecisions] = useState<Decisions>({});
   useEffect(() => { resultsRef.current = results; }, [results]);
   function startSession() {
     // A brand-new batch: its own server copy, queue batch and backstops.
@@ -812,6 +821,8 @@ export default function BatchUploadPage() {
         handedOff.current = new Set(extra.handedOff ?? []);
         if (extra.serverBatchId && handedOff.current.size) setServerHandoff({ batchId: extra.serverBatchId, count: handedOff.current.size });
         if (snapshot.costs) setCosts(snapshot.costs);
+        // Approve/Skip choices made in Review & list survive a reload.
+        if (snapshot.queueDecisions) setQueueDecisions(snapshot.queueDecisions);
         setCustomPrices(snapshot.customPrices);
         if (snapshot.customFloors) setCustomFloors(snapshot.customFloors);
         setCustomSkus(snapshot.customSkus);
@@ -898,6 +909,7 @@ export default function BatchUploadPage() {
       storeCategoryChoice,
       listedUrls: listedNow,
       costs,
+      queueDecisions,
       sessionId: sessionIdRef.current,
       savedAt: Date.now(),
       serverBatchId: serverBatchId.current,
@@ -917,7 +929,7 @@ export default function BatchUploadPage() {
     if (recoveryWriteTimer.current === null) {
       recoveryWriteTimer.current = window.setTimeout(() => { recoveryWriteTimer.current = null; flushRecovery.current(); }, 750);
     }
-  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, shippingCosts, shippingModes, storeCategoryChoice, listedUrls, listStatus, costs, serverHandoff]);
+  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, shippingCosts, shippingModes, storeCategoryChoice, listedUrls, listStatus, costs, serverHandoff, queueDecisions]);
   useEffect(() => {
     const onHide = () => {
       if (document.visibilityState !== "hidden") return;
@@ -3202,7 +3214,6 @@ export default function BatchUploadPage() {
       setSavingToPhotos(false);
     }
   }
-  const [queueDecisions, setQueueDecisions] = useState<Decisions>({});
   function queueIndexOf(draftId: string): number {
     const k = Object.keys(draftIdRef.current).find((key) => draftIdRef.current[Number(key)] === draftId);
     return k === undefined ? -1 : Number(k);
@@ -3285,7 +3296,7 @@ export default function BatchUploadPage() {
           const batchId = crypto.randomUUID();
           autoListServer.current[i] = batchId;
           void publishReady(batchId, [draftId], { auto: true })
-            .then(() => setServerPublish((prev) => ({ batchId: prev?.batchId ?? batchId, byDraft: { ...(prev?.byDraft ?? {}), [draftId]: i }, extra: [...(prev?.extra ?? []), batchId] })))
+            .then(() => setServerPublish((prev) => trackServerPublish(prev, batchId, draftId, i)))
             .catch(() => { delete autoListServer.current[i]; });
         }
       }
@@ -3374,7 +3385,7 @@ export default function BatchUploadPage() {
         try {
           const r = await publishReady(publishBatchId, [draftId], scheduleAt ? { scheduleAt } : {});
           if (r?.available === false) throw new Error("unavailable");
-          setServerPublish((prev) => ({ batchId: publishBatchId, byDraft: { ...(prev?.byDraft ?? {}), [draftId]: idx } }));
+          setServerPublish((prev) => trackServerPublish(prev, publishBatchId, draftId, idx));
           if (!announced) { announced = true; window.dispatchEvent(new Event("listflow:jobs-started")); }
           return;
         } catch {
@@ -3432,7 +3443,7 @@ export default function BatchUploadPage() {
   }
 
   // Speed plan P2: server-side publishing status, polled while the page is open.
-  const [serverPublish, setServerPublish] = useState<{ batchId: string; byDraft: Record<string, number>; extra?: string[] } | null>(null);
+  const [serverPublish, setServerPublish] = useState<ServerPublishState | null>(null);
   useEffect(() => {
     if (!serverPublish) return;
     let stop = false;
@@ -3445,6 +3456,9 @@ export default function BatchUploadPage() {
       for (const j of all.flatMap((d) => d?.jobs ?? [])) {
         const idx = serverPublish.byDraft[j.item_key.replace(/^auto-/, "")];
         if (j.kind !== "publish" || idx === undefined) continue;
+        // A draft sent again (e.g. after a failed try) follows its newest run only.
+        const latest = serverPublish.latest?.[j.item_key.replace(/^auto-/, "")];
+        if (latest && latest !== j.batch_id) continue;
         if (j.status === "done") {
           const res = j.result as { url?: string | null; skipped?: string } | null;
           if (res?.skipped) {
@@ -3458,6 +3472,7 @@ export default function BatchUploadPage() {
         }
         else if (j.status === "canceled" && j.item_key.startsWith("auto-")) { releaseAutoListing(idx, null, j.batch_id); continue; } // Undo
         else if (j.status === "dead" || j.status === "canceled") {
+          if (listedRef.current[idx]) continue;
           setListStatus((prev) => (prev[idx] === "error" ? prev : { ...prev, [idx]: "error" }));
           setListErrors((prev) => ({ ...prev, [idx]: j.error ?? "Listing failed" }));
         } else open++;
@@ -3608,27 +3623,6 @@ export default function BatchUploadPage() {
     setResults((prev) => prev.map((r, i) => (targetSet.has(i) ? { ...r, condition: bulkCondition } : r)));
   }
 
-  function applyBulkShipping() {
-    const targets = getSelectableIndices().filter((i) => selected[i]);
-    if (targets.length === 0) return;
-    targets.forEach(markEdited);
-    setHeavyItems((prev) => {
-      const next = { ...prev };
-      targets.forEach((i) => {
-        next[i] = bulkHeavy;
-      });
-      return next;
-    });
-    setShippingCosts((prev) => {
-      const next = { ...prev };
-      targets.forEach((i) => {
-        if (bulkHeavy && bulkShippingCost) next[i] = bulkShippingCost;
-        else delete next[i];
-      });
-      return next;
-    });
-  }
-
   function applyBulkStoreCategory() {
     const targets = getSelectableIndices().filter((i) => selected[i]);
     if (targets.length === 0) return;
@@ -3658,10 +3652,12 @@ export default function BatchUploadPage() {
       />
 
       <div className="flex items-center gap-3 mb-6">
-        <Link href="/dashboard">
+        <Link href="/dashboard" aria-label="Back to Home" className="w-11 h-11 -ml-2 flex items-center justify-center rounded-xl">
           <ArrowLeft className="w-5 h-5" />
         </Link>
-        <h1 className="text-xl font-medium">Batch upload</h1>
+        <h1 className="text-xl font-medium">
+          {step === "upload" ? "Add photos" : step === "grouping" || step === "review" ? "Check items" : "Review & list"}
+        </h1>
       </div>
       {!online && (
         <div role="status" className="card p-3 mb-4 text-xs" data-testid="offline-banner" style={{ background: "var(--warning-bg)", borderColor: "var(--warning-border)" }}>
@@ -3827,12 +3823,13 @@ export default function BatchUploadPage() {
               </p>
               {photos.length > LARGE_BATCH_NOTICE_THRESHOLD && !anyManualMarks && (
                 <p className="text-xs mb-2" style={{ color: "var(--text-tertiary)" }}>
-                  Large batch — AI grouping will take a few minutes across
-                  several rounds. Tapping dividers instead (below) skips
-                  that wait entirely.
+                  Large batch: AI grouping takes a few minutes. Tip: tap
+                  <SquarePlus className="inline w-3.5 h-3.5 mx-0.5 -mt-0.5" /> on the first photo of
+                  each item (or <Scissors className="inline w-3.5 h-3.5 mx-0.5 -mt-0.5" /> on a SKU
+                  card) to skip the wait.
                 </p>
               )}
-              <details className="text-xs text-[var(--text-tertiary)] mb-2">
+              <details className="text-xs text-[var(--text-tertiary)] mb-2" open={photos.length > 20 || undefined}>
                 <summary className="cursor-pointer py-2 font-medium">Mark items yourself (optional)</summary>
                 <div className="flex flex-col gap-1 pb-1">
                 <p>
@@ -3917,7 +3914,7 @@ export default function BatchUploadPage() {
               </p>
               {bgAvailable && (
                 <BackgroundHandoff
-                  label="Or let the server do it (you can close the app)"
+                  label="Finish without me (keeps going if I close the app)"
                   note={anyManualMarks ? "Uses your markers. You won't review the groups first." : "AI groups the photos on the server, then analyzes each item. You won't review the groups first — fix any mix-ups in the drafts."}
                   busy={handoff}
                   onClick={handleGroupInBackground}
@@ -3940,17 +3937,12 @@ export default function BatchUploadPage() {
       {step === "review" && (
         <>
           <BatchTimingsPanel timings={timingsSnap} upload={uploadProgress} />
-          <p className="text-sm text-[var(--text-secondary)] mb-4">
-            Fix any mistakes before analyzing: use &ldquo;Move to&rdquo; under a
-            photo to put it in another item (or a new one), drag it on a
-            computer, or use the arrows to nudge it into the previous/next item. If the AI split one item into two
-            groups, tap <ArrowUpToLine className="inline w-3 h-3 -mt-0.5" /> on
-            the second group to merge them. If it merged two items
-            together, tap <SquarePlus className="inline w-3 h-3 -mt-0.5" /> (new item starts here) on
-            the photo where the second item starts to split them apart.
-            Every photo of an item (up to {MAX_ANALYSIS_PHOTOS}) is analyzed; tag and
-            front shots are read at full detail.
-          </p>
+          <ul className="text-sm text-[var(--text-secondary)] mb-4 flex flex-col gap-1.5" data-testid="group-hints">
+            <li><b>Photo in the wrong item?</b> Tap &ldquo;Move to&rdquo; under it.</li>
+            <li><b>One item split in two?</b> Tap <ArrowUpToLine className="inline w-3.5 h-3.5 -mt-0.5" /> on the second group.</li>
+            <li><b>Two items in one group?</b> Tap <SquarePlus className="inline w-3.5 h-3.5 -mt-0.5" /> on the photo where the second starts.</li>
+            <li className="text-xs" style={{ color: "var(--text-tertiary)" }}>Up to {MAX_ANALYSIS_PHOTOS} photos per item are read; tags at full detail.</li>
+          </ul>
 
           {groupingNotices.length > 0 && (
             <div role="status" className="card p-3 mb-4 flex items-start gap-3" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)" }}>
@@ -4158,8 +4150,8 @@ export default function BatchUploadPage() {
           </button>
           {bgAvailable && (
             <BackgroundHandoff
-              label="Analyze in the background"
-              note="Each item goes to the server as soon as its photos are uploaded. Drafts appear in Background batches and Drafts."
+              label="Finish without me (keeps going if I close the app)"
+              note="Each item is analyzed as soon as its photos are uploaded, then lands in Drafts."
               busy={handoff}
               onClick={handleAnalyzeInBackground}
             />
@@ -4177,7 +4169,11 @@ export default function BatchUploadPage() {
                 <p className="text-xs font-semibold stagger d1" style={{ color: "var(--text-tertiary)" }}>
                 {analyzingProgress && analyzingProgress.done < analyzingProgress.total
                   ? `Analyzing — ${analyzingProgress.done}/${analyzingProgress.total} ready so far`
-                  : `${results.length} items ready · tap one to jump to it`}
+                  : (() => {
+                      const ok = results.map((r, i) => i).filter((i) => !results[i].error && !results[i].pending);
+                      const ready = ok.filter((i) => isReadyItem(i)).length;
+                      return `${results.length} items · ${ready} ready${ok.length - ready > 0 ? `, ${ok.length - ready} to fix` : ""} · tap one to jump to it`;
+                    })()}
                 </p>
                 {analyzingProgress && analyzingProgress.done < analyzingProgress.total && (
                   <div className="flex gap-2">
@@ -4300,86 +4296,77 @@ export default function BatchUploadPage() {
                     Done for now
                   </button>
                 )}
-                {readyCount > 0 && !allListed && (
+                {/* One quick path besides review: list just the items that are ready.
+                    (The old "List all on eBay" also listed items that still needed a
+                    look; those now go through Review & list.) */}
+                {readyCount > 0 && !allListed && !listingAll && (
                   <button
                     onClick={() => void handleListAllOnEbay(true)}
                     disabled={listingAll || savingAll}
-                    className="btn w-full"
+                    className="btn w-full min-h-[48px]"
                   >
-                    <Upload className="w-4 h-4" /> List all Ready ({readyCount})
-                    {unlistedCount > readyCount && <span className="text-xs font-normal opacity-80">· {unlistedCount - readyCount} need a look</span>}
+                    <Upload className="w-4 h-4" /> List {readyCount} ready now
+                    {unlistedCount > readyCount && <span className="text-xs font-normal opacity-80">· {unlistedCount - readyCount} need a look first</span>}
                   </button>
                 )}
-                <button
-                  onClick={() => void handleListAllOnEbay(false)}
-                  disabled={listingAll || savingAll || unlistedCount === 0}
-                  className="btn w-full"
-                >
-                  {listingAll ? (
+                {listingAll && (
+                  <p className="text-sm flex items-center justify-center gap-2 py-2" role="status">
                     <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : allListed ? (
-                    <Check className="w-4 h-4" />
-                  ) : (
-                    <Upload className="w-4 h-4" />
-                  )}
-                  {listingAll && listingAllProgress
-                    ? `Listing ${listingAllProgress.done}/${listingAllProgress.total}...`
-                    : allListed
-                    ? "All listed on eBay!"
-                    : `List all on eBay (${unlistedCount})`}
-                </button>
+                    {listingAllProgress ? `Listing ${listingAllProgress.done}/${listingAllProgress.total}…` : "Listing…"}
+                  </p>
+                )}
+                {allListed && !listingAll && (
+                  <p className="text-sm flex items-center justify-center gap-2 py-2" style={{ color: "var(--success)" }} role="status">
+                    <Check className="w-4 h-4" /> All listed on eBay!
+                  </p>
+                )}
                 {listingAll && (
                   <div className="flex gap-2">
-                    <button type="button" onClick={pauseBatch} className="btn flex-1">
+                    <button type="button" onClick={pauseBatch} className="btn flex-1 min-h-[44px]">
                       {batchPaused ? "Resume listing" : "Pause listing"}
                     </button>
-                    <button type="button" onClick={cancelBatch} className="btn flex-1">
+                    <button type="button" onClick={cancelBatch} className="btn flex-1 min-h-[44px]">
                       Cancel remaining
                     </button>
                   </div>
                 )}
                 {batchCancelled && !listingAll && (
-                  <p className="text-xs" style={{ color: "var(--warning-border)" }}>
+                  <p className="text-xs" style={{ color: "var(--warning-text)" }}>
                     Batch listing stopped. Completed items remain listed; the remaining items can be retried.
                   </p>
                 )}
-                {unsaved > 0 && !allSaved && <button
+                {/* Drafts save by themselves; this only shows when a save failed. */}
+                {unsaved > 0 && !allSaved && saveFailN > 0 && <button
                   onClick={handleSaveAllDrafts}
-                  disabled={savingAll || listingAll || allSaved || unsaved === 0}
-                  className="btn w-full"
+                  disabled={savingAll || listingAll}
+                  className="btn w-full min-h-[44px]"
                 >
-                  {savingAll ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : allSaved ? (
-                    <Check className="w-4 h-4" />
-                  ) : (
-                    <FileText className="w-4 h-4" />
-                  )}
-                  {allSaved ? "All saved as drafts" : savingAll ? "Saving..." : `Save ${unsaved} unsaved as drafts`}
+                  {savingAll ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCw className="w-4 h-4" />}
+                  {savingAll ? "Saving..." : `Retry saving (${unsaved})`}
                 </button>}
-                {failedCount > 0 && (
-                  <button
-                    onClick={handleRetryAllFailed}
-                    disabled={anyRetrying}
-                    className="btn w-full"
-                  >
-                    {anyRetrying ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <RotateCw className="w-4 h-4" />
+                {(failedCount > 0 || failedListingCount > 0) && (
+                  <div className="flex gap-2" data-testid="retry-row">
+                    {failedCount > 0 && (
+                      <button
+                        onClick={handleRetryAllFailed}
+                        disabled={anyRetrying}
+                        className="btn flex-1 min-h-[44px] text-sm"
+                      >
+                        {anyRetrying ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCw className="w-4 h-4" />}
+                        {anyRetrying ? "Retrying..." : `${failedCount} couldn't be read · Retry`}
+                      </button>
                     )}
-                    {anyRetrying ? "Retrying..." : `Retry failed (${failedCount})`}
-                  </button>
-                )}
-                {failedListingCount > 0 && (
-                  <button
-                    onClick={() => void handleRetryFailedListings()}
-                    disabled={listingAll}
-                    className="btn w-full"
-                  >
-                    {listingAll ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCw className="w-4 h-4" />}
-                    {listingAll ? "Retrying listings..." : `Retry failed listings (${failedListingCount})`}
-                  </button>
+                    {failedListingCount > 0 && (
+                      <button
+                        onClick={() => void handleRetryFailedListings()}
+                        disabled={listingAll}
+                        className="btn flex-1 min-h-[44px] text-sm"
+                      >
+                        {listingAll ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCw className="w-4 h-4" />}
+                        {listingAll ? "Retrying..." : `${failedListingCount} didn't list · Retry`}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             );
@@ -4433,27 +4420,6 @@ export default function BatchUploadPage() {
                         </select>
                         <button onClick={applyBulkCondition} className="btn text-xs px-3 py-1.5 whitespace-nowrap">
                           Set condition
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <input
-                          type="checkbox"
-                          id="bulk-heavy"
-                          checked={bulkHeavy}
-                          onChange={(e) => setBulkHeavy(e.target.checked)}
-                          className="w-4 h-4 rounded accent-[var(--accent)]"
-                        />
-                        <label htmlFor="bulk-heavy" className="text-xs text-[var(--text-secondary)] cursor-pointer">
-                          Heavy item
-                        </label>
-                        {bulkHeavy && (
-                          <div className="flex items-center gap-1">
-                            <span className="text-xs text-[var(--text-secondary)]">— shipping</span>
-                            <CurrencyInput size="sm" className="w-20" value={bulkShippingCost} onChange={setBulkShippingCost} placeholder="0.00" aria-label="Shipping cost" />
-                          </div>
-                        )}
-                        <button onClick={applyBulkShipping} className="btn text-xs px-3 py-1.5 whitespace-nowrap ml-auto">
-                          Set shipping
                         </button>
                       </div>
                       {storeCategories.length > 0 && (
@@ -4531,12 +4497,12 @@ export default function BatchUploadPage() {
                     )}
                   </div>
                   {listMissingAspects[i]?.length > 0 && (
-                    <p className="text-xs mt-2" style={{ color: "var(--warning-border)" }}>
+                    <p className="text-xs mt-2" style={{ color: "var(--warning-text)" }}>
                       eBay wants these fields for this category: <strong>{listMissingAspects[i].join(", ")}</strong>. Add them on eBay.
                     </p>
                   )}
                   {listStoreCategoryWarnings[i] && (
-                    <p className="text-xs mt-2" style={{ color: "var(--warning-border)" }}>{listStoreCategoryWarnings[i]}</p>
+                    <p className="text-xs mt-2" style={{ color: "var(--warning-text)" }}>{listStoreCategoryWarnings[i]}</p>
                   )}
                 </div>
               );
@@ -4677,7 +4643,7 @@ export default function BatchUploadPage() {
               <div key={i} id={`result-item-${i}`} className="card overflow-hidden">
                 <ConfidenceBadge confidence={itemConfidence} />
                 {needs.length > 0 && (
-                  <p className="text-xs px-4 pt-2 font-medium" style={{ color: "var(--warning, #b7791f)" }} data-testid="needs-look">
+                  <p className="text-xs px-4 pt-2 font-medium" style={{ color: "var(--warning-text)" }} data-testid="needs-look">
                     Needs a look: {needs.slice(0, 5).join(", ")}
                   </p>
                 )}
@@ -4725,6 +4691,18 @@ export default function BatchUploadPage() {
                           className="w-full h-full object-cover rounded-lg cursor-zoom-in"
                           onClick={() => openViewer(groupPhotos, pi)}
                         />
+                        {/* Delete sits alone in the top corner, away from the
+                            move arrows, so it isn't hit by accident. */}
+                        {group.length > 1 && (
+                          <button
+                            type="button"
+                            aria-label="Delete photo"
+                            onClick={() => removePhoto(group[pi], i)}
+                            className="absolute top-1 right-1 rounded-full bg-black/60 p-2 text-white"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <div className="absolute bottom-1 left-1 right-1 flex justify-between">
                           <button
                             type="button"
@@ -4734,15 +4712,6 @@ export default function BatchUploadPage() {
                             className="rounded-full bg-black/60 p-2 text-white disabled:opacity-30"
                           >
                             <ChevronLeft className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Delete photo"
-                            disabled={group.length <= 1}
-                            onClick={() => removePhoto(group[pi], i)}
-                            className="rounded-full bg-black/60 p-2 text-white disabled:opacity-30"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
@@ -4770,16 +4739,14 @@ export default function BatchUploadPage() {
                   </div>
                 )}
                 <div className="px-4 pb-4">
-                  <div
-                    className="mb-2 rounded-lg px-2.5 py-2 text-xs"
-                    style={{
-                      background: readiness.ready ? "var(--accent-tint)" : "var(--warning-bg)",
-                      color: readiness.ready ? "var(--accent)" : "var(--warning-border)",
-                    }}
-                  >
-                    <strong>{readiness.ready ? "Ready to list" : "Needs review"}</strong>
-                    {!readiness.ready && <span className="ml-1">· {readiness.blockers.join(" · ")}</span>}
-                  </div>
+                  {/* One status per card: "Ready to list" only when the item really
+                      is (same check as the Ready count); otherwise the
+                      "Needs a look: ..." line at the top of the card says what to fix. */}
+                  {itemReady && (
+                    <div className="mb-2 rounded-lg px-2.5 py-2 text-xs" style={{ background: "var(--accent-tint)", color: "var(--accent)" }} data-testid="ready-box">
+                      <strong>Ready to list</strong>
+                    </div>
+                  )}
                   <div className="mb-3 mt-2">
                     <input
                       className="input w-full text-sm font-medium mb-1"
@@ -5015,7 +4982,7 @@ export default function BatchUploadPage() {
                       <p className="text-xs text-[var(--text-tertiary)]" data-testid="price-source">{(suggestion as AutopilotPrice).priceSourceLabel} · floor {floorPercentFor(speed, result.itemType)}%</p>
                     )}
                     {(suggestion as AutopilotPrice).priceWarning && (
-                      <p className="text-xs" style={{ color: "var(--warning, #b7791f)" }} data-testid="price-warning">{(suggestion as AutopilotPrice).priceWarning}</p>
+                      <p className="text-xs" style={{ color: "var(--warning-text)" }} data-testid="price-warning">{(suggestion as AutopilotPrice).priceWarning}</p>
                     )}
                     {!pricingAttempted && (
                       <p className="text-xs text-[var(--text-tertiary)] flex items-center gap-1">
@@ -5056,7 +5023,7 @@ export default function BatchUploadPage() {
                   </div>
 
                   <div className="grid grid-cols-3 gap-2 mb-3">
-                    <MiniStat label="Active median" value={pricingReady ? `$${suggestion.avgSold}` : "—"} />
+                    <MiniStat label="Similar listings" value={pricingReady ? `$${suggestion.avgSold}` : "—"} />
                     <MiniStat
                       label="Active range"
                       value={pricingReady ? `$${suggestion.activeRangeLow}–${suggestion.activeRangeHigh}` : "—"}
@@ -5150,6 +5117,7 @@ export default function BatchUploadPage() {
       {step === "results" && (
         <ReviewQueue
           open={queueOpen}
+          checkWithEbay={ebayCheckDraft}
           items={queueOpen ? reviewNow : []}
           decisions={queueDecisions}
           onDecide={(draftId, d) => setQueueDecisions((prev) => {

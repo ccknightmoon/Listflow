@@ -4,7 +4,7 @@ import { formatMoney } from "@/lib/format";
 import { ListSkeleton } from "@/components/ui";
 import { confirmAction } from "@/lib/confirm";
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowLeft, Loader2, RefreshCw, MessageCircle, Shirt, Send } from "lucide-react";
 import Toast from "@/components/Toast";
 import LoadFailed from "@/components/LoadFailed";
@@ -67,6 +67,7 @@ function timeAgo(dateStr: string): string {
 const MESSAGES_CACHE_KEY = "messages:questions";
 
 export default function MessagesPage() {
+  const router = useRouter();
   const [questions, setQuestions] = useState<BuyerQuestion[]>(() => getPageCache<BuyerQuestion[]>(MESSAGES_CACHE_KEY) ?? []);
   const [loading, setLoading] = useState(() => getPageCache<BuyerQuestion[]>(MESSAGES_CACHE_KEY) === undefined);
   const [error, setError] = useState<string | null>(null);
@@ -195,15 +196,17 @@ export default function MessagesPage() {
       />
 
       <div className="flex items-center gap-3 mb-6">
-        <Link
-          href="/inventory?status=live"
-          className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center flex-none"
+        <button
+          type="button"
+          onClick={() => (window.history.length > 1 ? router.back() : router.push("/dashboard"))}
+          aria-label="Back"
+          className="w-11 h-11 rounded-[12px] flex items-center justify-center flex-none"
           style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
         >
           <ArrowLeft className="w-4 h-4" />
-        </Link>
+        </button>
         <div className="flex-1">
-          <h1 className="text-xl font-medium">Buyer questions</h1>
+          <h1 className="text-xl font-medium">Messages</h1>
           {!loading && !error && !loadFailed && (
             <p className="text-xs text-[var(--text-secondary)]">
               {questions.length === 0
@@ -378,7 +381,7 @@ export default function MessagesPage() {
                   <button
                     onClick={() => setOpenKey(key)}
                     disabled={isReplying}
-                    className="w-full flex items-center justify-center gap-1 text-xs font-medium py-2 tap rounded-lg mt-3"
+                    className="w-full flex items-center justify-center gap-1 text-sm font-medium min-h-[44px] tap rounded-xl mt-3"
                     style={{ background: "var(--glass)", border: "1px solid var(--glass-line)", color: "var(--text-primary)" }}
                   >
                     <Send className="w-3.5 h-3.5" /> Reply
@@ -401,7 +404,7 @@ export default function MessagesPage() {
                         <button
                           onClick={() => setOpenKey(null)}
                           disabled={isReplying}
-                          className="text-xs font-medium px-3 py-2 tap rounded-lg"
+                          className="text-sm font-medium px-4 min-h-[44px] tap rounded-xl"
                           style={{ color: "var(--text-secondary)" }}
                         >
                           Cancel
@@ -409,7 +412,7 @@ export default function MessagesPage() {
                         <button
                           onClick={() => sendReply(q)}
                           disabled={isReplying || !text.trim()}
-                          className="text-xs font-medium px-3 py-2 tap rounded-lg flex items-center gap-1"
+                          className="text-sm font-medium px-4 min-h-[44px] tap rounded-xl flex items-center gap-1"
                           style={{ background: "var(--accent)", color: "#fff" }}
                         >
                           {isReplying && <Loader2 className="w-3 h-3 animate-spin" />}

@@ -60,9 +60,20 @@ describe("scheduleAtForPublish (queued job runs late)", () => {
     expect(scheduleAtForPublish("2026-12-07T14:00:00Z", NOW)).toMatchObject({ iso: null });
     expect(scheduleAtForPublish("junk", NOW)).toMatchObject({ error: expect.any(String) });
     expect(scheduleAtForPublish("2027-01-05T15:00:00Z", NOW)).toMatchObject({ error: expect.stringContaining("3 weeks") });
+    // 21.5 days ahead: eBay would refuse it, so it's refused here with a clear message.
+    expect(scheduleAtForPublish(new Date(NOW + 21.5 * 86_400_000).toISOString(), NOW)).toMatchObject({ error: expect.stringContaining("3 weeks") });
   });
   it("quick picks need 20+ min lead", () => {
     expect(scheduleQuickPicks(new Date(2026, 11, 7, 18, 44)).map((x) => x.label)).toEqual(["Tomorrow 8 AM", "Tomorrow 7 PM"]);
     expect(scheduleQuickPicks(new Date(2026, 11, 7, 18, 39)).map((x) => x.label)[0]).toBe("Tonight 7 PM");
+  });
+});
+
+describe("startNowXml (List now on a scheduled listing)", () => {
+  it("removes the start time (eBay KB 1842)", async () => {
+    const { startNowXml } = await import("./schedule-time");
+    const x = startNowXml("123456789012");
+    expect(x).toContain("<Item><ItemID>123456789012</ItemID></Item>");
+    expect(x).toContain("<DeletedField>Item.ScheduleTime</DeletedField>");
   });
 });

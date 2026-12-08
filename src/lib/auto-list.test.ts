@@ -53,7 +53,7 @@ describe("auto-list gate (speed plan P1-7)", () => {
     expect(page).toContain("const autoListOn = speed.autoListReady && autoListLive && !speed.automationsPaused;");
     expect(page).toContain("onClick={() => undoAutoList(i)}");
     expect(page).toContain('data-ready-compact="true"');
-    expect(page).toContain("List all Ready (");
+    expect(page).toContain("ready now");
     expect(readFileSync("src/app/api/settings/speed/route.ts", "utf8")).toContain('autoListLive: process.env.AUTO_LIST_ENABLED === "1"');
   });
 });

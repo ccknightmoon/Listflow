@@ -51,6 +51,7 @@ export async function POST(req: NextRequest) {
       .from("drafts")
       .select("id, custom_sku, ebay_listing_id")
       .eq("id", draftId)
+      .eq("user_id", auth.user.id)
       .single();
 
     if (!draft) return NextResponse.json({ error: "Draft not found" }, { status: 404 });
@@ -98,7 +99,9 @@ export async function POST(req: NextRequest) {
     }));
 
     // Clear the listing ID so the draft moves back to Drafts
-    await supabase.from("drafts").update({ ebay_listing_id: null }).eq("id", draftId);
+    // (and off Scheduled: a cancelled scheduled listing never went live).
+    const { error: clearErr } = await supabase.from("drafts").update({ ebay_listing_id: null, ebay_scheduled_for: null }).eq("id", draftId).eq("user_id", auth.user.id);
+    if (clearErr) await supabase.from("drafts").update({ ebay_listing_id: null }).eq("id", draftId).eq("user_id", auth.user.id);
 
     return NextResponse.json({ success: true });
   } catch (err) {

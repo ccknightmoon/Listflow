@@ -23,6 +23,8 @@ export interface BatchRecoverySnapshot {
   storeCategoryChoice?: Record<number, StoreCategoryLite | null>;
   /** Items already on eBay: index -> listing link (absent in older snapshots). */
   listedUrls?: Record<number, string>;
+  /** Review queue Approve/Skip choices by draft id (absent in older snapshots). */
+  queueDecisions?: Record<string, "approve" | "hold">;
   /** What each item cost (typed or haul split); absent in older snapshots (was lost on reload). */
   costs?: Record<number, string>;
   /** No work lost (Dec 2026): server copy bookkeeping, see batch-session.ts. */

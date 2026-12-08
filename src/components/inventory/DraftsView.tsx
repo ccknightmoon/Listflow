@@ -19,6 +19,7 @@ import type { BulkEdit } from "@/lib/bulk-edit";
 import Toast from "@/components/Toast";
 import { DRAFTS_WAITING_KEY } from "@/lib/schedule-time";
 import { apiFetch } from "@/lib/api";
+import { formatMoney } from "@/lib/format";
 import { morphNavigate } from "@/lib/view-transition";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
 import { forgetDeleted, readTombstones, rememberDeleted, withoutDeleted } from "@/lib/deleted-drafts";
@@ -131,7 +132,7 @@ export default function DraftsView() {
   const [listProgress, setListProgress] = useState(0);
   const [needsEbayConnect, setNeedsEbayConnect] = useState(false);
   const [needsEbayReconnect, setNeedsEbayReconnect] = useState(false);
-  const [heavyIds, setHeavyIds] = useState<Set<string>>(new Set());
+  const [, setHeavyIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortKey>("newest");
   const [filter, setFilter] = useState<DraftFilter>("all");
@@ -426,6 +427,12 @@ export default function DraftsView() {
 
   // Swipe actions (one draft at a time).
   function listOneInBackground(d: Draft) {
+    // Don't send what eBay would refuse anyway: say what's missing instead.
+    const missing = [!d.photo_urls?.length && !d.thumbnail_url ? "a photo" : null, d.suggested_price == null ? "a price" : null, !d.title?.trim() ? "a title" : null].filter(Boolean);
+    if (missing.length) {
+      setError(`Add ${missing.join(" and ")} before listing "${d.title ?? "this draft"}".`);
+      return;
+    }
     void publishInBackground({ draftId: d.id, title: d.title ?? "Untitled", thumbnail: d.thumbnail_url });
   }
   async function deleteOne(d: Draft) {
@@ -633,8 +640,8 @@ export default function DraftsView() {
       )}
 
       {!loading && (drafts.length > 0 || search || filter !== "all") && (
-        <div className="flex items-center gap-2 mb-4">
-          <div className="relative flex-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 mb-4">
+          <div className="relative basis-full sm:basis-0 sm:flex-1 min-w-0">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-tertiary)] pointer-events-none" />
             <input
               type="search"
@@ -653,7 +660,7 @@ export default function DraftsView() {
           <select
             value={sort}
             onChange={(e) => handleSortChange(e.target.value as SortKey)}
-            aria-label="Sort" className="shrink-0 w-[124px] text-sm rounded-xl border pl-2 pr-1 py-2 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            aria-label="Sort" className="flex-1 sm:flex-none sm:w-[140px] min-h-[44px] text-sm rounded-xl border pl-2 pr-1 py-2 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             style={{ background: "var(--glass)", borderColor: "var(--glass-line)", backdropFilter: "blur(10px)" }}
           >
             <option value="newest">Newest</option>
@@ -665,7 +672,7 @@ export default function DraftsView() {
           <select
             value={filter}
             onChange={(e) => handleFilterChange(e.target.value as DraftFilter)}
-            aria-label="Filter" className="shrink-0 w-[124px] text-sm rounded-xl border pl-2 pr-1 py-2 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            aria-label="Filter" className="flex-1 sm:flex-none sm:w-[140px] min-h-[44px] text-sm rounded-xl border pl-2 pr-1 py-2 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             style={{ background: "var(--glass)", borderColor: "var(--glass-line)", backdropFilter: "blur(10px)" }}
           >
             <option value="all">All drafts</option>
@@ -697,7 +704,7 @@ export default function DraftsView() {
         <div className="card p-3 mb-4 flex items-center gap-2 text-sm" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)" }}>
           <span className="text-base">⚠️</span>
           <p style={{ color: "var(--text-primary)" }}>
-            {noPriceTotal} draft{noPriceTotal !== 1 ? "s" : ""} have no price — set one before listing.
+            {noPriceTotal} draft{noPriceTotal !== 1 ? "s have" : " has"} no price — set one before listing.
           </p>
         </div>
       )}
@@ -705,8 +712,12 @@ export default function DraftsView() {
       {!loading && !error && drafts.length === 0 && !search && filter === "all" && (
         <div className="card p-8 text-center">
           <p className="text-sm text-[var(--text-secondary)]">
-            No drafts yet. Save one from the new listing or batch upload screens.
+            No drafts yet. Take photos of your items and they land here, ready to list.
           </p>
+          <div className="flex gap-2 justify-center mt-4">
+            <Link href="/batch-upload?camera=1" className="btn btn-primary min-h-[44px]">Take photos</Link>
+            <Link href="/batch-upload" className="btn min-h-[44px]">Upload</Link>
+          </div>
         </div>
       )}
 
@@ -753,11 +764,11 @@ export default function DraftsView() {
                     id: "price",
                     header: "Price",
                     className: "text-right whitespace-nowrap tabular-nums",
-                    cell: (d) => (d.suggested_price != null ? `$${d.suggested_price}` : <span style={{ color: "var(--warning-border)" }}>No price</span>),
+                    cell: (d) => (d.suggested_price != null ? formatMoney(Number(d.suggested_price)) : <span style={{ color: "var(--warning-text)" }}>No price</span>),
                   },
                   { id: "sku", header: "SKU", className: "whitespace-nowrap tabular-nums text-[var(--text-secondary)]", cell: (d) => d.custom_sku ?? "—" },
                   { id: "condition", header: "Condition", className: "whitespace-nowrap text-[var(--text-secondary)]", cell: (d) => d.condition ?? "—" },
-                  { id: "photos", header: "Photos", className: "text-right whitespace-nowrap tabular-nums", cell: (d) => (d.photo_urls?.length ? d.photo_urls.length : <span style={{ color: "var(--warning-border)" }}>None</span>) },
+                  { id: "photos", header: "Photos", className: "text-right whitespace-nowrap tabular-nums", cell: (d) => (d.photo_urls?.length ? d.photo_urls.length : <span style={{ color: "var(--warning-text)" }}>None</span>) },
                   { id: "age", header: "Created", className: "whitespace-nowrap text-[var(--text-secondary)]", cell: (d) => timeAgo(d.created_at) || "—" },
                 ]}
               />
@@ -780,7 +791,6 @@ export default function DraftsView() {
           <div className="flex flex-col gap-2 mb-4">
             {drafts.map((d, rowIndex) => {
               const isSelected = selected.has(d.id);
-              const isHeavy = heavyIds.has(d.id);
               return (
                 <SwipeRow
                   key={d.id}
@@ -807,7 +817,13 @@ export default function DraftsView() {
                 >
                   <div
                     onClick={(e) => toggleSelect(e, d.id)}
-                    className="w-5 h-5 rounded border-2 flex-shrink-0 flex items-center justify-center"
+                    role="checkbox"
+                    aria-checked={isSelected}
+                    aria-label={`Select ${d.title ?? "draft"}`}
+                    className="-m-3 p-3 flex-shrink-0 flex items-center justify-center"
+                  >
+                  <div
+                    className="w-5 h-5 rounded border-2 flex items-center justify-center"
                     style={{
                       borderColor: isSelected ? "var(--accent)" : "var(--text-tertiary)",
                       background: isSelected ? "var(--accent)" : "transparent",
@@ -819,6 +835,7 @@ export default function DraftsView() {
                       </svg>
                     )}
                   </div>
+                  </div>
 
                   {d.thumbnail_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -827,10 +844,10 @@ export default function DraftsView() {
                       alt={d.title ?? "Draft"}
                       loading="lazy"
                       decoding="async"
-                      className="w-10 h-10 rounded-md object-cover flex-shrink-0"
+                      className="w-14 h-14 rounded-lg object-cover flex-shrink-0"
                     />
                   ) : (
-                    <div className="w-10 h-10 rounded-md bg-[var(--bg-page)] flex items-center justify-center flex-shrink-0">
+                    <div className="w-14 h-14 rounded-lg bg-[var(--bg-page)] flex items-center justify-center flex-shrink-0">
                       <Shirt className="w-5 h-5 text-[var(--text-secondary)]" />
                     </div>
                   )}
@@ -838,29 +855,22 @@ export default function DraftsView() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-medium truncate">{d.title ?? "Untitled item"}</p>
-                      {isHeavy && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0 font-medium" style={{ background: "var(--glass-strong)", color: "var(--text-secondary)" }}>Heavy</span>
-                      )}
                     </div>
-                    <p className="text-xs mt-0.5" style={{ color: d.suggested_price == null ? "var(--warning-border)" : "var(--text-secondary)" }}>
-                      {d.suggested_price != null ? `$${d.suggested_price}` : "No price set"}
+                    {(() => {
+                      const fix = [!d.photo_urls?.length && !d.thumbnail_url ? "photo" : null, d.suggested_price == null ? "price" : null, !d.title?.trim() ? "title" : null].filter(Boolean);
+                      return (
+                        <span className="inline-block text-[11px] font-semibold rounded-full px-2 py-0.5 mt-1" data-testid="draft-status"
+                          style={fix.length ? { background: "var(--warning-bg)", color: "var(--warning-text)" } : { background: "var(--accent-tint)", color: "var(--accent)" }}>
+                          {fix.length ? `Fix: ${fix.join(", ")}` : "Ready"}
+                        </span>
+                      );
+                    })()}
+                    <p className="text-xs mt-0.5" style={{ color: d.suggested_price == null ? "var(--warning-text)" : "var(--text-secondary)" }}>
+                      {d.suggested_price != null ? formatMoney(Number(d.suggested_price)) : "No price set"}
                       {d.condition ? ` · ${d.condition}` : ""}
                       {d.created_at ? ` · ${timeAgo(d.created_at)}` : ""}
                     </p>
                   </div>
-
-                  <button
-                    onClick={(e) => handleDuplicate(e, d.id)}
-                    disabled={duplicatingId === d.id}
-                    title="Duplicate this item"
-                    className="tap p-1.5 rounded-lg flex-shrink-0 hover:bg-[var(--bg-page)]"
-                  >
-                    {duplicatingId === d.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: "var(--text-tertiary)" }} />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" style={{ color: "var(--text-tertiary)" }} />
-                    )}
-                  </button>
 
                   <svg width="6" height="10" viewBox="0 0 6 10" fill="none" className="flex-shrink-0">
                     <path d="M1 1L5 5L1 9" stroke="var(--text-tertiary)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

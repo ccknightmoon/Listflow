@@ -14,7 +14,7 @@ export default function InventoryHeader({ status, extra }: { status: InventorySt
         <Link
           href="/dashboard"
           aria-label="Back to Home"
-          className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center flex-none lg:hidden"
+          className="w-11 h-11 rounded-[12px] flex items-center justify-center flex-none lg:hidden"
           style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
         >
           <ArrowLeft className="w-4 h-4" />
@@ -35,7 +35,7 @@ export default function InventoryHeader({ status, extra }: { status: InventorySt
               replace
               scroll={false}
               aria-current={on ? "page" : undefined}
-              className="flex-1 min-w-[72px] text-center text-sm py-1.5 rounded-lg transition-colors"
+              className="flex-1 min-w-0 px-0.5 min-h-[44px] flex items-center justify-center text-[13px] sm:text-sm rounded-lg transition-colors whitespace-nowrap"
               style={on ? { background: "var(--bg-surface)", color: "var(--text-primary)", fontWeight: 500 } : { color: "var(--text-secondary)" }}
             >
               {STATUS_LABELS[s]}

@@ -16,7 +16,10 @@ type Item = HaulDraft & { thumbnail?: string | null; createdAt?: string };
 interface HaulsResponse { available: boolean; error?: string; hauls?: Haul[]; drafts?: Item[]; candidates?: Item[] }
 interface SalesResponse { sales?: AnalyticsSale[]; feePercent?: number; error?: string; feedStart?: string }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 export function salesToHaulSales(sales: AnalyticsSale[] | undefined, feePercent: number): HaulSale[] {

@@ -2,7 +2,7 @@
 
 import { EBAY_TITLE_MAX, ebayTitleLength, titleTone } from "@/lib/title-length";
 
-const COLOR = { ok: "var(--text-tertiary)", near: "var(--warning, #b7791f)", over: "var(--danger, #dc2626)" } as const;
+const COLOR = { ok: "var(--text-tertiary)", near: "var(--warning-text)", over: "var(--danger, #dc2626)" } as const;
 
 /** Live "x/80" under a title box: amber near the limit, red over it. */
 export default function TitleCounter({ title, className = "" }: { title: string | null | undefined; className?: string }) {

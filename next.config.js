@@ -82,6 +82,11 @@ const nextConfig = {
     // turn it off outright rather than wait on a major-version upgrade.
     unoptimized: true,
   },
+  // The old one-item New Listing screen isn't linked anywhere any more;
+  // bookmarks go to the photo screen every listing now starts from.
+  async redirects() {
+    return [{ source: "/new-listing", destination: "/batch-upload", permanent: false }];
+  },
   async headers() {
     return [
       {

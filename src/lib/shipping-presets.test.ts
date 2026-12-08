@@ -112,6 +112,6 @@ describe("Settings card", () => {
   });
   it("without the migration it says so and stays on defaults", () => {
     const html = renderToStaticMarkup(createElement(ShippingPresetsView, { initial: PRESETS_DEFAULT, available: false, onSave: async () => null }));
-    expect(html).toContain("migration 052");
+    expect(html).toContain("Not available yet");
   });
 });

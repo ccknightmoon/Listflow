@@ -14,7 +14,7 @@ export function OnboardingView({ steps }: { steps: OnboardingStep[] }) {
   return (
     <div className="card p-4 mb-3" data-testid="onboarding">
       <p className="text-sm font-medium">Get set up · {done}/{total}</p>
-      <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>How it works: photograph items → the AI fills title, specifics and price → you check → List. Nothing goes to eBay until you tap List.</p>
+      <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>How it works: photograph items → the AI fills title, specifics and price → you check → List. Nothing goes to eBay until you tap List (or turn on Auto-list in Settings).</p>
       <ul className="mt-2 flex flex-col gap-2">
         {steps.map((s) => (
           <li key={s.id} className="flex items-start gap-2 text-xs">

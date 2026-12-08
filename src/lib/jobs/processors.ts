@@ -183,8 +183,20 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       }
     : { ...built, ...(sku ? { customSku: sku } : {}) };
   let draftId: string;
+  let skuNote: string | null = null;
   try {
-    draftId = await deps.drafts.insert(job.id, draftRowFromBody(userId, payload));
+    const row = draftRowFromBody(userId, payload);
+    try {
+      draftId = await deps.drafts.insert(job.id, row);
+    } catch (e) {
+      // The SKU is already on another item (a misread SKU card, or a reshoot):
+      // save the item without it instead of losing it.
+      if (!sku || !/custom_sku/i.test(errMsg(e))) throw e;
+      const { custom_sku: _drop, ...rest } = row as Record<string, unknown>;
+      void _drop;
+      draftId = await deps.drafts.insert(job.id, rest);
+      skuNote = `SKU ${sku} is already used by another item, so this one was saved without a SKU.`;
+    }
   } catch (e) {
     return { type: "retry", error: `Saving the draft failed: ${errMsg(e)}` };
   }
@@ -200,7 +212,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       price: payload.suggestedPrice,
       floor: payload.bestOfferFloor,
       ready: conf.ready,
-      reasons: conf.reasons.filter((x) => x.blocking).map((x) => x.message).slice(0, 5),
+      reasons: [...(skuNote ? [skuNote] : []), ...conf.reasons.filter((x) => x.blocking).map((x) => x.message)].slice(0, 5),
       timings: r.timings,
     },
   };
@@ -377,9 +389,9 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
         return { costBasis: n(row.cost_basis), offerFloor: n(row.best_offer_floor), sku: typeof row.custom_sku === "string" && row.custom_sku ? row.custom_sku : null };
       },
       revisePrice: (connection, listingId, price, sku) => ebayContext.run(connection, () => reviseListingPrice(listingId, price, sku)),
-      async savePrice(userId, draftId, price) {
+      async savePrice(userId, draftId, price, floor) {
         invalidateListings(userId);
-        return db.from("drafts").update({ suggested_price: price }).eq("id", draftId).eq("user_id", userId);
+        return db.from("drafts").update({ suggested_price: price, ...(floor !== undefined ? { best_offer_floor: floor } : {}) }).eq("id", draftId).eq("user_id", userId);
       },
     },
     learnedRules: (userId) => loadLearnedRules(db, userId),

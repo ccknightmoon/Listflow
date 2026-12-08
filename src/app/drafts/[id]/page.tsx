@@ -29,7 +29,7 @@ import { formatMoney } from "@/lib/format";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Loader2, Trash2, Upload, ExternalLink, Sparkles, BadgeCheck, Camera, X, RefreshCw, Copy, ChevronLeft, ChevronRight, GripVertical, ShieldCheck, CalendarClock, MoreHorizontal } from "lucide-react";
+import { ArrowLeft, Loader2, Trash2, Upload, ExternalLink, Sparkles, BadgeCheck, Camera, X, RefreshCw, Copy, ChevronLeft, ChevronRight, GripVertical, ShieldCheck, Smartphone, MoreHorizontal } from "lucide-react";
 import { estimateShipping, type ShippingMode } from "@/lib/shipping";
 import { apiFetch } from "@/lib/api";
 import { backupAction, clearEditBackup, readEditBackup, writeEditBackup } from "@/lib/edit-backup";
@@ -1184,17 +1184,18 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     <main className="min-h-screen max-w-md lg:max-w-[1360px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8" style={{ viewTransitionName: "draft-detail", paddingBottom: `calc(${bottomBarH}px + var(--tray-offset, 0px) + 28px)`, ["--editor-bar-h" as string]: `${bottomBarH}px` }}>
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3">
-          <Link href={draft?.ebay_listing_id ? "/inventory?status=live" : "/inventory?status=draft"}>
+          <Link href={draft?.ebay_listing_id ? "/inventory?status=live" : "/inventory?status=draft"} aria-label="Back" className="w-11 h-11 -ml-2 flex items-center justify-center rounded-xl">
             <ArrowLeft className="w-5 h-5" />
           </Link>
-          <h1 className="text-xl font-medium">Edit draft</h1>
+          <h1 className="text-xl font-medium">{draft?.ebay_listing_id ? "Edit listing" : "Edit draft"}</h1>
         </div>
         <div className="flex items-center gap-1">
           <button
             onClick={handleDuplicate}
             disabled={duplicating}
             title="Duplicate this item — start a new draft with the same details"
-            className="p-2 rounded-lg hover:bg-[var(--bg-page)]"
+            aria-label="Duplicate this item"
+            className="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-[var(--bg-page)]"
           >
             {duplicating ? (
               <Loader2 className="w-4 h-4 animate-spin" style={{ color: "var(--text-secondary)" }} />
@@ -1205,7 +1206,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           <button
             onClick={handleDelete}
             disabled={deleting}
-            className="p-2 rounded-lg hover:bg-[var(--bg-page)]"
+            aria-label="Delete this draft"
+            className="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-[var(--bg-page)]"
           >
             {deleting ? (
               <Loader2 className="w-4 h-4 animate-spin" style={{ color: "var(--danger)" }} />
@@ -1235,7 +1237,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       )}
 
       {missingAspectsWarning && missingAspectsWarning.length > 0 && (
-        <div className="card p-3 mb-4 text-sm" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-border)" }}>
+        <div className="card p-3 mb-4 text-sm" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-text)" }}>
           Listed, but eBay lists these as required for this category and the
           AI couldn&apos;t determine them: <strong>{missingAspectsWarning.join(", ")}</strong>.{" "}
           {ebayEditUrl ? (
@@ -1252,7 +1254,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       )}
 
       {ebaySync === "conflict" && (
-        <div className="card p-3 mb-4 text-sm" role="alert" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-border)" }}>
+        <div className="card p-3 mb-4 text-sm" role="alert" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-text)" }}>
           This listing was changed on eBay, and this draft also has changes that aren&apos;t on eBay yet.
           <div className="flex gap-2 mt-2">
             <button type="button" className="btn text-xs py-1.5 px-2.5" onClick={() => void syncWithEbay(true)}>Use eBay&apos;s version</button>
@@ -1261,17 +1263,17 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         </div>
       )}
       {ebaySync === "ended" && (
-        <div className="card p-3 mb-4 text-sm" role="status">This listing has ended on eBay. Relist it from the Listings page.</div>
+        <div className="card p-3 mb-4 text-sm" role="status">This listing has ended on eBay. Relist it from <Link href="/inventory?status=ended" className="underline">Inventory → Ended</Link>.</div>
       )}
 
       {checkResult && (
-        <div className="card p-3 mb-4 text-sm" role="status" style={checkResult.ok ? { borderColor: "var(--success)" } : { borderColor: "var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-border)" }}>
+        <div className="card p-3 mb-4 text-sm" role="status" style={checkResult.ok ? { borderColor: "var(--success)" } : { borderColor: "var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-text)" }}>
           {checkResult.text}
         </div>
       )}
 
       {storeCategoryWarning && (
-        <div className="card p-3 mb-4 text-sm" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-border)" }}>
+        <div className="card p-3 mb-4 text-sm" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-text)" }}>
           {storeCategoryWarning}
         </div>
       )}
@@ -1318,7 +1320,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               <p><strong>Condition:</strong> {condition || "Not set"}</p>
               <p><strong>Shipping:</strong> Calculated (buyer pays by location)</p>
               {cost && <p><strong>Cost basis:</strong> {formatMoney(Number(cost))}</p>}
-              {missingAspectsWarning?.length ? <p className="mt-2" style={{ color: "var(--warning-border)" }}><strong>Warning:</strong> missing eBay specifics may be requested after publishing.</p> : null}
+              {missingAspectsWarning?.length ? <p className="mt-2" style={{ color: "var(--warning-text)" }}><strong>Warning:</strong> missing eBay specifics may be requested after publishing.</p> : null}
             </div>
       </Sheet>
 
@@ -1532,7 +1534,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         <div className="card p-3 mb-4 flex items-center gap-4 text-sm">
           <div className="flex gap-4 flex-1">
             <div>
-              <p className="text-xs text-[var(--text-secondary)]">Avg sold</p>
+              <p className="text-xs text-[var(--text-secondary)]">Similar listings</p>
               <p className="font-medium">${draft.avg_sold}</p>
             </div>
             {draft.active_range_low != null && draft.active_range_high != null && (
@@ -1735,12 +1737,29 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         }}
       />
 
-      {/* AI Suggest Section */}
+      {/* Package on its own card: it's shipping, not item details. */}
+      <div className="card p-4 mb-4">
+        <p className="text-sm font-medium mb-1">Shipping package</p>
+        <p className="text-xs text-[var(--text-secondary)] mb-3">eBay uses this to quote each buyer&apos;s shipping (calculated shipping).</p>
+        {(() => {
+            const preset = presetFor(itemType, title, shippingPresets);
+            const filled = fillFromPreset(pkg, preset);
+            return (
+              <div>
+                <label className="text-xs text-[var(--text-secondary)] mb-1 block">Package (calculated shipping)</label>
+                <PackageFieldsRow idPrefix="draft" fields={filled.fields} presetLabel={filled.filled.length ? preset?.label : null} onChange={(f) => { setPkg(f); setPkgTouched(true); }} />
+              </div>
+            );
+          })()}
+      </div>
+
+      {/* Older free-text details. The eBay item specifics are the box above;
+          these feed the title, description and any specific left empty there. */}
       <div className="card p-4 mb-4">
         <div className="flex items-center justify-between mb-3">
           <div>
-            <p className="text-sm font-medium">eBay Item Specifics</p>
-            <p className="text-xs text-[var(--text-secondary)]">More specifics = better eBay search ranking</p>
+            <p className="text-sm font-medium">Extra details</p>
+            <p className="text-xs text-[var(--text-secondary)]">Used in the title and description, and to fill eBay specifics left empty above.</p>
           </div>
           <button
             onClick={handleSuggest}
@@ -1753,16 +1772,6 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         </div>
 
         <div className="flex flex-col gap-3">
-          {(() => {
-            const preset = presetFor(itemType, title, shippingPresets);
-            const filled = fillFromPreset(pkg, preset);
-            return (
-              <div>
-                <label className="text-xs text-[var(--text-secondary)] mb-1 block">Package (calculated shipping)</label>
-                <PackageFieldsRow idPrefix="draft" fields={filled.fields} presetLabel={filled.filled.length ? preset?.label : null} onChange={(f) => { setPkg(f); setPkgTouched(true); }} />
-              </div>
-            );
-          })()}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs text-[var(--text-secondary)] mb-1 block">Type</label>
@@ -1884,7 +1893,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
                 style={{ color: "var(--success)" }}
               >
                 <BadgeCheck className="w-4 h-4" />
-                {justListed ? "Listed! Returning to store…" : "Live on eBay — tap to view"}
+                {justListed ? "Listed!" : "Live on eBay — tap to view"}
                 {!justListed && <ExternalLink className="w-3 h-3" />}
               </a>
             </div>
@@ -1917,16 +1926,16 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
             <div className="flex flex-col gap-2">
               {listingUrl ? (
                 <button type="button" onClick={() => { setMoreOpen(false); void openRefresh(); }} disabled={listing || saving} className="btn w-full min-h-[44px] text-sm">
-                  <Sparkles className="w-4 h-4" /> Refresh with today&apos;s rules
+                  <Sparkles className="w-4 h-4" /> Improve this listing (new title &amp; specifics)
                 </button>
               ) : (
                 <>
                   <button type="button" onClick={() => { setMoreOpen(false); void handleFinishOnEbay(); }} disabled={checking || listing} className="btn w-full min-h-[44px] text-sm">
-                    <CalendarClock className="w-4 h-4" /> Finish in the eBay app instead
+                    <Smartphone className="w-4 h-4" /> Finish in the eBay app instead
                   </button>
                   <button type="button" onClick={() => void handleCheckWithEbay()} disabled={checking || listing} className="btn w-full min-h-[44px] text-sm">
                     {checking ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                    {checking ? "Checking…" : "Check with eBay (nothing is listed)"}
+                    {checking ? "Checking…" : "Test with eBay (doesn't list)"}
                   </button>
                 </>
               )}

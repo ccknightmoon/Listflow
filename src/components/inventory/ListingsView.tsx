@@ -151,7 +151,7 @@ export default function ListingsView() {
       if (data.error) {
         setNeedsConnect(!!data.connect);
         setNeedsReconnect(!!data.reconnect);
-        throw new Error(data.error || "Failed to load store");
+        throw new Error(data.error || "Couldn't load your live listings");
       }
       // Already both active AND ended/unsold listings, each carrying a
       // real `status`/`endTime` (see toListing() in ebay-listings.ts).
@@ -677,45 +677,18 @@ export default function ListingsView() {
         </div>
       )}
 
-      <div className="lg:grid lg:grid-cols-2 lg:gap-3">
-      {!loading && !error && (
-        <Link
-          href="/offers"
-          className="tap card p-3 flex items-center gap-3 mb-4"
-        >
-          <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0"
-            style={{ background: "color-mix(in srgb, var(--accent) 16%, var(--bg-surface))", color: "var(--accent)" }}
-          >
-            <Tag className="w-4 h-4" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium">Pending offers</p>
-            <p className="text-xs text-[var(--text-secondary)]">Review and respond to Best Offers</p>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] flex-shrink-0" />
-        </Link>
+      {/* One slim line instead of two big cards above every list (Home and
+          More cover these too). */}
+      {!loading && !error && tab === "active" && (
+        <div className="flex gap-2 mb-4" data-testid="live-shortcuts">
+          <Link href="/offers" className="tap btn flex-1 min-h-[44px] text-sm justify-center">
+            <Tag className="w-4 h-4" /> Offers <ChevronRight className="w-4 h-4 opacity-60" />
+          </Link>
+          <Link href="/messages" className="tap btn flex-1 min-h-[44px] text-sm justify-center">
+            <MessageCircle className="w-4 h-4" /> Messages <ChevronRight className="w-4 h-4 opacity-60" />
+          </Link>
+        </div>
       )}
-
-      {!loading && !error && (
-        <Link
-          href="/messages"
-          className="tap card p-3 flex items-center gap-3 mb-4"
-        >
-          <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0"
-            style={{ background: "color-mix(in srgb, var(--accent) 16%, var(--bg-surface))", color: "var(--accent)" }}
-          >
-            <MessageCircle className="w-4 h-4" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium">Buyer questions</p>
-            <p className="text-xs text-[var(--text-secondary)]">Reply to questions from buyers</p>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] flex-shrink-0" />
-        </Link>
-      )}
-      </div>
 
       {!embed && !loading && !error && listings.length > 0 && (
         <div className="flex gap-1 p-1 rounded-xl mb-4 lg:max-w-sm" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}>

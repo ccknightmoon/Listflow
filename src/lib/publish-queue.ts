@@ -97,7 +97,10 @@ export function createPublishQueue(publish: Publisher, concurrency = PUBLISH_CON
   return {
     enqueue(input: { draftId: string; title: string; thumbnail?: string | null; scheduleAt?: string }) {
       const existing = items.find((i) => i.draftId === input.draftId);
-      if (existing && existing.status !== "failed") return; // already queued/listing/listed
+      // Already queued or listing: ignore. Listed earlier but asked again
+      // (e.g. delisted since): queue it again; publishing an item that is
+      // still listed is a no-op on the server.
+      if (existing && (existing.status === "queued" || existing.status === "listing")) return;
       items = [
         ...items.filter((i) => i.draftId !== input.draftId),
         { draftId: input.draftId, title: input.title || "Untitled", thumbnail: input.thumbnail ?? null, ...(input.scheduleAt ? { scheduleAt: input.scheduleAt, note: "Scheduled" } : {}), status: "queued", addedAt: Date.now() },

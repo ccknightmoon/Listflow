@@ -284,7 +284,22 @@ export interface TradingPublishArgs {
 }
 
 /** New listing via VerifyAddFixedPriceItem → AddFixedPriceItem. */
-export async function publishDraftTrading(a: TradingPublishArgs, call: (c: TradingCall, item: TradingItemInput) => Promise<TradingResult> = tradingItemCall): Promise<NextResponse> {
+/** eBay status of an item number, or null when it can't be read. */
+export async function itemStatus(itemId: string): Promise<string | null> {
+  try {
+    const { getLiveItem } = await import("@/lib/ebay-item");
+    const r = await getLiveItem(itemId);
+    return "error" in r ? null : r.status ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function publishDraftTrading(
+  a: TradingPublishArgs,
+  call: (c: TradingCall, item: TradingItemInput) => Promise<TradingResult> = tradingItemCall,
+  statusOf: (itemId: string) => Promise<string | null> = itemStatus,
+): Promise<NextResponse> {
   const profiles = await loadSellerProfiles(a.userId, a.savedReturnProfileId);
   const addFields: Pick<TradingItemInput, "uuid" | "policies" | "postalCode" | "scheduleTime"> = {
     uuid: listingUuid(a.draft.id, a.draft.ebay_listing_id ?? null),
@@ -310,6 +325,18 @@ export async function publishDraftTrading(a: TradingPublishArgs, call: (c: Tradi
     // retry safe -- it either lists once or returns the existing ItemID.
     add = await call("AddFixedPriceItem", v.item);
     itemId = add.ok ? add.itemId : duplicateUuidItemId(add);
+  }
+  if (itemId && !add.ok) {
+    // eBay matched this draft's UUID to an earlier listing. That's the
+    // retry-safety we want while it's live, but after the item was ended
+    // (delisted, or a cancelled schedule) it would hand back a dead item
+    // number. Then list a fresh copy under a new round.
+    const status = await statusOf(itemId);
+    if (status === "Completed" || status === "Ended") {
+      const fresh = { ...v.item, uuid: listingUuid(a.draft.id, itemId) };
+      add = await call("AddFixedPriceItem", fresh);
+      itemId = add.ok ? add.itemId : null;
+    }
   }
   if (!itemId) return NextResponse.json({ error: describeTradingErrors(add, "eBay didn't confirm the listing"), missingRequiredAspects }, { status: 400 });
 

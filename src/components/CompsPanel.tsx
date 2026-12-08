@@ -20,7 +20,7 @@ interface Props {
   onUsePrice: (price: number) => void;
 }
 
-const CONF_COLOR: Record<CompSummary["confidence"], string> = { high: "var(--success)", medium: "var(--warning, #b7791f)", low: "var(--text-tertiary)" };
+const CONF_COLOR: Record<CompSummary["confidence"], string> = { high: "var(--success)", medium: "var(--warning-text)", low: "var(--text-tertiary)" };
 
 export default function CompsPanel({ draftId, title, brand, size, condition, onUsePrice }: Props) {
   const [state, setState] = useState<"idle" | "loading" | "done" | "error">("idle");

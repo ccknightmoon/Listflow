@@ -25,7 +25,7 @@ export const NAV_TABS = [
 export const MORE_LINKS = [
   { href: "/messages", label: "Messages" },
   { href: "/offers", label: "Offers" },
-  { href: "/ship", label: "Ship orders" },
+  { href: "/ship", label: "To ship" },
   { href: "/business", label: "Business" },
   { href: "/settings", label: "Settings" },
 ] as const;
@@ -58,7 +58,7 @@ export const SIDEBAR_LINKS = [
   { href: "/sales", label: "Sales" },
   { href: "/messages", label: "Messages" },
   { href: "/offers", label: "Offers" },
-  { href: "/ship", label: "Ship" },
+  { href: "/ship", label: "To ship" },
   { href: "/business", label: "Business" },
   { href: "/settings", label: "Settings" },
 ] as const;

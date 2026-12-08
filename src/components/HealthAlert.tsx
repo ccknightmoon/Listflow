@@ -27,7 +27,7 @@ export default function HealthAlert() {
   if (!s) return null;
   return (
     <div className="card p-3 mb-3 flex items-center gap-2 text-sm" role="status">
-      <AlertTriangle className="w-4 h-4 shrink-0" style={{ color: "var(--warning, #b7791f)" }} />
+      <AlertTriangle className="w-4 h-4 shrink-0" style={{ color: "var(--warning-text)" }} />
       <Link href="/settings#app-health" className="flex-1 underline-offset-2 hover:underline">
         Listflow found {s.problems === 1 ? "a problem" : `${s.problems} problems`} — tap to see and fix
       </Link>

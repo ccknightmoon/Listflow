@@ -71,6 +71,26 @@ describe("publishDraftTrading", () => {
     expect(await (await publishDraftTrading(args(), call as never)).json()).toMatchObject({ success: true, listingId: "256000000009", duplicateRecovered: true });
   });
 
+  it("a duplicate UUID that points at an ENDED listing lists a fresh copy", async () => {
+    const items: TradingItemInput[] = [];
+    const call = vi.fn(async (c: string, item: TradingItemInput) => {
+      if (c !== "AddFixedPriceItem") return ok();
+      items.push(item);
+      return items.length === 1 ? fail("488", "Duplicate UUID used.", ["X", "256000000009"]) : ok("256000000010");
+    });
+    const body = await (await publishDraftTrading(args(), call as never, async () => "Completed")).json();
+    expect(body).toMatchObject({ success: true, listingId: "256000000010" });
+    expect(body.duplicateRecovered).toBeUndefined();
+    expect(items[1].uuid).not.toBe(items[0].uuid);
+  });
+
+  it("a duplicate UUID for a still-live listing keeps that listing", async () => {
+    const call = vi.fn(async (c: string) => (c === "AddFixedPriceItem" ? fail("488", "Duplicate UUID used.", ["X", "256000000009"]) : ok()));
+    const body = await (await publishDraftTrading(args(), call as never, async () => "Active")).json();
+    expect(body).toMatchObject({ success: true, listingId: "256000000009", duplicateRecovered: true });
+    expect(call.mock.calls.filter(([c]) => c === "AddFixedPriceItem")).toHaveLength(1);
+  });
+
   it("reports eBay's errors and never lists when verify fails", async () => {
     const call = vi.fn(async (c: string) => { void c; return fail("240", "The title is too long."); });
     const res = await publishDraftTrading(args(), call as never);

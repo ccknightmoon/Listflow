@@ -144,7 +144,7 @@ export default function AppHealth() {
         ) : (
           issues.map((i) => (
             <div key={i.code} className="flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: i.level === "error" ? "var(--danger, #c0392b)" : "var(--warning, #b7791f)" }} />
+              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: i.level === "error" ? "var(--danger, #c0392b)" : "var(--warning-text)" }} />
               <span className="flex-1">{i.text}</span>
               {i.fixable && (
                 <button type="button" className="btn text-xs py-1 px-2" disabled={fixing !== null} onClick={() => void fix(i.code)}>

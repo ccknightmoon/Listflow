@@ -63,7 +63,7 @@ export default function PendingDeletionPage() {
         className="w-14 h-14 rounded-full flex items-center justify-center mb-5"
         style={{ background: "var(--warning-bg)" }}
       >
-        <AlertTriangle className="w-7 h-7" style={{ color: "var(--warning-border)" }} />
+        <AlertTriangle className="w-7 h-7" style={{ color: "var(--warning-text)" }} />
       </div>
 
       <h1 className="text-xl font-semibold mb-2">Your account is scheduled for deletion</h1>

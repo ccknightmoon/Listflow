@@ -23,8 +23,8 @@ export interface AttentionItem {
 const DEFS: Array<Omit<AttentionItem, "count"> & { one: string }> = [
   { key: "toShip", label: "Orders to ship", one: "Order to ship", detail: "Buyers are waiting — pack and ship", href: "/ship", tone: "danger" },
   { key: "offers", label: "Offers waiting", one: "Offer waiting", detail: "Accept, counter or decline", href: "/offers", tone: "accent" },
-  { key: "questions", label: "Buyer questions", one: "Buyer question", detail: "Quick replies help close sales", href: "/messages", tone: "accent" },
-  { key: "failedListings", label: "Listings that failed", one: "Listing that failed", detail: "Open the tray below to retry", href: "#publish-tray", tone: "danger" },
+  { key: "questions", label: "Buyer messages", one: "Buyer message", detail: "Quick replies help close sales", href: "/messages", tone: "accent" },
+  { key: "failedListings", label: "Listings that failed", one: "Listing that failed", detail: "Tap to see them: fix in the draft, then Retry", href: "#publish-tray", tone: "danger" },
   { key: "draftsNeedPhoto", label: "Drafts missing photos", one: "Draft missing photos", detail: "Add a photo to list them", href: "/inventory?status=draft&filter=needs-photo", tone: "warning" },
   { key: "draftsNeedPrice", label: "Drafts missing a price", one: "Draft missing a price", detail: "Set a price to list them", href: "/inventory?status=draft&filter=needs-price", tone: "warning" },
   { key: "stale", label: "Listings turned 30 days this week", one: "Listing turned 30 days this week", detail: "Lower the price or send offers", href: "/inventory?status=live&filter=stale", tone: "warning" },

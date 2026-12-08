@@ -60,7 +60,7 @@ export function ShippingPresetsView({ initial, available, onSave }: { initial: S
     return !err;
   }
 
-  if (!available) return <p className="text-xs" style={{ color: "var(--text-tertiary)" }} data-testid="shipping-presets">Needs a one-time database update (migration 052). Until then the built-in presets are used and can&apos;t be edited.</p>;
+  if (!available) return <p className="text-xs" style={{ color: "var(--text-tertiary)" }} data-testid="shipping-presets">Not available yet. Until then the built-in presets are used and can&apos;t be edited.</p>;
 
   return (
     <div className="flex flex-col gap-3 text-xs" data-testid="shipping-presets">

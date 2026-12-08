@@ -84,7 +84,7 @@ describe("speed settings (migration 054)", () => {
   });
   it("Settings card renders the four SKU choices and the switches", () => {
     const html = renderToStaticMarkup(createElement(SpeedSettingsView, { s: { ...SPEED_DEFAULTS, skuCardStats: { first: 3, last: 0 } }, onSave: () => {} }));
-    for (const t of ["Automatic (recommended)", "Card is the first photo", "Card is the last photo", "Off", "Start analysing by itself", "Auto-list Ready items", "Default cost by item type", "Learned: your card is usually the first photo."]) expect(html).toContain(t);
+    for (const t of ["Automatic (recommended)", "Card is the first photo", "Card is the last photo", "Off", "Start analyzing by itself", "Auto-list Ready items", "Default cost by item type", "Learned: your card is usually the first photo."]) expect(html).toContain(t);
   });
   it("Batch upload: split ON by default, auto-start, SKUs survive analysis, per-item pricing", () => {
     const page = readFileSync("src/app/batch-upload/page.tsx", "utf8");

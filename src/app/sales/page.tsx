@@ -677,7 +677,7 @@ export default function SalesPage() {
                         <p className="text-[10px]" style={{ color: "var(--text-tertiary)" }}>{shortDate(Date.parse(s.soldAt))} · sold {money(s.itemTotal)}</p>
                       </div>
                       {blocked ? (
-                        <span className="text-[10px] text-right max-w-[110px]" style={{ color: "var(--text-tertiary)" }}>Needs DB update (040)</span>
+                        <span className="text-[10px] text-right max-w-[110px]" style={{ color: "var(--text-tertiary)" }}>Not available yet</span>
                       ) : (
                         <>
                           <CurrencyInput
@@ -851,7 +851,7 @@ export default function SalesPage() {
                   Items sold ÷ (items sold + {(feed.activeCount ?? feed.active.length).toLocaleString("en-US")} listings active right now, from eBay).
                   {fin?.snapshotsOn
                     ? " Past periods and the trend use the active count Listflow recorded that day; they appear once enough days are recorded."
-                    : " eBay doesn't keep past active counts, so comparisons and the trend start once daily recording is switched on (database update 026)."}
+                    : " eBay doesn't keep past active counts, so comparisons and the trend start once daily recording is switched on."}
                 </InfoTip>
               </p>
               <div className="flex items-end justify-between gap-1">

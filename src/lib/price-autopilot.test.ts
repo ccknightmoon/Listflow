@@ -105,3 +105,17 @@ describe("one-time bulk floor for live listings", () => {
     expect(page).toContain("floorFromPercent(price, floorPercentFor(speed, results[i]?.itemType), cost)");
   });
 });
+
+describe("floorForNewPrice (price drop never strands the floor)", () => {
+  it("keeps a floor that's still under the price", async () => {
+    const { floorForNewPrice } = await import("./price-autopilot");
+    expect(floorForNewPrice(25, 30, 20)).toBe(20);
+    expect(floorForNewPrice(25, 30, null)).toBeNull();
+  });
+  it("moves a floor at/above the new price down, same % as before", async () => {
+    const { floorForNewPrice } = await import("./price-autopilot");
+    expect(floorForNewPrice(20, 30, 24)).toBe(15.99); // 80%
+    expect(floorForNewPrice(20, 30, 20)).toBe(12.99); // 66.7% of 20 = 13.33 -> 12.99
+    expect(floorForNewPrice(4, 30, 24, 5)).toBeNull(); // cost above price: no Best Offer
+  });
+});

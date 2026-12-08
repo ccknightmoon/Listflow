@@ -45,7 +45,9 @@ export async function POST(req: Request) {
 
   const connection = await requireEbayConnection(auth);
   if (!connection) {
-    return NextResponse.json({ error: "eBay not connected.", connect: true }, { status: 502 });
+    // 200: apiFetch throws on non-2xx and drops the body, so the page would
+    // never see `connect` (same as every other eBay route).
+    return NextResponse.json({ error: "eBay isn't connected. Connect it in Settings, then try again.", connect: true }, { status: 200 });
   }
 
   let body: RespondBody;

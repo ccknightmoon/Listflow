@@ -156,6 +156,29 @@ describe("server analysis matches the phone (SKU, floor %, default cost)", () =>
     expect(out).toMatchObject({ type: "done", draftId: "d9" });
     expect(inserted[0]).toMatchObject({ custom_sku: "1001", suggested_price: 27.99, best_offer_floor: 21.99, cost_basis: 3 });
   });
+
+  it("a SKU already used elsewhere: saved without it, with a note (never lost)", async () => {
+    const { processAnalyze } = await import("./processors");
+    const store = new MemoryJobStore();
+    const inserted: Record<string, unknown>[] = [];
+    const d = deps(store, {
+      analyze: (async () => ({ enriched: sureItem, timings: {} })) as never,
+      drafts: {
+        findBySourceJob: async () => null,
+        insert: async (_j, row) => {
+          inserted.push(row);
+          if (row.custom_sku) throw new Error('duplicate key value violates unique constraint "drafts_user_id_custom_sku_key"');
+          return "d10";
+        },
+      },
+      speedSettings: async () => SPEED_DEFAULTS,
+    });
+    const ctx = { checkpoint: async () => true, deadline: Date.now() + 60_000, now: () => Date.now() };
+    const out = await processAnalyze(job({ input: { photoUrls: [photo(1), photo(2)], sku: "1001" } }), ctx, d);
+    expect(out).toMatchObject({ type: "done", draftId: "d10" });
+    expect(inserted[1].custom_sku).toBeUndefined();
+    expect((out as unknown as { result: { reasons: string[] } }).result.reasons[0]).toMatch(/SKU 1001 is already used/);
+  });
 });
 
 describe("one idle keeper at a time (Dec 4: every kick used to idle in parallel for 15 min)", () => {

@@ -7,7 +7,7 @@ import { decodeEntities } from "@/lib/html-entities";
 import { tradingRequest, isValidEbayItemId } from "@/lib/ebay-inventory";
 import { parseTradingResponse } from "@/lib/trading-listing";
 import { invalidateListingsAround } from "@/lib/ebay-listings";
-import { parseScheduleAt, rescheduleXml } from "@/lib/schedule-time";
+import { parseScheduleAt, rescheduleXml, startNowXml } from "@/lib/schedule-time";
 
 export const runtime = "nodejs";
 
@@ -47,10 +47,29 @@ export async function GET() {
 export async function PATCH(req: NextRequest) {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
-  let body: { listingId?: unknown; scheduleAt?: unknown };
+  let body: { listingId?: unknown; scheduleAt?: unknown; startNow?: unknown };
   try { body = await req.json(); } catch { return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 }); }
   const listingId = typeof body.listingId === "string" ? body.listingId : "";
   if (!isValidEbayItemId(listingId)) return NextResponse.json({ error: "Invalid eBay listing ID" }, { status: 400 });
+  if (body.startNow === true) {
+    // "List now": drop the start time so it goes live right away.
+    const connection = await requireEbayConnection(auth);
+    if (!connection) return NextResponse.json({ error: "eBay not connected.", connect: true }, { status: 200 });
+    invalidateListingsAround(auth.user.id);
+    return ebayContext.run(connection, async () => {
+      try {
+        const r = parseTradingResponse((await tradingRequest("ReviseFixedPriceItem", startNowXml(listingId))).body);
+        if (!r.ok) {
+          const e = r.errors[0];
+          return NextResponse.json({ error: decodeEntities(e?.long || e?.short || "eBay didn't start it.") }, { status: 400 });
+        }
+        await auth.supabase.from("drafts").update({ ebay_scheduled_for: null }).eq("ebay_listing_id", listingId).eq("user_id", auth.user!.id);
+        return NextResponse.json({ success: true, live: true });
+      } catch (err) {
+        return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+      }
+    });
+  }
   const at = parseScheduleAt(body.scheduleAt);
   if (!at) return NextResponse.json({ error: "Pick a time." }, { status: 400 });
   if (!at.ok) return NextResponse.json({ error: at.error }, { status: 400 });

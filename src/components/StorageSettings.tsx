@@ -49,7 +49,7 @@ export function StorageSettingsView({ initial, available, onSave }: { initial: S
     return !err;
   }
 
-  if (!available) return <p className="text-xs" style={{ color: "var(--text-tertiary)" }} data-testid="storage-settings">Needs a one-time database update (migration 041). Until then it stays off and To-ship is sorted by SKU.</p>;
+  if (!available) return <p className="text-xs" style={{ color: "var(--text-tertiary)" }} data-testid="storage-settings">Not available yet. Until then it stays off and To-ship is sorted by SKU.</p>;
 
   return (
     <div className="flex flex-col gap-3 text-xs" data-testid="storage-settings">

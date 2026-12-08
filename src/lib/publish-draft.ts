@@ -170,6 +170,10 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
   // already listed) -- declared here, not inside the try block, so the
   // catch block below can see it too.
   let wasAlreadyListed = false;
+  // True only once the legacy Inventory path has deleted the live offer.
+  // The Trading path revises in place, so a failure there leaves the
+  // listing live and linked.
+  let livePurged = false;
   try {
     const { data: draft, error: dbError } = await supabase
       .from("drafts")
@@ -232,7 +236,7 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
     // and eBay disagreeing about whether the item is live.
     wasAlreadyListed = Boolean(draft.ebay_listing_id && allowRelist);
     const failRelist = async (payload: Record<string, unknown>, status = 400) => {
-      if (wasAlreadyListed) {
+      if (livePurged) {
         await supabase.from("drafts").update({ ebay_listing_id: null }).eq("id", draftId).eq("user_id", userId);
         return NextResponse.json(
           {
@@ -350,7 +354,7 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
         const liveRes = await getLiveItem(String(draft.ebay_listing_id)).catch(() => null);
         const live = liveRes && !("error" in liveRes) ? liveRes : null;
         if (live && isEndedStatus(live.status)) {
-          return NextResponse.json({ error: `This listing is no longer active on eBay (${live.status}). Use Relist on the Listings page.`, listingEnded: true }, { status: 400 });
+          return NextResponse.json({ error: `This listing is no longer active on eBay (${live.status}). Relist it from Inventory → Ended.`, listingEnded: true }, { status: 400 });
         }
         // Never overwrite edits made on eBay (e.g. in the eBay app) since
         // this draft was last synced or opened, unless the seller confirmed.
@@ -404,6 +408,7 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
     // item are untouched by what happens to the others), just how long it
     // takes to get there.
     const skusToClean = [...new Set([sku, autoSku, legacyFullSku, legacyShortSku, legacyHyphenSku])];
+    livePurged = wasAlreadyListed;
     await Promise.all(skusToClean.map(async (candidateSku) => {
       const existingRes = await getOfferBySku(candidateSku);
       const existingOffers = (existingRes.data as { offers?: Array<{ offerId: string }> }).offers ?? [];
@@ -636,7 +641,7 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
       msg.toLowerCase().includes("token expired") ||
       msg.toLowerCase().includes("invalid access token") ||
       msg.toLowerCase().includes("oauth");
-    if (wasAlreadyListed) {
+    if (livePurged) {
       // Same reasoning as failRelist() above: whatever failed, it failed
       // after the live listing was already purged, so Supabase must
       // stop claiming it's still listed.
@@ -653,14 +658,19 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
       // of Listflow mid-listing instead of showing "Reconnect eBay."
       // Same dead-code problem as the connect:true case above, too.
       return NextResponse.json({
-        error: wasAlreadyListed
+        error: livePurged
           ? "eBay token expired mid-relist. Your previous live listing was ended and could not be re-published -- reconnect eBay, then try listing it again."
-          : "eBay token expired. Reconnect eBay to continue listing.",
+          : wasAlreadyListed
+            ? "eBay token expired. Your listing on eBay is unchanged -- reconnect eBay, then tap Update again."
+            : "eBay token expired. Reconnect eBay to continue listing.",
         reconnect: true,
-        listingEnded: wasAlreadyListed || undefined,
+        listingEnded: livePurged || undefined,
       }, { status: 200 });
     }
-    return NextResponse.json({ error: msg, listingEnded: wasAlreadyListed || undefined }, { status: 500 });
+    if (wasAlreadyListed && !livePurged) {
+      return NextResponse.json({ error: `Update failed, your listing on eBay is unchanged. ${msg}`.trim() }, { status: 500 });
+    }
+    return NextResponse.json({ error: msg, listingEnded: livePurged || undefined }, { status: 500 });
   }
   });
 }

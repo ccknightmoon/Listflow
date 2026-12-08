@@ -26,6 +26,13 @@ export default function PublishTray() {
   const ref = useRef<HTMLDivElement | null>(null);
   const visible = Boolean(queue && items.length > 0);
 
+  // Home's "Listings that failed" row opens the tray.
+  useEffect(() => {
+    const openTray = () => setOpen(true);
+    window.addEventListener("listflow:open-tray", openTray);
+    return () => window.removeEventListener("listflow:open-tray", openTray);
+  }, []);
+
   // Bulk price runs happen on the server: pick their progress back up when
   // the app opens or comes back to the front.
   useEffect(() => {
@@ -111,7 +118,15 @@ export default function PublishTray() {
               {i.status === "failed" && (
                 i.needsConnect || i.needsReconnect
                   ? <a href="/api/ebay/connect" className="underline" style={{ color: "var(--accent)" }}>Reconnect</a>
-                  : <button type="button" onClick={() => queue.retry(i.draftId)} className="flex items-center gap-0.5" style={{ color: "var(--accent)" }}><RotateCw className="w-3 h-3" /> Retry</button>
+                  : (
+                    <span className="flex items-center gap-3">
+                      {(i.kind ?? "publish") === "publish" && (
+                        // Fix it first, then Retry lists it with the changes.
+                        <a href={`/drafts/${i.draftId}`} className="underline min-h-[32px] flex items-center" style={{ color: "var(--accent)" }}>Open draft</a>
+                      )}
+                      <button type="button" onClick={() => queue.retry(i.draftId)} className="flex items-center gap-0.5 min-h-[32px]" style={{ color: "var(--accent)" }}><RotateCw className="w-3 h-3" /> Retry</button>
+                    </span>
+                  )
               )}
             </div>
           ))}

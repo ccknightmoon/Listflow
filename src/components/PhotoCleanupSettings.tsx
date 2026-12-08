@@ -77,7 +77,7 @@ export default function PhotoCleanupSettings() {
 
   if (!s) return <Loader2 className="w-4 h-4 animate-spin" />;
   if (!s.available) {
-    return <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Not switched on yet (database update 030 pending). Nothing is deleted until it is.</p>;
+    return <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Not switched on yet. Nothing is deleted until it is.</p>;
   }
   return (
     <div className="flex flex-col gap-3 text-sm">

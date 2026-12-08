@@ -97,7 +97,7 @@ export default function AutomationSettings() {
           {a && <Switch label="Automatic offers" checked={a.enabled} onChange={(v) => setA({ enabled: v })} />}
         </div>
         {!a ? (
-          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Needs a one-time database update (migration 042).</p>
+          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Not available yet.</p>
         ) : (
           <div className="mt-3 flex flex-col gap-2 text-xs" style={{ opacity: a.enabled ? 1 : 0.6 }}>
             <label className="flex items-center gap-2">Discount
@@ -161,7 +161,7 @@ export default function AutomationSettings() {
           {data.aging && <Switch label="Price drops" checked={data.aging.enabled} onChange={(v) => void save({ aging: { enabled: v } }, { ...data, aging: { ...data.aging!, enabled: v } })} />}
         </div>
         {data.aging === null || data.aging === undefined ? (
-          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Needs a one-time database update (migration 045).</p>
+          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Not available yet.</p>
         ) : (
           <div className="mt-2 flex flex-col gap-1 text-xs" style={{ opacity: data.aging.enabled ? 1 : 0.6 }}>
             <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "price"} onChange={() => void save({ aging: { mode: "price" } }, { ...data, aging: { ...data.aging!, mode: "price" } })} /> Lower the price quietly</label>
@@ -194,7 +194,7 @@ export default function AutomationSettings() {
             {data.live && !data.live.promoted && <span style={{ color: "var(--text-tertiary)" }}>(PROMOTED_LISTINGS_ENABLED isn&apos;t set on the server — nothing is promoted yet)</span>}
           </label>
         ) : (
-          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Needs a one-time database update (migration 045).</p>
+          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Not available yet.</p>
         )}
       </div>
 
@@ -207,7 +207,7 @@ export default function AutomationSettings() {
           <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
             When you correct the same AI value twice (e.g. brand &ldquo;Polo RL&rdquo; → &ldquo;Polo Ralph Lauren&rdquo;), new items get your fix automatically. Brand, color, material, style, pattern, type, neckline, sleeve and fit only — never size, condition or price.
           </p>
-          {data.learnFixes === null && <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>Needs a one-time database update (migration 043).</p>}
+          {data.learnFixes === null && <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>Not available yet.</p>}
           {data.learnFixes !== null && <LearnedFixesList />}
         </div>
         {data.learnFixes !== null && <Switch label="Learn my fixes" checked={data.learnFixes} onChange={(v) => void save({ learnFixes: v }, { ...data, learnFixes: v })} />}

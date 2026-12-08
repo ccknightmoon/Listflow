@@ -64,10 +64,7 @@ export default function SplashPage() {
 
       {/* CTA */}
       <div className="flex flex-col gap-3">
-        <Link href="/login" className="btn btn-primary w-full text-center py-3">
-          Get started
-        </Link>
-        <Link href="/login" className="btn w-full text-center py-3 text-[var(--text-secondary)]">
+        <Link href="/login" className="btn btn-primary w-full text-center py-3 min-h-[48px]">
           Sign in
         </Link>
       </div>

@@ -77,7 +77,7 @@ export function ImportNotice({ status, importing = false, onSeen, onRetry }: { s
       {failures.length > 0 && (
         <div className="card p-3 mb-3 text-sm" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)" }} role="alert" data-testid="import-failures">
           <div className="flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: "var(--warning, #b7791f)" }} />
+            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: "var(--warning-text)" }} />
             <div className="flex-1 min-w-0">
               <p className="font-medium">
                 {failures.length === 1 ? "1 eBay listing couldn't be imported" : `${fmt(failures.length)} eBay listings couldn't be imported`}
@@ -121,7 +121,7 @@ function LegacyUnlinkedAlert() {
   return (
     <div className="card p-3 mb-3 text-sm" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)" }} role="status">
       <div className="flex items-start gap-2">
-        <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: "var(--warning, #b7791f)" }} />
+        <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: "var(--warning-text)" }} />
         <div className="flex-1 min-w-0">
           <p className="font-medium">
             {items.length === 1 ? "1 item is live on eBay but not in Listflow" : `${items.length} items are live on eBay but not in Listflow`}

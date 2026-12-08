@@ -203,8 +203,8 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
       setPendingPhotos("batch", batchFiles(n, 2, "last"));
       mount();
       await until(() => savedDrafts().length >= n, `${n} drafts`);
-      await until(() => buttons(/^List all/i).length > 0, "List all button");
-      await click(buttons(/^List all/i)[0], "List all");
+      await until(() => buttons(/List \d+ ready now/i).length > 0, "List all button");
+      await click(buttons(/List \d+ ready now/i)[0], "List all");
       await until(() => server.jobs.filter((j) => j.kind === "publish").length >= n, `${n} publish jobs`);
       await settle(20, 5);
       expect(server.jobs.filter((j) => j.kind === "publish").length).toBe(n);
@@ -246,10 +246,10 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     start({ aiFailFirst: 6, analyzeMs: 60 });
     setPendingPhotos("batch", batchFiles(8, 2, "last"));
     mount();
-    await until(() => buttons(/Retry failed \(6\)/).length > 0, "6 failed");
+    await until(() => buttons(/6 couldn't be read · Retry/).length > 0, "6 failed");
     const before = server.aiCalls;
     const inflightBefore = server.maxInflightAi;
-    await click(buttons(/Retry failed \(6\)/)[0], "Retry failed");
+    await click(buttons(/6 couldn't be read · Retry/)[0], "Retry failed");
     await until(() => savedDrafts().length >= 8, "all 8 drafts");
     expect(server.aiCalls - before).toBe(6);
     expect(server.maxInflightAi).toBeGreaterThanOrEqual(Math.min(2, inflightBefore || 2));
@@ -592,7 +592,7 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     setPendingPhotos("batch", batchFiles(2, 2, "last"));
     mount();
     await until(() => savedDrafts().length >= 2, "2 drafts");
-    await click(buttons(/^List all/i)[0], "List all");
+    await click(buttons(/List \d+ ready now/i)[0], "List all");
     await until(() => server.ebayListings.size >= 2, "listed");
     for (const d of savedDrafts()) {
       const blob = JSON.stringify(d);

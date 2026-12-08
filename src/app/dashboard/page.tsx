@@ -9,7 +9,7 @@ import ContinueBatchCard from "@/components/ContinueBatchCard";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import { getPublishQueue, type PublishItem } from "@/lib/publish-queue";
 import Link from "next/link";
-import { Camera, ImagePlus, FileText, BarChart2, TrendingUp, ListChecks } from "lucide-react";
+import { Camera, ImagePlus, TrendingUp, ListChecks, Truck, Tag, MessageCircle, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { setPendingPhotos } from "@/lib/pending-photos";
 import MorphLink from "@/components/MorphLink";
@@ -314,7 +314,7 @@ export default function DashboardPage() {
           className="w-9 h-9 rounded-xl flex items-center justify-center font-display font-bold text-sm text-white"
           style={{ background: "var(--accent)" }}
         >
-          {displayName ? displayName[0].toUpperCase() : "S"}
+          {displayName ? displayName[0].toUpperCase() : <UserRound className="w-4 h-4" aria-hidden />}
         </div>
       </div>
 
@@ -344,20 +344,14 @@ export default function DashboardPage() {
           <div className="flex-1 flex flex-col justify-center min-h-0 my-1 lg:hidden">
             {trend && trend.totals.some((t) => t > 0) && (
               <>
-                <p className="text-[9px] font-bold mb-1.5" style={{ color: "var(--text-tertiary)" }}>
-                  Last {trend.totals.length} weeks
+                <p className="text-[11px] font-bold mb-1.5" style={{ color: "var(--text-tertiary)" }}>
+                  Last {trend.totals.length} weeks · this week {formatMoneyShort(trend.totals[trend.totals.length - 1])}
                 </p>
                 <div className="flex items-end gap-1.5" style={{ height: 38 }}>
                   {trend.totals.map((t, i) => {
                     const isCurrent = i === trend.totals.length - 1;
                     return (
                       <div key={i} className="flex-1 flex flex-col items-center justify-end gap-0.5 h-full min-w-0">
-                        <span
-                          className="text-[7px] font-semibold tabular-nums leading-none"
-                          style={{ color: isCurrent ? "var(--accent)" : "var(--text-tertiary)" }}
-                        >
-                          {formatMoneyShort(t)}
-                        </span>
                         <div
                           className="w-full rounded-t"
                           style={{
@@ -403,7 +397,7 @@ export default function DashboardPage() {
           className="card d3 stagger p-3.5 active:scale-[.97] lg:p-4 lg:col-start-7 lg:col-span-2 lg:row-start-1 lg:hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
           style={{ transitionTimingFunction: "var(--spring)" }}
         >
-          <p className="text-[10px] font-bold" style={{ color: "var(--text-tertiary)" }}>ACTIVE</p>
+          <p className="text-[10px] font-bold" style={{ color: "var(--text-tertiary)" }}>LIVE</p>
           <p className="font-display font-extrabold text-xl mt-1.5">{active !== null ? active : statsLoaded ? "—" : <NumberSkeleton w={32} h={22} />}</p>
         </Link>
 
@@ -442,10 +436,12 @@ export default function DashboardPage() {
         <ContinueBatchCard />
 
         <div className="col-span-2 grid grid-cols-4 gap-2 lg:col-start-4 lg:col-span-5 lg:row-start-3">
-          <ActionTile href="/batches" viewTransitionName="batch-panel" icon={ListChecks} title="Batches" delay="d5" />
-          <ActionTile href="/inventory?status=draft" viewTransitionName="drafts-panel" icon={FileText} title="Review drafts" delay="d6" />
-          <ActionTile href="/inventory?status=live" viewTransitionName="store-panel" icon={BarChart2} title="View store" delay="d6" />
-          <ActionTile href="/sales" viewTransitionName="sales-panel" icon={TrendingUp} title="Sales history" delay="d6" />
+          {/* Shortcuts to screens that have no tile above (Drafts, Live and
+              Sales already do). */}
+          <ActionTile href="/ship" icon={Truck} title="To ship" delay="d5" />
+          <ActionTile href="/offers" icon={Tag} title="Offers" delay="d6" />
+          <ActionTile href="/messages" icon={MessageCircle} title="Messages" delay="d6" />
+          <ActionTile href="/batches" viewTransitionName="batch-panel" icon={ListChecks} title="Batches" delay="d6" />
         </div>
 
         <div className="col-span-2 lg:col-start-9 lg:col-span-4 lg:row-start-1 lg:row-span-3 lg:self-start">
@@ -522,7 +518,7 @@ function ActionTile({
   delay,
 }: {
   href: string;
-  viewTransitionName: string;
+  viewTransitionName?: string;
   icon: React.ElementType;
   title: string;
   delay: string;

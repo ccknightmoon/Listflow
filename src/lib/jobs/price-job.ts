@@ -6,6 +6,7 @@
 import type { Job, Outcome } from "./types";
 import type { EbayConnectionContext } from "@/lib/ebay-request-context";
 import { MIN_PRICE, priceFloor } from "@/lib/price-floor";
+import { floorForNewPrice } from "@/lib/price-autopilot";
 
 export interface PriceJobInput {
   listingId: string;
@@ -25,7 +26,8 @@ export interface PriceJobDeps {
   draftPriceInfo(userId: string, draftId: string): Promise<DraftPriceInfo | null>;
   revisePrice(connection: EbayConnectionContext, listingId: string, price: number, sku: string | null): Promise<{ ok: boolean; error?: string }>;
   /** Keeps the Listflow draft's price in step (best-effort). */
-  savePrice(userId: string, draftId: string, price: number): Promise<unknown>;
+  /** floor: undefined = leave it; a number or null = set it (null = no Best Offer). */
+  savePrice(userId: string, draftId: string, price: number, floor?: number | null): Promise<unknown>;
 }
 
 const num = (v: unknown): number | null => {
@@ -81,7 +83,11 @@ export async function processPrice(job: Job, deps: PriceJobDeps): Promise<Outcom
     return { type: "retry", error: msg, rateLimited: isRate(msg) || !!(e as { isRateLimit?: boolean })?.isRateLimit };
   }
   if (r.ok) {
-    if (p.draftId) await deps.savePrice(job.user_id, p.draftId, p.to).catch(() => null);
+    if (p.draftId) {
+      // A floor at or above the new price would block the next List/Update.
+      const floor = info?.offerFloor != null && cents(info.offerFloor) >= cents(p.to) ? floorForNewPrice(p.to, p.from ?? null, info.offerFloor, info.costBasis) : undefined;
+      await deps.savePrice(job.user_id, p.draftId, p.to, floor).catch(() => null);
+    }
     return { type: "done", result: shown };
   }
   const error = r.error || "eBay didn't accept the price.";

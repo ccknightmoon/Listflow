@@ -26,7 +26,14 @@ describe("price jobs on the server queue (Dec 2026)", () => {
     const out = await processPrice(job(base), d);
     expect(out).toMatchObject({ type: "done", result: { from: 29.99, to: 26.99, title: "Tee" } });
     expect(d.revisePrice).toHaveBeenCalledWith(conn, "123456789012", 26.99, "SKU1");
-    expect(d.savePrice).toHaveBeenCalledWith("u1", "d1", 26.99);
+    expect(d.savePrice).toHaveBeenCalledWith("u1", "d1", 26.99, undefined);
+  });
+
+  it("a drop below the floor moves the floor down (same % of price) so the next Update works", async () => {
+    const d = deps({ draftPriceInfo: async () => ({ costBasis: null, offerFloor: 24, sku: null }) });
+    await processPrice(job({ ...base, to: 20, minPrice: null, keepAboveOfferFloor: false }), d);
+    // 24 of 29.99 = 80% -> 80% of 20 = 16 -> 15.99
+    expect(d.savePrice).toHaveBeenCalledWith("u1", "d1", 20, 15.99);
   });
 
   it("re-checks the minimum, cost and Best Offer floor before eBay", async () => {

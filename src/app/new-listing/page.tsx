@@ -1040,7 +1040,7 @@ export default function NewListingPage() {
               <p><strong>Condition:</strong> {condition || "Not set"}</p>
               <p><strong>Shipping:</strong> Calculated (buyer pays by location)</p>
               {cost && <p><strong>Cost basis:</strong> {formatMoney(Number(cost))}</p>}
-              {missingAspectsWarning?.length ? <p className="mt-2" style={{ color: "var(--warning-border)" }}><strong>Warning:</strong> missing eBay specifics may be requested after publishing.</p> : null}
+              {missingAspectsWarning?.length ? <p className="mt-2" style={{ color: "var(--warning-text)" }}><strong>Warning:</strong> missing eBay specifics may be requested after publishing.</p> : null}
             </div>
       </Sheet>
 
@@ -1251,7 +1251,7 @@ export default function NewListingPage() {
                 <p className="text-xs mb-2" style={{ color: "var(--danger)" }}>{photoUploadWarning}</p>
               )}
               {missingAspectsWarning && missingAspectsWarning.length > 0 && (
-                <p className="text-xs mb-2" style={{ color: "var(--warning-border)" }}>
+                <p className="text-xs mb-2" style={{ color: "var(--warning-text)" }}>
                   Listed, but eBay wants these fields for this category and the AI
                   couldn&apos;t tell: <strong>{missingAspectsWarning.join(", ")}</strong>.
                   {listedUrl && (
@@ -1265,7 +1265,7 @@ export default function NewListingPage() {
                 </p>
               )}
               {storeCategoryWarning && (
-                <p className="text-xs mb-2" style={{ color: "var(--warning-border)" }}>{storeCategoryWarning}</p>
+                <p className="text-xs mb-2" style={{ color: "var(--warning-text)" }}>{storeCategoryWarning}</p>
               )}
               {listStatus === "listed" ? (
                 <div className="flex gap-2">

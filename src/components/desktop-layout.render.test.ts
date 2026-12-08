@@ -19,7 +19,7 @@ describe("desktop sidebar vs phone bottom bar", () => {
     const html = renderToString(createElement(Sidebar));
     expect(html).toContain("hidden lg:flex");
     expect(html).toContain("New listing");
-    for (const l of ["Home", "Inventory", "Sales", "Messages", "Offers", "Ship", "Settings"]) expect(html).toContain(l);
+    for (const l of ["Home", "Inventory", "Sales", "Messages", "Offers", "To ship", "Settings"]) expect(html).toContain(l);
     expect(html.indexOf("New listing")).toBeLessThan(html.indexOf("Home"));
     expect(html).toMatch(/aria-current="page"[^>]*href="\/dashboard"|href="\/dashboard"[^>]*aria-current="page"/);
   });
