@@ -8,7 +8,8 @@ import type { AiResult } from "@/lib/ai-result";
 import { currentConfidence } from "@/lib/ai-result";
 import { analyzeAndEnrich, isOwnPhotoUrl } from "@/lib/analyze-core";
 import type { Correction } from "@/lib/learned-fixes";
-import { loadLearnedRules } from "@/lib/learned-fixes-server";
+import { loadLearnedRules, loadTitleFixes } from "@/lib/learned-fixes-server";
+import { titleFixesPromptText } from "@/lib/learned-fixes";
 import { loadSellerHistory } from "@/lib/seller-history-server";
 import type { HistoryLookup } from "@/lib/seller-history";
 import { checkAndConsumeAiUsage, type UsageCheckResult } from "@/lib/ai-usage";
@@ -65,6 +66,8 @@ export interface ProcessorDeps {
   learnedRules?(userId: string): Promise<Correction[]>;
   /** "AI learns your history" lookup for a seller (null when off). Optional. */
   sellerHistory?(userId: string): Promise<HistoryLookup | null>;
+  /** Plan item 25: prompt text with the seller's own title fixes. */
+  titleHints?(userId: string): Promise<string>;
   /** Settings → Shipping presets (defaults when missing). Optional. */
   shippingPresets?(userId: string): Promise<ShippingPresetSettings>;
   /** Step timing for App health (best-effort). Optional. */
@@ -134,8 +137,9 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       const images = await deps.resolveImages(urls.slice(0, MAX_ANALYSIS_PHOTOS).map((url) => ({ url })), userId);
       const rules = deps.learnedRules ? await deps.learnedRules(userId).catch(() => []) : [];
       const history = deps.sellerHistory ? await deps.sellerHistory(userId).catch(() => null) : null;
+      const hints = deps.titleHints ? await deps.titleHints(userId).catch(() => "") : "";
       const fillStart = Date.now();
-      const { enriched, timings } = await deps.analyze(deps.apiKey, images, runWithEbay, rules, history);
+      const { enriched, timings } = await deps.analyze(deps.apiKey, images, runWithEbay, rules, history, hints);
       r.analysis = enriched;
       r.timings = timings;
       await deps.logTiming?.(userId, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, route: "queue" }).catch(() => {});
@@ -403,6 +407,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     },
     learnedRules: (userId) => loadLearnedRules(db, userId),
     sellerHistory: (userId) => loadSellerHistory(db, userId),
+    titleHints: async (userId) => titleFixesPromptText(await loadTitleFixes(db, userId)),
     logTiming: (userId, step, ms, detail) => logStepTiming(db, userId, step, ms, detail, "server"),
     speedSettings: async (userId) => {
       const { data, error } = await db.from("app_settings").select("speed_settings").eq("user_id", userId).maybeSingle();

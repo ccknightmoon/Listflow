@@ -63,7 +63,7 @@ async function findTags(apiKey: string, images: InImage[]): Promise<TagFinderAns
  * at full detail, the rest at low detail (Volume Phase 1). Rate limits are
  * retried with backoff (src/lib/backoff.ts).
  */
-export async function analyzeGroup(apiKey: string, imagesIn: InImage[], timings: Record<string, number>, opts: { model?: string } = {}) {
+export async function analyzeGroup(apiKey: string, imagesIn: InImage[], timings: Record<string, number>, opts: { model?: string; extraPrompt?: string } = {}) {
   const images = imagesIn.slice(0, MAX_ANALYSIS_PHOTOS);
   let t = Date.now();
   // Over 6 photos, a cheap "where are the tags?" call picks which photos go
@@ -81,7 +81,7 @@ export async function analyzeGroup(apiKey: string, imagesIn: InImage[], timings:
     model: opts.model ?? visionModel(),
     max_tokens: 2000,
     response_format: { type: "json_object" },
-    messages: [{ role: "user", content: [{ type: "text", text: PROMPT }, ...content] }],
+    messages: [{ role: "user", content: [{ type: "text", text: PROMPT + (opts.extraPrompt ?? "") }, ...content] }],
   }), 3)) as { choices?: { message?: { content?: string } }[] };
   timings.visionMs = Date.now() - t;
   timings.photos = images.length;
@@ -114,20 +114,20 @@ export function hardItemReasons(v: any): string[] {
  * model reads the same photos and its answer is used. Any failure of the
  * second pass keeps the first answer.
  */
-export async function analyzeGroupSmart(apiKey: string, images: InImage[], timings: Record<string, number>) {
+export async function analyzeGroupSmart(apiKey: string, images: InImage[], timings: Record<string, number>, extraPrompt = "") {
   // Speed plan P1-3 routing: with AI_FAST_VISION_MODEL set, easy items are
   // read by the faster/cheaper model only; a hard item (brand/size not read
   // from a tag, vintage) is read again by the normal model (or the
   // escalation model). Unset (default) = exactly as before.
   const fast = fastVisionModel();
-  const first = await analyzeGroup(apiKey, images, timings, fast ? { model: fast } : {});
+  const first = await analyzeGroup(apiKey, images, timings, fast ? { model: fast, extraPrompt } : { extraPrompt });
   if (fast) timings.fastModel = 1;
   const strong = escalationModel() ?? (fast ? visionModel() : null);
   if (!strong || (!fast && images.length < 2)) return first;
   if (!hardItemReasons(first).length) return first;
   const t = Date.now();
   try {
-    const second = await analyzeGroup(apiKey, images, {}, { model: strong });
+    const second = await analyzeGroup(apiKey, images, {}, { model: strong, extraPrompt });
     timings.escalated = 1;
     timings.escalationMs = Date.now() - t;
     return second;
@@ -147,9 +147,9 @@ export function fastVisionModel(env: Record<string, string | undefined> = proces
 type RunWithEbay = (<T>(fn: () => Promise<T>) => Promise<T>) | null;
 
 /** Vision pass + Pass B enrichment, with per-stage timings. Throws on failure. */
-export async function analyzeAndEnrich(apiKey: string, images: InImage[], runWithEbay: RunWithEbay, rules: Correction[] = [], history: HistoryLookup | null = null) {
+export async function analyzeAndEnrich(apiKey: string, images: InImage[], runWithEbay: RunWithEbay, rules: Correction[] = [], history: HistoryLookup | null = null, extraPrompt = "") {
   const timings: Record<string, number> = {};
-  const result = await analyzeGroupSmart(apiKey, images, timings);
+  const result = await analyzeGroupSmart(apiKey, images, timings, extraPrompt);
   const t = Date.now();
   const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history), rules);
   timings.enrichMs = Date.now() - t;

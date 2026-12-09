@@ -2,7 +2,7 @@
 // best-effort: a missing table or any error = no rules / nothing recorded,
 // never a failed save or analysis.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { activeRules, correctionFromRow, LEARNABLE, BODY_KEY, type Correction, type CorrectionRow } from "@/lib/learned-fixes";
+import { activeRules, correctionFromRow, LEARNABLE, BODY_KEY, type Correction, type CorrectionRow, type TitleFix } from "@/lib/learned-fixes";
 
 /** Rules to apply for this seller: [] unless "Learn my fixes" is ON. */
 export async function loadLearnedRules(db: SupabaseClient, userId: string): Promise<Correction[]> {
@@ -46,4 +46,20 @@ export async function recordCorrections(db: SupabaseClient, userId: string, corr
     }
   }
   return n;
+}
+
+/** Plan item 25: recent drafts whose title the seller changed from the AI's. [] unless "Learn my fixes" is ON. */
+export async function loadTitleFixes(db: SupabaseClient, userId: string): Promise<TitleFix[]> {
+  try {
+    const { data: s, error } = await db.from("app_settings").select("learn_fixes_enabled").eq("user_id", userId).maybeSingle();
+    if (error || (s as { learn_fixes_enabled?: boolean } | null)?.learn_fixes_enabled !== true) return [];
+    const { data, error: dErr } = await db.from("drafts").select("ai_title, title").eq("user_id", userId).not("ai_title", "is", null).order("updated_at", { ascending: false }).limit(60);
+    if (dErr) return [];
+    return (data ?? [])
+      .map((r) => ({ from: String((r as { ai_title?: string }).ai_title ?? ""), to: String((r as { title?: string }).title ?? "") }))
+      .filter((f) => f.from.trim() && f.to.trim() && f.from.trim().toLowerCase() !== f.to.trim().toLowerCase())
+      .slice(0, 6);
+  } catch {
+    return [];
+  }
 }

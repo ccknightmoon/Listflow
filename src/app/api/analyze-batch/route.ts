@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
 
   // "Learn my fixes": [] unless the seller turned it on (migration 043).
   // "AI learns your history": null unless switched on (migration 053).
-  const { rules, history } = ctx;
+  const { rules, history, titleHints } = ctx;
 
   for (let i = 0; i < groups.length; i++) {
     if (i >= processLimit) {
@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
     const fillStart = Date.now();
     try {
       const images = await resolveImagesForOpenAI(groups[i].images ?? [], auth.user.id);
-      const result = await analyzeGroupSmart(apiKey, images, timings);
+      const result = await analyzeGroupSmart(apiKey, images, timings, titleHints ?? "");
       const t = Date.now();
       const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history), rules);
       timings.enrichMs = Date.now() - t;
