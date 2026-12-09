@@ -95,7 +95,7 @@ export function createPublishQueue(publish: Publisher, concurrency = PUBLISH_CON
   }
 
   return {
-    enqueue(input: { draftId: string; title: string; thumbnail?: string | null; scheduleAt?: string }) {
+    enqueue(input: { draftId: string; title: string; thumbnail?: string | null; scheduleAt?: string; note?: string }) {
       const existing = items.find((i) => i.draftId === input.draftId);
       // Already queued or listing: ignore. Listed earlier but asked again
       // (e.g. delisted since): queue it again; publishing an item that is
@@ -103,7 +103,7 @@ export function createPublishQueue(publish: Publisher, concurrency = PUBLISH_CON
       if (existing && (existing.status === "queued" || existing.status === "listing")) return;
       items = [
         ...items.filter((i) => i.draftId !== input.draftId),
-        { draftId: input.draftId, title: input.title || "Untitled", thumbnail: input.thumbnail ?? null, ...(input.scheduleAt ? { scheduleAt: input.scheduleAt, note: "Scheduled" } : {}), status: "queued", addedAt: Date.now() },
+        { draftId: input.draftId, title: input.title || "Untitled", thumbnail: input.thumbnail ?? null, ...(input.scheduleAt ? { scheduleAt: input.scheduleAt, note: "Scheduled" } : input.note ? { note: input.note } : {}), status: "queued", addedAt: Date.now() },
       ];
       emit();
       pump();

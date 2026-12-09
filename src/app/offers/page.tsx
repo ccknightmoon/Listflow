@@ -171,15 +171,32 @@ export default function OffersPage() {
     respond(offer, "decline");
   }
 
+  // One counter at a time per offer: a second Enter/tap while the confirm
+  // is open (or the first is sending) does nothing.
+  const counterBusy = useRef<Set<string>>(new Set());
   async function handleCounterSubmit(offer: PendingOffer) {
     const key = offerKey(offer);
+    if (counterBusy.current.has(key) || responding.has(key)) return;
     const priceNum = Number(counterPrices[key]);
     if (!counterPrices[key] || !Number.isFinite(priceNum) || priceNum <= 0) {
       setError("Enter a valid counter price.");
       return;
     }
-    if (!(await confirmAction({ title: `Counter at $${priceNum.toFixed(2)}?`, message: `Sent to ${offer.buyerUserId ?? "the buyer"} for "${offer.title}".`, confirmLabel: "Send counter" }))) return;
-    respond(offer, "counter", priceNum);
+    if (offer.offerPrice != null && priceNum <= offer.offerPrice) {
+      setError(`That's not above the buyer's offer (${formatMoney(offer.offerPrice)}). Accept it instead, or counter higher.`);
+      return;
+    }
+    if (offer.askingPrice != null && priceNum >= offer.askingPrice) {
+      setError(`A counter has to be below your asking price (${formatMoney(offer.askingPrice)}).`);
+      return;
+    }
+    counterBusy.current.add(key);
+    try {
+      if (!(await confirmAction({ title: `Counter at $${priceNum.toFixed(2)}?`, message: `Sent to ${offer.buyerUserId ?? "the buyer"} for "${offer.title}".`, confirmLabel: "Send counter" }))) return;
+      await respond(offer, "counter", priceNum);
+    } finally {
+      counterBusy.current.delete(key);
+    }
   }
 
   return (
@@ -384,8 +401,10 @@ export default function OffersPage() {
                         aria-label={`Counter price for ${offer.title || "this listing"}`}
                       />
                     <button
+                      type="button"
+                      disabled={isResponding}
                       onClick={() => handleCounterSubmit(offer)}
-                      className="text-xs font-medium px-3 py-2 tap rounded-lg flex-shrink-0"
+                      className="text-xs font-medium px-4 min-h-[44px] tap rounded-lg flex-shrink-0 disabled:opacity-50"
                       style={{ background: "var(--accent)", color: "#fff" }}
                     >
                       Send

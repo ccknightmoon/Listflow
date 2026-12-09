@@ -89,7 +89,9 @@ export default function ShipPage() {
         setLoadFailed(data.error);
         setNeedsConnect(!!data.connect);
         setNeedsReconnect(!!data.reconnect);
-        setItems([]);
+        // A passing eBay error keeps the orders already on screen (the error
+        // shows over them). Only a disconnect clears them: nothing is current.
+        if (data.connect || data.reconnect) setItems([]);
         return;
       }
       setItems(data.items ?? []);

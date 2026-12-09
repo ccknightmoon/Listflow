@@ -1649,7 +1649,11 @@ export default function BatchUploadPage() {
     if (successCount === indices.length && !results.some((r) => r.error || r.pending)) {
       void dropRecovery();
     }
-    if (successCount > 0) setTimeout(() => router.push("/inventory?status=draft"), 1200);
+    // Move on to Drafts only when every save landed. A partial result stays
+    // here, so the failed items (and their Retry) don't vanish.
+    const stillFailed = indices.length - successCount;
+    if (successCount > 0 && stillFailed === 0) setTimeout(() => router.push("/inventory?status=draft"), 1200);
+    else if (stillFailed > 0) setError(`${successCount} saved, ${stillFailed} still couldn't be saved. They're below; tap Retry saving to try again.`);
   }
 
   // Grouping by the pauses between shots (no AI for clear pauses). Unclear

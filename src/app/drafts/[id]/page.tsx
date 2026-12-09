@@ -747,7 +747,11 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       localStorage.removeItem(`shippingCost-${id}`);
       localStorage.removeItem(`shippingMode-${id}`);
       afterListedOnEbay([id]);
-      setTimeout(() => router.push("/inventory?status=live"), 1500);
+      // Leave for Live only when there's nothing to read here: a warning
+      // (missing eBay fields, store shelf) stays on screen with its own
+      // "Go to Live" link instead of flashing past.
+      const hasWarning = (data.missingRequiredAspects?.length ?? 0) > 0 || !!data.storeCategoryWarning;
+      if (!hasWarning) setTimeout(() => router.push("/inventory?status=live"), 1500);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -1288,6 +1292,9 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         <div className="card p-3 mb-4 text-sm" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-text)" }}>
           {storeCategoryWarning}
         </div>
+      )}
+      {justListed && ((missingAspectsWarning?.length ?? 0) > 0 || storeCategoryWarning) && (
+        <Link href="/inventory?status=live" className="btn w-full mb-4 min-h-[44px] flex items-center justify-center text-sm">Go to Live</Link>
       )}
 
       {/* Tap a photo: full-screen viewer over all of this draft's photos. */}

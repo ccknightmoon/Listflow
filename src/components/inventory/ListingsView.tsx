@@ -14,7 +14,7 @@ import { startServerPriceRun, PRICE_CHANGED_EVENT } from "@/lib/price-runs";
 import { ListSkeleton } from "@/components/ui";
 import { confirmAction } from "@/lib/confirm";
 import { formatMoney } from "@/lib/format";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadSnapshot, saveSnapshot } from "@/lib/persisted-snapshot";
 import Link from "next/link";
 import { ArrowLeft, Loader2, ExternalLink, Shirt, Trash2, Pencil, Search, X, ChevronRight, Check, Tag, RotateCcw, MessageCircle, RefreshCw, TrendingDown } from "lucide-react";
@@ -250,6 +250,14 @@ export default function ListingsView() {
     if (!loading && listings.length > 0) saveSnapshot("store", listings, null);
   }, [listings, loading]);
 
+  // eBay's real reason (not a generic "Network error"), plus Connect when
+  // eBay isn't connected (those routes answer 400 with connect/reconnect).
+  function showActionError(err: unknown, fallback: string) {
+    const e = err as Error & { data?: { connect?: boolean; reconnect?: boolean } };
+    if (e?.data?.connect || e?.data?.reconnect) setNeedsConnect(true);
+    setError(e?.message || fallback);
+  }
+
   async function handleDelist(listing: StoreListing) {
     if (!(await confirmAction({ title: "End this listing?", message: `"${listing.title}" will be removed from eBay.`, confirmLabel: "End listing", destructive: true }))) return;
     setDeleting((prev) => new Set(prev).add(listing.listingId));
@@ -268,8 +276,8 @@ export default function ListingsView() {
         setListings((prev) => prev.filter((l) => l.listingId !== listing.listingId));
         window.dispatchEvent(new Event("listflow:counts-changed"));
       }
-    } catch {
-      setError("Network error");
+    } catch (err) {
+      showActionError(err, "Couldn't end the listing");
     } finally {
       setDeleting((prev) => { const next = new Set(prev); next.delete(listing.listingId); return next; });
     }
@@ -302,8 +310,8 @@ export default function ListingsView() {
       setBulkSuccessMsg("Relisted — now active again");
       setTimeout(() => setBulkSuccessMsg(""), 3000);
       window.dispatchEvent(new Event("listflow:counts-changed"));
-    } catch {
-      setError("Network error");
+    } catch (err) {
+      showActionError(err, "Couldn't relist");
     } finally {
       setRelisting((prev) => { const next = new Set(prev); next.delete(listing.listingId); return next; });
     }
@@ -492,9 +500,14 @@ export default function ListingsView() {
     }
   }
 
+  // One price change per row at a time (a double Enter sent two).
+  const priceBusy = useRef<Set<string>>(new Set());
   async function handleUpdatePrice(listing: StoreListing) {
     const newPrice = editingPrice.get(listing.listingId);
-    if (!newPrice) return;
+    if (!newPrice || priceBusy.current.has(listing.listingId)) return;
+    const n = Number(newPrice);
+    if (!Number.isFinite(n) || n < 0.99) { setError("Enter a price of at least $0.99."); return; }
+    priceBusy.current.add(listing.listingId);
     setSavingPrice((prev) => new Set(prev).add(listing.listingId));
     try {
       const data = await apiFetch<{ error?: string }>("/api/ebay/update-price", {
@@ -510,6 +523,7 @@ export default function ListingsView() {
     } catch (err) {
       setError((err as Error).message);
     } finally {
+      priceBusy.current.delete(listing.listingId);
       setSavingPrice((prev) => { const next = new Set(prev); next.delete(listing.listingId); return next; });
     }
   }
@@ -1085,10 +1099,10 @@ export default function ListingsView() {
                           if (e.key === "Escape") setEditingPrice((prev) => { const next = new Map(prev); next.delete(l.listingId); return next; });
                         }}
                       />
-                      <button onClick={() => handleUpdatePrice(l)} disabled={savingPrice.has(l.listingId)} style={{ color: "var(--success)" }}>
+                      <button type="button" aria-label="Save price" onClick={() => handleUpdatePrice(l)} disabled={savingPrice.has(l.listingId)} className="w-11 h-11 flex items-center justify-center" style={{ color: "var(--success)" }}>
                         {savingPrice.has(l.listingId) ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                       </button>
-                      <button onClick={() => setEditingPrice((prev) => { const next = new Map(prev); next.delete(l.listingId); return next; })} className="text-[var(--text-tertiary)]">
+                      <button type="button" aria-label="Cancel price change" onClick={() => setEditingPrice((prev) => { const next = new Map(prev); next.delete(l.listingId); return next; })} className="w-11 h-11 flex items-center justify-center text-[var(--text-tertiary)]">
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
