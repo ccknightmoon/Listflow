@@ -32,3 +32,15 @@ describe("weekly summary", () => {
     expect(weeklyDue(null, NOW - 86_400_000)).toBe(false); // Sunday
   });
 });
+
+describe("weekly email haul lines", () => {
+  it("lists recent hauls with break-even or what's left", () => {
+    const base = buildWeeklySummary([], [], Date.parse("2026-12-07T12:00:00Z"), { approximate: true });
+    const t = summaryText({ ...base, hauls: [
+      { name: "Rag house", costIn: 120, netOut: 150, sold: 9, items: 40, breakEvenOn: "2026-12-01" },
+      { name: "Goodwill", costIn: 50, netOut: 20, sold: 2, items: 10, breakEvenOn: null },
+    ] }, "https://x.app");
+    expect(t.text).toContain("- Rag house: $120.00 in, $150.00 back, 9 of 40 sold, paid off 2026-12-01");
+    expect(t.text).toContain("- Goodwill: $50.00 in, $20.00 back, 2 of 10 sold, $30.00 to go");
+  });
+});

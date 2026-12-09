@@ -34,6 +34,8 @@ export interface WeeklySummary {
   stuckCount: number;
   stuck: Array<{ title: string; price: number | null; days: number }>;
   sourceMore: Array<{ label: string; sold30: number; live: number; why: string }>;
+  /** Recent hauls (bought in the last 90 days): did the trip pay off yet? */
+  hauls?: Array<{ name: string; costIn: number; netOut: number; sold: number; items: number; breakEvenOn: string | null }>;
 }
 
 const DAY = 86_400_000;
@@ -91,6 +93,9 @@ export function summaryText(s: WeeklySummary, appUrl: string): { subject: string
     ...(s.topSold.length ? ["Best sellers:", ...s.topSold.map((t) => `- ${t.title} — ${money(t.price)}`)] : []),
     `Stuck 60+ days: ${s.stuckCount}.`,
     ...(s.sourceMore.length ? ["Source more of:", ...s.sourceMore.map((x) => `- ${x.label} (${x.why})`)] : []),
+    ...(s.hauls?.length
+      ? ["Hauls:", ...s.hauls.map((h) => `- ${h.name}: ${money(h.costIn)} in, ${money(h.netOut)} back, ${h.sold} of ${h.items} sold${h.breakEvenOn ? `, paid off ${h.breakEvenOn}` : h.costIn > 0 ? `, ${money(Math.max(0, h.costIn - h.netOut))} to go` : ""}`)]
+      : []),
     "",
     `Exact numbers: ${appUrl}/business?tab=week`,
   ];

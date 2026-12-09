@@ -8,6 +8,8 @@ import { normalize } from "@/lib/v3-settings";
 import { sendWeeklyEmail } from "@/lib/email";
 import { logAppEvent } from "@/lib/app-events";
 import { sendPush } from "@/lib/push";
+import { haulFromRow, haulSummary, type HaulDraft, type HaulSale } from "@/lib/hauls";
+import { estimateEbayFee, EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 
 const num = (v: unknown) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
 
@@ -35,7 +37,33 @@ export async function weeklySummaryFromDb(db: Pick<SupabaseClient, "from">, user
   const since = new Date(now - 31 * 86_400_000).toISOString();
   const { data } = await selectAllRows<Record<string, unknown>>(() => db.from("drafts").select("title, suggested_price, cost_basis, brand, item_type, sold_at").eq("user_id", userId).gte("sold_at", since), { maxRows: 20_000 });
   const sold: SoldLine[] = data.map((d) => ({ title: String(d.title ?? ""), price: num(d.suggested_price) ?? 0, fee: null, cost: num(d.cost_basis), brand: (d.brand as string) ?? null, itemType: (d.item_type as string) ?? null, soldAt: String(d.sold_at) }));
-  return buildWeeklySummary(sold, await liveLines(db, userId), now, { approximate: true });
+  const summary = buildWeeklySummary(sold, await liveLines(db, userId), now, { approximate: true });
+  const hauls = await recentHaulLines(db, userId, now).catch(() => []);
+  return hauls.length ? { ...summary, hauls } : summary;
+}
+
+/** Hauls bought in the last 90 days, from Listflow's own records (sold price ~ list price). */
+export async function recentHaulLines(db: Pick<SupabaseClient, "from">, userId: string, now = Date.now()): Promise<NonNullable<WeeklySummary["hauls"]>> {
+  const since = new Date(now - 90 * 86_400_000).toISOString().slice(0, 10);
+  const { data: hs, error } = await db.from("hauls").select("id, name, source, bought_on, total_cost, weight_lb, notes, split_mode").eq("user_id", userId).gte("bought_on", since).order("bought_on", { ascending: false }).limit(5);
+  if (error || !hs?.length) return [];
+  const ids = hs.map((h) => h.id as string);
+  const { data: ds } = await db.from("drafts").select("id, haul_id, title, cost_basis, ebay_listing_id, suggested_price, sold_at").eq("user_id", userId).in("haul_id", ids).limit(10_000);
+  const drafts: HaulDraft[] = [];
+  const sales: HaulSale[] = [];
+  for (const d of ds ?? []) {
+    const listingId = (d.ebay_listing_id as string | null) ?? (d.sold_at ? `draft:${d.id}` : null);
+    drafts.push({ id: String(d.id), haulId: String(d.haul_id), title: (d.title as string) ?? null, costBasis: num(d.cost_basis), listingId, price: num(d.suggested_price) });
+    if (d.sold_at && listingId) {
+      const price = num(d.suggested_price) ?? 0;
+      sales.push({ listingId, itemTotal: price, fee: price > 0 ? estimateEbayFee(price, EBAY_STANDARD_FEE_PERCENT) : 0, soldAt: String(d.sold_at) });
+    }
+  }
+  return hs.map((row) => {
+    const h = haulFromRow(row);
+    const s = haulSummary(h, drafts, sales);
+    return { name: h.name, costIn: s.costIn, netOut: s.netOut, sold: s.sold, items: s.items, breakEvenOn: s.breakEvenOn };
+  });
 }
 
 /** Mondays: the optional email/push, only for sellers who turned them on. */
