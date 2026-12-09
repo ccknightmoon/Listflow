@@ -33,7 +33,7 @@ describe("runAging", () => {
   });
   it("preview shows the plan and changes nothing (even with everything on)", async () => {
     vi.stubEnv("PRICE_DROPS_ENABLED", "1"); vi.stubEnv("PROMOTED_LISTINGS_ENABLED", "1");
-    const s = setup({ price_drops_enabled: true, promoted_enabled: true });
+    const s = setup({ price_drops_enabled: true, promoted_enabled: true, automation_default_floor: false });
     const r = await runAging(s.deps, "u", { send: false });
     expect(r.plan?.drops.map((d) => [d.listingId, d.to])).toEqual([["111111", 36]]);
     expect(r.plan?.skipped.map((x) => x.reason)).toEqual(["no_floor_or_cost"]); // listed outside Listflow
@@ -53,12 +53,18 @@ describe("runAging", () => {
   });
   it("send price mode: revises to the safe price, updates the draft, logs", async () => {
     vi.stubEnv("PRICE_DROPS_ENABLED", "1");
-    const s = setup({ price_drops_enabled: true, price_drop_mode: "price" });
+    const s = setup({ price_drops_enabled: true, price_drop_mode: "price", automation_default_floor: false });
     const r = await runAging(s.deps, "u", { send: true });
     expect(s.ebay.revise).toHaveBeenCalledWith("111111", 36, "S1");
     expect(r.done).toBe(1);
     expect(s.inserts.find((i) => i.table === "price_drop_log")?.row).toMatchObject({ to_price: 36, base_price: 40, status: "done", mode: "price" });
     expect(s.updates.find((u) => u.table === "drafts")?.patch).toEqual({ suggested_price: 36 });
+  });
+  it("default floor (recommended 70% under $50) lets items with no floor or cost drop safely", async () => {
+    const s = setup({ price_drops_enabled: true });
+    const r = await runAging(s.deps, "u", { send: false });
+    expect(r.plan?.drops.find((d) => d.listingId === "999999")).toMatchObject({ to: 18, defaultFloor: 14 });
+    expect(r.plan?.skipped).toEqual([]);
   });
   it("sale mode needs its own env switch and the marketing permission", async () => {
     vi.stubEnv("PRICE_DROPS_ENABLED", "1");

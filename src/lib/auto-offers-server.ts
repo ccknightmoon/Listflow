@@ -9,6 +9,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-context";
 import { fetchAllOfListType, isListTypeError, toListing } from "@/lib/ebay-listings";
 import { fetchEligibleListingIds, sendOfferToInterestedBuyers } from "@/lib/watcher-offers";
+import { defaultFloorFor } from "@/lib/aging";
+import { readDefaultFloor } from "@/lib/aging-server";
 import { autoOffersLive, planAutoOffers, OFFER_AFTER_DROP_HOURS, settingsFromRow, type AutoOfferSettings, type OfferCandidate, type OfferPlan } from "@/lib/auto-offers";
 import { isMissingRelation } from "@/lib/db-errors";
 
@@ -59,7 +61,7 @@ const realEbay: NonNullable<AutoOfferDeps["ebay"]> = {
   send: (id, pct, msg) => sendOfferToInterestedBuyers(id, pct, msg),
 };
 
-export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: { send: boolean; settingsOverride?: Partial<AutoOfferSettings> }): Promise<AutoOfferRun> {
+export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: { send: boolean; settingsOverride?: Partial<AutoOfferSettings>; deadline?: number }): Promise<AutoOfferRun> {
   const live = autoOffersLive();
   const now = deps.now ?? Date.now();
   const ebay = deps.ebay ?? realEbay;
@@ -97,14 +99,16 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
     }
 
     const lastSent = new Map<string, string>();
-    const { data: log } = await deps.db
+    const { data: log, error: logErr } = await deps.db
       .from("auto_offer_log")
       .select("ebay_listing_id, created_at")
       .eq("user_id", userId)
-      .eq("status", "sent")
+      .in("status", ["sent", "pending"])
       .gte("created_at", new Date(now - 90 * 86_400_000).toISOString())
       .order("created_at", { ascending: false })
       .limit(5000);
+    // Without the history an item could get a second offer: don't send.
+    if (logErr && opts.send) return { available: true, live, settings, reason: `Couldn't read past offers (${logErr.message}); nothing sent.`, sent: 0, failed: 0 };
     for (const l of log ?? []) if (!lastSent.has(String(l.ebay_listing_id))) lastSent.set(String(l.ebay_listing_id), String(l.created_at));
 
     // Items whose price the drop ladder lowered in the last day: their
@@ -114,11 +118,12 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
       .from("price_drop_log")
       .select("ebay_listing_id, created_at")
       .eq("user_id", userId)
-      .eq("status", "done")
+      .in("status", ["done", "pending"])
       .gte("created_at", new Date(now - OFFER_AFTER_DROP_HOURS * 3_600_000).toISOString())
       .limit(5000);
     for (const d of drops ?? []) droppedAt.set(String(d.ebay_listing_id), String(d.created_at));
 
+    const defFloor = await readDefaultFloor(deps.db, userId).catch(() => null);
     const num = (v: unknown) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
     const candidates: OfferCandidate[] = active.filter((a) => eligible.has(a.listingId)).map((a) => {
       const d = drafts.get(a.listingId);
@@ -129,7 +134,7 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
         listedAt: a.startTime ?? (d?.ebay_listed_at as string | null) ?? null,
         draftId: (d?.id as string) ?? null,
         optIn: d?.auto_offer_opt_in === true,
-        floor: num(d?.best_offer_floor),
+        floor: num(d?.best_offer_floor) ?? (num(d?.cost_basis) == null && a.price != null ? defaultFloorFor(a.price, defFloor) : null),
         cost: num(d?.cost_basis),
         priceDroppedAt: droppedAt.get(a.listingId) ?? null,
       };
@@ -140,19 +145,27 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
     // Real send (env on + setting on, checked above).
     let sent = 0, failed = 0;
     for (const o of plan.send) {
+      if (opts.deadline && Date.now() > opts.deadline) break;
+      // Record "pending" BEFORE sending, so a run cut off mid-way never sends twice.
+      let logId: string | null = null;
+      if (deps.logDb) {
+        const { data: ins, error: insErr } = await deps.logDb.from("auto_offer_log").insert({
+          user_id: userId,
+          ebay_listing_id: o.listingId,
+          draft_id: o.draftId,
+          discount_percent: o.discountPercent,
+          list_price: o.price,
+          offer_price: o.offerPrice,
+          floor_price: o.minAllowed,
+          status: "pending",
+          detail: null,
+        }).select("id").single();
+        if (insErr) break;
+        logId = String((ins as { id: unknown }).id);
+      }
       const r = await ebay.send(o.listingId, o.discountPercent, AUTO_OFFER_MESSAGE).catch((e: Error) => ({ ok: false, error: e.message }));
       if (r.ok) sent++; else failed++;
-      await deps.logDb?.from("auto_offer_log").insert({
-        user_id: userId,
-        ebay_listing_id: o.listingId,
-        draft_id: o.draftId,
-        discount_percent: o.discountPercent,
-        list_price: o.price,
-        offer_price: o.offerPrice,
-        floor_price: o.minAllowed,
-        status: r.ok ? "sent" : "failed",
-        detail: r.ok ? null : (r.error ?? "").slice(0, 500),
-      });
+      if (logId) await deps.logDb?.from("auto_offer_log").update({ status: r.ok ? "sent" : "failed", detail: r.ok ? null : (r.error ?? "").slice(0, 500) }).eq("id", logId);
     }
     return { available: true, live, settings, plan, sent, failed };
   });

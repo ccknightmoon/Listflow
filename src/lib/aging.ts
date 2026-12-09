@@ -10,19 +10,40 @@
 //    Offer floor -- and stays ABOVE the floor (eBay rejects a price at or
 //    under the auto-decline floor). Clamped up to the minimum; skipped if
 //    that isn't lower than today's price.
-//  * Items with neither a floor nor a cost are skipped.
+//  * Items with neither a floor nor a cost use the seller's default floor
+//    (% of the base price, Settings; recommended 70% under $50, 75% over),
+//    or are skipped when that's off.
+//  * One step per item per run, at least STEP_GAP_DAYS apart, so an old item
+//    walks down the ladder instead of jumping to the deepest step (Dec 9).
+//    Oldest items first.
+//  * A "pending" log row (written before eBay is called) counts as applied,
+//    unless the listing is still at that row's old price (the call never
+//    reached eBay) -- so a run cut off mid-way never cuts an item twice.
 import { MIN_PRICE } from "@/lib/price-floor";
 
 export interface LadderStep { days: number; percent: number }
-export const DEFAULT_STEPS: LadderStep[] = [{ days: 30, percent: 10 }, { days: 45, percent: 15 }, { days: 60, percent: 20 }];
+export const DEFAULT_STEPS: LadderStep[] = [{ days: 30, percent: 10 }, { days: 45, percent: 15 }, { days: 60, percent: 20 }, { days: 90, percent: 25 }, { days: 120, percent: 30 }];
 export const MAX_DROPS_PER_RUN = 25;
+/** Days between two drops on the same item. */
+export const STEP_GAP_DAYS = 14;
+
+/** Default floor for items with no floor and no cost: % of the base price. null = off. */
+export function defaultFloorFor(basePrice: number, pct: DefaultFloorPct | null): number | null {
+  if (!pct) return null;
+  const p = basePrice < 50 ? pct.under50 : pct.over50;
+  return Math.round(basePrice * p) / 100;
+}
+export interface DefaultFloorPct { under50: number; over50: number }
+export const RECOMMENDED_DEFAULT_FLOOR: DefaultFloorPct = { under50: 70, over50: 75 };
 
 export interface AgingSettings {
   enabled: boolean;
   mode: "price" | "sale";
   steps: LadderStep[];
+  /** Floor for items with no floor/cost (null = skip them). */
+  defaultFloor?: DefaultFloorPct | null;
 }
-export const AGING_DEFAULTS: AgingSettings = { enabled: false, mode: "price", steps: DEFAULT_STEPS };
+export const AGING_DEFAULTS: AgingSettings = { enabled: false, mode: "price", steps: DEFAULT_STEPS, defaultFloor: RECOMMENDED_DEFAULT_FLOOR };
 
 /** Valid ladder: 1..5 steps, days 7..365 ascending, percent 5..50 ascending. */
 export function parseSteps(v: unknown): LadderStep[] | null {
@@ -38,12 +59,23 @@ export function parseSteps(v: unknown): LadderStep[] | null {
   return out;
 }
 
+/** Stored {under50, over50} (50-95 each) or false = off; missing = recommended. */
+export function parseDefaultFloor(v: unknown): DefaultFloorPct | null {
+  if (v === false) return null;
+  const o = (v && typeof v === "object" ? v : null) as Record<string, unknown> | null;
+  if (o && (o.enabled === false)) return null;
+  const ok = (x: unknown) => typeof x === "number" && Number.isInteger(x) && x >= 50 && x <= 95;
+  if (o && ok(o.under50) && ok(o.over50)) return { under50: o.under50 as number, over50: o.over50 as number };
+  return { ...RECOMMENDED_DEFAULT_FLOOR };
+}
+
 export function agingSettingsFromRow(r: Record<string, unknown> | null | undefined): AgingSettings {
   if (!r) return { ...AGING_DEFAULTS };
   return {
     enabled: r.price_drops_enabled === true,
     mode: r.price_drop_mode === "sale" ? "sale" : "price",
     steps: parseSteps(r.price_drop_steps) ?? DEFAULT_STEPS,
+    defaultFloor: parseDefaultFloor(r.automation_default_floor),
   };
 }
 
@@ -58,9 +90,27 @@ export interface AgingItem {
   watchCount?: number | null;
 }
 
-export interface PastDrop { stepDays: number; basePrice: number }
+export interface PastDrop {
+  stepDays: number;
+  basePrice: number;
+  /** "pending" = written before eBay was called; absent = done. */
+  status?: "done" | "pending";
+  fromPrice?: number | null;
+  toPrice?: number | null;
+  at?: string | null;
+}
 
-export type DropSkip = "too_new" | "step_done" | "no_price" | "no_floor_or_cost" | "at_floor";
+export type DropSkip = "too_new" | "step_done" | "too_soon" | "no_price" | "no_floor_or_cost" | "at_floor";
+
+/** History that really happened: drops a pending row never got to eBay are left out. */
+export function appliedHistory(history: PastDrop[], currentPrice: number | null): PastDrop[] {
+  return history.filter((h) => {
+    if (h.status !== "pending") return true;
+    if (currentPrice == null || h.fromPrice == null) return true;
+    // Still at the old price (and not at the new one): the call never reached eBay.
+    return !(toC(currentPrice) === toC(h.fromPrice) && toC(currentPrice) !== toC(h.toPrice ?? -1));
+  });
+}
 
 export interface PlannedDrop {
   listingId: string;
@@ -72,6 +122,8 @@ export interface PlannedDrop {
   from: number;
   to: number;
   limitedBy: "floor" | "cost" | "minimum" | null;
+  /** Set when the item had no floor/cost and the seller's default floor was used. */
+  defaultFloor?: number | null;
 }
 
 const toC = (n: number) => Math.round(n * 100);
@@ -102,25 +154,32 @@ export function planPriceDrops(
   const skipped: Array<{ listingId: string; title: string; reason: DropSkip }> = [];
   if (!settings.enabled) return { drops, skipped };
   const steps = [...settings.steps].sort((a, b) => a.days - b.days);
-  for (const it of items) {
+  // Oldest first, so the 25-a-day cap goes to the stalest stock.
+  const ordered = [...items].sort((a, b) => (ageDays(b.listedAt, now) ?? -1) - (ageDays(a.listedAt, now) ?? -1));
+  for (const it of ordered) {
     const skip = (reason: DropSkip) => skipped.push({ listingId: it.listingId, title: it.title, reason });
     const age = ageDays(it.listedAt, now);
-    const step = age == null ? undefined : [...steps].reverse().find((s) => age >= s.days);
-    if (!step) { skip("too_new"); continue; }
-    const history = past.get(it.listingId) ?? [];
-    if (history.some((h) => h.stepDays >= step.days)) { skip("step_done"); continue; }
+    const reached = age == null ? [] : steps.filter((s) => age >= s.days);
+    if (!reached.length) { skip("too_new"); continue; }
+    const history = appliedHistory(past.get(it.listingId) ?? [], it.price);
+    const lastDays = history.reduce((m, h) => Math.max(m, h.stepDays), 0);
+    const step = reached.find((s) => s.days > lastDays);
+    if (!step) { skip("step_done"); continue; }
+    const lastAt = history.reduce((m, h) => Math.max(m, h.at ? Date.parse(h.at) || 0 : 0), 0);
+    if (lastAt && now - lastAt < STEP_GAP_DAYS * 86_400_000) { skip("too_soon"); continue; }
     if (it.price == null || !Number.isFinite(it.price) || it.price <= MIN_PRICE) { skip("no_price"); continue; }
+    const base = history.length ? history[0].basePrice : it.price;
     const hasFloor = typeof it.floor === "number" && it.floor > 0;
     const hasCost = typeof it.cost === "number" && it.cost > 0;
-    if (!hasFloor && !hasCost) { skip("no_floor_or_cost"); continue; }
-    const base = history.length ? history[0].basePrice : it.price;
+    const floor = hasFloor ? it.floor : hasCost ? null : defaultFloorFor(base, settings.defaultFloor ?? null);
+    if (!hasFloor && !hasCost && floor == null) { skip("no_floor_or_cost"); continue; }
     const fromC0 = toC(it.price);
     let toCents = Math.floor((toC(base) * (100 - step.percent)) / 100);
-    const { min, by } = dropMinCents(it.floor, it.cost);
+    const { min, by } = dropMinCents(floor, it.cost);
     let limitedBy: PlannedDrop["limitedBy"] = null;
     if (toCents < min) { toCents = min; limitedBy = by; }
     if (toCents >= fromC0) { skip("at_floor"); continue; }
-    drops.push({ listingId: it.listingId, draftId: it.draftId, title: it.title, stepDays: step.days, percent: step.percent, basePrice: fromC(toC(base)), from: it.price, to: fromC(toCents), limitedBy });
+    drops.push({ listingId: it.listingId, draftId: it.draftId, title: it.title, stepDays: step.days, percent: step.percent, basePrice: fromC(toC(base)), from: it.price, to: fromC(toCents), limitedBy, defaultFloor: !hasFloor && !hasCost ? floor : null });
     if (drops.length >= MAX_DROPS_PER_RUN) break;
   }
   return { drops, skipped };
@@ -129,6 +188,7 @@ export function planPriceDrops(
 export const DROP_SKIP_LABELS: Record<DropSkip, string> = {
   too_new: "Not old enough for the first step",
   step_done: "This step was already applied",
+  too_soon: "Dropped less than 2 weeks ago",
   no_price: "No price",
   no_floor_or_cost: "Needs a floor or cost first",
   at_floor: "Already at its floor/cost",

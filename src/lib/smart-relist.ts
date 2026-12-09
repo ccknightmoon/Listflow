@@ -32,7 +32,7 @@ export interface RelistPlan {
 
 export const RELIST_SKIP_LABELS: Record<RelistSkip, string> = {
   too_new: "not old enough yet",
-  watchers: "has watchers (relisting would lose them)",
+  watchers: "has watchers, or eBay didn't say (relisting would lose them)",
   offer_pending: "has a pending offer",
   recently_relisted: "relisted recently",
   no_price: "no price",
@@ -55,7 +55,8 @@ export function planRelists(s: SmartRelistSettings, items: RelistItem[], lastRel
     if (age === null || age < s.minDays) { skip(i, "too_new"); continue; }
     if (!i.price || i.price <= 0) { skip(i, "no_price"); continue; }
     if ((i.floor != null && i.price < i.floor) || (i.cost != null && i.price < i.cost)) { skip(i, "below_floor_or_cost"); continue; }
-    if ((i.watchCount ?? 0) >= s.skipWatchersAtOrAbove) { skip(i, "watchers"); continue; }
+    // Unknown watchers (eBay didn't say) count as "has watchers": relisting would lose them.
+    if (i.watchCount == null || i.watchCount >= s.skipWatchersAtOrAbove) { skip(i, "watchers"); continue; }
     if (i.hasPendingOffer) { skip(i, "offer_pending"); continue; }
     if ((i.quantitySold ?? 0) > 0) { skip(i, "has_sales"); continue; }
     const last = lastRelist.get(i.draftId ?? i.listingId) ?? lastRelist.get(i.listingId);

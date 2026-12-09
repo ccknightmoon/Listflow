@@ -7,7 +7,7 @@ const connection = { userId: "u", ebayUserId: null, refreshToken: "r", policies:
 
 function setup(settings: Record<string, unknown> | null) {
   const { db, inserts } = fakeDb({
-    app_settings: settings ? [{ user_id: "u", ...settings }] : { error: { code: "42703", message: "column auto_offers_enabled does not exist" } },
+    app_settings: settings ? [{ user_id: "u", automation_default_floor: false, ...settings }] : { error: { code: "42703", message: "column auto_offers_enabled does not exist" } },
     drafts: [
       { id: "d1", user_id: "u", ebay_listing_id: "111111", best_offer_floor: 30, cost_basis: 5, auto_offer_opt_in: true, ebay_listed_at: "2026-11-01T00:00:00Z" },
       { id: "d2", user_id: "u", ebay_listing_id: "222222", best_offer_floor: null, cost_basis: null, auto_offer_opt_in: true, ebay_listed_at: "2026-11-01T00:00:00Z" },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { DEFAULT_SCHEDULE, dueParts, hourLabel, localClock, parseSchedule, parseSchedulePatch } from "./automation-schedule";
+import { DEFAULT_SCHEDULE, dueParts, duePartsDetailed, isOffReason, hourLabel, localClock, parseSchedule, parseSchedulePatch } from "./automation-schedule";
 
 // 2026-12-09 10:30 UTC = 5:30 AM in New York (EST, UTC-5).
 const AT = (iso: string) => Date.parse(iso);
@@ -19,9 +19,18 @@ describe("automation schedule", () => {
     const s = DEFAULT_SCHEDULE;
     expect(dueParts(s, null, AT("2026-12-09T09:30:00Z"))).toEqual([]); // 4:30 AM
     expect(dueParts(s, null, AT("2026-12-09T10:05:00Z"))).toEqual(["morning"]);
-    expect(dueParts(s, { morning: "2026-12-09" }, AT("2026-12-09T11:05:00Z"))).toEqual([]);
-    expect(dueParts(s, { morning: "2026-12-09" }, AT("2026-12-10T00:10:00Z"))).toEqual(["offers"]);
-    expect(dueParts(s, { morning: "2026-12-09", offers: "2026-12-09" }, AT("2026-12-10T01:10:00Z"))).toEqual(["bundles"]);
+    const m = { morning: "2026-12-09", morningDone: "2026-12-09" };
+    expect(dueParts(s, m, AT("2026-12-09T11:05:00Z"))).toEqual([]);
+    expect(dueParts(s, m, AT("2026-12-10T00:10:00Z"))).toEqual(["offers"]);
+    expect(dueParts(s, { ...m, offers: "2026-12-09", offersDone: "2026-12-09" }, AT("2026-12-10T01:10:00Z"))).toEqual(["bundles"]);
+  });
+  it("retries a part that started but never finished, once, after 3 minutes", () => {
+    const s = DEFAULT_SCHEDULE;
+    const started = { morning: "2026-12-09", morningAt: "2026-12-09T10:05:00Z" };
+    expect(duePartsDetailed(s, started, AT("2026-12-09T10:06:00Z"))).toEqual([]);
+    expect(duePartsDetailed(s, started, AT("2026-12-09T11:05:00Z"))).toEqual([{ part: "morning", claim: "morningRetry", date: "2026-12-09" }]);
+    expect(duePartsDetailed(s, { ...started, morningRetry: "2026-12-09" }, AT("2026-12-09T12:05:00Z"))).toEqual([]);
+    expect(duePartsDetailed(s, { ...started, morningDone: "2026-12-09" }, AT("2026-12-09T11:05:00Z"))).toEqual([]);
   });
   it("makes up a skipped hour, but not much later", () => {
     expect(dueParts(DEFAULT_SCHEDULE, null, AT("2026-12-09T12:10:00Z"))).toEqual(["morning"]); // 7 AM
@@ -37,6 +46,13 @@ describe("automation schedule", () => {
     expect(parseSchedulePatch({ offersHour: 24 })).toHaveProperty("error");
     expect(parseSchedulePatch({ timeZone: "Mars/Base" })).toHaveProperty("error");
   });
+  it("tells 'switched off' apart from real problems", () => {
+    expect(isOffReason(undefined)).toBe(true);
+    expect(isOffReason("Off: needs the Settings switch and BUNDLE_OFFERS_ENABLED=1.")).toBe(true);
+    expect(isOffReason("Turned off in Settings.")).toBe(true);
+    expect(isOffReason("Couldn't read your live listings from eBay.")).toBe(false);
+    expect(isOffReason("Out of time for today; the rest go tomorrow.")).toBe(false);
+  });
   it("labels hours plainly", () => {
     expect([0, 5, 12, 19, 20].map(hourLabel)).toEqual(["12 AM", "5 AM", "12 PM", "7 PM", "8 PM"]);
   });
@@ -44,5 +60,22 @@ describe("automation schedule", () => {
     const v = JSON.parse(readFileSync("vercel.json", "utf8")) as { crons: Array<{ path: string; schedule: string }> };
     const hours = v.crons.filter((c) => c.path === "/api/cron/snapshot-listings").map((c) => c.schedule);
     expect(hours.sort()).toEqual(Array.from({ length: 24 }, (_, h) => `0 ${h} * * *`).sort());
+  });
+});
+
+describe("hourly automation call (static checks)", () => {
+  const cron = readFileSync("src/app/api/cron/snapshot-listings/route.ts", "utf8");
+  it("claims each part with one atomic database call", () => {
+    expect(cron).toContain('rpc("claim_automation_part"');
+    expect(cron).not.toMatch(/upsert\(\{ user_id: userId, automation_last_runs/);
+  });
+  it("gives every eBay-changing automation a deadline, price drops first", () => {
+    for (const fn of ["runAging", "runSmartRelist", "runAutoOffers", "runBundleOffers"]) {
+      expect(cron).toMatch(new RegExp(`${fn}\\([^;]*deadline`));
+    }
+    expect(cron.indexOf("runAging(")).toBeLessThan(cron.indexOf("snapshotOne(supabase, row"));
+  });
+  it("backup and event purge run at 3 AM UTC, not during the morning run", () => {
+    expect(cron).toContain("GLOBAL_UTC_HOUR = 3");
   });
 });

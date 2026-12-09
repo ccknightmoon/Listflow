@@ -79,7 +79,7 @@ export interface BundleRun {
   failed?: number;
 }
 
-export async function runBundleOffers(deps: BundleDeps, userId: string, opts: { send: boolean; only?: string[] }): Promise<BundleRun> {
+export async function runBundleOffers(deps: BundleDeps, userId: string, opts: { send: boolean; only?: string[]; deadline?: number }): Promise<BundleRun> {
   const live = bundleOffersLive();
   const now = deps.now ?? Date.now();
   const ebay = deps.ebay ?? realEbay;
@@ -115,16 +115,24 @@ export async function runBundleOffers(deps: BundleDeps, userId: string, opts: { 
       boughtTypes: b.itemIds.map((id) => String(drafts.get(id)?.item_type ?? "")).filter(Boolean),
     }));
     const lastSent = new Map<string, number>();
-    const { data: log } = await deps.db.from("automation_log").select("buyer, created_at").eq("user_id", userId).eq("kind", "bundle_offer").order("created_at", { ascending: false }).limit(5000);
+    const { data: log, error: logErr } = await deps.db.from("automation_log").select("buyer, created_at").eq("user_id", userId).eq("kind", "bundle_offer").order("created_at", { ascending: false }).limit(5000);
+    // Without the history a buyer could be messaged twice: don't send.
+    if (logErr && opts.send) return { available: true, live, enabled: s.enabled, reason: `Couldn't read past bundle messages (${logErr.message}); nothing sent.`, sent: 0, failed: 0 };
     for (const l of log ?? []) if (l.buyer && !lastSent.has(String(l.buyer).toLowerCase())) lastSent.set(String(l.buyer).toLowerCase(), Date.parse(String(l.created_at)));
     let plan = planBundles(s, buyers, liveItems, lastSent, now);
     if (opts.only?.length) plan = { ...plan, offers: plan.offers.filter((o) => opts.only!.includes(o.buyer)) };
     if (!opts.send) return { available: true, live, enabled: s.enabled, plan };
     let sent = 0, failed = 0;
+    const logDb = deps.logDb ?? deps.db;
     for (const o of plan.offers) {
+      if (opts.deadline && Date.now() > opts.deadline) break;
+      const detail = { items: o.items.map((i) => i.listingId), bundlePrice: o.bundlePrice, percentOff: o.percentOff };
+      // Record "pending" BEFORE sending, so a run cut off mid-way never messages a buyer twice.
+      const { data: ins, error: insErr } = await logDb.from("automation_log").insert({ user_id: userId, kind: "bundle_offer", ebay_listing_id: o.referenceItemId, buyer: o.buyer, status: "pending", detail }).select("id").single();
+      if (insErr) break;
       const r = await ebay.send(o.buyer, o.message, o.referenceItemId).catch((e: Error) => ({ ok: false, error: e.message }));
       if (r.ok) sent++; else failed++;
-      await (deps.logDb ?? deps.db).from("automation_log").insert({ user_id: userId, kind: "bundle_offer", ebay_listing_id: o.referenceItemId, buyer: o.buyer, detail: { items: o.items.map((i) => i.listingId), bundlePrice: o.bundlePrice, percentOff: o.percentOff, ok: r.ok, error: r.ok ? null : r.error ?? null } });
+      await logDb.from("automation_log").update({ status: r.ok ? "done" : "failed", detail: { ...detail, ok: r.ok, error: r.ok ? null : r.error ?? null } }).eq("id", (ins as { id: unknown }).id);
     }
     return { available: true, live, enabled: s.enabled, plan, sent, failed };
   });

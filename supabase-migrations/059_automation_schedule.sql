@@ -1,3 +1,4 @@
+-- APPLIED to live 2026-12-09.
 -- When each daily automation runs, per seller (Dec 9, 2026).
 -- automation_schedule: {timeZone, morningHour, offersHour, bundlesHour};
 --   null/missing = recommended (5 AM / 7 PM / 8 PM, America/New_York until

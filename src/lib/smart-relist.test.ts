@@ -37,7 +37,12 @@ function fakeDb(settings: unknown) {
       get(_t, k) {
         if (k === "maybeSingle") return async () => ({ data: table === "app_settings" ? { smart_relist: settings } : null, error: null });
         if (k === "then") return (res: (v: unknown) => void) => res({ data: table === "drafts" ? [{ id: "d1", ebay_listing_id: "111111111", best_offer_floor: 20, cost_basis: 5 }] : [], error: null });
-        if (k === "insert") return (row: unknown) => { inserted.push(row); return Promise.resolve({ error: null }); };
+        if (k === "insert") return (row: unknown) => {
+          inserted.push(row);
+          const done = { data: { id: `log-${inserted.length}` }, error: null };
+          const c = { select: () => c, single: async () => done, then: (r: (v: unknown) => void) => r({ error: null }) };
+          return c;
+        };
         if (k === "update") return (row: unknown) => { updated.push(row); return self; };
         return () => self;
       },

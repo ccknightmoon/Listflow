@@ -14,7 +14,8 @@ describe("speed plan Phase 2 extras", () => {
     expect(parseSpeedSettings({ automationsPaused: "yes" }).automationsPaused).toBe(false);
     const db = { from: () => ({ select: () => ({ in: async () => ({ data: [{ user_id: "a", speed_settings: { automationsPaused: true } }, { user_id: "b", speed_settings: null }], error: null }) }) }) };
     expect([...(await pausedAutomationUsers(db as never, ["a", "b"]))]).toEqual(["a"]);
-    expect((await pausedAutomationUsers({ from: () => { throw new Error("x"); } } as never, ["a"])).size).toBe(0);
+    // Can't read the switch -> treat as paused (fail closed).
+    expect([...(await pausedAutomationUsers({ from: () => { throw new Error("x"); } } as never, ["a"]))]).toEqual(["a"]);
     const cron = readFileSync("src/app/api/cron/snapshot-listings/route.ts", "utf8");
     expect(cron.match(/pausedUsers\.has\(row\.user_id\)/g)?.length).toBe(4);
     expect(readFileSync("src/app/api/listings/bulk-floor/route.ts", "utf8")).toContain("automationsPaused");

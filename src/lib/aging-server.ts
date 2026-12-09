@@ -9,13 +9,22 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-context";
 import { fetchAllOfListType, isListTypeError, toListing, invalidateListings } from "@/lib/ebay-listings";
-import { agingSettingsFromRow, planPriceDrops, type AgingItem, type AgingSettings, type PastDrop, type PlannedDrop } from "@/lib/aging";
+import { agingSettingsFromRow, parseDefaultFloor, planPriceDrops, type DefaultFloorPct, type AgingItem, type AgingSettings, type PastDrop, type PlannedDrop } from "@/lib/aging";
 import { safeDiscount } from "@/lib/auto-offers";
-import { reviseListingPrice } from "@/lib/ebay-price";
+import { reviseListingFloor, reviseListingPrice } from "@/lib/ebay-price";
+import { OFFER_FLOOR_ERROR } from "@/lib/offer-floor-error";
+import { floorFromPercent } from "@/lib/price-autopilot";
 import { addAds, buildMarkdownPromotion, createMarkdownSale, ensureCampaign } from "@/lib/ebay-marketing";
 import { EBAY_EXTRA_SCOPES, hasScope } from "@/lib/ebay-oauth";
 
 export const envOn = (name: string, env: Record<string, string | undefined> = process.env) => env[name] === "1";
+
+/** The seller's default floor (% of price) for items with no floor and no cost; null = off. */
+export async function readDefaultFloor(db: SupabaseClient, userId: string): Promise<DefaultFloorPct | null> {
+  const { data, error } = await db.from("app_settings").select("automation_default_floor").eq("user_id", userId).maybeSingle();
+  if (error) return null; // column missing: old behaviour (skip those items)
+  return parseDefaultFloor((data as { automation_default_floor?: unknown } | null)?.automation_default_floor);
+}
 
 export interface PromoSettings { enabled: boolean; adRate: number; campaignId: string | null }
 
@@ -33,9 +42,12 @@ export interface AgingRun {
 }
 
 const COLS = "price_drops_enabled, price_drop_mode, price_drop_steps, promoted_enabled, promoted_ad_rate, promoted_campaign_id";
+const COLS_FLOOR = `${COLS}, automation_default_floor`;
 
 export async function readAgingSettings(db: SupabaseClient, userId: string): Promise<{ aging: AgingSettings; promo: PromoSettings } | null> {
-  const { data, error } = await db.from("app_settings").select(COLS).eq("user_id", userId).maybeSingle();
+  // automation_default_floor is migration 060; read without it if missing.
+  let { data, error } = await db.from("app_settings").select(COLS_FLOOR).eq("user_id", userId).maybeSingle();
+  if (error) ({ data, error } = await db.from("app_settings").select(COLS).eq("user_id", userId).maybeSingle());
   if (error) return null;
   const r = (data ?? {}) as Record<string, unknown>;
   const rate = Number(r.promoted_ad_rate);
@@ -55,6 +67,8 @@ export interface AgingDeps {
   ebay?: {
     active(force: boolean): Promise<Listing[] | null>;
     revise(listingId: string, price: number, sku: string | null): Promise<{ ok: boolean; error?: string }>;
+    /** Puts a Best Offer floor on eBay (used when eBay refuses a drop over a floor Listflow never saw). */
+    reviseFloor?(listingId: string, floor: number): Promise<boolean>;
     markdown(body: ReturnType<typeof buildMarkdownPromotion>): Promise<{ ok: boolean; error?: string }>;
     campaign(rate: number, known: string | null): Promise<{ id: string | null; error?: string }>;
     ads(campaignId: string, ids: string[], rate: number): Promise<{ added: number; error?: string }>;
@@ -68,12 +82,13 @@ const realEbay: NonNullable<AgingDeps["ebay"]> = {
     return r.items.map((x) => toListing(x, "active"));
   },
   revise: (id, price, sku) => reviseListingPrice(id, price, sku),
+  reviseFloor: (id, floor) => reviseListingFloor(id, floor),
   markdown: (b) => createMarkdownSale(b),
   campaign: (rate, known) => ensureCampaign(rate, known),
   ads: (c, ids, rate) => addAds(c, ids, rate),
 };
 
-export async function runAging(deps: AgingDeps, userId: string, opts: { send: boolean; previewEnabled?: boolean }): Promise<AgingRun> {
+export async function runAging(deps: AgingDeps, userId: string, opts: { send: boolean; previewEnabled?: boolean; deadline?: number }): Promise<AgingRun> {
   const live = { drops: envOn("PRICE_DROPS_ENABLED"), sales: envOn("MARKDOWN_SALES_ENABLED"), promoted: envOn("PROMOTED_LISTINGS_ENABLED") };
   const now = deps.now ?? Date.now();
   const ebay = deps.ebay ?? realEbay;
@@ -102,31 +117,65 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
     });
 
     const past = new Map<string, PastDrop[]>();
-    const { data: log } = await deps.db.from("price_drop_log").select("ebay_listing_id, step_days, base_price, mode, status, created_at").eq("user_id", userId).eq("status", "done").order("created_at", { ascending: true }).limit(10000);
+    const { data: log, error: logErr } = await deps.db.from("price_drop_log").select("ebay_listing_id, draft_id, step_days, base_price, from_price, to_price, mode, status, created_at").eq("user_id", userId).in("status", ["done", "pending"]).order("created_at", { ascending: true }).limit(10000);
+    // Without the history a drop could be applied twice: don't send.
+    if (logErr && opts.send) return { available: true, live, settings, promo: s.promo, reason: `Couldn't read price-drop history (${logErr.message}); nothing changed.`, done: 0, failed: 0 };
     for (const l of log ?? []) {
       if (l.mode === "promote") continue;
       const arr = past.get(String(l.ebay_listing_id)) ?? [];
-      arr.push({ stepDays: Number(l.step_days), basePrice: Number(l.base_price) });
+      const n = (v: unknown) => (v == null ? null : Number(v));
+      arr.push({ stepDays: Number(l.step_days), basePrice: Number(l.base_price), status: l.status === "pending" ? "pending" : "done", fromPrice: n(l.from_price), toPrice: n(l.to_price), at: (l.created_at as string) ?? null });
       past.set(String(l.ebay_listing_id), arr);
+      if (l.draft_id) {
+        const k = `draft:${l.draft_id}`;
+        past.set(k, [...(past.get(k) ?? []), arr[arr.length - 1]]);
+      }
     }
+    // A relisted item has a new item number: its history follows the draft.
+    for (const it of items) if (it.draftId && !past.has(it.listingId) && past.has(`draft:${it.draftId}`)) past.set(it.listingId, past.get(`draft:${it.draftId}`)!);
     const plan = planPriceDrops(settings, items, past, now);
     if (!opts.send) return { available: true, live, settings, promo: s.promo, plan, items };
 
     let done = 0, failed = 0, promoted = 0;
-    const logRow = (p: PlannedDrop, mode: "price" | "sale", ok: boolean, detail?: string, to = p.to) => deps.logDb?.from("price_drop_log").insert({
+    let stopped: string | undefined;
+    const row = (p: PlannedDrop, mode: "price" | "sale", status: "pending" | "done" | "failed", detail?: string, to = p.to) => ({
       user_id: userId, ebay_listing_id: p.listingId, draft_id: p.draftId, step_days: p.stepDays, percent: p.percent,
-      base_price: p.basePrice, from_price: p.from, to_price: to, mode, status: ok ? "done" : "failed", detail: detail?.slice(0, 500) ?? null,
+      base_price: p.basePrice, from_price: p.from, to_price: to, mode, status, detail: detail?.slice(0, 500) ?? null,
     });
+    // Write "pending" BEFORE eBay is called; returns the row id, or null when
+    // it couldn't be written (then the drop is not sent).
+    const logPending = async (p: PlannedDrop, mode: "price" | "sale", to = p.to): Promise<string | null> => {
+      if (!deps.logDb) return "no-log";
+      const { data, error } = await deps.logDb.from("price_drop_log").insert(row(p, mode, "pending", undefined, to)).select("id").single();
+      return error ? null : String((data as { id: unknown }).id);
+    };
+    const finish = async (id: string, ok: boolean, detail?: string) => {
+      if (!deps.logDb || id === "no-log") return;
+      await deps.logDb.from("price_drop_log").update({ status: ok ? "done" : "failed", detail: detail?.slice(0, 500) ?? null }).eq("id", id);
+    };
 
     if (dropsGo && s.aging.mode === "price") {
       for (const p of plan.drops) {
+        if (opts.deadline && Date.now() > opts.deadline) { stopped = "Out of time for today; the rest go tomorrow."; break; }
+        const id = await logPending(p, "price");
+        if (!id) { stopped = "Couldn't record the price drop, so it wasn't sent."; break; }
         const sku = (drafts.get(p.listingId)?.custom_sku as string | null) ?? null;
-        const r = await ebay.revise(p.listingId, p.to, sku).catch((e: Error) => ({ ok: false, error: e.message }));
+        let r = await ebay.revise(p.listingId, p.to, sku).catch((e: Error) => ({ ok: false, error: e.message }));
+        // A floor set in the eBay app (Listflow never saw it) blocks the drop:
+        // set a floor of 80% of the new price, then retry once.
+        if (!r.ok && ebay.reviseFloor && OFFER_FLOOR_ERROR.test(r.error ?? "")) {
+          const cost = drafts.get(p.listingId)?.cost_basis;
+          const f2 = floorFromPercent(p.to, 80, cost == null ? null : Number(cost));
+          if (f2 != null && (await ebay.reviseFloor(p.listingId, f2).catch(() => false)) === true) {
+            if (p.draftId) await deps.logDb?.from("drafts").update({ best_offer_floor: f2 }).eq("id", p.draftId).eq("user_id", userId);
+            r = await ebay.revise(p.listingId, p.to, sku).catch((e: Error) => ({ ok: false, error: e.message }));
+          }
+        }
         if (r.ok) {
           done++;
           if (p.draftId) await deps.logDb?.from("drafts").update({ suggested_price: p.to }).eq("id", p.draftId).eq("user_id", userId);
         } else failed++;
-        await logRow(p, "price", r.ok, r.error);
+        await finish(id, r.ok, r.error);
       }
       if (done) invalidateListings(userId);
     }
@@ -145,7 +194,7 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
           .catch((e: Error) => ({ ok: false, error: e.message }));
         for (const p of list) {
           if (r.ok) done++; else failed++;
-          await logRow(p, "sale", r.ok, r.error, Math.floor(p.from * (100 - pct)) / 100);
+          await deps.logDb?.from("price_drop_log").insert(row(p, "sale", r.ok ? "done" : "failed", r.error, Math.floor(p.from * (100 - pct)) / 100));
         }
       }
     }
@@ -158,6 +207,6 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
         if (listflowIds.length) promoted = (await ebay.ads(camp.id, listflowIds, s.promo.adRate)).added;
       }
     }
-    return { available: true, live, settings, promo: s.promo, plan, done, failed, promoted };
+    return { available: true, live, settings, promo: s.promo, plan, done, failed, promoted, reason: stopped };
   });
 }

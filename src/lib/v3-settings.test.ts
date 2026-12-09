@@ -12,7 +12,7 @@ describe("release/v3 settings", () => {
   });
   it("junk is clamped, never turns anything on", () => {
     const s = v3FromRow({ smart_relist: { enabled: "yes", minDays: 2, maxPerRun: 999 }, bundle_offers: { enabled: 1, percentOff: 90 }, ai_history_enabled: "true" });
-    expect(s.smartRelist).toMatchObject({ enabled: false, minDays: 30, maxPerRun: 25 });
+    expect(s.smartRelist).toMatchObject({ enabled: false, minDays: 30, maxPerRun: 10 }); // at most 10 relists a day
     expect(s.bundleOffers).toMatchObject({ enabled: false, percentOff: 30 });
     expect(s.aiHistory).toBe(false);
   });

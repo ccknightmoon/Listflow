@@ -27,9 +27,23 @@ describe("price-drop ladder", () => {
     expect(planPriceDrops(on, [item({ cost: 40 })], new Map(), NOW).skipped[0].reason).toBe("at_floor");
     expect(planPriceDrops(on, [item({ floor: 39.99, cost: null })], new Map(), NOW).skipped[0].reason).toBe("at_floor");
   });
-  it("skips too-new, unknown floor+cost, no price", () => {
-    const p = planPriceDrops(on, [item({ listingId: "a", listedAt: daysAgo(5) }), item({ listingId: "b", cost: null, floor: null }), item({ listingId: "c", price: null })], new Map(), NOW);
-    expect(p.skipped.map((s) => s.reason)).toEqual(["too_new", "no_floor_or_cost", "no_price"]);
+  it("skips too-new, unknown floor+cost (default floor off), no price", () => {
+    const off = { ...on, defaultFloor: null };
+    const p = planPriceDrops(off, [item({ listingId: "a", listedAt: daysAgo(5) }), item({ listingId: "b", cost: null, floor: null }), item({ listingId: "c", price: null })], new Map(), NOW);
+    expect(p.skipped.map((s) => s.reason).sort()).toEqual(["no_floor_or_cost", "no_price", "too_new"]);
+  });
+  it("no floor and no cost: uses the default floor (70% under $50, 75% from $50)", () => {
+    const p = planPriceDrops(on, [item({ cost: null, floor: null })], new Map(), NOW);
+    expect(p.drops[0]).toMatchObject({ to: 36, defaultFloor: 28 });
+    expect(planPriceDrops(on, [item({ price: 100, cost: null, floor: null })], new Map(), NOW).drops[0]).toMatchObject({ to: 90, defaultFloor: 75 });
+  });
+  it("oldest items first; one step per run; 2 weeks between drops", () => {
+    const p = planPriceDrops(on, [item({ listingId: "new", listedAt: daysAgo(31) }), item({ listingId: "old", listedAt: daysAgo(200) })], new Map(), NOW);
+    expect(p.drops.map((d) => d.listingId)).toEqual(["old", "new"]);
+    // 200 days old with no history: only the first step (10%), not 30% at once.
+    expect(p.drops[0]).toMatchObject({ stepDays: 30, to: 36 });
+    const recent = planPriceDrops(on, [item({ price: 36, listedAt: daysAgo(200) })], new Map([["1", [{ stepDays: 30, basePrice: 40, at: daysAgo(3) }]]]), NOW);
+    expect(recent.skipped[0].reason).toBe("too_soon");
   });
   it("floor min is one cent above the floor", () => {
     expect(dropMinCents(10, null)).toEqual({ min: 1001, by: "floor" });

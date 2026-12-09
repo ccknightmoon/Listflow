@@ -5,6 +5,7 @@ import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-cont
 import { fetchAllOfListType, isListTypeError, toListing, invalidateListings } from "@/lib/ebay-listings";
 import { endItemByListingId, relistItemByListingId } from "@/lib/ebay-inventory";
 import { normalize } from "@/lib/v3-settings";
+import { fetchPendingOffers } from "@/lib/ebay-offers";
 import { planRelists, type RelistItem, type RelistPlan } from "@/lib/smart-relist";
 
 export const smartRelistLive = (env: Record<string, string | undefined> = process.env) => env.SMART_RELIST_ENABLED === "1";
@@ -19,6 +20,8 @@ export interface RelistDeps {
     active(force: boolean): Promise<Array<{ listingId: string; title: string; price: number | null; startTime: string | null; watchCount: number | null }> | null>;
     end(id: string): Promise<{ success: boolean; error?: string }>;
     relist(id: string): Promise<{ success: boolean; newItemId?: string; error?: string }>;
+    /** Listing ids with a buyer's offer waiting; null = couldn't check (then nothing is relisted). */
+    pendingOffers?(): Promise<Set<string> | null>;
   };
 }
 
@@ -30,6 +33,11 @@ const realEbay: NonNullable<RelistDeps["ebay"]> = {
   },
   end: endItemByListingId,
   relist: relistItemByListingId,
+  async pendingOffers() {
+    const r = await fetchPendingOffers().catch(() => null);
+    if (!r || "error" in r || r.truncated) return null;
+    return new Set(r.offers.map((o) => o.itemId));
+  },
 };
 
 export interface RelistRun {
@@ -43,7 +51,7 @@ export interface RelistRun {
   results?: Array<{ listingId: string; newListingId?: string; error?: string }>;
 }
 
-export async function runSmartRelist(deps: RelistDeps, userId: string, opts: { send: boolean; only?: string[] }): Promise<RelistRun> {
+export async function runSmartRelist(deps: RelistDeps, userId: string, opts: { send: boolean; only?: string[]; deadline?: number }): Promise<RelistRun> {
   const live = smartRelistLive();
   const now = deps.now ?? Date.now();
   const ebay = deps.ebay ?? realEbay;
@@ -67,6 +75,12 @@ export async function runSmartRelist(deps: RelistDeps, userId: string, opts: { s
       return { listingId: a.listingId, title: a.title, price: a.price, listedAt: a.startTime ?? (d?.ebay_listed_at as string | null) ?? null, watchCount: a.watchCount ?? null, floor: num(d?.best_offer_floor), cost: num(d?.cost_basis), draftId: (d?.id as string) ?? null };
     });
     if (opts.only?.length) items = items.filter((i) => opts.only!.includes(i.listingId));
+    // Never end a listing a buyer has an offer on: check offers first (sending only).
+    if (opts.send && ebay.pendingOffers) {
+      const offers = await ebay.pendingOffers();
+      if (!offers) return { available: true, live, enabled: s.enabled, reason: "Couldn't check for buyers' offers, so nothing was relisted.", done: 0, failed: 0 };
+      items = items.map((i) => ({ ...i, hasPendingOffer: offers.has(i.listingId) }));
+    }
     const last = new Map<string, number>();
     const { data: log } = await deps.db.from("automation_log").select("ebay_listing_id, detail, created_at").eq("user_id", userId).eq("kind", "smart_relist").order("created_at", { ascending: false }).limit(5000);
     for (const l of log ?? []) {
@@ -79,11 +93,19 @@ export async function runSmartRelist(deps: RelistDeps, userId: string, opts: { s
 
     let done = 0, failed = 0;
     const results: NonNullable<RelistRun["results"]> = [];
+    const logDb = deps.logDb ?? deps.db;
     for (const it of plan.relist) {
+      if (opts.deadline && Date.now() > opts.deadline) break;
+      // Record it BEFORE ending, so a run cut off mid-way leaves a trace and
+      // the item isn't picked again (recently_relisted).
+      const { data: ins, error: insErr } = await logDb.from("automation_log").insert({ user_id: userId, kind: "smart_relist", ebay_listing_id: it.listingId, status: "pending", detail: { draftId: it.draftId, price: it.price, ageDays: it.ageDays } }).select("id").single();
+      if (insErr) break;
+      const logId = (ins as { id: unknown }).id;
       const ended = await ebay.end(it.listingId).catch((e: Error) => ({ success: false, error: e.message }));
       if (!ended.success) {
         failed++;
         results.push({ listingId: it.listingId, error: `end: ${ended.error ?? "failed"}` });
+        await logDb.from("automation_log").update({ status: "failed", detail: { draftId: it.draftId, price: it.price, ageDays: it.ageDays, error: `end: ${ended.error ?? "failed"}` } }).eq("id", logId);
         continue;
       }
       const r = await ebay.relist(it.listingId).catch((e: Error) => ({ success: false, error: e.message } as { success: boolean; newItemId?: string; error?: string }));
@@ -96,7 +118,7 @@ export async function runSmartRelist(deps: RelistDeps, userId: string, opts: { s
         failed++;
         results.push({ listingId: it.listingId, error: `relist: ${r.error ?? "no new item number"} (the listing was ended — relist it from Inventory → Ended)` });
       }
-      await (deps.logDb ?? deps.db).from("automation_log").insert({ user_id: userId, kind: "smart_relist", ebay_listing_id: it.listingId, detail: { draftId: it.draftId, newListingId: newId, price: it.price, ageDays: it.ageDays, error: newId ? null : r.error ?? null } });
+      await logDb.from("automation_log").update({ status: newId ? "done" : "failed", detail: { draftId: it.draftId, newListingId: newId, price: it.price, ageDays: it.ageDays, error: newId ? null : r.error ?? null } }).eq("id", logId);
     }
     if (done || failed) invalidateListings(userId);
     return { available: true, live, enabled: s.enabled, plan, done, failed, results };

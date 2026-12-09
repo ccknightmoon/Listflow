@@ -43,7 +43,7 @@ export const normalize = {
     return {
       enabled: x.enabled === true,
       minDays: int(x.minDays, 30, 365, SMART_RELIST_DEFAULT.minDays),
-      maxPerRun: int(x.maxPerRun, 1, 25, SMART_RELIST_DEFAULT.maxPerRun),
+      maxPerRun: int(x.maxPerRun, 1, 10, SMART_RELIST_DEFAULT.maxPerRun),
       skipWatchersAtOrAbove: int(x.skipWatchersAtOrAbove, 1, 50, SMART_RELIST_DEFAULT.skipWatchersAtOrAbove),
     };
   },

@@ -77,18 +77,35 @@ export function localClock(now: number, timeZone: string): { date: string; hour:
   return { date: `${get("year")}-${get("month")}-${get("day")}`, hour: Number(get("hour")) % 24 };
 }
 
+/** Gap before a part that was started but never finished may be tried again. */
+export const RETRY_AFTER_MS = 3 * 60_000;
+
+export type LastRuns = Record<string, string | undefined>;
+
 /**
  * Parts due now for one seller: their local hour has reached the part's
- * hour (within CATCH_UP_HOURS, for a skipped tick) and it hasn't run yet
- * on their local date.
+ * hour (within CATCH_UP_HOURS, for a skipped tick) and either it hasn't
+ * started today, or it started (claimed) but never finished -- then ONE
+ * retry, at least RETRY_AFTER_MS later. `claim` says which key to claim.
  */
-export function dueParts(schedule: AutomationSchedule, lastRuns: Partial<Record<AutomationPart, string>> | null | undefined, now: number): AutomationPart[] {
+export function duePartsDetailed(schedule: AutomationSchedule, lastRuns: LastRuns | null | undefined, now: number): Array<{ part: AutomationPart; claim: string; date: string }> {
   const { date, hour } = localClock(now, schedule.timeZone);
-  return AUTOMATION_PARTS.filter((p) => {
-    const h = schedule[hourKey(p)];
-    const late = hour - h;
-    return late >= 0 && late < CATCH_UP_HOURS && lastRuns?.[p] !== date;
-  });
+  const out: Array<{ part: AutomationPart; claim: string; date: string }> = [];
+  for (const p of AUTOMATION_PARTS) {
+    const late = hour - schedule[hourKey(p)];
+    if (late < 0 || late >= CATCH_UP_HOURS) continue;
+    const lr = lastRuns ?? {};
+    if (lr[p] !== date) { out.push({ part: p, claim: p, date }); continue; }
+    if (lr[`${p}Done`] === date || lr[`${p}Retry`] === date) continue;
+    const at = Date.parse(lr[`${p}At`] ?? "");
+    if (Number.isFinite(at) && now - at < RETRY_AFTER_MS) continue;
+    out.push({ part: p, claim: `${p}Retry`, date });
+  }
+  return out;
+}
+
+export function dueParts(schedule: AutomationSchedule, lastRuns: LastRuns | null | undefined, now: number): AutomationPart[] {
+  return duePartsDetailed(schedule, lastRuns, now).map((d) => d.part);
 }
 
 /** "5 AM", "7 PM" */
@@ -96,4 +113,9 @@ export function hourLabel(h: number): string {
   const ampm = h < 12 ? "AM" : "PM";
   const twelve = h % 12 === 0 ? 12 : h % 12;
   return `${twelve} ${ampm}`;
+}
+
+/** "Off" answers aren't problems: the seller or a server switch turned it off. */
+export function isOffReason(reason?: string): boolean {
+  return !reason || /^(Off\b|Nothing switched on|Turned off|AUTO_OFFERS_ENABLED is not 1|paused$)/.test(reason);
 }
