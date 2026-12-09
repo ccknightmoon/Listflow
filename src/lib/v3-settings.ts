@@ -2,18 +2,17 @@
 // automation is OFF unless the seller switches it on (and, for anything
 // that writes to eBay, the server env switch is exactly "1" too). The only
 // default-ON one is Auto photo fix, which only touches NEW uploads and
-// always keeps the original.
+// always keeps the original. (Bundle messages to past buyers were removed
+// Dec 9, 2026: eBay's rules forbid unsolicited sales messages.)
 
 export interface PhotoEnhanceSettings { enabled: boolean }
 export interface SmartRelistSettings { enabled: boolean; minDays: number; maxPerRun: number; skipWatchersAtOrAbove: number }
-export interface BundleOfferSettings { enabled: boolean; percentOff: number; windowDays: number; maxPerRun: number }
 export interface WeeklySummarySettings { email: boolean; push: boolean; lastSentAt: string | null }
 
 export interface V3Settings {
   photoEnhance: PhotoEnhanceSettings;
   aiHistory: boolean;
   smartRelist: SmartRelistSettings;
-  bundleOffers: BundleOfferSettings;
   weeklySummary: WeeklySummarySettings;
 }
 
@@ -21,7 +20,6 @@ export const V3_COLUMNS = {
   photoEnhance: "photo_enhance",
   aiHistory: "ai_history_enabled",
   smartRelist: "smart_relist",
-  bundleOffers: "bundle_offers",
   weeklySummary: "weekly_summary",
 } as const;
 export type V3Key = keyof typeof V3_COLUMNS;
@@ -33,7 +31,6 @@ const int = (v: unknown, lo: number, hi: number, d: number) => {
 };
 
 export const SMART_RELIST_DEFAULT: SmartRelistSettings = { enabled: false, minDays: 60, maxPerRun: 10, skipWatchersAtOrAbove: 3 };
-export const BUNDLE_DEFAULT: BundleOfferSettings = { enabled: false, percentOff: 10, windowDays: 30, maxPerRun: 10 };
 
 export const normalize = {
   photoEnhance: (v: unknown): PhotoEnhanceSettings => ({ enabled: o(v).enabled !== false }),
@@ -45,15 +42,6 @@ export const normalize = {
       minDays: int(x.minDays, 30, 365, SMART_RELIST_DEFAULT.minDays),
       maxPerRun: int(x.maxPerRun, 1, 10, SMART_RELIST_DEFAULT.maxPerRun),
       skipWatchersAtOrAbove: int(x.skipWatchersAtOrAbove, 1, 50, SMART_RELIST_DEFAULT.skipWatchersAtOrAbove),
-    };
-  },
-  bundleOffers: (v: unknown): BundleOfferSettings => {
-    const x = o(v);
-    return {
-      enabled: x.enabled === true,
-      percentOff: int(x.percentOff, 5, 30, BUNDLE_DEFAULT.percentOff),
-      windowDays: int(x.windowDays, 7, 90, BUNDLE_DEFAULT.windowDays),
-      maxPerRun: int(x.maxPerRun, 1, 25, BUNDLE_DEFAULT.maxPerRun),
     };
   },
   weeklySummary: (v: unknown): WeeklySummarySettings => {
@@ -68,7 +56,6 @@ export function v3FromRow(row: Record<string, unknown> | null | undefined): V3Se
     photoEnhance: normalize.photoEnhance(r.photo_enhance),
     aiHistory: normalize.aiHistory(r.ai_history_enabled),
     smartRelist: normalize.smartRelist(r.smart_relist),
-    bundleOffers: normalize.bundleOffers(r.bundle_offers),
     weeklySummary: normalize.weeklySummary(r.weekly_summary),
   };
 }

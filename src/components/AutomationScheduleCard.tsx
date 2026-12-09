@@ -8,7 +8,6 @@ import { AUTOMATION_PARTS, hourKey, hourLabel, type AutomationPart, type Automat
 const PART_TEXT: Record<AutomationPart, { title: string; why: string }> = {
   morning: { title: "Morning jobs", why: "Price drops, smart relisting, the daily check with eBay and the weekly summary. Early morning, so new prices are in place before shoppers wake up and before offers go out." },
   offers: { title: "Offers to watchers", why: "Evening is when most people shop on their phones." },
-  bundles: { title: "Bundle offers to recent buyers", why: "An hour after watcher offers, so buyers don't get both at once." },
 };
 
 const US_ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu"];
@@ -81,7 +80,7 @@ export default function AutomationScheduleCard({ schedule, recommended, onChange
           </select>
         </label>
         {!allRecommended && (
-          <button type="button" className="underline" onClick={() => onChange({ morningHour: recommended.morning, offersHour: recommended.offers, bundlesHour: recommended.bundles })}>
+          <button type="button" className="underline" onClick={() => onChange({ morningHour: recommended.morning, offersHour: recommended.offers })}>
             Use recommended times
           </button>
         )}

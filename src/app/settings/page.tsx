@@ -41,7 +41,7 @@ import StorageSettingsCard from "@/components/StorageSettings";
 import ShippingPresetsCard from "@/components/ShippingPresets";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import DisconnectEbay from "@/components/DisconnectEbay";
-import { PhotoFixSettings, AiHistorySettings, SmartRelistSettings, BundleOffersSettings, WeeklySummarySettings } from "@/components/V3Settings";
+import { PhotoFixSettings, AiHistorySettings, SmartRelistSettings, WeeklySummarySettings } from "@/components/V3Settings";
 import AutoImportSettings from "@/components/AutoImportSettings";
 import PhotoCleanupSettings from "@/components/PhotoCleanupSettings";
 import { setStoreIntroCache } from "@/components/StoreIntroHint";
@@ -1165,9 +1165,6 @@ export default function SettingsPage() {
         <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
           <VolumeDiscountCard />
         </div>
-        <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
-          <BundleOffersSettings />
-        </div>
       </SettingsSection>
 
       <SettingsSection delay="d8" group="alerts" title="Weekly summary" description="Your week in one look." icon={Activity}>
@@ -1243,7 +1240,7 @@ const GROUPS: { id: GroupId; title: string; summary: string; icon: React.Element
   { id: "listing", title: "Listing", summary: "SKU cards, lowest offer, descriptions, categories", icon: ScanLine },
   { id: "photos", title: "Photos", summary: "Auto-fix, editing layout, storage", icon: Images },
   { id: "shipping", title: "Shipping & storage", summary: "Weight presets, pick list", icon: Truck },
-  { id: "automation", title: "Automation", summary: "Offers, price drops, relisting, bundles", icon: Sparkles },
+  { id: "automation", title: "Automation", summary: "Offers, price drops, relisting, multi-buy", icon: Sparkles },
   { id: "alerts", title: "Alerts & money", summary: "Weekly summary, fee estimate", icon: Mail },
   { id: "appearance", title: "Appearance", summary: "Accent color, light or dark", icon: Palette },
   { id: "health", title: "App health & speed", summary: "Where the time goes, problems, accuracy test", icon: Activity },

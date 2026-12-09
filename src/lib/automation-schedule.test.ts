@@ -8,21 +8,21 @@ const AT = (iso: string) => Date.parse(iso);
 describe("automation schedule", () => {
   it("defaults every seller to the recommended times", () => {
     expect(parseSchedule(null)).toEqual({ ...DEFAULT_SCHEDULE, timeZoneSet: false });
-    expect(DEFAULT_SCHEDULE).toMatchObject({ morningHour: 5, offersHour: 19, bundlesHour: 20, timeZone: "America/New_York" });
+    expect(DEFAULT_SCHEDULE).toEqual({ morningHour: 5, offersHour: 19, timeZone: "America/New_York" });
   });
   it("reads the local clock in the seller's time zone", () => {
     expect(localClock(AT("2026-12-09T10:30:00Z"), "America/New_York")).toEqual({ date: "2026-12-09", hour: 5 });
     expect(localClock(AT("2026-12-10T00:30:00Z"), "America/New_York")).toEqual({ date: "2026-12-09", hour: 19 });
     expect(localClock(AT("2026-12-09T13:30:00Z"), "America/Los_Angeles")).toEqual({ date: "2026-12-09", hour: 5 });
   });
-  it("runs price drops at 5 AM, offers at 7 PM, bundles at 8 PM local, once a day", () => {
+  it("runs price drops at 5 AM, offers at 7 PM local, once a day (no bundle messages)", () => {
     const s = DEFAULT_SCHEDULE;
     expect(dueParts(s, null, AT("2026-12-09T09:30:00Z"))).toEqual([]); // 4:30 AM
     expect(dueParts(s, null, AT("2026-12-09T10:05:00Z"))).toEqual(["morning"]);
     const m = { morning: "2026-12-09", morningDone: "2026-12-09" };
     expect(dueParts(s, m, AT("2026-12-09T11:05:00Z"))).toEqual([]);
     expect(dueParts(s, m, AT("2026-12-10T00:10:00Z"))).toEqual(["offers"]);
-    expect(dueParts(s, { ...m, offers: "2026-12-09", offersDone: "2026-12-09" }, AT("2026-12-10T01:10:00Z"))).toEqual(["bundles"]);
+    expect(dueParts(s, { ...m, offers: "2026-12-09", offersDone: "2026-12-09" }, AT("2026-12-10T01:10:00Z"))).toEqual([]);
   });
   it("retries a part that started but never finished, once, after 3 minutes", () => {
     const s = DEFAULT_SCHEDULE;
@@ -37,7 +37,7 @@ describe("automation schedule", () => {
     expect(dueParts(DEFAULT_SCHEDULE, null, AT("2026-12-09T13:10:00Z"))).toEqual([]); // 8 AM
   });
   it("follows the seller's own time zone and hours", () => {
-    const s = { timeZone: "America/Los_Angeles", morningHour: 6, offersHour: 18, bundlesHour: 21 };
+    const s = { timeZone: "America/Los_Angeles", morningHour: 6, offersHour: 18 };
     expect(dueParts(s, null, AT("2026-12-09T14:00:00Z"))).toEqual(["morning"]); // 6 AM PST
     expect(dueParts(s, null, AT("2026-12-10T02:00:00Z"))).toEqual(["offers"]); // 6 PM PST
   });
@@ -70,7 +70,8 @@ describe("hourly automation call (static checks)", () => {
     expect(cron).not.toMatch(/upsert\(\{ user_id: userId, automation_last_runs/);
   });
   it("gives every eBay-changing automation a deadline, price drops first", () => {
-    for (const fn of ["runAging", "runSmartRelist", "runAutoOffers", "runBundleOffers"]) {
+    expect(cron).not.toContain("runBundleOffers"); // removed (eBay rules)
+    for (const fn of ["runAging", "runSmartRelist", "runAutoOffers"]) {
       expect(cron).toMatch(new RegExp(`${fn}\\([^;]*deadline`));
     }
     expect(cron.indexOf("runAging(")).toBeLessThan(cron.indexOf("snapshotOne(supabase, row"));

@@ -6,31 +6,29 @@
 //    check-in): ~5 AM, so prices settle before shoppers wake up and before
 //    any offer goes out. The hour barely matters for eBay search.
 //  * offers to watchers: ~7 PM, peak phone shopping; offers last ~2 days.
-//  * bundle offers to recent buyers: ~8 PM, an hour after watcher offers so
-//    the two don't land together.
+// (Bundle messages to past buyers were removed Dec 9, 2026: eBay's rules
+// forbid unsolicited sales messages. A stored bundlesHour is ignored.)
 // vercel.json calls the cron route once in every UTC hour (24 daily jobs:
 // Vercel Hobby only allows daily schedules, and fires anywhere inside the
 // hour). Each call runs the parts whose local hour has come for each seller,
 // once per local day.
 
-export type AutomationPart = "morning" | "offers" | "bundles";
-export const AUTOMATION_PARTS: AutomationPart[] = ["morning", "offers", "bundles"];
+export type AutomationPart = "morning" | "offers";
+export const AUTOMATION_PARTS: AutomationPart[] = ["morning", "offers"];
 
 export interface AutomationSchedule {
   /** IANA time zone, e.g. "America/New_York". */
   timeZone: string;
   morningHour: number;
   offersHour: number;
-  bundlesHour: number;
 }
 
-export const RECOMMENDED_HOURS: Record<AutomationPart, number> = { morning: 5, offers: 19, bundles: 20 };
+export const RECOMMENDED_HOURS: Record<AutomationPart, number> = { morning: 5, offers: 19 };
 export const DEFAULT_TIME_ZONE = "America/New_York";
 export const DEFAULT_SCHEDULE: AutomationSchedule = {
   timeZone: DEFAULT_TIME_ZONE,
   morningHour: RECOMMENDED_HOURS.morning,
   offersHour: RECOMMENDED_HOURS.offers,
-  bundlesHour: RECOMMENDED_HOURS.bundles,
 };
 
 /** A tick that Vercel skipped is made up within this many hours. */
@@ -53,7 +51,6 @@ export function parseSchedule(raw: unknown): AutomationSchedule & { timeZoneSet:
     timeZoneSet: isValidTimeZone(o.timeZone),
     morningHour: isHour(o.morningHour) ? o.morningHour : RECOMMENDED_HOURS.morning,
     offersHour: isHour(o.offersHour) ? o.offersHour : RECOMMENDED_HOURS.offers,
-    bundlesHour: isHour(o.bundlesHour) ? o.bundlesHour : RECOMMENDED_HOURS.bundles,
   };
 }
 

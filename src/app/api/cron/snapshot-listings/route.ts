@@ -13,10 +13,10 @@ import { autoOffersLive } from "@/lib/auto-offers";
 import { runAutoOffers } from "@/lib/auto-offers-server";
 import { envOn, runAging } from "@/lib/aging-server";
 import { runSmartRelist, smartRelistLive } from "@/lib/smart-relist-server";
-import { runBundleOffers, bundleOffersLive } from "@/lib/bundle-offers-server";
 import { pausedAutomationUsers } from "@/lib/speed-settings-server";
 import { maybeSendWeekly } from "@/lib/weekly-summary-server";
 import { runDailyDigest } from "@/lib/daily-digest-server";
+import { runVolumeDiscountRequests } from "@/lib/volume-discount-server";
 import { runSelfCheck } from "@/lib/self-check";
 import { logAppEvent, purgeOldEvents } from "@/lib/app-events";
 import { AUTOMATION_PARTS, duePartsDetailed, isOffReason, parseSchedule, type AutomationPart } from "@/lib/automation-schedule";
@@ -31,8 +31,7 @@ export const maxDuration = 60;
 //    migration 026), daily sync, self-check, price drops / markdowns /
 //    promoted, smart relist, weekly summary.
 //  * offers (~7 PM): offers to watchers.
-//  * bundles (~8 PM): bundle offers to recent buyers.
-// ?part=morning|offers|bundles|all&force=1 runs a part now for everyone
+// ?part=morning|offers|all&force=1 runs a part now for everyone
 // (manual use with the cron secret). Weekly backup + event purge run on the
 // 03:00 UTC call (10 PM in New York), away from every seller's busy hours.
 //
@@ -287,22 +286,6 @@ export async function GET(req: NextRequest) {
     if (!problems.get(row.user_id)?.has("offers")) markDone(row.user_id, "offers");
   }
 
-  // Bundle offers to recent buyers (release/v3): setting + BUNDLE_OFFERS_ENABLED=1 (re-checked inside).
-  const bundles: Array<{ userId: string; sent?: number; failed?: number; reason?: string }> = [];
-  for (const row of rowsFor("bundles")) {
-    if (!bundleOffersLive()) { markDone(row.user_id, "bundles"); continue; }
-    if (pausedUsers.has(row.user_id)) { bundles.push({ userId: row.user_id, reason: "paused" }); markDone(row.user_id, "bundles"); continue; }
-    try {
-      const r = await runBundleOffers({ db: supabase, connection: connectionOf(row) }, row.user_id, { send: true, deadline });
-      bundles.push({ userId: row.user_id, sent: r.sent, failed: r.failed, reason: r.reason });
-      await report(row.user_id, "bundles", "Bundle messages", r);
-    } catch (e) {
-      bundles.push({ userId: row.user_id, reason: (e as Error).message });
-      await problem(row.user_id, "bundles", "automation.bundles_error", `Bundle messages stopped: ${(e as Error).message}`);
-    }
-    if (!problems.get(row.user_id)?.has("bundles")) markDone(row.user_id, "bundles");
-  }
-
   // Record finished parts so they aren't retried.
   for (const [userId, parts] of finished) {
     for (const p of parts) {
@@ -324,6 +307,10 @@ export async function GET(req: NextRequest) {
     },
   }).catch((e) => ({ ran: false, reason: (e as Error).message }));
 
+  // Multi-buy discounts the seller asked for (created once, any hour).
+  const byUser = new Map(allRows.map((r) => [r.user_id, r]));
+  const volume = await runVolumeDiscountRequests(supabase, (id) => (byUser.has(id) ? connectionOf(byUser.get(id)!) : null)).catch((e) => [{ userId: "", ok: false, error: (e as Error).message }]);
+
   // Daily email digest (Settings → Email alerts): each seller's chosen hour,
   // once a day (claimed in the database). Skipped if this call is already
   // near its time limit; logged so it isn't silent.
@@ -333,5 +320,5 @@ export async function GET(req: NextRequest) {
   }
 
   const dueSummary = [...due].map(([userId, d]) => ({ userId, parts: d.map((x) => x.claim) }));
-  return NextResponse.json({ date: today, due: dueSummary, results, selfCheck, autoOffers, aging, relists, bundles, weekly, backup, digest, ms: Date.now() - started });
+  return NextResponse.json({ date: today, due: dueSummary, results, selfCheck, autoOffers, aging, relists, weekly, backup, digest, volume, ms: Date.now() - started });
 }

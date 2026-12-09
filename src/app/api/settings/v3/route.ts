@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 const COLS = Object.values(V3_COLUMNS).join(", ");
 
 // release/v3 settings (migration 053): auto photo fix, AI history, smart
-// relisting, bundle offers, weekly summary. Missing columns = defaults
+// relisting, weekly summary. Missing columns = defaults
 // (everything off except photo fix for new uploads).
 export async function GET() {
   const auth = await requireUser();

@@ -36,7 +36,7 @@ export default function VolumeDiscountCard() {
     <div data-testid="volume-discount">
       <p className="text-sm font-medium">Multi-buy discount (Recommended)</p>
       <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-        eBay&apos;s own &ldquo;{label}&rdquo; on every listing. It works like bundle offers but buyers see it right on the listing, and it follows eBay&apos;s rules (messaging past buyers with sales offers can be reported as spam).
+        eBay&apos;s own &ldquo;{label}&rdquo; on every listing. Buyers see it right on the listing, so they add more to their cart. It is eBay&apos;s own tool, so it follows eBay&apos;s rules.
       </p>
       {s.active ? (
         <p className="text-xs mt-1 font-medium" style={{ color: "var(--success)" }}>On until {new Date(s.active.endDate).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.</p>
