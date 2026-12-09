@@ -762,12 +762,10 @@ export default function SettingsPage() {
         </div>
       </SettingsSection>
 
-      <SettingsSection
-        delay="d2b"
-        group="photos" title="Photo editing layout"
-        description="How photos show when you edit a draft."
-        icon={Images}
-      >
+      {/* One Photos card (plan item 10, was three). */}
+      <SettingsSection delay="d2b" group="photos" title="Photos" description="How new photos are prepared, how they show when you edit, and how storage is kept free." icon={Images}>
+        <PhotoFixSettings />
+        <h3 className="text-sm font-medium mt-5 mb-2">Editing layout</h3>
         <div className="flex flex-col gap-3">
           <OptionCard
             icon={Images}
@@ -786,20 +784,9 @@ export default function SettingsPage() {
         </div>
         {photoLayoutSaving && <p className="text-xs mt-2 text-[var(--text-secondary)]"><Loader2 className="inline w-3 h-3 animate-spin" /> Saving...</p>}
         {photoLayoutSaved && <p className="text-xs mt-2" style={{ color: "var(--success)" }}><Check className="inline w-3 h-3" /> Saved</p>}
-      </SettingsSection>
-
-
-      <SettingsSection
-        delay="d3"
-        group="photos" title="Photo storage"
-        description="Free storage is 1 GB. Listed items' photos can be cleared from Listflow's storage after a while, since eBay hosts its own copies."
-        icon={HardDrive}
-      >
+        <h3 className="text-sm font-medium mt-5 mb-1">Storage</h3>
+        <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>Free storage is 1 GB. Listed items&apos; photos can be cleared from Listflow&apos;s storage after a while, since eBay hosts its own copies.</p>
         <PhotoCleanupSettings />
-      </SettingsSection>
-
-      <SettingsSection delay="d3" group="photos" title="Photos" description="How new photos are prepared before the AI and eBay see them." icon={HardDrive}>
-        <PhotoFixSettings />
       </SettingsSection>
 
       <SettingsSection
@@ -1031,7 +1018,7 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d7"
-        group="alerts" title="Backup fee estimate"
+        group="health" title="Backup fee estimate"
         description={`Used only when eBay hasn't reported a sale's real fee. Standard is ${EBAY_STANDARD_FEE_PERCENT}% plus the per-order fee; enter your own rate if yours differs.`}
         icon={DollarSign}
       >
@@ -1124,6 +1111,10 @@ export default function SettingsPage() {
               onChange={(e) => {
                 if (!e.target.value) return;
                 handleNotificationHourChange(localTimeStringToUtcHour(e.target.value));
+                // Also saved as a local hour in your time zone, so the email
+                // doesn't move an hour at daylight-saving changes.
+                const localHour = Number(e.target.value.split(":")[0]);
+                void fetch("/api/settings/automation", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ schedule: { digestHour: localHour } }) }).catch(() => {});
               }}
             />
           </div>
@@ -1241,9 +1232,9 @@ const GROUPS: { id: GroupId; title: string; summary: string; icon: React.Element
   { id: "photos", title: "Photos", summary: "Auto-fix, editing layout, storage", icon: Images },
   { id: "shipping", title: "Shipping & storage", summary: "Weight presets, pick list", icon: Truck },
   { id: "automation", title: "Automation", summary: "Offers, price drops, relisting, multi-buy", icon: Sparkles },
-  { id: "alerts", title: "Alerts & money", summary: "Weekly summary, fee estimate", icon: Mail },
+  { id: "alerts", title: "Notifications", summary: "Sold! alerts, weekly summary, email", icon: Mail },
   { id: "appearance", title: "Appearance", summary: "Accent color, light or dark", icon: Palette },
-  { id: "health", title: "App health & speed", summary: "Where the time goes, problems, accuracy test", icon: Activity },
+  { id: "health", title: "App health & advanced", summary: "Problems, speed, accuracy test, backup fee estimate", icon: Activity },
   { id: "account", title: "Account", summary: "", icon: UserCircle },
 ];
 

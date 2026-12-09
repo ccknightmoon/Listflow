@@ -7,7 +7,8 @@ const AT = (iso: string) => Date.parse(iso);
 
 describe("automation schedule", () => {
   it("defaults every seller to the recommended times", () => {
-    expect(parseSchedule(null)).toEqual({ ...DEFAULT_SCHEDULE, timeZoneSet: false });
+    expect(parseSchedule(null)).toEqual({ ...DEFAULT_SCHEDULE, digestHour: null, timeZoneSet: false });
+    expect(parseSchedule({ digestHour: 8 }).digestHour).toBe(8);
     expect(DEFAULT_SCHEDULE).toEqual({ morningHour: 5, offersHour: 19, timeZone: "America/New_York" });
   });
   it("reads the local clock in the seller's time zone", () => {

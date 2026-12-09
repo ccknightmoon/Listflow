@@ -9,7 +9,7 @@ import ContinueBatchCard from "@/components/ContinueBatchCard";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import { getPublishQueue, type PublishItem } from "@/lib/publish-queue";
 import Link from "next/link";
-import { Camera, ImagePlus, TrendingUp, ListChecks, Truck, Tag, MessageCircle, UserRound, Briefcase } from "lucide-react";
+import { Camera, ImagePlus, TrendingUp, ListChecks, Truck, Users, UserRound, Briefcase, Settings as SettingsIcon } from "lucide-react";
 import { hasRecentServerWork } from "@/lib/jobs/client";
 import { useRouter } from "next/navigation";
 import { setPendingPhotos } from "@/lib/pending-photos";
@@ -418,8 +418,15 @@ export default function DashboardPage() {
             Take photos
           </Link>
           <label
-            className="btn d4 stagger py-3.5 min-h-[52px] px-4 text-[14.5px] cursor-pointer"
+            className="btn d4 stagger py-3.5 min-h-[52px] px-4 text-[14.5px] cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             aria-label="Upload photos from camera roll"
+            tabIndex={0}
+            role="button"
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              e.currentTarget.querySelector("input")?.click();
+            }}
           >
             <ImagePlus className="w-4 h-4" />
             Upload
@@ -443,15 +450,22 @@ export default function DashboardPage() {
         <div className="col-span-2 grid grid-cols-4 gap-2 lg:col-start-4 lg:col-span-5 lg:row-start-3">
           {/* Shortcuts to screens that have no tile above (Drafts, Live and
               Sales already do). */}
-          <ActionTile href="/ship" icon={Truck} title="To ship" delay="d5" />
-          <ActionTile href="/offers" icon={Tag} title="Offers" delay="d6" />
-          <ActionTile href="/messages" icon={MessageCircle} title="Messages" delay="d6" />
+          <ActionTile href="/ship" icon={Truck} title="To ship" delay="d5" badge={shipCount} />
+          {/* One Buyers inbox: offers + questions (tabs inside). */}
+          <ActionTile
+            href={(pendingOffersCount ?? 0) === 0 && (buyerQuestionsCount ?? 0) > 0 ? "/messages" : "/offers"}
+            icon={Users}
+            title="Buyers"
+            delay="d6"
+            badge={pendingOffersCount === null && buyerQuestionsCount === null ? null : (pendingOffersCount ?? 0) + (buyerQuestionsCount ?? 0)}
+          />
+          <ActionTile href="/business" icon={Briefcase} title="Business" delay="d6" />
           {/* Batches only matters once the server has had work from this
-              device; until then the slot goes to Business. */}
+              device; until then the slot goes to Settings. */}
           {showBatches ? (
             <ActionTile href="/batches" viewTransitionName="batch-panel" icon={ListChecks} title="Batches" delay="d6" />
           ) : (
-            <ActionTile href="/business" icon={Briefcase} title="Business" delay="d6" />
+            <ActionTile href="/settings" icon={SettingsIcon} title="Settings" delay="d6" />
           )}
         </div>
 
@@ -527,20 +541,31 @@ function ActionTile({
   icon: Icon,
   title,
   delay,
+  badge,
 }: {
   href: string;
   viewTransitionName?: string;
   icon: React.ElementType;
   title: string;
   delay: string;
+  badge?: number | null;
 }) {
   return (
     <MorphLink
       href={href}
       viewTransitionName={viewTransitionName}
-      className={`card ${delay} stagger p-2.5 flex flex-col items-start gap-2 active:scale-[.94]`}
+      className={`card ${delay} stagger relative p-2.5 flex flex-col items-start gap-2 active:scale-[.94]`}
       style={{ transitionTimingFunction: "var(--spring)" }}
+      aria-label={badge ? `${title}, ${badge} waiting` : undefined}
     >
+      {badge ? (
+        <span
+          className="absolute top-1.5 right-1.5 min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center text-white"
+          style={{ background: "var(--danger)" }}
+        >
+          {badge > 99 ? "99+" : badge}
+        </span>
+      ) : null}
       <div
         className="w-[30px] h-[30px] rounded-lg flex items-center justify-center"
         style={{ background: "var(--accent-tint)", color: "var(--accent-soft)" }}

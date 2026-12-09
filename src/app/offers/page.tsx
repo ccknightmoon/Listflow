@@ -1,5 +1,6 @@
 "use client";
 
+import { BuyerTabs } from "@/components/buyers/BuyerTabs";
 import { goBack } from "@/lib/back-nav";
 import CurrencyInput from "@/components/CurrencyInput";
 import { formatMoney } from "@/lib/format";
@@ -235,7 +236,7 @@ export default function OffersPage() {
           disabled={loading}
           aria-label="Refresh offers"
           title="Refresh offers"
-          className="p-2 rounded-lg hover:bg-[var(--bg-page)] transition-colors"
+          className="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-[var(--bg-page)] transition-colors"
         >
           {loading
             ? <Loader2 className="w-4 h-4 animate-spin text-[var(--text-secondary)]" />
@@ -243,6 +244,8 @@ export default function OffersPage() {
           }
         </button>
       </div>
+
+      <BuyerTabs current="/offers" />
 
       <Toast
         type="error"

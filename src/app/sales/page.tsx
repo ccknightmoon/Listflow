@@ -468,7 +468,7 @@ export default function SalesPage() {
           )}
         </div>
         {view && view.sales.length > 0 && (
-          <button onClick={handleExportCsv} title="Export CSV" aria-label="Export CSV" className="p-2 rounded-lg transition-colors">
+          <button onClick={handleExportCsv} title="Export CSV" aria-label="Export CSV" className="w-11 h-11 flex items-center justify-center rounded-lg transition-colors">
             <Download className="w-4 h-4 text-[var(--text-secondary)]" />
           </button>
         )}
@@ -477,7 +477,7 @@ export default function SalesPage() {
           disabled={refreshing || loading}
           title="Refresh from eBay"
           aria-label="Refresh from eBay"
-          className="p-2 rounded-lg transition-colors"
+          className="w-11 h-11 flex items-center justify-center rounded-lg transition-colors"
         >
           {refreshing || loading
             ? <Loader2 className="w-4 h-4 animate-spin text-[var(--text-secondary)]" />

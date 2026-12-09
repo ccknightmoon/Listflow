@@ -3,6 +3,8 @@
 import { ListSkeleton } from "@/components/ui";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { goBack } from "@/lib/back-nav";
 import { ArrowLeft, ExternalLink, ListChecks, Loader2, Package, Printer, RefreshCw, Shirt } from "lucide-react";
 import { groupPickList, sortPickList, STORAGE_DEFAULTS, UNASSIGNED, type StorageSettings } from "@/lib/storage-locations";
 import { delistReminder, type Platform } from "@/lib/crosslist";
@@ -53,6 +55,7 @@ function formatAddress(addr: ShipItem["address"]): string {
 }
 
 export default function ShipPage() {
+  const router = useRouter();
   // Instant repaint from this tab's last load, refreshed in the background.
   const [items, setItems] = useState<ShipItem[]>(() => getPageCache<ShipItem[]>(SHIP_CACHE_KEY) ?? []);
   const [loading, setLoading] = useState(() => getPageCache<ShipItem[]>(SHIP_CACHE_KEY) === undefined);
@@ -125,8 +128,9 @@ export default function ShipPage() {
       <div className="flex items-center gap-3 mb-6">
         <Link
           href="/dashboard"
-          aria-label="Back to Home"
-          className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center flex-none lg:hidden"
+          onClick={(e) => { e.preventDefault(); goBack(router); }}
+          aria-label="Back"
+          className="w-11 h-11 rounded-[12px] flex items-center justify-center flex-none lg:hidden"
           style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
         >
           <ArrowLeft className="w-4 h-4" />
@@ -306,7 +310,7 @@ export default function ShipPage() {
                   onClick={(e) => e.stopPropagation()}
                   aria-label={`Print the shipping label for ${item.title || "this order"} on eBay (opens in a new tab)`}
                   title="Opens this order in eBay Seller Hub — tap “Purchase shipping label” there"
-                  className="flex items-center gap-1 text-xs font-medium text-[var(--accent-soft)] hover:underline flex-shrink-0 mt-0.5 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] lg:px-2.5 lg:py-1.5 lg:bg-[var(--accent-tint)] lg:no-underline"
+                  className="flex items-center gap-1 min-h-[44px] px-3 text-xs font-semibold text-[var(--accent-soft)] bg-[var(--accent-tint)] flex-shrink-0 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                 >
                   Print label
                   <ExternalLink className="w-3 h-3" />

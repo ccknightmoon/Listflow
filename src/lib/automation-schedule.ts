@@ -21,6 +21,8 @@ export interface AutomationSchedule {
   timeZone: string;
   morningHour: number;
   offersHour: number;
+  /** Email digest hour, local time (null = the older UTC-hour setting). Plan item 10. */
+  digestHour?: number | null;
 }
 
 export const RECOMMENDED_HOURS: Record<AutomationPart, number> = { morning: 5, offers: 19 };
@@ -51,6 +53,7 @@ export function parseSchedule(raw: unknown): AutomationSchedule & { timeZoneSet:
     timeZoneSet: isValidTimeZone(o.timeZone),
     morningHour: isHour(o.morningHour) ? o.morningHour : RECOMMENDED_HOURS.morning,
     offersHour: isHour(o.offersHour) ? o.offersHour : RECOMMENDED_HOURS.offers,
+    digestHour: isHour(o.digestHour) ? o.digestHour : null,
   };
 }
 
@@ -64,6 +67,7 @@ export function parseSchedulePatch(b: unknown): { values: Partial<AutomationSche
     const k = hourKey(p);
     if (o[k] !== undefined) { if (!isHour(o[k])) return { error: `${k} (0-23)` }; values[k] = o[k] as number; }
   }
+  if (o.digestHour !== undefined) { if (!isHour(o.digestHour)) return { error: "digestHour (0-23)" }; values.digestHour = o.digestHour; }
   return { values };
 }
 

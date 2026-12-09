@@ -1,5 +1,6 @@
 "use client";
 
+import { BuyerTabs } from "@/components/buyers/BuyerTabs";
 import { goBack } from "@/lib/back-nav";
 import { formatMoney } from "@/lib/format";
 import { ListSkeleton } from "@/components/ui";
@@ -221,7 +222,7 @@ export default function MessagesPage() {
           disabled={loading}
           aria-label="Refresh questions"
           title="Refresh questions"
-          className="p-2 rounded-lg hover:bg-[var(--bg-page)] transition-colors"
+          className="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-[var(--bg-page)] transition-colors"
         >
           {loading
             ? <Loader2 className="w-4 h-4 animate-spin text-[var(--text-secondary)]" />
@@ -229,6 +230,8 @@ export default function MessagesPage() {
           }
         </button>
       </div>
+
+      <BuyerTabs current="/messages" />
 
       <Toast
         type="error"

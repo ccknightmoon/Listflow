@@ -1169,21 +1169,8 @@ export default function ListingsView() {
                   </>
                 ) : (
                   <>
-                    {ebayReviseUrl(l.listingId) && (
-                      <>
-                        <a
-                          href={ebayReviseUrl(l.listingId)!}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={ebayNote ?? undefined}
-                          className="tap flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-1 justify-center py-1"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          Edit on eBay
-                        </a>
-                        <div className="w-px h-4 bg-[var(--border)]" />
-                      </>
-                    )}
+                    {/* "Edit on eBay" lives in the row's ... menu (plan item 8):
+                        two "Edit" buttons side by side were easy to mix up. */}
                     {ebayItemUrl(l.listingId) && (
                       <a
                         href={ebayItemUrl(l.listingId)!}
@@ -1192,7 +1179,7 @@ export default function ListingsView() {
                         className="tap flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-1 justify-center py-1"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
-                        View
+                        View on eBay
                       </a>
                     )}
                     {(
@@ -1224,11 +1211,6 @@ export default function ListingsView() {
                   </>
                 )}
               </div>
-              {l.status !== "ended" && ebayNote && ebayReviseUrl(l.listingId) && (
-                <p className="text-[10px] mt-1 text-center" style={{ color: "var(--text-tertiary)" }} data-testid="ebay-signed-in-note">
-                  {ebayNote}
-                </p>
-              )}
             </div>
             </SwipeRow>
           ))}
