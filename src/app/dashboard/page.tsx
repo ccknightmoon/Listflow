@@ -6,6 +6,7 @@ import OnboardingChecklist from "@/components/OnboardingChecklist";
 import { SyncIndicator, UnlinkedAlert } from "@/components/SyncStatus";
 import HealthAlert from "@/components/HealthAlert";
 import ContinueBatchCard from "@/components/ContinueBatchCard";
+import SpeedStatsCard from "@/components/SpeedStatsCard";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import { getPublishQueue, type PublishItem } from "@/lib/publish-queue";
 import Link from "next/link";
@@ -486,6 +487,7 @@ export default function DashboardPage() {
           }}
           aging={staleListingsCount}
         />
+        <SpeedStatsCard />
         </div>
       </div>
 
