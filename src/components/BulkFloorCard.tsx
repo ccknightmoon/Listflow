@@ -22,7 +22,7 @@ export function BulkFloorPreview({ p }: { p: Preview }) {
         ))}
       </ul>
       {p.count > 30 && <p style={sec}>…and {p.count - 30} more.</p>}
-      {!p.live && <p style={sec}>Preview only: sending is switched off on the server (BULK_FLOOR_ENABLED).</p>}
+      {!p.live && <p style={sec}>Preview only: this is switched off for the whole app right now, so nothing changes on eBay.</p>}
     </div>
   );
 }

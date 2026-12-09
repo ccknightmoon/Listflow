@@ -85,6 +85,8 @@ export default function ListingsView() {
   // Chips 30+/60+/90+/180+ or a custom number; the bulk "Lower prices"
   // button acts on exactly what's shown (age + search + toggles).
   const [staleMin, setStaleMin] = useState<number | null>(null);
+  // Home's "Listings turned 30 days this week" opens just those (?maxAge=37).
+  const [staleMax, setStaleMax] = useState<number | null>(null);
   const [customAgeOpen, setCustomAgeOpen] = useState(false);
   const [customAge, setCustomAge] = useState("");
   const [zeroWatchersOnly, setZeroWatchersOnly] = useState(false);
@@ -225,6 +227,8 @@ export default function ListingsView() {
     setTab("active");
     const age = parseAgeDays(params.get("age")) ?? HOME_DEFAULT_AGE;
     setStaleMin(age);
+    const maxAge = parseAgeDays(params.get("maxAge"));
+    if (maxAge && maxAge > age) setStaleMax(maxAge);
     if (!(AGE_CHIPS as readonly number[]).includes(age)) { setCustomAgeOpen(true); setCustomAge(String(age)); }
     setSort("oldest");
   }, []);
@@ -530,8 +534,8 @@ export default function ListingsView() {
   // "Now" for listing ages: fixed per visit (day-level ages don't need a ticking clock).
   const [ageNow] = useState(() => Date.now());
   const staleFilter: StaleFilter | null = useMemo(
-    () => (staleMin === null ? null : { minDays: staleMin, zeroWatchersOnly, skipRecentDays: skipDays }),
-    [staleMin, zeroWatchersOnly, skipDays]
+    () => (staleMin === null ? null : { minDays: staleMin, maxDays: staleMax, zeroWatchersOnly, skipRecentDays: skipDays }),
+    [staleMin, staleMax, zeroWatchersOnly, skipDays]
   );
 
   // Search (+ the "imported from eBay" deep link), before the age filter --
@@ -567,10 +571,12 @@ export default function ListingsView() {
 
   function openStaleView(age: number) {
     setStaleMin(age);
+    setStaleMax(null);
     setSort("oldest");
   }
   function closeStaleView() {
     setStaleMin(null);
+    setStaleMax(null);
     setCustomAgeOpen(false);
   }
 
@@ -783,6 +789,12 @@ export default function ListingsView() {
           )}
           {tab === "active" && staleOnly && (
             <div className="flex flex-col gap-2" data-testid="stale-controls">
+              {staleMax !== null && staleMin !== null && (
+                <p className="text-xs flex items-center gap-2" data-testid="stale-week">
+                  <span>Only listings that turned {staleMin} days this week.</span>
+                  <button type="button" className="underline" onClick={() => setStaleMax(null)}>Show all {staleMin}+ days</button>
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Listed at least">
                 <span className="text-xs text-[var(--text-secondary)] mr-0.5">Listed</span>
                 {AGE_CHIPS.map((a) => {

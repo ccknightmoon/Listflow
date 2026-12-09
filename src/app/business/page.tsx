@@ -24,6 +24,13 @@ export default function BusinessPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- read the URL once on arrival
     if (t && TABS.some((x) => x.id === t)) setTab(t as TabId);
   }, []);
+  // Keep the tab in the URL (replace, not push) so Back returns to it.
+  const selectTab = (id: TabId) => {
+    setTab(id);
+    const u = new URL(window.location.href);
+    u.searchParams.set("tab", id);
+    window.history.replaceState(window.history.state, "", u.toString());
+  };
   const [thisYear] = useState(() => new Date().getFullYear());
   return (
     <main className="relative min-h-screen max-w-md lg:max-w-[1100px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8 pb-24">
@@ -35,7 +42,7 @@ export default function BusinessPage() {
       </div>
       <div className="flex gap-2 mb-4 overflow-x-auto" role="tablist">
         {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} type="button" onClick={() => setTab(t.id)}
+          <button key={t.id} role="tab" aria-selected={tab === t.id} type="button" onClick={() => selectTab(t.id)}
             className="text-xs px-3 py-1.5 rounded-full whitespace-nowrap"
             style={{ background: tab === t.id ? "var(--accent-tint)" : "var(--glass)", color: tab === t.id ? "var(--accent-soft)" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>
             {t.label}

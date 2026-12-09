@@ -27,7 +27,7 @@ const DEFS: Array<Omit<AttentionItem, "count"> & { one: string }> = [
   { key: "failedListings", label: "Listings that failed", one: "Listing that failed", detail: "Tap to see them: fix in the draft, then Retry", href: "#publish-tray", tone: "danger" },
   { key: "draftsNeedPhoto", label: "Drafts missing photos", one: "Draft missing photos", detail: "Add a photo to list them", href: "/inventory?status=draft&filter=needs-photo", tone: "warning" },
   { key: "draftsNeedPrice", label: "Drafts missing a price", one: "Draft missing a price", detail: "Set a price to list them", href: "/inventory?status=draft&filter=needs-price", tone: "warning" },
-  { key: "stale", label: "Listings turned 30 days this week", one: "Listing turned 30 days this week", detail: "Lower the price or send offers", href: "/inventory?status=live&filter=stale", tone: "warning" },
+  { key: "stale", label: "Listings turned 30 days this week", one: "Listing turned 30 days this week", detail: "Lower the price or send offers", href: "/inventory?status=live&filter=stale&age=30&maxAge=37", tone: "warning" },
 ];
 
 export function attentionItems(c: AttentionCounts): AttentionItem[] {

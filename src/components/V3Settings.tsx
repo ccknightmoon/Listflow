@@ -94,7 +94,7 @@ export function SmartRelistView({ enabled, minDays, onEnabled, onMinDays, previe
     <div>
       <Row
         title="Smart relisting"
-        sub="Listings with no sale after the days below are ended and relisted as fresh listings (same title, photos, price and offer floor; new item number). Skips items with watchers or offers, and anything priced under its floor or cost. Off by default."
+        sub="Listings with no sale after the days below are ended and relisted as fresh listings (same title, photos, price and offer floor; new item number). Skips items with watchers or offers, and anything priced under its floor or cost. At most 10 a day, with the morning jobs (see “When automations run”). Off by default."
         checked={enabled}
         onChange={onEnabled}
       />
@@ -122,7 +122,7 @@ export function SmartRelistView({ enabled, minDays, onEnabled, onMinDays, previe
             </button>
           )}
           {rows.length > 0 && (!enabled || !preview.live) && (
-            <p className="mt-1" style={{ color: "var(--text-secondary)" }}>{!enabled ? "Turn the switch on to relist." : "The server switch SMART_RELIST_ENABLED isn't on yet (Vercel)."}</p>
+            <p className="mt-1" style={{ color: "var(--text-secondary)" }}>{!enabled ? "Turn the switch on to relist." : "This automation is switched off for the whole app right now, so nothing will be relisted."}</p>
           )}
         </div>
       )}
@@ -136,11 +136,12 @@ export function SmartRelistSettings() {
   const [preview, setPreview] = useState<RelistPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const load = async () => {
+  const load = async (keepNote = false) => {
     setBusy(true);
-    setNote(null);
+    if (!keepNote) setNote(null);
     try {
       const r = await fetch("/api/automation/smart-relist");
+      if (!r.ok) throw new Error();
       setPreview(await r.json());
     } catch {
       setNote("Couldn't load the preview.");
@@ -153,9 +154,12 @@ export function SmartRelistSettings() {
     setBusy(true);
     try {
       const r = await fetch("/api/automation/smart-relist", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listingIds: ids }) });
-      const j = await r.json();
-      setNote(j.reason ?? `Relisted ${j.done ?? 0}${j.failed ? `, ${j.failed} failed` : ""}.`);
-      await load();
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) setNote(j.error ?? j.reason ?? "Relisting didn't go through. Nothing was changed; try again in a minute.");
+      else setNote(j.reason ?? `Relisted ${j.done ?? 0}${j.failed ? `, ${j.failed} failed` : ""}.`);
+      await load(true);
+    } catch {
+      setNote("Couldn't reach Listflow. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
@@ -168,7 +172,7 @@ export function SmartRelistSettings() {
         onEnabled={(v) => save("smartRelist", { ...s.smartRelist, enabled: v })}
         onMinDays={(d) => save("smartRelist", { ...s.smartRelist, minDays: d })}
         preview={preview}
-        onPreview={load}
+        onPreview={() => load()}
         onRelist={relist}
         busy={busy}
         note={note}
@@ -194,7 +198,7 @@ export function BundleOffersView({ enabled, percentOff, onEnabled, onPercent, pr
     <div>
       <Row
         title="Bundle offers to recent buyers"
-        sub="Once per buyer (at most every 30 days), a friendly eBay message suggesting up to 3 of your live items like what they bought, at a bundle price via eBay's “Request total”. Never below each item's offer floor or cost; items with neither are left out. Off by default."
+        sub="Once per buyer (at most every 30 days), a friendly eBay message suggesting up to 3 of your live items like what they bought, at a bundle price via eBay's “Request total”. Never below each item's offer floor or cost; items with neither are left out. Runs once a day at the bundle time in “When automations run”. Off by default."
         checked={enabled}
         onChange={onEnabled}
       />
@@ -221,7 +225,7 @@ export function BundleOffersView({ enabled, percentOff, onEnabled, onPercent, pr
               Send these {offers.length} now
             </button>
           )}
-          {offers.length > 0 && (!enabled || !preview.live) && <p style={{ color: "var(--text-secondary)" }}>{!enabled ? "Turn the switch on to send." : "The server switch BUNDLE_OFFERS_ENABLED isn't on yet (Vercel)."}</p>}
+          {offers.length > 0 && (!enabled || !preview.live) && <p style={{ color: "var(--text-secondary)" }}>{!enabled ? "Turn the switch on to send." : "This automation is switched off for the whole app right now, so nothing will be sent."}</p>}
         </div>
       )}
       {note && <p className="text-xs mt-1">{note}</p>}
@@ -234,11 +238,13 @@ export function BundleOffersSettings() {
   const [preview, setPreview] = useState<BundlePreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const load = async () => {
+  const load = async (keepNote = false) => {
     setBusy(true);
-    setNote(null);
+    if (!keepNote) setNote(null);
     try {
-      setPreview(await (await fetch("/api/automation/bundle-offers")).json());
+      const r = await fetch("/api/automation/bundle-offers");
+      if (!r.ok) throw new Error();
+      setPreview(await r.json());
     } catch {
       setNote("Couldn't load the preview.");
     } finally {
@@ -249,16 +255,20 @@ export function BundleOffersSettings() {
     if (!(await confirmAction({ title: `Send ${buyers.length} bundle offer message(s) on eBay?`, message: "Each buyer gets the message shown in the preview, once.", confirmLabel: "Send" }))) return;
     setBusy(true);
     try {
-      const j = await (await fetch("/api/automation/bundle-offers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ buyers }) })).json();
-      setNote(j.reason ?? `Sent ${j.sent ?? 0}${j.failed ? `, ${j.failed} failed` : ""}.`);
-      await load();
+      const r = await fetch("/api/automation/bundle-offers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ buyers }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) setNote(j.error ?? j.reason ?? "Sending didn't go through. Nothing was sent; try again in a minute.");
+      else setNote(j.reason ?? `Sent ${j.sent ?? 0}${j.failed ? `, ${j.failed} failed` : ""}.`);
+      await load(true);
+    } catch {
+      setNote("Couldn't reach Listflow. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
   };
   return (
     <>
-      <BundleOffersView enabled={s.bundleOffers.enabled} percentOff={s.bundleOffers.percentOff} onEnabled={(v) => save("bundleOffers", { ...s.bundleOffers, enabled: v })} onPercent={(p) => save("bundleOffers", { ...s.bundleOffers, percentOff: p })} preview={preview} onPreview={load} onSend={send} busy={busy} note={note} />
+      <BundleOffersView enabled={s.bundleOffers.enabled} percentOff={s.bundleOffers.percentOff} onEnabled={(v) => save("bundleOffers", { ...s.bundleOffers, enabled: v })} onPercent={(p) => save("bundleOffers", { ...s.bundleOffers, percentOff: p })} preview={preview} onPreview={() => load()} onSend={send} busy={busy} note={note} />
       {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
     </>
   );

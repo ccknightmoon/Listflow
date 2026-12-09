@@ -28,7 +28,11 @@ describe("speed plan Phase 2 extras", () => {
   });
   it("buyer questions: the opened one is drafted by AI on its own, never sent", () => {
     const html = renderToStaticMarkup(createElement(ReplyHelpers, { question: "Pit to pit?", itemId: "1", onFill: () => {}, autoDraft: true }));
-    expect(html).toContain("AI drafted this from the listing — check it, then send.");
-    expect(readFileSync("src/app/messages/page.tsx", "utf8").match(/autoDraft=\{!text\.trim\(\)\}/g)?.length).toBe(2);
+    // Before a draft has arrived the hint doesn't claim one exists (review item 18).
+    expect(html).not.toContain("AI drafted this");
+    const page = readFileSync("src/app/messages/page.tsx", "utf8");
+    expect(page.match(/autoDraft=\{!text\.trim\(\)\}/g)?.length).toBe(2);
+    // A late auto draft never replaces what the seller typed.
+    expect(page.match(/auto && prev\[key\]\?\.trim\(\) \? prev/g)?.length).toBe(2);
   });
 });

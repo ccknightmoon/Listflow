@@ -531,11 +531,15 @@ export default function BatchUploadPage() {
   // it only gates the extra per-item AI call. See
   // /api/ebay/store-categories/suggest.
   const [aiStoreCategorySuggestions, setAiStoreCategorySuggestions] = useState(false);
+  const aiStoreCatRef = useRef(false);
+  useEffect(() => { aiStoreCatRef.current = aiStoreCategorySuggestions; }, [aiStoreCategorySuggestions]);
   // The seller's real eBay Store Category list, fetched once on mount from
   // /api/ebay/store-categories -- empty if eBay isn't connected yet or the
   // seller hasn't set up any Store Categories, in which case the picker
   // simply doesn't render (nothing to suggest or choose from).
   const [storeCategories, setStoreCategories] = useState<StoreCategoryLite[]>([]);
+  const storeCategoriesRef = useRef<StoreCategoryLite[]>([]);
+  useEffect(() => { storeCategoriesRef.current = storeCategories; }, [storeCategories]);
   // Per-item store category choice, keyed by item index. undefined = not
   // suggested/picked yet; null = explicitly "no category". Seeded by the
   // free keyword match right after analysis, upgraded by the AI pass if
@@ -1027,7 +1031,19 @@ export default function BatchUploadPage() {
     touchedFields.current = {};
   }
 
-  function discardRecoveredBatch() {
+  async function discardRecoveredBatch() {
+    // Review item 19: say what would be lost before clearing the screen.
+    const unsaved = results.filter((r, i) => !r.error && !draftIds[i]).length;
+    const ok = await confirmAction({
+      title: "Start fresh?",
+      message: unsaved > 0
+        ? `${unsaved} item${unsaved === 1 ? " isn't a draft" : "s aren't drafts"} yet and will be cleared from this screen. Items already saved stay in Drafts.`
+        : "Every item is already saved in Drafts, so nothing is lost. This just clears the screen.",
+      confirmLabel: "Start fresh",
+      cancelLabel: "Keep this batch",
+      destructive: unsaved > 0,
+    });
+    if (!ok) return;
     void dropRecovery();
       setRecoveredBatch(false);
       setStep("upload");
@@ -2121,7 +2137,7 @@ export default function BatchUploadPage() {
     );
     if (!data.categoryId) return null;
     return (
-      storeCategories.find((c) => c.id === data.categoryId) ??
+      storeCategoriesRef.current.find((c) => c.id === data.categoryId) ??
       (data.categoryPath ? { id: data.categoryId, name: data.categoryPath, path: data.categoryPath } : null)
     );
   }
@@ -2135,7 +2151,9 @@ export default function BatchUploadPage() {
   // reason to fire up to 200 of them at once.
   const STORE_CATEGORY_AI_CONCURRENCY = 3;
   async function aiSuggestStoreCategoriesForAll(allResults: AiResult[]) {
-    if (!aiStoreCategorySuggestions || storeCategories.length === 0) return;
+    // Read the setting/categories from refs: items that finish before
+    // Settings has loaded used to skip the AI pass (review item 20).
+    if (!aiStoreCatRef.current || storeCategoriesRef.current.length === 0) return;
     const queue = allResults
       .map((r, i) => ({ r, i }))
       .filter(({ r }) => !r.error && !r.pending);
@@ -2146,7 +2164,8 @@ export default function BatchUploadPage() {
         const { r, i } = queue[cursor++];
         try {
           const match = await requestStoreCategoryAi(r);
-          if (match) setStoreCategoryChoice((prev) => ({ ...prev, [i]: match }));
+          // Never replace a shelf the seller picked while the AI was thinking.
+          if (match && !touchedFields.current[i]?.has("storeCategory")) setStoreCategoryChoice((prev) => ({ ...prev, [i]: match }));
         } catch (err) {
           if (isAiCap((err as Error).message)) cappedHit = true;
           // Otherwise leave whatever the free keyword match already set.
@@ -3756,7 +3775,7 @@ export default function BatchUploadPage() {
           <span>
             {(() => { const n = results.filter((r, i) => !r.error && !r.pending && listStatus[i] !== "listed").length; return `${n} item${n === 1 ? "" : "s"}`; })()} from your last batch still to list (checked with Listflow — items already on eBay show as Listed).
           </span>
-          <button type="button" onClick={discardRecoveredBatch} className="underline font-medium whitespace-nowrap">
+          <button type="button" onClick={() => void discardRecoveredBatch()} className="underline font-medium whitespace-nowrap">
             Start fresh
           </button>
         </div>

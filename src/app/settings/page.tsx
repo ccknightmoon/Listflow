@@ -51,6 +51,7 @@ import { AutoGrowTextarea, EbayDescriptionMock, SaveRow } from "@/components/Set
 import { getStoredTheme, setStoredTheme, type Theme } from "@/lib/theme";
 import { ACCENT_PRESETS, getStoredAccent, setStoredAccent, type AccentColor } from "@/lib/accent";
 import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
+import SaleAlertsSettings from "@/components/SaleAlertsSettings";
 
 // Converts between the server's stored UTC hour (app_settings.
 // notification_email_hour_utc, an integer 0-23) and an <input type="time">
@@ -72,11 +73,10 @@ function localTimeStringToUtcHour(time: string): number {
   return Math.round(utcMinutes / 60) % 24;
 }
 
-// The daily-digest cron route exists, but nothing triggers it yet (Vercel
-// Hobby crons can't run hourly). Until a scheduler is set up, show the
-// section as "Coming soon" instead of a toggle that silently does nothing.
-// Flip to true once the digest actually sends.
-const EMAIL_DIGEST_LIVE = false;
+// The daily digest runs from the hourly automation call (Dec 9, 2026), so
+// the Email alerts card is live. (The free email sender can only email the
+// account owner's own address.)
+const EMAIL_DIGEST_LIVE = true;
 
 interface EbayPolicy {
   id: string;
@@ -1168,6 +1168,10 @@ export default function SettingsPage() {
 
       <SettingsSection delay="d8" group="alerts" title="Weekly summary" description="Your week in one look." icon={Activity}>
         <WeeklySummarySettings />
+      </SettingsSection>
+
+      <SettingsSection delay="d8" group="alerts" title="Sold! alerts" description="Phone notifications." icon={Activity}>
+        <SaleAlertsSettings />
       </SettingsSection>
 
       <SettingsSection delay="d8" group="listing" title="AI" description="How the AI fills new items." icon={Sparkles}>

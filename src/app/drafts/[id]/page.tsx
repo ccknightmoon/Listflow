@@ -1126,9 +1126,21 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   }
 
   async function handleDelete() {
-    if (!(await confirmAction({ title: "Delete this draft?", message: "It moves to Inventory → Draft → Recently deleted for 7 days (you can restore it there), then it's removed with its photos for good. If the recycle bin isn't switched on yet, it's deleted right away.", confirmLabel: "Delete", destructive: true }))) return;
+    const live = !!draft?.ebay_listing_id;
+    // A live listing: deleting here alone would leave it FOR SALE on eBay
+    // but no longer tracked. Offer "End on eBay too" first, and say plainly
+    // what "remove from Listflow only" means (review item 9).
+    let endOnEbay = false;
+    if (live) {
+      endOnEbay = await confirmAction({ title: "End this listing on eBay too?", message: "It comes off eBay, then moves to Recently deleted in Listflow for 7 days. Choose \"Other options\" to keep it for sale on eBay.", confirmLabel: "End on eBay too", cancelLabel: "Other options", destructive: true });
+      if (!endOnEbay && !(await confirmAction({ title: "Remove from Listflow only?", message: "It STAYS for sale on eBay, but Listflow stops tracking it: no price drops, offers or sync for this item.", confirmLabel: "Remove from Listflow (stays on eBay)", cancelLabel: "Keep it", destructive: true }))) return;
+    } else if (!(await confirmAction({ title: "Delete this draft?", message: "It moves to Inventory → Draft → Recently deleted for 7 days (you can restore it there), then it's removed with its photos for good. If the recycle bin isn't switched on yet, it's deleted right away.", confirmLabel: "Delete", destructive: true }))) return;
     setDeleting(true);
     try {
+      if (endOnEbay) {
+        const ended = await apiFetch<{ error?: string }>("/api/ebay/delist", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId: id }) });
+        if (ended.error) throw new Error(`Couldn't end it on eBay, so nothing was deleted: ${ended.error}`);
+      }
       await apiFetch(`/api/drafts/${id}`, { method: "DELETE" });
       rememberDeleted([id]); // no saved copy on this device can show it again
       router.push("/inventory?status=draft");
@@ -1206,7 +1218,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           <button
             onClick={handleDelete}
             disabled={deleting}
-            aria-label="Delete this draft"
+            aria-label={draft?.ebay_listing_id ? "End or remove this listing" : "Delete this draft"}
             className="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-[var(--bg-page)]"
           >
             {deleting ? (
@@ -1380,7 +1392,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => { e.stopPropagation(); void swapToOriginalPhoto(i); }}
-                  className="absolute top-8 right-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white"
+                  className="absolute top-11 right-1 rounded bg-black/60 px-2 py-1.5 text-[11px] text-white"
                   title="This photo was auto-fixed (straightened / trimmed / brightened). Tap to use the untouched original."
                 >
                   Use original
@@ -1399,7 +1411,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
                 aria-label={`Delete photo ${i + 1}`}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => { e.stopPropagation(); void handleDeleteListingPhoto(i); }}
-                className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white"
+                className="absolute top-1 right-1 p-2 rounded-full bg-black/60 text-white"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -1410,7 +1422,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
                   disabled={i === 0}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => { e.stopPropagation(); void moveListingPhoto(i, -1); }}
-                  className="rounded-full bg-black/60 p-1 text-white disabled:opacity-30"
+                  className="rounded-full bg-black/60 p-2 text-white disabled:opacity-30"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
@@ -1420,7 +1432,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
                   disabled={i === photoUrls.length - 1}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => { e.stopPropagation(); void moveListingPhoto(i, 1); }}
-                  className="rounded-full bg-black/60 p-1 text-white disabled:opacity-30"
+                  className="rounded-full bg-black/60 p-2 text-white disabled:opacity-30"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>

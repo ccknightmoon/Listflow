@@ -38,7 +38,8 @@ describe("Smart relisting card", () => {
     const html = renderToString(createElement(SmartRelistView, { ...base, enabled: true, preview }));
     expect(html).toContain("Old Tee");
     expect(html).toMatch(/disabled=""[^>]*>Relist these/);
-    expect(html).toContain("SMART_RELIST_ENABLED");
+    expect(html).toContain("switched off for the whole app"); // plain words, no env names (review item 12)
+    expect(html).not.toContain("SMART_RELIST_ENABLED");
   });
 });
 

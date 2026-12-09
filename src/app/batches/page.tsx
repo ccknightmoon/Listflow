@@ -25,6 +25,7 @@ function BatchesInner() {
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   // Re-read after the permission prompt (bumped below).
   const [permVersion, setPermVersion] = useState(0);
   const notifyState = useSyncExternalStore(
@@ -53,9 +54,20 @@ function BatchesInner() {
   useEffect(() => {
     let stopped = false;
     let timer: number | undefined;
+    let failures = 0;
     const loop = async () => {
-      const active = await load().catch(() => false);
-      if (!stopped && active) timer = window.setTimeout(loop, 5000);
+      let active = false;
+      try {
+        active = await load();
+        failures = 0;
+        if (!stopped) setLoadError(null);
+      } catch (e) {
+        // One failed check no longer freezes progress: keep checking, a bit slower.
+        failures += 1;
+        if (!stopped) setLoadError((e as Error).message || "Couldn't load your batches right now.");
+        active = failures < 20;
+      }
+      if (!stopped && active) timer = window.setTimeout(loop, failures ? 10_000 : 5000);
     };
     void kickJobs().then(loop);
     return () => {
@@ -116,8 +128,14 @@ function BatchesInner() {
         <h1 className="text-xl font-bold">Background batches</h1>
       </div>
 
+      {loadError && (
+        <div className="card p-4 text-sm flex items-center gap-3" role="alert">
+          <span className="flex-1">{loadError} It keeps trying by itself.</span>
+          <button type="button" className="btn text-xs px-3 py-1.5" onClick={() => setPollKick((k) => k + 1)}>Retry</button>
+        </div>
+      )}
       {available === false && <div className="card p-4 text-sm">{message || "Background processing isn't switched on yet."}</div>}
-      {available === null && <Loader2 className="w-5 h-5 animate-spin" />}
+      {available === null && !loadError && <Loader2 className="w-5 h-5 animate-spin" />}
 
       {available && batches.length === 0 && (
         <div className="card p-4 text-sm">No background batches in the last 7 days. To start one, take or upload photos, then tap &ldquo;Finish without me&rdquo; on the photo screen.</div>

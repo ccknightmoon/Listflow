@@ -117,6 +117,7 @@ export default function DraftsView() {
   const [listStatus, setListStatus] = useState<ListStatus>("idle");
   const [listProgress, setListProgress] = useState(0);
   const [search, setSearch] = useState("");
+  const loadSeqRef = useRef(0);
   const [sort, setSort] = useState<SortKey>("newest");
   const [filter, setFilter] = useState<DraftFilter>("all");
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
@@ -199,6 +200,9 @@ export default function DraftsView() {
   }
 
   async function loadDrafts(overrides?: { page?: number; search?: string; sort?: SortKey; filter?: DraftFilter }) {
+    // Only the newest request may update the list: a slow, older search
+    // answering last must not replace newer results (review item 20).
+    const seq = ++loadSeqRef.current;
     const targetPage = overrides?.page ?? page;
     const targetSearch = overrides?.search ?? search;
     const targetSort = overrides?.sort ?? sort;
@@ -227,6 +231,7 @@ export default function DraftsView() {
         error?: string;
       }>(`/api/drafts?${params.toString()}`);
 
+      if (seq !== loadSeqRef.current) return;
       const loaded = data.drafts ?? [];
       const effectiveTotalPages = data.totalPages ?? 1;
       const effectivePage = data.page ?? targetPage;
@@ -249,10 +254,12 @@ export default function DraftsView() {
       for (const d of loaded) draftsByIdRef.current[d.id] = d;
 
     } catch (err) {
-      setError((err as Error).message);
+      if (seq === loadSeqRef.current) setError((err as Error).message);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }
 

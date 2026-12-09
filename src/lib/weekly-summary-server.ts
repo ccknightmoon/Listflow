@@ -6,6 +6,7 @@ import { selectAllRows } from "@/lib/db-pages";
 import { buildWeeklySummary, summaryText, weeklyDue, type LiveLine, type SoldLine, type WeeklySummary } from "@/lib/weekly-summary";
 import { normalize } from "@/lib/v3-settings";
 import { sendWeeklyEmail } from "@/lib/email";
+import { logAppEvent } from "@/lib/app-events";
 import { sendPush } from "@/lib/push";
 
 const num = (v: unknown) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
@@ -53,6 +54,13 @@ export async function maybeSendWeekly(db: SupabaseClient, userId: string, appUrl
     out.email = u?.user?.email ? (await sendWeeklyEmail({ to: u.user.email, subject: t.subject, text: t.text })).success : false;
   }
   if (s.push) out.push = await sendPush(db, userId, t.push).catch(() => 0);
+  // Only mark it sent when something really went out (review item 16);
+  // otherwise log it and try again next hour/day.
+  const delivered = out.email === true || (out.push ?? 0) > 0;
+  if (!delivered) {
+    await logAppEvent(db, userId, { source: "cron", level: "warning", code: "weekly.not_sent", message: `Weekly summary didn't go out${s.email && out.email === false ? " (email failed)" : ""}${s.push && !out.push ? " (no phone notification delivered)" : ""}. It will try again.` });
+    return { ...out, skipped: "not delivered" };
+  }
   await db.from("app_settings").update({ weekly_summary: { ...(raw as object ?? {}), email: s.email, push: s.push, lastSentAt: new Date(now).toISOString() } }).eq("user_id", userId);
   return out;
 }

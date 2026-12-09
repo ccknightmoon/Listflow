@@ -44,6 +44,8 @@ export interface AgeFilterItem {
 export interface StaleFilter {
   /** Listed at least this many days. */
   minDays: number;
+  /** Optional: listed fewer than this many days (e.g. "turned 30 this week" = 30 to 37). */
+  maxDays?: number | null;
   /** Only listings eBay reports 0 watchers for (unknown counts are left out). */
   zeroWatchersOnly?: boolean;
   /** Leave out anything listed in the last N days (0/undefined = off). */
@@ -76,7 +78,7 @@ export function passesStaleToggles(l: AgeFilterItem, f: Omit<StaleFilter, "minDa
 
 export function matchesStaleFilter(l: AgeFilterItem, f: StaleFilter, now: number = Date.now()): boolean {
   const d = daysListed(l.startTime, now);
-  return d !== null && d >= f.minDays && passesStaleToggles(l, f, now);
+  return d !== null && d >= f.minDays && (f.maxDays == null || d < f.maxDays) && passesStaleToggles(l, f, now);
 }
 
 /** Count per age chip (plus any custom age), over already-searched items. */

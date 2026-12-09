@@ -8,7 +8,6 @@ import { Loader2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { SKIP_LABELS, type AutoOfferSettings, type OfferPlan } from "@/lib/auto-offers";
 import { formatMoney } from "@/lib/format";
-import SaleAlertsSettings from "@/components/SaleAlertsSettings";
 import Switch from "@/components/Switch";
 import AutomationScheduleCard from "@/components/AutomationScheduleCard";
 import { DEFAULT_SCHEDULE, RECOMMENDED_HOURS, hourLabel, type AutomationPart, type AutomationSchedule } from "@/lib/automation-schedule";
@@ -25,6 +24,8 @@ interface AutomationResponse {
   switches?: Array<{ env: string; label: string; on: boolean }>;
   schedule?: (AutomationSchedule & { timeZoneSet: boolean }) | null;
   recommendedHours?: Record<AutomationPart, number>;
+  lastRuns?: Record<string, string> | null;
+  paused?: boolean;
 }
 interface PreviewResponse { available: boolean; reason?: string; plan?: OfferPlan; log?: Array<{ ebay_listing_id: string; discount_percent: number; offer_price: number | null; status: string; created_at: string }> }
 
@@ -97,7 +98,13 @@ export default function AutomationSettings() {
 
   return (
     <div className="flex flex-col gap-3" data-testid="automation-settings">
-      <AutomationScheduleCard schedule={data.schedule} recommended={data.recommendedHours ?? RECOMMENDED_HOURS} onChange={saveSchedule} />
+      {data.paused && (
+        <div className="card p-3 text-xs" role="status" data-testid="automations-paused" style={{ background: "var(--warning-bg)", borderColor: "var(--warning-border)" }}>
+          <p className="font-medium">Paused: nothing below runs.</p>
+          <p>&ldquo;Pause all automations&rdquo; is on (Quick switches at the top of Settings). Turn it off to let these run again.</p>
+        </div>
+      )}
+      <AutomationScheduleCard schedule={data.schedule} recommended={data.recommendedHours ?? RECOMMENDED_HOURS} onChange={saveSchedule} lastRuns={data.lastRuns} />
 
       {/* Automatic offers to watchers */}
       <div className="card p-3">
@@ -134,7 +141,7 @@ export default function AutomationSettings() {
               eBay also has its own &ldquo;Send automated offers&rdquo; (Seller Hub → Active listings). Don&apos;t use both on the same items, or buyers get two offers. Items need a floor or a cost so Listflow knows the lowest safe price.
             </p>
             {!data.autoOffersLive && (
-              <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Safety switch: sending is also off on the server (AUTO_OFFERS_ENABLED isn&apos;t set), so for now this only previews.</p>
+              <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Switched off for the whole app right now, so this only shows a preview. Nothing is sent.</p>
             )}
             <button type="button" className="btn text-xs py-1.5 px-2.5 self-start" disabled={previewing} onClick={() => void runPreview()}>
               {previewing ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Preview what would be sent (sends nothing)
@@ -167,7 +174,7 @@ export default function AutomationSettings() {
           <div className="flex-1">
             <p className="text-sm font-medium">Price drops for old listings</p>
             <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-              Once a day around {hourLabel(sched.morningHour)}: {(data.aging?.steps ?? []).map((st) => `${st.days} days → ${st.percent}% off`).join(", ") || "30/45/60 days → 10/15/20% off"} (each step once, off the original price). Never below the floor or cost.
+              Once a day around {hourLabel(sched.morningHour)}: {(data.aging?.steps ?? []).map((st) => `${st.days} days → ${st.percent}% off`).join(", ") || "30/45/60 days → 10/15/20% off"} (one step at a time, at least 2 weeks apart, oldest items first, off the original price). Never below the floor or cost; an item with neither uses a safe floor of 70% of its price (75% from $50).
             </p>
           </div>
           {data.aging && <Switch label="Price drops" checked={data.aging.enabled} onChange={(v) => void save({ aging: { enabled: v } }, { ...data, aging: { ...data.aging!, enabled: v } })} />}
@@ -180,7 +187,7 @@ export default function AutomationSettings() {
             <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "sale"} onChange={() => void save({ aging: { mode: "sale" } }, { ...data, aging: { ...data.aging!, mode: "sale" } })} /> Run an eBay sale instead (buyers see the strikethrough “was” price; 14 days; needs the extra eBay permission)</label>
             <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>See exactly what would change under Business → Aging stock. Items need a floor or cost.</p>
             {data.live && !(data.aging.mode === "price" ? data.live.drops : data.live.sales) && (
-              <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Safety switch: {data.aging.mode === "price" ? "PRICE_DROPS_ENABLED" : "MARKDOWN_SALES_ENABLED"} isn&apos;t set on the server, so nothing changes yet.</p>
+              <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{data.aging.mode === "price" ? "Price drops are" : "eBay sales are"} switched off for the whole app right now, so no prices change.</p>
             )}
           </div>
         )}
@@ -203,14 +210,12 @@ export default function AutomationSettings() {
             <select className="input py-1" value={data.promoted.adRate} onChange={(e) => void save({ promoted: { adRate: Number(e.target.value) } }, { ...data, promoted: { ...data.promoted!, adRate: Number(e.target.value) } })}>
               {[2, 2.5, 3, 4, 5, 6, 8, 10].map((r) => <option key={r} value={r}>{r}%</option>)}
             </select>
-            {data.live && !data.live.promoted && <span style={{ color: "var(--text-tertiary)" }}>(PROMOTED_LISTINGS_ENABLED isn&apos;t set on the server — nothing is promoted yet)</span>}
+            {data.live && !data.live.promoted && <span style={{ color: "var(--text-tertiary)" }}>(switched off for the whole app right now, so nothing is promoted)</span>}
           </label>
         ) : (
           <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Not available yet.</p>
         )}
       </div>
-
-      <SaleAlertsSettings />
 
       {/* Learn my fixes */}
       <div className="card p-3 flex items-center gap-3">
@@ -226,7 +231,7 @@ export default function AutomationSettings() {
       </div>
       {data.switches && (
         <details className="text-[11px]" data-testid="server-switches">
-          <summary>Server safety switches (set in Vercel)</summary>
+          <summary>App-wide switches (for the app owner)</summary>
           <ul className="mt-1">{data.switches.map((s) => <li key={s.env}>{s.on ? "● On" : "○ Off"} — {s.label} <code>{s.env}</code></li>)}</ul>
         </details>
       )}

@@ -324,7 +324,7 @@ export default function MessagesPage() {
                 className="input w-full text-sm resize-y"
                 disabled={isReplying}
               />
-              <ReplyHelpers key={key} autoDraft={!text.trim()} question={active.body || active.subject || ""} itemId={active.itemId} disabled={isReplying} onFill={(t) => setReplyText((prev) => ({ ...prev, [key]: t.slice(0, MAX_REPLY_LEN) }))} />
+              <ReplyHelpers key={key} autoDraft={!text.trim()} question={active.body || active.subject || ""} itemId={active.itemId} disabled={isReplying} onFill={(t, auto) => setReplyText((prev) => (auto && prev[key]?.trim() ? prev : { ...prev, [key]: t.slice(0, MAX_REPLY_LEN) }))} />
               <div className="flex items-center justify-between mt-2">
                 <span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{text.length}/{MAX_REPLY_LEN} · ⌘/Ctrl+Enter to send</span>
                 <button onClick={() => sendReply(active)} disabled={isReplying || !text.trim()} className="btn btn-primary text-sm px-4">
@@ -398,7 +398,7 @@ export default function MessagesPage() {
                       className="input w-full text-sm resize-none"
                       disabled={isReplying}
                     />
-                    <ReplyHelpers key={key} autoDraft={!text.trim()} question={q.body || q.subject || ""} itemId={q.itemId} disabled={isReplying} onFill={(t) => setReplyText((prev) => ({ ...prev, [key]: t.slice(0, MAX_REPLY_LEN) }))} />
+                    <ReplyHelpers key={key} autoDraft={!text.trim()} question={q.body || q.subject || ""} itemId={q.itemId} disabled={isReplying} onFill={(t, auto) => setReplyText((prev) => (auto && prev[key]?.trim() ? prev : { ...prev, [key]: t.slice(0, MAX_REPLY_LEN) }))} />
                     <div className="flex items-center justify-between mt-2">
                       <span className="text-[11px] text-[var(--text-tertiary)]">{text.length}/{MAX_REPLY_LEN}</span>
                       <div className="flex items-center gap-2">

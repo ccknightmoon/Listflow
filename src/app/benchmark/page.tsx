@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Download, Loader2, Play, Square } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { confirmAction } from "@/lib/confirm";
 import { aggregate, compareModelStats, modelStats, BENCH_FIELDS, type BenchmarkReport, type ItemScore, type ModelStats } from "@/lib/benchmark";
 import { COMPARE_MODELS } from "@/lib/ai-models";
 
@@ -43,6 +44,9 @@ export default function BenchmarkPage() {
   const cmp = compare && rowsB.length ? compareModelStats(rows, rowsB, modelA, compare) : null;
 
   async function run() {
+    // Each item is one AI call (two when comparing models): say so first.
+    const calls = n * (compare ? 2 : 1);
+    if (!(await confirmAction({ title: `Use up to ${calls} AI calls?`, message: `This runs the AI on ${n} of your listings${compare ? " with two models" : ""}. It counts toward this month's AI limit and costs a little. It never changes a listing.`, confirmLabel: "Run benchmark" }))) return;
     stop.current = false;
     setRunning(true);
     setRows([]);

@@ -6,6 +6,7 @@ import { envOn } from "@/lib/aging-server";
 import { isValidAdRate } from "@/lib/ebay-marketing";
 import { automationSwitches } from "@/lib/automation-status";
 import { parseSchedule, parseSchedulePatch, RECOMMENDED_HOURS } from "@/lib/automation-schedule";
+import { parseSpeedSettings } from "@/lib/speed-settings";
 
 export const runtime = "nodejs";
 
@@ -25,8 +26,9 @@ export async function GET() {
     supabase.from("app_settings").select(AUTO_COLS).eq("user_id", user.id).maybeSingle(),
     supabase.from("app_settings").select("learn_fixes_enabled").eq("user_id", user.id).maybeSingle(),
     supabase.from("app_settings").select("price_drops_enabled, price_drop_mode, price_drop_steps, promoted_enabled, promoted_ad_rate").eq("user_id", user.id).maybeSingle(),
-    supabase.from("app_settings").select("automation_schedule").eq("user_id", user.id).maybeSingle(),
+    supabase.from("app_settings").select("automation_schedule, automation_last_runs").eq("user_id", user.id).maybeSingle(),
   ]);
+  const paused = await supabase.from("app_settings").select("speed_settings").eq("user_id", user.id).maybeSingle();
   const ar = (aging.data ?? {}) as Record<string, unknown>;
   return NextResponse.json({
     autoOffers: auto.error ? null : settingsFromRow(auto.data as Record<string, unknown> | null),
@@ -37,6 +39,9 @@ export async function GET() {
     // When each automation runs (migration 059); null = not available yet.
     schedule: sched.error ? null : parseSchedule((sched.data as { automation_schedule?: unknown } | null)?.automation_schedule),
     recommendedHours: RECOMMENDED_HOURS,
+    // When each part last started / finished (claim markers, migration 060).
+    lastRuns: sched.error ? null : ((sched.data as { automation_last_runs?: Record<string, string> } | null)?.automation_last_runs ?? {}),
+    paused: !paused.error && parseSpeedSettings((paused.data as { speed_settings?: unknown } | null)?.speed_settings ?? null).automationsPaused,
     live: { drops: envOn("PRICE_DROPS_ENABLED"), sales: envOn("MARKDOWN_SALES_ENABLED"), promoted: envOn("PROMOTED_LISTINGS_ENABLED") },
     // On/off only, never the values.
     switches: automationSwitches().map(({ env, label, on }) => ({ env, label, on })),

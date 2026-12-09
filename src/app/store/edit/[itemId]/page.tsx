@@ -13,6 +13,7 @@ export default function EditListingPage({ params }: { params: Promise<{ itemId: 
   const { itemId } = use(params);
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -30,7 +31,7 @@ export default function EditListingPage({ params }: { params: Promise<{ itemId: 
     return () => {
       alive = false;
     };
-  }, [itemId, router]);
+  }, [itemId, router, attempt]);
 
   return (
     <main className="min-h-screen max-w-md mx-auto px-5 pt-6">
@@ -38,7 +39,10 @@ export default function EditListingPage({ params }: { params: Promise<{ itemId: 
         <ArrowLeft className="w-4 h-4" /> Listings
       </Link>
       {error ? (
-        <div className="card p-4 text-sm" role="alert">{error}</div>
+        <div className="card p-4 text-sm flex items-center gap-3" role="alert">
+          <span className="flex-1">{error}</span>
+          <button type="button" className="btn text-xs px-3 py-1.5" onClick={() => { setError(null); setAttempt((a) => a + 1); }}>Retry</button>
+        </div>
       ) : (
         <div className="flex items-center gap-2 text-sm" style={{ color: "var(--text-secondary)" }}>
           <Loader2 className="w-4 h-4 animate-spin" /> Opening listing {itemId} from eBay…

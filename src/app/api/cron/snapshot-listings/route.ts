@@ -16,6 +16,7 @@ import { runSmartRelist, smartRelistLive } from "@/lib/smart-relist-server";
 import { runBundleOffers, bundleOffersLive } from "@/lib/bundle-offers-server";
 import { pausedAutomationUsers } from "@/lib/speed-settings-server";
 import { maybeSendWeekly } from "@/lib/weekly-summary-server";
+import { runDailyDigest } from "@/lib/daily-digest-server";
 import { runSelfCheck } from "@/lib/self-check";
 import { logAppEvent, purgeOldEvents } from "@/lib/app-events";
 import { AUTOMATION_PARTS, duePartsDetailed, isOffReason, parseSchedule, type AutomationPart } from "@/lib/automation-schedule";
@@ -323,6 +324,14 @@ export async function GET(req: NextRequest) {
     },
   }).catch((e) => ({ ran: false, reason: (e as Error).message }));
 
+  // Daily email digest (Settings → Email alerts): each seller's chosen hour,
+  // once a day (claimed in the database). Skipped if this call is already
+  // near its time limit; logged so it isn't silent.
+  let digest: unknown = { skipped: "out of time" };
+  if (Date.now() - started < 45_000) {
+    digest = await runDailyDigest(supabase).catch((e) => ({ error: (e as Error).message }));
+  }
+
   const dueSummary = [...due].map(([userId, d]) => ({ userId, parts: d.map((x) => x.claim) }));
-  return NextResponse.json({ date: today, due: dueSummary, results, selfCheck, autoOffers, aging, relists, bundles, weekly, backup, ms: Date.now() - started });
+  return NextResponse.json({ date: today, due: dueSummary, results, selfCheck, autoOffers, aging, relists, bundles, weekly, backup, digest, ms: Date.now() - started });
 }

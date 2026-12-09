@@ -10,8 +10,10 @@ export interface JobsListResponse {
 }
 
 export async function fetchBatches(batchId?: string): Promise<JobsListResponse & { jobs?: JobRow[] }> {
+  // A failed request throws (the caller shows "Couldn't load" + Retry and
+  // keeps checking); only the server's own answer says "not switched on".
   const res = await fetch(batchId ? `/api/jobs?batchId=${batchId}` : "/api/jobs", { cache: "no-store" });
-  if (!res.ok) return { available: false, batches: [] };
+  if (!res.ok) throw new Error(res.status === 401 ? "You're signed out. Sign in again to see your batches." : "Couldn't load your batches right now.");
   return res.json();
 }
 

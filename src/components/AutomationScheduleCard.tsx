@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 import { AUTOMATION_PARTS, hourKey, hourLabel, type AutomationPart, type AutomationSchedule } from "@/lib/automation-schedule";
 
 const PART_TEXT: Record<AutomationPart, { title: string; why: string }> = {
-  morning: { title: "Price drops", why: "Early morning, so new prices are in place before shoppers wake up and before offers go out." },
+  morning: { title: "Morning jobs", why: "Price drops, smart relisting, the daily check with eBay and the weekly summary. Early morning, so new prices are in place before shoppers wake up and before offers go out." },
   offers: { title: "Offers to watchers", why: "Evening is when most people shop on their phones." },
   bundles: { title: "Bundle offers to recent buyers", why: "An hour after watcher offers, so buyers don't get both at once." },
 };
@@ -17,10 +17,23 @@ export function browserTimeZone(): string | null {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; }
 }
 
-export default function AutomationScheduleCard({ schedule, recommended, onChange }: {
+/** "Last ran: today 5:12 AM" from the start marker the hourly run writes. */
+export function lastRanText(lastRuns: Record<string, string> | null | undefined, part: AutomationPart, timeZone: string, now = Date.now()): string | null {
+  const at = Date.parse(lastRuns?.[`${part}At`] ?? "");
+  if (!Number.isFinite(at)) return null;
+  const day = (t: number) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(t));
+  const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(new Date(at));
+  const when = day(at) === day(now) ? "today" : day(at) === day(now - 86_400_000) ? "yesterday" : new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(new Date(at));
+  const date = lastRuns?.[part];
+  const unfinished = date && lastRuns?.[`${part}Done`] !== date ? " (didn't finish; it tries once more)" : "";
+  return `Last ran: ${when} ${time}${unfinished}`;
+}
+
+export default function AutomationScheduleCard({ schedule, recommended, onChange, lastRuns }: {
   schedule: (AutomationSchedule & { timeZoneSet: boolean }) | null | undefined;
   recommended: Record<AutomationPart, number>;
   onChange: (patch: Partial<AutomationSchedule>) => void;
+  lastRuns?: Record<string, string> | null;
 }) {
   // First visit: save this device's time zone so "5 AM" means the seller's 5 AM.
   const filled = useRef(false);
@@ -56,6 +69,7 @@ export default function AutomationScheduleCard({ schedule, recommended, onChange
               <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
                 {h === rec ? <><span className="font-medium" style={{ color: "var(--success)" }}>Recommended.</span> {PART_TEXT[p].why}</> : <>Recommended: {hourLabel(rec)}. {PART_TEXT[p].why}</>}
               </p>
+              {lastRanText(lastRuns, p, schedule.timeZone) && <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>{lastRanText(lastRuns, p, schedule.timeZone)}</p>}
             </div>
           );
         })}

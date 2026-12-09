@@ -365,8 +365,20 @@ export default function SalesPage() {
     if (ids.length === 0) return;
     let cancelled = false;
     apiFetch<{ thumbnails?: Record<string, string | null> }>(`/api/ebay/sales/thumbnails?ids=${ids.join(",")}`)
-      .then((r) => { if (!cancelled) setThumbs((prev) => ({ ...prev, ...(r.thumbnails ?? {}) })); })
-      .catch(() => {});
+      .then((r) => {
+        if (cancelled) return;
+        // Record every id asked about (null = no photo), so an item eBay has
+        // no photo for isn't asked for again and again (review item 20).
+        const got: Record<string, string | null> = {};
+        for (const id of ids) got[id] = r.thumbnails?.[id] ?? null;
+        setThumbs((prev) => ({ ...prev, ...got }));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        const got: Record<string, string | null> = {};
+        for (const id of ids) got[id] = null;
+        setThumbs((prev) => ({ ...prev, ...got }));
+      });
     return () => { cancelled = true; };
   }, [visibleSales, thumbs]);
 

@@ -55,7 +55,7 @@ export default function SaleAlertsSettings() {
       <div className="flex-1">
         <p className="text-sm font-medium">&ldquo;Sold!&rdquo; alerts on this device</p>
         <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>A phone notification when something sells, so you can ship the same day.</p>
-        {cfg && !cfg.configured && <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>Not set up on the server yet (VAPID keys).</p>}
+        {cfg && !cfg.configured && <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>Not switched on for the app yet, so no notifications are sent.</p>}
         {cfg && cfg.configured && !cfg.available && <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>Not available yet.</p>}
         {!supported && <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>This browser can&apos;t show alerts. On iPhone, add Listflow to the Home Screen first.</p>}
         {msg && <p className="text-[11px] mt-1" role="status">{msg}</p>}
