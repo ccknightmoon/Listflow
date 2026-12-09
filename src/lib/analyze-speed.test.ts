@@ -21,7 +21,7 @@ describe("speed plan P1-3: faster AI path", () => {
   it("a failing loader means no rules / no history, never a failed analysis", async () => {
     clearAnalyzeContext();
     const ctx = await loadAnalyzeContext({} as never, "u3", 0, { rules: async () => { throw new Error("x"); }, history: async () => { throw new Error("y"); } } as never);
-    expect(ctx).toEqual({ rules: [], history: null });
+    expect(ctx).toEqual({ rules: [], history: null, titleHints: "" });
   });
   it("tag finder on by default (labels can be in any photo); AI_TAG_FINDER=0 skips it", () => {
     expect(tagFinderOn({})).toBe(true);

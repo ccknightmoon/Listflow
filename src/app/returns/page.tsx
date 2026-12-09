@@ -33,9 +33,11 @@ export default function ReturnsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  async function load() {
-    setLoading(true);
-    setError(null);
+  async function load(initial = false) {
+    if (!initial) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const d = await apiFetch<{ returns?: OpenReturn[]; error?: string }>("/api/ebay/returns");
       if (d.error) setError(d.error);
@@ -46,7 +48,7 @@ export default function ReturnsPage() {
       setLoading(false);
     }
   }
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(true); }, []);
 
   const waiting = (rows ?? []).filter((r) => r.sellerAction);
   return (

@@ -1242,6 +1242,7 @@ export default function ListingsView() {
         </div>
       )}
       <SoldElsewhereSheet
+        key={soldElsewhere?.listingId ?? "none"}
         item={soldElsewhere}
         onClose={() => setSoldElsewhere(null)}
         onDone={(id) => {

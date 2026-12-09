@@ -35,7 +35,7 @@ describe("HaulsPanel", () => {
   it("maps sales with real fee or estimate", () => {
     const base = { key: "k", title: "t", qty: 1, shippingPaid: 0, taxPaid: 0, soldAt: "2026-11-01", listedAt: null, ebayCategory: null, storeCategoryName: null, itemType: null, costBasis: null };
     const r = salesToHaulSales([{ ...base, listingId: "1", itemTotal: 100, actualFee: 12 }, { ...base, listingId: "2", itemTotal: 100, actualFee: null }], 10);
-    expect(r[0]).toEqual({ listingId: "1", itemTotal: 100, fee: 12 });
+    expect(r[0]).toEqual({ listingId: "1", itemTotal: 100, fee: 12, soldAt: "2026-11-01", category: "Other" });
     expect(r[1].fee).toBeGreaterThan(0);
   });
 });

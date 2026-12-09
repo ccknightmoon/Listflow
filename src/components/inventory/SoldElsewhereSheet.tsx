@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import Sheet from "@/components/Sheet";
 import { apiFetch } from "@/lib/api";
@@ -18,9 +18,7 @@ export default function SoldElsewhereSheet({ item, onClose, onDone }: { item: So
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (item) { setPlace(null); setPrice(""); setError(null); }
-  }, [item]);
+  // Fresh state for each item: the parent remounts this sheet (key = listing id).
 
   async function save() {
     if (!item || !place || busy) return;

@@ -28,7 +28,6 @@ import {
   DollarSign,
   Mail,
   Images,
-  HardDrive,
   Package,
   Activity,
   ChevronRight,
@@ -130,7 +129,7 @@ export default function SettingsPage() {
     window.scrollTo(0, 0);
   }
 
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // Store description footer — appended automatically to every listing's
