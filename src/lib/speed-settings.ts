@@ -18,6 +18,8 @@ export interface SpeedSettings {
   defaultCosts: Record<string, number>;
   /** One switch that stops every eBay-writing automation (offers, price drops, relists, bundles, auto-list, bulk floor). */
   automationsPaused: boolean;
+  /** Vacation mode: the day the seller is back (YYYY-MM-DD, their time zone). While set, automations are paused; the hourly cron switches them back on that day. */
+  vacationUntil: string | null;
   /** Speed plan P3-2: per item type (tee, polo, jacket…), what is always the same. */
   templates: Record<string, ItemTemplate>;
 }
@@ -39,8 +41,21 @@ export const SPEED_DEFAULTS: SpeedSettings = {
   autoListReady: false,
   defaultCosts: {},
   automationsPaused: false,
+  vacationUntil: null,
   templates: {},
 };
+
+/** Longest vacation Listflow will hold automations for. */
+export const VACATION_MAX_DAYS = 60;
+
+export function isVacationDate(v: unknown): v is string {
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T12:00:00Z`));
+}
+
+/** The seller's return day has come (localDate = today in their time zone, YYYY-MM-DD). */
+export function vacationOver(s: Pick<SpeedSettings, "vacationUntil">, localDate: string): boolean {
+  return !!s.vacationUntil && localDate >= s.vacationUntil;
+}
 
 /** Undo window before an auto-listed item goes live. Not configurable (guardrail). */
 export const AUTO_LIST_DELAY_MS = 10 * 60_000;
@@ -78,6 +93,7 @@ export function parseSpeedSettings(raw: unknown): SpeedSettings {
     autoListReady: o.autoListReady === true,
     defaultCosts: parseCosts(o.defaultCosts),
     automationsPaused: o.automationsPaused === true,
+    vacationUntil: isVacationDate(o.vacationUntil) ? o.vacationUntil : null,
     templates: parseTemplates(o.templates),
   };
 }
@@ -107,6 +123,19 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
   if ("automationsPaused" in b) {
     if (typeof b.automationsPaused !== "boolean") return { error: "automationsPaused must be true or false." };
     values.automationsPaused = b.automationsPaused;
+    // Turning the pause off by hand ends a vacation too.
+    if (b.automationsPaused === false && !("vacationUntil" in b)) values.vacationUntil = null;
+  }
+  if ("vacationUntil" in b) {
+    if (b.vacationUntil === null) values.vacationUntil = null;
+    else {
+      if (!isVacationDate(b.vacationUntil)) return { error: "Pick the day you're back." };
+      const days = (Date.parse(`${b.vacationUntil}T12:00:00Z`) - Date.now()) / 86_400_000;
+      if (days < 0) return { error: "Pick a day after today." };
+      if (days > VACATION_MAX_DAYS + 1) return { error: `Vacation mode can run up to ${VACATION_MAX_DAYS} days.` };
+      values.vacationUntil = b.vacationUntil;
+      values.automationsPaused = true;
+    }
   }
   if ("templates" in b) {
     if (!b.templates || typeof b.templates !== "object" || Array.isArray(b.templates)) return { error: "Templates must be a list of item type → template." };
