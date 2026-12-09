@@ -63,7 +63,7 @@ function Skeleton({ widths }: { widths: string[] }) {
   );
 }
 
-/** Where the text lands: eBay · Description → intro (highlighted) → item details → shipping & returns. */
+/** Where the text lands: eBay · Description → item details → shipping & returns → intro. */
 export function EbayDescriptionMock({ highlight, dimmed, onPreview }: { highlight: "intro" | "shipping"; dimmed?: boolean; onPreview?: () => void }) {
   const block = (key: "intro" | "details" | "shipping", label: string, widths: string[]) => {
     const on = key === highlight;
@@ -92,9 +92,9 @@ export function EbayDescriptionMock({ highlight, dimmed, onPreview }: { highligh
         )}
       </div>
       <div className="flex flex-col gap-1.5">
-        {block("intro", "Your store intro", ["85%", "70%", "55%"])}
         {block("details", "Item details & measurements", ["90%", "60%"])}
         {block("shipping", "Shipping & returns", ["65%"])}
+        {block("intro", "Your store intro", ["85%", "70%", "55%"])}
       </div>
     </div>
   );

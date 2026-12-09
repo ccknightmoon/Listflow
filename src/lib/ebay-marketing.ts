@@ -91,3 +91,47 @@ export async function addAds(campaignId: string, listingIds: string[], adRate: n
   const responses = (data as { responses?: Array<{ statusCode?: number }> }).responses ?? [];
   return { added: responses.filter((r) => (r.statusCode ?? 0) < 300).length };
 }
+
+// ---- Volume pricing (review item 21) --------------------------------------
+// eBay's own "Buy 2, save X%" multi-buy discount, store-wide
+// (item_promotion, VOLUME_DISCOUNT, INVENTORY_ANY). Replaces messaging past
+// buyers (eBay's rules forbid unsolicited sales messages); buyers see a
+// badge on every listing. Shape per eBay's "Volume pricing discounts" guide:
+// tier 1 = qty 1 at 0%, then qty 2 and 3 (optionally 4), each deeper.
+export const VOLUME_DISCOUNT_NAME = "Listflow - buy more, save";
+export const VOLUME_DISCOUNT_DAYS = 90;
+export const RECOMMENDED_VOLUME_TIERS = [10, 15] as const;
+
+/** Tiers for qty 2, 3 (and optionally 4): each 5-80% and deeper than the last. */
+export function validVolumeTiers(t: unknown): t is number[] {
+  if (!Array.isArray(t) || t.length < 2 || t.length > 3) return false;
+  let prev = 0;
+  for (const x of t) {
+    if (typeof x !== "number" || !Number.isInteger(x) || x < 5 || x > 80 || x <= prev) return false;
+    prev = x;
+  }
+  return true;
+}
+
+export function buildVolumeDiscount(tiers: number[], start: Date, days = VOLUME_DISCOUNT_DAYS) {
+  const end = new Date(start.getTime() + days * 86_400_000);
+  return {
+    name: VOLUME_DISCOUNT_NAME,
+    startDate: start.toISOString(),
+    endDate: end.toISOString(),
+    marketplaceId: "EBAY_US",
+    promotionStatus: "SCHEDULED",
+    promotionType: "VOLUME_DISCOUNT",
+    applyDiscountToSingleItemOnly: false,
+    inventoryCriterion: { inventoryCriterionType: "INVENTORY_ANY" },
+    discountRules: [
+      { discountSpecification: { minQuantity: 1 }, discountBenefit: { percentageOffOrder: "0" }, ruleOrder: 1 },
+      ...tiers.map((p, i) => ({ discountSpecification: { minQuantity: i + 2 }, discountBenefit: { percentageOffOrder: String(p) }, ruleOrder: i + 2 })),
+    ],
+  };
+}
+
+export async function createVolumeDiscount(body: ReturnType<typeof buildVolumeDiscount>): Promise<{ ok: boolean; error?: string }> {
+  const { status, data } = await inventoryRequest("POST", "/sell/marketing/v1/item_promotion", body, MARKET);
+  return status < 300 ? { ok: true } : { ok: false, error: errorOf(data, status) };
+}

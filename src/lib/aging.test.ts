@@ -71,3 +71,16 @@ describe("aging board", () => {
     expect(stuckHint(40, 2000, 3)).toBeNull();
   });
 });
+
+describe("seasonal hold and watcher order (review items 29, 30)", () => {
+  it("holds coats and jackets at full price October to December only", async () => {
+    const { inSeasonHold } = await import("./aging");
+    expect(inSeasonHold("Vintage M-65 Field Jacket Olive", Date.parse("2026-12-09T00:00:00Z"))).toBe(true);
+    expect(inSeasonHold("Vintage M-65 Field Jacket Olive", Date.parse("2027-01-05T00:00:00Z"))).toBe(false);
+    expect(inSeasonHold("Dave Matthews Band Tee", Date.parse("2026-12-09T00:00:00Z"))).toBe(false);
+  });
+  it("same age: watched items drop first", () => {
+    const p = planPriceDrops(on, [item({ listingId: "cold", watchCount: 0 }), item({ listingId: "hot", watchCount: 4 })], new Map(), NOW);
+    expect(p.drops.map((d) => d.listingId)).toEqual(["hot", "cold"]);
+  });
+});

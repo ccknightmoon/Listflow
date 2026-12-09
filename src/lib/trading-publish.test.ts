@@ -265,12 +265,14 @@ describe("store intro on publish / verify / revise", () => {
   const descPrefs = { storeIntro: INTRO, measurementsSeePhotos: false };
   const firstText = (html: string) => html.replace(/<!--[\s\S]*?-->/g, "").replace(/<br>/g, "\n").replace(/<\/p>/g, "\n").replace(/<[^>]+>/g, "").trimStart();
 
-  it("Verify and Add both send the intro at the very top of the Description", async () => {
+  it("Verify and Add both send the intro once, at the bottom of the Description", async () => {
     const calls: Array<[string, TradingItemInput]> = [];
     const call = vi.fn(async (c: string, item: TradingItemInput) => { calls.push([c, item]); return c === "AddFixedPriceItem" ? ok("256000000021") : ok(); });
     await publishDraftTrading(args({ descPrefs }), call as never);
     for (const [, item] of calls) {
-      expect(firstText(item.descriptionHtml).startsWith(INTRO)).toBe(true);
+      expect(firstText(item.descriptionHtml).startsWith("Welcome")).toBe(false);
+      expect(firstText(item.descriptionHtml)).toContain("Explore unique second-hand treasures with detailed photos!");
+      expect(item.descriptionHtml).not.toMatch(/just as seen in the pictures/i);
       expect(item.descriptionHtml.split("class=\"lf-store-intro\"").length).toBe(2);
     }
   });
@@ -279,7 +281,7 @@ describe("store intro on publish / verify / revise", () => {
     const call = vi.fn(async (c: string, item: TradingItemInput) => { void c; void item; return ok(); });
     await reviseDraftListing({ ...draft, ebay_listing_id: "256000000022" } as never, { categoryId: "155183", sku: "1001", storeFooter: null, descPrefs }, call as never);
     const first = (call.mock.calls[0] as unknown as [string, TradingItemInput])[1].descriptionHtml;
-    expect(firstText(first).startsWith("Welcome to our store :)!")).toBe(true);
+    expect(firstText(first)).toContain("Welcome to our store :)!");
     call.mockClear();
     await reviseDraftListing({ ...draft, description: first, ebay_listing_id: "256000000022" } as never, { categoryId: "155183", sku: "1001", storeFooter: null, descPrefs }, call as never);
     const again = (call.mock.calls[0] as unknown as [string, TradingItemInput])[1].descriptionHtml;

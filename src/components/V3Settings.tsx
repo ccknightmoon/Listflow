@@ -198,7 +198,7 @@ export function BundleOffersView({ enabled, percentOff, onEnabled, onPercent, pr
     <div>
       <Row
         title="Bundle offers to recent buyers"
-        sub="Once per buyer (at most every 30 days), a friendly eBay message suggesting up to 3 of your live items like what they bought, at a bundle price via eBay's “Request total”. Never below each item's offer floor or cost; items with neither are left out. Runs once a day at the bundle time in “When automations run”. Off by default."
+        sub="Once per buyer (at most every 30 days), a friendly eBay message suggesting up to 3 of your live items like what they bought, at a bundle price via eBay's “Request total”. Never below each item's offer floor or cost; items with neither are left out. Runs once a day at the bundle time in “When automations run”. Off by default. Careful: eBay's rules don't allow unsolicited sales messages and buyers can report them, so the multi-buy discount above is the safer way."
         checked={enabled}
         onChange={onEnabled}
       />

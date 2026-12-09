@@ -26,6 +26,8 @@ export const DEFAULT_STEPS: LadderStep[] = [{ days: 30, percent: 10 }, { days: 4
 export const MAX_DROPS_PER_RUN = 25;
 /** Days between two drops on the same item. */
 export const STEP_GAP_DAYS = 14;
+/** In "mixed" mode, steps from this age go out as an eBay sale. */
+export const SALE_FROM_DAYS = 90;
 
 /** Default floor for items with no floor and no cost: % of the base price. null = off. */
 export function defaultFloorFor(basePrice: number, pct: DefaultFloorPct | null): number | null {
@@ -38,7 +40,8 @@ export const RECOMMENDED_DEFAULT_FLOOR: DefaultFloorPct = { under50: 70, over50:
 
 export interface AgingSettings {
   enabled: boolean;
-  mode: "price" | "sale";
+  /** mixed = quiet drops under SALE_FROM_DAYS, an eBay sale from then (review item 24). */
+  mode: "price" | "sale" | "mixed";
   steps: LadderStep[];
   /** Floor for items with no floor/cost (null = skip them). */
   defaultFloor?: DefaultFloorPct | null;
@@ -73,7 +76,7 @@ export function agingSettingsFromRow(r: Record<string, unknown> | null | undefin
   if (!r) return { ...AGING_DEFAULTS };
   return {
     enabled: r.price_drops_enabled === true,
-    mode: r.price_drop_mode === "sale" ? "sale" : "price",
+    mode: r.price_drop_mode === "sale" ? "sale" : r.price_drop_mode === "mixed" ? "mixed" : "price",
     steps: parseSteps(r.price_drop_steps) ?? DEFAULT_STEPS,
     defaultFloor: parseDefaultFloor(r.automation_default_floor),
   };
@@ -100,7 +103,18 @@ export interface PastDrop {
   at?: string | null;
 }
 
-export type DropSkip = "too_new" | "step_done" | "too_soon" | "no_price" | "no_floor_or_cost" | "at_floor";
+export type DropSkip = "too_new" | "step_done" | "too_soon" | "no_price" | "no_floor_or_cost" | "at_floor" | "in_season";
+
+/**
+ * Seasonal (review item 29): coats and jackets sell best in late fall and
+ * winter, so they're held at full price October to December and drop
+ * again from January.
+ */
+const OUTERWEAR = /\b(jacket|coat|parka|puffer|anorak|peacoat|overcoat|windbreaker|bomber|trench)s?\b/i;
+export function inSeasonHold(title: string, now: number): boolean {
+  const m = new Date(now).getUTCMonth(); // 0 = Jan
+  return m >= 9 && OUTERWEAR.test(title);
+}
 
 /** History that really happened: drops a pending row never got to eBay are left out. */
 export function appliedHistory(history: PastDrop[], currentPrice: number | null): PastDrop[] {
@@ -154,8 +168,11 @@ export function planPriceDrops(
   const skipped: Array<{ listingId: string; title: string; reason: DropSkip }> = [];
   if (!settings.enabled) return { drops, skipped };
   const steps = [...settings.steps].sort((a, b) => a.days - b.days);
-  // Oldest first, so the 25-a-day cap goes to the stalest stock.
-  const ordered = [...items].sort((a, b) => (ageDays(b.listedAt, now) ?? -1) - (ageDays(a.listedAt, now) ?? -1));
+  // Oldest first, so the daily cap goes to the stalest stock; among items of
+  // the same age, ones people are watching first (interest but no sale =
+  // a price problem, review item 30).
+  const ordered = [...items].sort((a, b) =>
+    ((ageDays(b.listedAt, now) ?? -1) - (ageDays(a.listedAt, now) ?? -1)) || ((b.watchCount ?? 0) - (a.watchCount ?? 0)));
   for (const it of ordered) {
     const skip = (reason: DropSkip) => skipped.push({ listingId: it.listingId, title: it.title, reason });
     const age = ageDays(it.listedAt, now);
@@ -168,6 +185,7 @@ export function planPriceDrops(
     const lastAt = history.reduce((m, h) => Math.max(m, h.at ? Date.parse(h.at) || 0 : 0), 0);
     if (lastAt && now - lastAt < STEP_GAP_DAYS * 86_400_000) { skip("too_soon"); continue; }
     if (it.price == null || !Number.isFinite(it.price) || it.price <= MIN_PRICE) { skip("no_price"); continue; }
+    if (inSeasonHold(it.title, now)) { skip("in_season"); continue; }
     const base = history.length ? history[0].basePrice : it.price;
     const hasFloor = typeof it.floor === "number" && it.floor > 0;
     const hasCost = typeof it.cost === "number" && it.cost > 0;
@@ -192,6 +210,7 @@ export const DROP_SKIP_LABELS: Record<DropSkip, string> = {
   no_price: "No price",
   no_floor_or_cost: "Needs a floor or cost first",
   at_floor: "Already at its floor/cost",
+  in_season: "Coat/jacket season: full price until January",
 };
 
 // ---------------------------------------------------------------- board

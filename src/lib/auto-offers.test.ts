@@ -79,3 +79,18 @@ describe("auto offers planner", () => {
     expect(autoOffersLive({ AUTO_OFFERS_ENABLED: "1" })).toBe(true);
   });
 });
+
+describe("offer step-up (review item 23)", () => {
+  it("a second offer a week later goes 5% deeper, never past the floor", async () => {
+    const { planAutoOffers } = await import("./auto-offers");
+    const now = Date.parse("2026-12-09T00:00:00Z");
+    const s = { enabled: true, percent: 10, minDays: 0, allItems: true, repeatDays: 7 };
+    const c = { listingId: "1", draftId: "d", title: "Tee", price: 40, floor: 20, cost: null, optIn: true, listedAt: "2026-10-01T00:00:00Z" };
+    const first = planAutoOffers(s, [c], new Set(["1"]), new Map(), now);
+    expect(first.send[0].discountPercent).toBe(10);
+    const again = planAutoOffers(s, [c], new Set(["1"]), new Map([["1", "2026-12-01T00:00:00Z"]]), now, new Map([["1", 10]]));
+    expect(again.send[0].discountPercent).toBe(15);
+    const floored = planAutoOffers(s, [{ ...c, floor: 35 }], new Set(["1"]), new Map([["1", "2026-12-01T00:00:00Z"]]), now, new Map([["1", 10]]));
+    expect(floored.send[0].offerPrice).toBeGreaterThan(35);
+  });
+});

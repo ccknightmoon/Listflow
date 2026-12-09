@@ -1,7 +1,9 @@
 // Store intro (Settings → "Store intro (added to every listing)").
 //
-// A short welcome paragraph the seller writes once. It's added to the TOP of
-// every listing description at publish time (Trading add + verify, "Update on
+// A short welcome paragraph the seller writes once. It's added to the BOTTOM
+// of every listing description (moved from the top Dec 9, 2026, review item
+// 27: seven lines of welcome text pushed measurements and flaws below what
+// phones and Google show) at publish time (Trading add + verify, "Update on
 // eBay" revise, and the Inventory fallback) -- never written into
 // drafts.description, so review cards stay clean and the intro always matches
 // what's saved in Settings right now.
@@ -27,7 +29,6 @@ export const STORE_INTRO_DEFAULT = [
   "Don't miss other great deals!",
   "Grab yours now and return for more!",
   "",
-  "Item Condition: Just as seen in the pictures!",
   "See photos for details and measurements for accurate fit.",
 ].join("\n");
 
@@ -71,10 +72,19 @@ const OPEN_MARK = "<!--lf-store-intro-->";
 const CLOSE_MARK = "<!--/lf-store-intro-->";
 
 /** The marked block that goes at the top of the description. */
+/**
+ * Lines that are a weak defence in a dispute ("as seen in the pictures"
+ * doesn't describe condition), left out of the intro (review item 27).
+ */
+const WEAK_CONDITION_LINE = /^\s*item\s+condition\s*:\s*just\s+as\s+seen\s+in\s+the\s+pictures!?\s*$/i;
+export function withoutWeakLines(text: string): string {
+  return text.replace(/\r\n?/g, "\n").split("\n").filter((l) => !WEAK_CONDITION_LINE.test(l)).join("\n");
+}
+
 export function storeIntroBlock(text: string): string {
-  const body = introTextToHtml(text);
+  const body = introTextToHtml(withoutWeakLines(text));
   if (!body) return "";
-  return `${OPEN_MARK}<div class="lf-store-intro" data-lf="store-intro" style="margin:0 0 14px;padding:10px 12px;background:#f6f6f6;border-radius:6px;font-size:15px;line-height:1.5">${body}</div>${CLOSE_MARK}`;
+  return `${OPEN_MARK}<div class="lf-store-intro" data-lf="store-intro" style="margin:14px 0 0;padding:10px 12px;background:#f6f6f6;border-radius:6px;font-size:15px;line-height:1.5">${body}</div>${CLOSE_MARK}`;
 }
 
 // Our block never contains a nested <div>, so the first </div> closes it.
@@ -121,11 +131,11 @@ export function removeIntroFromPlainText(desc: string | null | undefined, intro:
 }
 
 /**
- * Puts the intro at the top of a listing description (idempotent).
- * - Listflow template (`<div style="font-family:Arial…">`): inside the
- *   wrapper, before the title, so it shares the same font/width.
- * - Anything else (an eBay-made description): the block is put first; the
- *   seller's own HTML after it is untouched.
+ * Puts the intro at the bottom of a listing description (idempotent).
+ * - Listflow template (`<div style="font-family:Arial…">…</div>`): inside the
+ *   wrapper, at its end, so it shares the same font/width.
+ * - Anything else (an eBay-made description): the block goes last; the
+ *   seller's own HTML before it is untouched.
  * - intro null/empty: any previously inserted block is removed.
  */
 export function applyStoreIntro(html: string, intro: string | null): string {
@@ -136,11 +146,14 @@ export function applyStoreIntro(html: string, intro: string | null): string {
   if (!block) return clean;
   // Already there without our markers (hand-pasted, or eBay dropped them).
   if (containsIntroText(clean, text)) return clean;
-  const template = clean.match(/^\s*<div style="font-family:Arial[^>]*>/);
-  if (template) return template[0] + block + clean.slice(template[0].length);
-  // Any other HTML (an eBay-made description): the block goes first, so the
-  // intro is the very top of eBay's Description on every listing.
-  return block + clean;
+  const template = /^\s*<div style="font-family:Arial[^>]*>/.test(clean) && /<\/div>\s*$/.test(clean);
+  if (template) {
+    const end = clean.lastIndexOf("</div>");
+    return clean.slice(0, end) + block + clean.slice(end);
+  }
+  // Any other HTML (an eBay-made description): the block goes last, after
+  // the item's own details.
+  return clean + block;
 }
 
 // Any of our measurement headers ("Measurements", "(taken flat)", "(taken flat, approximate)") + its list.

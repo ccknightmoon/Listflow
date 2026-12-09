@@ -30,6 +30,10 @@ export default function RefreshListingsBulk() {
   const [items, setItems] = useState<BulkItem[]>([]);
   const [date, setDate] = useState(""); // "" = default cutoff
   const [withImports, setWithImports] = useState(false);
+  // Review item 26: just fill missing item specifics (Vintage, Decade...),
+  // nothing else ticked, and skip photo proposals (lighter, faster).
+  const [specificsOnly, setSpecificsOnly] = useState(false);
+  const specificsOnlyRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,9 +51,9 @@ export default function RefreshListingsBulk() {
     try {
       const r = await fetchRefreshPlan(id).catch((e: Error) => ({ error: e.message, plan: undefined }));
       if (!r.plan) { patch(id, { status: "plan-error", message: r.error ?? "Couldn't prepare it." }); return; }
-      const ph = imported ? null : await proposePhotos(r.plan.photoUrls, (u) => enhancePhoto(u, { fix: true })).catch(() => null);
+      const ph = imported || specificsOnlyRef.current ? null : await proposePhotos(r.plan.photoUrls, (u) => enhancePhoto(u, { fix: true })).catch(() => null);
       const plan = ph ? { ...r.plan, changes: [...r.plan.changes, photoChange(ph)] } : r.plan;
-      patch(id, { plan, photos: ph, ticks: [...defaultTicks(plan.changes)], title2: plan.proposal.title, status: plan.changes.length ? "ready" : "nothing", message: plan.changes.length ? undefined : "Already up to date." });
+      patch(id, { plan, photos: ph, ticks: [...defaultTicks(plan.changes)].filter((k) => !specificsOnlyRef.current || k === "specifics"), title2: plan.proposal.title, status: plan.changes.length ? "ready" : "nothing", message: plan.changes.length ? undefined : "Already up to date." });
     } finally {
       planning.current.delete(id);
     }
@@ -169,6 +173,10 @@ export default function RefreshListingsBulk() {
           <label className="flex items-center gap-1">
             <input type="checkbox" checked={withImports} disabled={running} onChange={(e) => { setWithImports(e.target.checked); void load(date, e.target.checked); }} />
             Include items imported from the eBay app (tick each one you want)
+          </label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={specificsOnly} disabled={running} onChange={(e) => { setSpecificsOnly(e.target.checked); specificsOnlyRef.current = e.target.checked; void load(date, withImports); }} />
+            Only update item specifics (fills missing ones like Vintage and Decade, so buyers&apos; filters find them; you see every change first)
           </label>
         </div>
         {loading && <p className="text-sm flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</p>}

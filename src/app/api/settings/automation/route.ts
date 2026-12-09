@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { autoOffersLive, settingsFromRow } from "@/lib/auto-offers";
-import { agingSettingsFromRow, parseSteps } from "@/lib/aging";
+import { agingSettingsFromRow, parseDefaultFloor, parseSteps } from "@/lib/aging";
 import { envOn } from "@/lib/aging-server";
 import { isValidAdRate } from "@/lib/ebay-marketing";
 import { automationSwitches } from "@/lib/automation-status";
@@ -28,7 +28,12 @@ export async function GET() {
     supabase.from("app_settings").select("price_drops_enabled, price_drop_mode, price_drop_steps, promoted_enabled, promoted_ad_rate").eq("user_id", user.id).maybeSingle(),
     supabase.from("app_settings").select("automation_schedule, automation_last_runs").eq("user_id", user.id).maybeSingle(),
   ]);
-  const paused = await supabase.from("app_settings").select("speed_settings").eq("user_id", user.id).maybeSingle();
+  const [paused, floorRow, noFloor] = await Promise.all([
+    supabase.from("app_settings").select("speed_settings").eq("user_id", user.id).maybeSingle(),
+    supabase.from("app_settings").select("automation_default_floor").eq("user_id", user.id).maybeSingle(),
+    // Live items with no Best Offer floor and no cost (review item 4).
+    supabase.from("drafts").select("id", { count: "exact", head: true }).eq("user_id", user.id).not("ebay_listing_id", "is", null).is("best_offer_floor", null).is("cost_basis", null).is("sold_at", null),
+  ]);
   const ar = (aging.data ?? {}) as Record<string, unknown>;
   return NextResponse.json({
     autoOffers: auto.error ? null : settingsFromRow(auto.data as Record<string, unknown> | null),
@@ -41,6 +46,9 @@ export async function GET() {
     recommendedHours: RECOMMENDED_HOURS,
     // When each part last started / finished (claim markers, migration 060).
     lastRuns: sched.error ? null : ((sched.data as { automation_last_runs?: Record<string, string> } | null)?.automation_last_runs ?? {}),
+    // Safe floor for items with no floor and no cost (migration 060); null = off.
+    defaultFloor: floorRow.error ? undefined : parseDefaultFloor((floorRow.data as { automation_default_floor?: unknown } | null)?.automation_default_floor),
+    noFloorCount: noFloor.error ? null : noFloor.count ?? 0,
     paused: !paused.error && parseSpeedSettings((paused.data as { speed_settings?: unknown } | null)?.speed_settings ?? null).automationsPaused,
     live: { drops: envOn("PRICE_DROPS_ENABLED"), sales: envOn("MARKDOWN_SALES_ENABLED"), promoted: envOn("PROMOTED_LISTINGS_ENABLED") },
     // On/off only, never the values.
@@ -75,13 +83,21 @@ export async function PATCH(req: NextRequest) {
   const g = body.aging as Record<string, unknown> | undefined;
   if (g && typeof g === "object") {
     if (g.enabled !== undefined) { if (typeof g.enabled !== "boolean") return bad("aging.enabled"); patch.price_drops_enabled = g.enabled; }
-    if (g.mode !== undefined) { if (g.mode !== "price" && g.mode !== "sale") return bad("aging.mode"); patch.price_drop_mode = g.mode; }
+    if (g.mode !== undefined) { if (g.mode !== "price" && g.mode !== "sale" && g.mode !== "mixed") return bad("aging.mode"); patch.price_drop_mode = g.mode; }
     if (g.steps !== undefined) { const st = parseSteps(g.steps); if (!st) return bad("ladder (1–5 steps, days 7–365 and % 5–50, both going up)"); patch.price_drop_steps = st; }
   }
   const pr = body.promoted as Record<string, unknown> | undefined;
   if (pr && typeof pr === "object") {
     if (pr.enabled !== undefined) { if (typeof pr.enabled !== "boolean") return bad("promoted.enabled"); patch.promoted_enabled = pr.enabled; }
     if (pr.adRate !== undefined) { if (!isValidAdRate(pr.adRate)) return bad("ad rate (2–20%)"); patch.promoted_ad_rate = pr.adRate; }
+  }
+  if (body.defaultFloor !== undefined) {
+    const df = body.defaultFloor as unknown;
+    const ok = (x: unknown) => typeof x === "number" && Number.isInteger(x) && x >= 50 && x <= 95;
+    if (df === false || df === null) patch.automation_default_floor = { enabled: false };
+    else if (df && typeof df === "object" && ok((df as Record<string, unknown>).under50) && ok((df as Record<string, unknown>).over50)) {
+      patch.automation_default_floor = { under50: (df as Record<string, number>).under50, over50: (df as Record<string, number>).over50 };
+    } else return bad("defaultFloor (false, or under50/over50 between 50 and 95)");
   }
   if (body.schedule !== undefined) {
     const sp = parseSchedulePatch(body.schedule);

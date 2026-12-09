@@ -99,9 +99,10 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
     }
 
     const lastSent = new Map<string, string>();
+    const lastPercent = new Map<string, number>();
     const { data: log, error: logErr } = await deps.db
       .from("auto_offer_log")
-      .select("ebay_listing_id, created_at")
+      .select("ebay_listing_id, created_at, discount_percent")
       .eq("user_id", userId)
       .in("status", ["sent", "pending"])
       .gte("created_at", new Date(now - 90 * 86_400_000).toISOString())
@@ -109,7 +110,13 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
       .limit(5000);
     // Without the history an item could get a second offer: don't send.
     if (logErr && opts.send) return { available: true, live, settings, reason: `Couldn't read past offers (${logErr.message}); nothing sent.`, sent: 0, failed: 0 };
-    for (const l of log ?? []) if (!lastSent.has(String(l.ebay_listing_id))) lastSent.set(String(l.ebay_listing_id), String(l.created_at));
+    for (const l of log ?? []) {
+      const id = String(l.ebay_listing_id);
+      if (lastSent.has(id)) continue;
+      lastSent.set(id, String(l.created_at));
+      const pct = Number((l as { discount_percent?: unknown }).discount_percent);
+      if (Number.isFinite(pct)) lastPercent.set(id, pct);
+    }
 
     // Items whose price the drop ladder lowered in the last day: their
     // watchers already get eBay's price-drop notice, so the offer waits.
@@ -139,7 +146,7 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
         priceDroppedAt: droppedAt.get(a.listingId) ?? null,
       };
     });
-    const plan = planAutoOffers(settings, candidates, eligible, lastSent, now);
+    const plan = planAutoOffers(settings, candidates, eligible, lastSent, now, lastPercent);
     if (!opts.send) return { available: true, live, settings, plan };
 
     // Real send (env on + setting on, checked above).

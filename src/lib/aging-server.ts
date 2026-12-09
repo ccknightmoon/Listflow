@@ -9,7 +9,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-context";
 import { fetchAllOfListType, isListTypeError, toListing, invalidateListings } from "@/lib/ebay-listings";
-import { agingSettingsFromRow, parseDefaultFloor, planPriceDrops, type DefaultFloorPct, type AgingItem, type AgingSettings, type PastDrop, type PlannedDrop } from "@/lib/aging";
+import { agingSettingsFromRow, parseDefaultFloor, planPriceDrops, type DefaultFloorPct, type AgingItem, type AgingSettings, type PastDrop, type PlannedDrop, SALE_FROM_DAYS } from "@/lib/aging";
 import { safeDiscount } from "@/lib/auto-offers";
 import { reviseListingFloor, reviseListingPrice } from "@/lib/ebay-price";
 import { OFFER_FLOOR_ERROR } from "@/lib/offer-floor-error";
@@ -97,7 +97,10 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
   const settings: AgingSettings = opts.send ? s.aging : { ...s.aging, enabled: s.aging.enabled || !!opts.previewEnabled };
   const canMarketing = hasScope(deps.connection.grantedScopes, EBAY_EXTRA_SCOPES.marketing);
 
-  const dropsGo = opts.send && s.aging.enabled && (s.aging.mode === "price" ? live.drops : live.sales && canMarketing);
+  // "mixed": younger steps are quiet price drops; 90+ day steps go into an
+  // eBay sale when sales are allowed, else they're quiet drops too.
+  const salesOk = live.sales && canMarketing;
+  const dropsGo = opts.send && s.aging.enabled && (s.aging.mode === "price" ? live.drops : s.aging.mode === "sale" ? salesOk : live.drops || salesOk);
   const promoGo = opts.send && s.promo.enabled && live.promoted && canMarketing;
   if (opts.send && !dropsGo && !promoGo) return { available: true, live, settings, promo: s.promo, reason: "Nothing switched on (setting + env switch both needed).", done: 0, failed: 0 };
 
@@ -154,8 +157,11 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
       await deps.logDb.from("price_drop_log").update({ status: ok ? "done" : "failed", detail: detail?.slice(0, 500) ?? null }).eq("id", id);
     };
 
-    if (dropsGo && s.aging.mode === "price") {
-      for (const p of plan.drops) {
+    const asSale = (p: PlannedDrop) => s.aging.mode === "sale" || (s.aging.mode === "mixed" && salesOk && p.stepDays >= SALE_FROM_DAYS);
+    const quietDrops = plan.drops.filter((p) => !asSale(p) && (s.aging.mode !== "mixed" || live.drops));
+    const saleDrops = plan.drops.filter(asSale);
+    if (dropsGo && s.aging.mode !== "sale") {
+      for (const p of quietDrops) {
         if (opts.deadline && Date.now() > opts.deadline) { stopped = "Out of time for today; the rest go tomorrow."; break; }
         const id = await logPending(p, "price");
         if (!id) { stopped = "Couldn't record the price drop, so it wasn't sent."; break; }
@@ -180,10 +186,10 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
       if (done) invalidateListings(userId);
     }
 
-    if (dropsGo && s.aging.mode === "sale") {
+    if (dropsGo && saleDrops.length) {
       // One sale per % (eBay applies the same % to every item in a sale).
       const groups = new Map<number, PlannedDrop[]>();
-      for (const p of plan.drops) {
+      for (const p of saleDrops) {
         const pct = safeDiscount(p.from, Math.ceil(((p.from - p.to) / p.from) * 100), p.to);
         if (pct == null) continue;
         groups.set(pct, [...(groups.get(pct) ?? []), p]);

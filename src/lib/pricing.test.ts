@@ -57,3 +57,12 @@ describe("getPriceSuggestion", () => {
     expect(heavy.suggestedPrice).toBeLessThanOrEqual(notHeavy.suggestedPrice);
   });
 });
+
+describe("active-listing price target (review item 28)", () => {
+  it("aims at the lower third with enough comps, 95% of the median with few", async () => {
+    const { activeTarget } = await import("./pricing-suggest");
+    expect(activeTarget([])).toBe(0);
+    expect(activeTarget([20, 40, 60])).toBe(38);
+    expect(activeTarget([10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110])).toBe(40);
+  });
+});

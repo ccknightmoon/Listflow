@@ -13,7 +13,7 @@ import AutomationScheduleCard from "@/components/AutomationScheduleCard";
 import { DEFAULT_SCHEDULE, RECOMMENDED_HOURS, hourLabel, type AutomationPart, type AutomationSchedule } from "@/lib/automation-schedule";
 export { default as Switch } from "@/components/Switch";
 
-interface AgingS { enabled: boolean; mode: "price" | "sale"; steps: Array<{ days: number; percent: number }> }
+interface AgingS { enabled: boolean; mode: "price" | "sale" | "mixed"; steps: Array<{ days: number; percent: number }> }
 interface AutomationResponse {
   autoOffers: AutoOfferSettings | null;
   autoOffersLive: boolean;
@@ -26,6 +26,8 @@ interface AutomationResponse {
   recommendedHours?: Record<AutomationPart, number>;
   lastRuns?: Record<string, string> | null;
   paused?: boolean;
+  defaultFloor?: { under50: number; over50: number } | null;
+  noFloorCount?: number | null;
 }
 interface PreviewResponse { available: boolean; reason?: string; plan?: OfferPlan; log?: Array<{ ebay_listing_id: string; discount_percent: number; offer_price: number | null; status: string; created_at: string }> }
 
@@ -111,7 +113,8 @@ export default function AutomationSettings() {
         <div className="flex items-center gap-3">
           <div className="flex-1">
             <p className="text-sm font-medium">Automatic offers to watchers</p>
-            <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>Once a day around {hourLabel(sched.offersHour)}, send an offer to people watching your items. Never below the item&apos;s floor or cost.</p>
+            <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>Once a day around {hourLabel(sched.offersHour)}, send an offer to people watching your items. If they don&apos;t buy, the next offer a week later is 5% deeper (once). Never below the item&apos;s floor or cost.</p>
+            <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Tip: if eBay&apos;s own &ldquo;automated offers to watchers&rdquo; is on in Seller Hub (Marketing → Offers), turn it off there so buyers don&apos;t get two offers.</p>
           </div>
           {a && <Switch label="Automatic offers" checked={a.enabled} onChange={(v) => setA({ enabled: v })} />}
         </div>
@@ -184,14 +187,35 @@ export default function AutomationSettings() {
         ) : (
           <div className="mt-2 flex flex-col gap-1 text-xs" style={{ opacity: data.aging.enabled ? 1 : 0.6 }}>
             <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "price"} onChange={() => void save({ aging: { mode: "price" } }, { ...data, aging: { ...data.aging!, mode: "price" } })} /> Lower the price quietly</label>
+            <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "mixed"} onChange={() => void save({ aging: { mode: "mixed" } }, { ...data, aging: { ...data.aging!, mode: "mixed" } })} /> Both (Recommended): quiet drops until 90 days, then an eBay sale buyers see as a crossed-out &ldquo;was&rdquo; price (needs the extra eBay permission; otherwise quiet drops)</label>
             <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "sale"} onChange={() => void save({ aging: { mode: "sale" } }, { ...data, aging: { ...data.aging!, mode: "sale" } })} /> Run an eBay sale instead (buyers see the strikethrough “was” price; 14 days; needs the extra eBay permission)</label>
-            <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>See exactly what would change under Business → Aging stock. Items need a floor or cost.</p>
-            {data.live && !(data.aging.mode === "price" ? data.live.drops : data.live.sales) && (
+            <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>See exactly what would change under Business → Aging stock.</p>
+            {data.live && !(data.aging.mode === "price" ? data.live.drops : data.aging.mode === "sale" ? data.live.sales : data.live.drops || data.live.sales) && (
               <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{data.aging.mode === "price" ? "Price drops are" : "eBay sales are"} switched off for the whole app right now, so no prices change.</p>
             )}
           </div>
         )}
       </div>
+
+      {/* Safe floor for items with neither a floor nor a cost (review item 4) */}
+      {data.defaultFloor !== undefined && (
+        <div className="card p-3" data-testid="default-floor">
+          <div className="flex items-center gap-3">
+            <div className="flex-1">
+              <p className="text-sm font-medium">Safe floor for items without one</p>
+              <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                Price drops and offers never go below an item&apos;s offer floor or cost. Items with neither use this instead: {data.defaultFloor ? `${data.defaultFloor.under50}% of the price under $50, ${data.defaultFloor.over50}% from $50` : "70% under $50, 75% from $50"} (Recommended). Turn it off and those items are skipped.
+              </p>
+              {typeof data.noFloorCount === "number" && data.noFloorCount > 0 && (
+                <p className="text-[11px] mt-1 font-medium" style={{ color: data.defaultFloor ? "var(--text-secondary)" : "var(--warning-text)" }}>
+                  {data.noFloorCount.toLocaleString("en-US")} live item{data.noFloorCount === 1 ? " has" : "s have"} no floor or cost{data.defaultFloor ? ", so they use this safe floor." : ": blocked from price drops and offers."}
+                </p>
+              )}
+            </div>
+            <Switch label="Safe floor" checked={!!data.defaultFloor} onChange={(v) => void save({ defaultFloor: v ? { under50: 70, over50: 75 } : false }, { ...data, defaultFloor: v ? { under50: 70, over50: 75 } : null })} />
+          </div>
+        </div>
+      )}
 
       {/* Promoted listings */}
       <div className="card p-3" data-testid="promoted-settings">

@@ -66,8 +66,9 @@ describe("SKU 1750 (Dave Matthews Band tee) as it would post now", () => {
     expect(new Set(all).size).toBe(all.length);
     expect((t.match(/see photos|review all photos/gi) ?? []).length).toBe(1);
   });
-  it("intro first, Shipping & returns last; Update on eBay gives the same description again (idempotent)", () => {
-    expect(t.startsWith("Welcome to our store :)!")).toBe(true);
+  it("item details first, welcome text at the bottom; Update on eBay gives the same description again (idempotent)", () => {
+    expect(t.startsWith("Welcome to our store :)!")).toBe(false);
+    expect(t.indexOf("Welcome to our store :)!")).toBeGreaterThan(t.indexOf("Condition"));
     expect(t.indexOf("Shipping & returns")).toBeGreaterThan(t.indexOf("Condition"));
     expect(finalizeListingDescription(html, { storeIntro: INTRO, measurementsSeePhotos: false })).toBe(html);
     expect(sku1750()).toBe(html);

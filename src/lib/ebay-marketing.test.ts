@@ -24,3 +24,16 @@ describe("marketing request builders", () => {
     expect(adFeeFor(40, 3)).toBe(1.2);
   });
 });
+
+describe("volume pricing (review item 21)", () => {
+  it("builds eBay's store-wide Buy 2 / Buy 3 discount", async () => {
+    const { buildVolumeDiscount, validVolumeTiers } = await import("./ebay-marketing");
+    const b = buildVolumeDiscount([10, 15], new Date("2026-12-10T00:00:00Z"));
+    expect(b).toMatchObject({ promotionType: "VOLUME_DISCOUNT", applyDiscountToSingleItemOnly: false, inventoryCriterion: { inventoryCriterionType: "INVENTORY_ANY" }, promotionStatus: "SCHEDULED" });
+    expect(b.discountRules.map((r) => [r.discountSpecification.minQuantity, r.discountBenefit.percentageOffOrder, r.ruleOrder])).toEqual([[1, "0", 1], [2, "10", 2], [3, "15", 3]]);
+    expect(validVolumeTiers([10, 15])).toBe(true);
+    expect(validVolumeTiers([15, 10])).toBe(false);
+    expect(validVolumeTiers([4, 10])).toBe(false);
+    expect(validVolumeTiers([10])).toBe(false);
+  });
+});

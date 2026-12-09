@@ -149,6 +149,19 @@ export interface PriceInput {
   shippingMode?: unknown;
 }
 
+/**
+ * What to aim for from ACTIVE listings (review item 28). Active asks are
+ * often the ones that don't sell (Sel's active average $47, sold median ~$35),
+ * so with enough comps aim at the lower third (35th percentile) instead of
+ * the middle. Few comps: 95% of the median, as before.
+ */
+export function activeTarget(sortedPrices: number[]): number {
+  const n = sortedPrices.length;
+  if (!n) return 0;
+  if (n < 5) return sortedPrices[Math.floor(n / 2)] * 0.95;
+  return sortedPrices[Math.floor((n - 1) * 0.35)];
+}
+
 export async function computePriceSuggestion(input: PriceInput): Promise<PriceSuggestion> {
   const { title, brand, condition, image, isHeavy, itemType, size, shippingMode: rawShippingMode } = input;
   // Calculated-only: the buyer pays shipping at checkout, so it is never
@@ -189,7 +202,8 @@ export async function computePriceSuggestion(input: PriceInput): Promise<PriceSu
   const median = sorted.length > 0 ? sorted[Math.floor(sorted.length / 2)] : 0;
 
   const mult = CONDITION_MULTIPLIER[condition] ?? 1.0;
-  const suggestedPrice = median > 0 ? Math.max(1, Math.round(median * mult * 0.95)) : 0;
+  const target = activeTarget(sorted);
+  const suggestedPrice = target > 0 ? Math.max(1, Math.round(target * mult)) : 0;
 
   const allSorted = [...activePrices].sort((a, b) => a - b);
   const activeRangeLow = allSorted.length > 0 ? Math.round(allSorted[0]) : 0;

@@ -55,6 +55,8 @@ export type SkipReason =
 
 /** A watcher offer waits this long after a price drop, so buyers don't get two messages in one day. */
 export const OFFER_AFTER_DROP_HOURS = 20;
+/** Second offer to the same watchers (a week later) goes this much deeper, once (review item 23). */
+export const OFFER_STEP_UP = 5;
 
 export interface PlannedOffer {
   listingId: string;
@@ -109,6 +111,7 @@ export function planAutoOffers(
   eligible: Set<string>,
   lastSentAt: Map<string, string>,
   now: number,
+  lastPercent: Map<string, number> = new Map(),
 ): OfferPlan {
   const plan: OfferPlan = { send: [], skipped: [] };
   if (!settings.enabled) return plan;
@@ -131,7 +134,11 @@ export function planAutoOffers(
     const hasCost = typeof c.cost === "number" && Number.isFinite(c.cost) && c.cost > 0;
     if (!hasFloor && !hasCost) { skip(c, "no_floor_or_cost"); continue; }
     const { min, by } = minAllowedPrice(c.floor, c.cost);
-    const d = safeDiscount(c.price, settings.percent, min);
+    // Step up once: an item that already got an offer at the base % gets
+    // +5% next time (10% -> 15%); never deeper than that, never below the floor.
+    const prevPct = lastPercent.get(c.listingId);
+    const wanted = prevPct != null ? Math.min(50, settings.percent + OFFER_STEP_UP) : settings.percent;
+    const d = safeDiscount(c.price, wanted, min);
     if (d == null) { skip(c, "at_floor"); continue; }
     const offerPrice = offerPriceFor(c.price, d);
     plan.send.push({
@@ -142,7 +149,7 @@ export function planAutoOffers(
       discountPercent: d,
       offerPrice,
       minAllowed: min,
-      limitedBy: d < Math.trunc(settings.percent) ? by : null,
+      limitedBy: d < Math.trunc(wanted) ? by : null,
     });
     if (plan.send.length >= MAX_OFFERS_PER_RUN) break;
   }

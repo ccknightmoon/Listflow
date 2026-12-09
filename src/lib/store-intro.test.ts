@@ -44,20 +44,13 @@ describe("introTextToHtml", () => {
 });
 
 describe("applyStoreIntro", () => {
-  it("published description starts with the exact intro text and contains every line", () => {
+  it("published description ends with the intro (item details first) and drops the weak condition line", () => {
     const out = finalizeListingDescription(template(), { storeIntro: SEL, measurementsSeePhotos: false });
-    const text = visible(out).trimStart();
-    // The very first content of eBay's Description is the intro, before the title.
-    expect(text.startsWith(SEL.split("\n").map((l) => l.trimEnd()).join("\n"))).toBe(true);
-    for (const l of LINES) expect(text).toContain(l);
-    expect(text).toContain("Grab yours now and return for more!\n\nItem Condition:");
-    // (no heading repeating the title any more: eBay shows the title right above)
-    expect(text.indexOf("Welcome to our store :)!")).toBe(0);
-    // Shipping & returns stays at the bottom.
-    expect(text.indexOf("Shipping & returns")).toBeGreaterThan(text.indexOf("Condition\n"));
-    // Still our template (so later builds recognise it) and no raw tags in the text.
-    expect(out.startsWith('<div style="font-family:Arial')).toBe(true);
-    expect(text).not.toMatch(/<|&lt;/);
+    const text = visible(out).trim();
+    // Item details come first; the welcome text is at the bottom (review item 27).
+    expect(text.indexOf("Welcome to our store :)!")).toBeGreaterThan(0);
+    for (const l of LINES.filter((l) => !/just as seen/i.test(l))) expect(text).toContain(l);
+    expect(text).not.toMatch(/just as seen in the pictures/i);
   });
 
   it("is idempotent: re-publishing/revising never adds a second copy", () => {
@@ -71,7 +64,8 @@ describe("applyStoreIntro", () => {
     const old = applyStoreIntro(template(), "Old welcome text");
     const now = applyStoreIntro(old, SEL);
     expect(now).not.toContain("Old welcome text");
-    expect(visible(now).trimStart().startsWith("Welcome to our store :)!")).toBe(true);
+    expect(visible(now)).toContain("Welcome to our store :)!");
+    expect(now.split("class=\"lf-store-intro\"").length).toBe(2);
   });
 
   it("still recognises our block when eBay drops the comment markers", () => {
@@ -84,10 +78,10 @@ describe("applyStoreIntro", () => {
     expect(applyStoreIntro(pasted, SEL)).toBe(pasted);
   });
 
-  it("puts it first on an eBay-made description too", () => {
+  it("puts it last on an eBay-made description too", () => {
     const out = applyStoreIntro("<p>Nice jacket</p>", SEL);
-    expect(visible(out).trimStart().startsWith("Welcome to our store :)!")).toBe(true);
-    expect(out.endsWith("<p>Nice jacket</p>")).toBe(true);
+    expect(out.startsWith("<p>Nice jacket</p>")).toBe(true);
+    expect(visible(out)).toContain("Welcome to our store :)!");
   });
 
   it("off/empty removes a previously added block", () => {
@@ -131,6 +125,7 @@ describe("descriptionPrefsFrom", () => {
     expect(descriptionPrefsFrom({ store_intro_enabled: true, store_intro_text: SEL, measurements_see_photos: true })).toEqual({ storeIntro: SEL.trim(), measurementsSeePhotos: true });
   });
   it("default intro is Sel's text", () => {
-    expect(containsIntroText(STORE_INTRO_DEFAULT, SEL)).toBe(true);
+    expect(containsIntroText(STORE_INTRO_DEFAULT, SEL.split("\n").filter((l) => !/just as seen/i.test(l)).join("\n"))).toBe(true);
+    expect(STORE_INTRO_DEFAULT).not.toMatch(/just as seen in the pictures/i);
   });
 });

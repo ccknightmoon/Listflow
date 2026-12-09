@@ -52,6 +52,7 @@ import { getStoredTheme, setStoredTheme, type Theme } from "@/lib/theme";
 import { ACCENT_PRESETS, getStoredAccent, setStoredAccent, type AccentColor } from "@/lib/accent";
 import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 import SaleAlertsSettings from "@/components/SaleAlertsSettings";
+import VolumeDiscountCard from "@/components/VolumeDiscountCard";
 
 // Converts between the server's stored UTC hour (app_settings.
 // notification_email_hour_utc, an integer 0-23) and an <input type="time">
@@ -141,7 +142,7 @@ export default function SettingsPage() {
   const [footerSaved, setFooterSaved] = useState(false);
   const [footerError, setFooterError] = useState<string | null>(null);
 
-  // Store intro (added to the top of every listing description at publish
+  // Store intro (added to the bottom of every listing description at publish
   // time -- src/lib/store-intro.ts). Prefilled with a default only when the
   // seller has nothing saved; nothing is saved until they tap Save or On.
   const [introText, setIntroText] = useState("");
@@ -815,7 +816,7 @@ export default function SettingsPage() {
       <SettingsSection
         delay="d4"
         group="listing" title="Store intro"
-        description="Shown at the top of every eBay description."
+        description="Shown at the bottom of every eBay description, after the item details."
         icon={MessageSquareText}
         action={<Switch checked={introEnabled} disabled={introSaving} onChange={handleIntroToggle} label="Store intro on" />}
       >
@@ -839,7 +840,7 @@ export default function SettingsPage() {
         <EbayDescriptionMock highlight="intro" dimmed={!introEnabled} onPreview={introText.trim() ? () => setIntroPreviewOpen(true) : undefined} />
         <Sheet open={introPreviewOpen} onClose={() => setIntroPreviewOpen(false)} title="Description preview">
           <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>
-            {introEnabled ? "How the top of each listing's description reads on eBay." : "Store intro is Off — listings won't include it."}
+            {introEnabled ? "How the end of each listing&apos;s description reads on eBay." : "Store intro is Off — listings won't include it."}
           </p>
           <div className="rounded-xl p-3 text-[15px] leading-normal" style={{ background: "#fff", color: "#111", fontFamily: "Arial, Helvetica, sans-serif" }}>
             {/* introTextToHtml escapes the text: same markup eBay receives. */}
@@ -1160,6 +1161,9 @@ export default function SettingsPage() {
         <AutomationSettings />
         <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
           <SmartRelistSettings />
+        </div>
+        <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
+          <VolumeDiscountCard />
         </div>
         <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
           <BundleOffersSettings />
