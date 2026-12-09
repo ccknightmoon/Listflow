@@ -13,11 +13,10 @@ export const maxDuration = 60;
 // for edited listings), so sold / ended / eBay-app items update even when
 // nobody has the app open. Needs CRON_SECRET.
 //
-// Vercel Hobby crons only run once a day, so this is NOT in vercel.json.
-// Schedule it every ~10 minutes with any free scheduler that can send
-// `Authorization: Bearer $CRON_SECRET` -- e.g. the GitHub Actions workflow
-// in .github/workflows/ebay-sync.yml (off until the repo variable
-// EBAY_SYNC_ENABLED=true is set), cron-job.org, or Vercel Pro crons.
+// Runs every hour at :30 from vercel.json (24 daily entries, since Hobby
+// crons are daily-only), about 15 eBay-app edits each time. The GitHub
+// workflow in .github/workflows/ebay-sync.yml can add a 10-minute schedule
+// (off until the repo variable EBAY_SYNC_ENABLED=true is set).
 const CONCURRENCY = 4;
 
 export async function GET(req: NextRequest) {

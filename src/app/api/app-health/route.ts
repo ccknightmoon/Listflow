@@ -35,13 +35,18 @@ export async function GET(req?: NextRequest) {
       { headers: noStore },
     );
   }
-  const [sync, imp, check, events, timings, session] = await Promise.all([
+  const today = new Date().toISOString().slice(0, 10);
+  const [sync, imp, check, events, timings, session, calls] = await Promise.all([
     readSyncState(auth.supabase, userId),
     readImportSettings(auth.supabase, userId),
     runSelfCheck(auth.supabase, userId, { repair: false, record: false, source: "server" }),
     recentEvents(auth.supabase, userId, 20),
     timingStats(auth.supabase, userId, 7),
     lastSession(auth.supabase, userId, 30),
+    // Item 38: eBay calls today (UTC day; null = not set up yet).
+    Promise.resolve(auth.supabase.from("ebay_call_counts").select("calls").eq("user_id", userId).eq("day", today))
+      .then(({ data, error }) => (error ? null : (data ?? []).reduce((n, r) => n + ((r as { calls: number }).calls ?? 0), 0)))
+      .catch(() => null),
   ]);
   return NextResponse.json(
     {
@@ -50,6 +55,7 @@ export async function GET(req?: NextRequest) {
       check,
       timings,
       lastSession: session,
+      ebayCallsToday: calls,
       events: { available: events.available, items: events.events.map((e) => ({ at: e.created_at, level: e.level, source: e.source, text: plainEventMessage(e.code, e.message) })) },
     },
     { headers: noStore },

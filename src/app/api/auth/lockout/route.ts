@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { getServerSupabase } from "@/lib/auth";
 
 export const runtime = "nodejs";
 
@@ -84,7 +85,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  // action === "clear"
+  // action === "clear": only the signed-in owner of this email may clear
+  // its failed-attempt count (right after a successful sign-in). Before,
+  // anyone could clear any email's lockout and keep guessing passwords.
+  try {
+    const { data } = await (await getServerSupabase()).auth.getUser();
+    if (!data.user?.email || data.user.email.toLowerCase() !== email.toLowerCase()) {
+      return NextResponse.json({ error: "Not allowed." }, { status: 403 });
+    }
+  } catch {
+    return NextResponse.json({ error: "Not allowed." }, { status: 403 });
+  }
   const { error } = await supabase.rpc("clear_login_attempts", { p_email: email });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ ok: true });

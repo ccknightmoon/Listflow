@@ -1,5 +1,6 @@
 import { apiModeFor, readModeFor, READ_CALLS, type TradingCallName } from "@/lib/ebay-modern/mode";
 import https from "node:https";
+import { countEbayCall } from "@/lib/ebay-call-count";
 import { getAccessToken } from "./ebay-oauth";
 import { getEbayContext } from "./ebay-request-context";
 import { buildPackageWeightAndSize, type PackageVariant, type ShippingMode } from "./shipping";
@@ -498,6 +499,7 @@ export async function tradingRequest(callName: string, xmlBody: string, compatLe
 /** The Trading XML call itself (always legacy; used directly by modern read fallbacks). */
 export async function legacyTradingRequest(callName: string, xmlBody: string, compatLevel = "967"): Promise<{ status: number; body: string }> {
   const token = await getAccessToken();
+  countEbayCall(callName);
   return new Promise((resolve, reject) => {
     const buf = Buffer.from(xmlBody, "utf-8");
     const req = https.request(

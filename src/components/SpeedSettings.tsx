@@ -137,12 +137,51 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
             <Plus className="w-3 h-3" /> Add
           </button>
         </div>
+        {costs.length > 0 && <FillOlderCosts typesKey={costs.map(([t, c]) => `${t}:${c}`).join("|")} />}
       </div>
 
       <TemplatesEditor templates={s.templates} onSave={(t) => onSave({ templates: t })} />
 
       {saving && <p className="text-xs flex items-center gap-1" style={sec}><Loader2 className="w-3 h-3 animate-spin" /> Saving…</p>}
       {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
+    </div>
+  );
+}
+
+// Item 33: fill the default cost into older items that have none. Never
+// overwrites a cost; changes Listflow numbers only, nothing on eBay.
+function FillOlderCosts({ typesKey }: { typesKey: string }) {
+  const [fillable, setFillable] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/settings/fill-costs")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (live && j && typeof j.fillable === "number") setFillable(j.fillable); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [typesKey]);
+  if (!fillable) return note ? <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{note}</p> : null;
+  return (
+    <div className="flex flex-col gap-1">
+      <button
+        type="button"
+        className="btn text-xs py-1.5 px-2 self-start"
+        disabled={busy}
+        onClick={async () => {
+          if (!(await confirmAction({ title: `Fill in costs on ${fillable} older item${fillable === 1 ? "" : "s"}?`, message: "Uses your default cost by item type. Items that already have a cost are not touched. Nothing changes on eBay.", confirmLabel: "Fill in" }))) return;
+          setBusy(true);
+          const r = await fetch("/api/settings/fill-costs", { method: "POST" }).catch(() => null);
+          const j = r ? await r.json().catch(() => null) : null;
+          setBusy(false);
+          if (r?.ok && j) { setNote(`Filled in ${j.filled} item${j.filled === 1 ? "" : "s"}.`); setFillable(0); }
+          else setNote(j?.error ?? "Couldn't fill costs. Try again.");
+        }}
+      >
+        {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Fill in {fillable} older item{fillable === 1 ? "" : "s"} without a cost
+      </button>
+      {note && <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{note}</p>}
     </div>
   );
 }

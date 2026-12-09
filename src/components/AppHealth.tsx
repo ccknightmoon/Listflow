@@ -19,6 +19,8 @@ interface Health {
   timings?: StepStats[] | null;
   /** Speed plan Phase 0: the newest listing session (null = none yet). */
   lastSession?: (SessionSummary & { at: string }) | null;
+  /** eBay calls made for this seller today (UTC day), null = not counted. */
+  ebayCallsToday?: number | null;
 }
 
 /** "Last session: 18 s/item, 4.5 taps/item" (exported for the render test). */
@@ -161,6 +163,9 @@ export default function AppHealth() {
         <strong>How long things take (last 7 days)</strong>
         <LastSession s={h.lastSession} />
         <StepTimings stats={h.timings} />
+        {typeof h.ebayCallsToday === "number" && (
+          <p className="text-xs" data-testid="ebay-calls" style={sec}>eBay calls today: {h.ebayCallsToday.toLocaleString()} (eBay allows the app about 5,000 a day for everyone)</p>
+        )}
       </div>
 
       <div className="flex flex-col gap-1">

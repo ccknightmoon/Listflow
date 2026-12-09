@@ -303,3 +303,11 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Settings → Automation → "When automations run" (`AutomationScheduleCard`) shows Recommended and lets each seller change each hour and the time zone.
 - Watcher offers skip items the price-drop ladder lowered in the last 20 h (`price_dropped_today`).
 - Weekly backup + event purge run on the 10:00 UTC call. Manual: `?part=morning|offers|bundles|all&force=1` with the cron secret.
+
+### Dec 9, 2026: review items 21-42 (Doc: claude.ai/artifact/V5SRizpXS5GKgiNrzGJeWZ)
+- Bundle messages to past buyers REMOVED (eBay forbids unsolicited sales messages). Replaced by eBay volume pricing (`src/lib/ebay-marketing.ts`, `VolumeDiscountCard`, `runVolumeDiscountRequests` in the hourly cron; Buy 2 -10%, Buy 3 -15%, 90 days). Automation parts are now morning (5 AM) and offers (7 PM) only.
+- Settings → Listing speed → Default cost by item type has "Fill in N older items without a cost" (`/api/settings/fill-costs`; never overwrites a cost, Listflow only).
+- `/api/auth/lockout` "clear" only works for the signed-in owner of that email.
+- eBay Trading calls counted per seller per day (`src/lib/ebay-call-count.ts`, table `ebay_call_counts`, migration 062); shown in App health.
+- `/api/cron/ebay-sync` runs every hour at :30 from vercel.json (24 daily entries).
+- Still open before other sellers: drop the global `drafts_custom_sku_unique` index (LAUNCH-READINESS #2), column-level protection for server-only fields, Upstash rate limiting, Supabase dashboard switches.
