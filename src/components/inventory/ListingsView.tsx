@@ -8,13 +8,14 @@ import Lightbox from "@/components/Lightbox";
 import type { RowAction } from "@/components/RowMenu";
 import { useIsDesktop } from "@/lib/use-is-desktop";
 import PriceSheet from "@/components/PriceSheet";
+import SoldElsewhereSheet, { type SoldElsewhereTarget } from "@/components/inventory/SoldElsewhereSheet";
 import { getPublishQueue } from "@/lib/publish-queue";
 import type { CutRow } from "@/lib/price-cut";
 import { startServerPriceRun, PRICE_CHANGED_EVENT } from "@/lib/price-runs";
 import { ListSkeleton } from "@/components/ui";
 import { confirmAction } from "@/lib/confirm";
 import { formatMoney } from "@/lib/format";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadSnapshot, saveSnapshot } from "@/lib/persisted-snapshot";
 import Link from "next/link";
 import { ArrowLeft, Loader2, ExternalLink, Shirt, Trash2, Pencil, Search, X, ChevronRight, Check, Tag, RotateCcw, MessageCircle, RefreshCw, TrendingDown } from "lucide-react";
@@ -250,6 +251,14 @@ export default function ListingsView() {
     if (!loading && listings.length > 0) saveSnapshot("store", listings, null);
   }, [listings, loading]);
 
+  // eBay's real reason (not a generic "Network error"), plus Connect when
+  // eBay isn't connected (those routes answer 400 with connect/reconnect).
+  function showActionError(err: unknown, fallback: string) {
+    const e = err as Error & { data?: { connect?: boolean; reconnect?: boolean } };
+    if (e?.data?.connect || e?.data?.reconnect) setNeedsConnect(true);
+    setError(e?.message || fallback);
+  }
+
   async function handleDelist(listing: StoreListing) {
     if (!(await confirmAction({ title: "End this listing?", message: `"${listing.title}" will be removed from eBay.`, confirmLabel: "End listing", destructive: true }))) return;
     setDeleting((prev) => new Set(prev).add(listing.listingId));
@@ -268,8 +277,8 @@ export default function ListingsView() {
         setListings((prev) => prev.filter((l) => l.listingId !== listing.listingId));
         window.dispatchEvent(new Event("listflow:counts-changed"));
       }
-    } catch {
-      setError("Network error");
+    } catch (err) {
+      showActionError(err, "Couldn't end the listing");
     } finally {
       setDeleting((prev) => { const next = new Set(prev); next.delete(listing.listingId); return next; });
     }
@@ -302,8 +311,8 @@ export default function ListingsView() {
       setBulkSuccessMsg("Relisted — now active again");
       setTimeout(() => setBulkSuccessMsg(""), 3000);
       window.dispatchEvent(new Event("listflow:counts-changed"));
-    } catch {
-      setError("Network error");
+    } catch (err) {
+      showActionError(err, "Couldn't relist");
     } finally {
       setRelisting((prev) => { const next = new Set(prev); next.delete(listing.listingId); return next; });
     }
@@ -313,6 +322,7 @@ export default function ListingsView() {
   // selection). Changes run in the background queue, 2 at a time with a
   // short pause between calls to stay well inside eBay's rate limits.
   const [priceFor, setPriceFor] = useState<StoreListing[] | null>(null);
+  const [soldElsewhere, setSoldElsewhere] = useState<SoldElsewhereTarget | null>(null);
   const [offerEligible, setOfferEligible] = useState<Set<string>>(new Set());
   const [offerAvailable, setOfferAvailable] = useState(true);
   useEffect(() => {
@@ -492,9 +502,14 @@ export default function ListingsView() {
     }
   }
 
+  // One price change per row at a time (a double Enter sent two).
+  const priceBusy = useRef<Set<string>>(new Set());
   async function handleUpdatePrice(listing: StoreListing) {
     const newPrice = editingPrice.get(listing.listingId);
-    if (!newPrice) return;
+    if (!newPrice || priceBusy.current.has(listing.listingId)) return;
+    const n = Number(newPrice);
+    if (!Number.isFinite(n) || n < 0.99) { setError("Enter a price of at least $0.99."); return; }
+    priceBusy.current.add(listing.listingId);
     setSavingPrice((prev) => new Set(prev).add(listing.listingId));
     try {
       const data = await apiFetch<{ error?: string }>("/api/ebay/update-price", {
@@ -510,6 +525,7 @@ export default function ListingsView() {
     } catch (err) {
       setError((err as Error).message);
     } finally {
+      priceBusy.current.delete(listing.listingId);
       setSavingPrice((prev) => { const next = new Set(prev); next.delete(listing.listingId); return next; });
     }
   }
@@ -633,6 +649,7 @@ export default function ListingsView() {
       { label: "Edit in Listflow", icon: <ChevronRight className="w-3.5 h-3.5" />, href: l.draftId ? `/drafts/${l.draftId}` : `/store/edit/${l.listingId}` } as RowAction,
       ...(editUrl ? [{ label: "Edit on eBay", icon: <Pencil className="w-3.5 h-3.5" />, href: editUrl, external: true, hint: ebayNote ?? undefined } as RowAction] : []),
       ...view,
+      { label: "Sold on another site…", icon: <Tag className="w-3.5 h-3.5" />, onAction: () => setSoldElsewhere({ listingId: l.listingId, draftId: l.draftId ?? null, title: l.title, price: l.price }) },
       { label: "End listing", tone: "danger", icon: <Trash2 className="w-3.5 h-3.5" />, disabled: deleting.has(l.listingId), onAction: () => void handleDelist(l) },
     ];
   }
@@ -1085,10 +1102,10 @@ export default function ListingsView() {
                           if (e.key === "Escape") setEditingPrice((prev) => { const next = new Map(prev); next.delete(l.listingId); return next; });
                         }}
                       />
-                      <button onClick={() => handleUpdatePrice(l)} disabled={savingPrice.has(l.listingId)} style={{ color: "var(--success)" }}>
+                      <button type="button" aria-label="Save price" onClick={() => handleUpdatePrice(l)} disabled={savingPrice.has(l.listingId)} className="w-11 h-11 flex items-center justify-center" style={{ color: "var(--success)" }}>
                         {savingPrice.has(l.listingId) ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                       </button>
-                      <button onClick={() => setEditingPrice((prev) => { const next = new Map(prev); next.delete(l.listingId); return next; })} className="text-[var(--text-tertiary)]">
+                      <button type="button" aria-label="Cancel price change" onClick={() => setEditingPrice((prev) => { const next = new Map(prev); next.delete(l.listingId); return next; })} className="w-11 h-11 flex items-center justify-center text-[var(--text-tertiary)]">
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -1155,21 +1172,8 @@ export default function ListingsView() {
                   </>
                 ) : (
                   <>
-                    {ebayReviseUrl(l.listingId) && (
-                      <>
-                        <a
-                          href={ebayReviseUrl(l.listingId)!}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={ebayNote ?? undefined}
-                          className="tap flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-1 justify-center py-1"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          Edit on eBay
-                        </a>
-                        <div className="w-px h-4 bg-[var(--border)]" />
-                      </>
-                    )}
+                    {/* "Edit on eBay" lives in the row's ... menu (plan item 8):
+                        two "Edit" buttons side by side were easy to mix up. */}
                     {ebayItemUrl(l.listingId) && (
                       <a
                         href={ebayItemUrl(l.listingId)!}
@@ -1178,7 +1182,7 @@ export default function ListingsView() {
                         className="tap flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-1 justify-center py-1"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
-                        View
+                        View on eBay
                       </a>
                     )}
                     {(
@@ -1210,11 +1214,6 @@ export default function ListingsView() {
                   </>
                 )}
               </div>
-              {l.status !== "ended" && ebayNote && ebayReviseUrl(l.listingId) && (
-                <p className="text-[10px] mt-1 text-center" style={{ color: "var(--text-tertiary)" }} data-testid="ebay-signed-in-note">
-                  {ebayNote}
-                </p>
-              )}
             </div>
             </SwipeRow>
           ))}
@@ -1242,6 +1241,16 @@ export default function ListingsView() {
           </div>
         </div>
       )}
+      <SoldElsewhereSheet
+        key={soldElsewhere?.listingId ?? "none"}
+        item={soldElsewhere}
+        onClose={() => setSoldElsewhere(null)}
+        onDone={(id) => {
+          setSoldElsewhere(null);
+          setListings((prev) => prev.filter((x) => x.listingId !== id));
+          window.dispatchEvent(new Event("listflow:counts-changed"));
+        }}
+      />
       <PriceSheet
         open={priceFor !== null}
         items={(priceFor ?? []).map((l) => ({ id: l.listingId, title: l.title, price: l.price, costBasis: l.costBasis ?? null, offerFloor: l.offerFloor ?? null }))}

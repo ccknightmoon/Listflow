@@ -9,7 +9,7 @@ import { apiFetch } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm";
 import { formatMoney } from "@/lib/format";
 import { haulSummary, itemProfit, type Haul, type HaulDraft, type HaulSale, type SplitMode } from "@/lib/hauls";
-import { chooseFee, type AnalyticsSale } from "@/lib/sales-analytics";
+import { chooseFee, resolveCategory, type AnalyticsSale } from "@/lib/sales-analytics";
 import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 
 type Item = HaulDraft & { thumbnail?: string | null; createdAt?: string };
@@ -23,7 +23,7 @@ const today = () => {
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 export function salesToHaulSales(sales: AnalyticsSale[] | undefined, feePercent: number): HaulSale[] {
-  return (sales ?? []).map((s) => ({ listingId: s.listingId, itemTotal: s.itemTotal, fee: chooseFee(s, feePercent).fee }));
+  return (sales ?? []).map((s) => ({ listingId: s.listingId, itemTotal: s.itemTotal, fee: chooseFee(s, feePercent).fee, soldAt: s.bookedAt ?? s.soldAt, category: resolveCategory(s) }));
 }
 
 export default function HaulsPanel() {
@@ -180,6 +180,17 @@ export default function HaulsPanel() {
                   <button type="button" className="btn text-xs py-1.5 px-2.5" disabled={busy} onClick={() => void patch(h.id, { splitMode: h.splitMode === "price" ? "even" : "price" })}>Switch to {h.splitMode === "price" ? "even" : "by price"}</button>
                   <button type="button" className="btn text-xs py-1.5 px-2.5" disabled={busy} onClick={() => void removeHaul(h)} aria-label="Delete haul"><Trash2 className="w-3.5 h-3.5" /></button>
                 </div>
+                <p className="text-[11px]" data-testid="haul-report">
+                  {s.listed} of {s.items} listed · {s.sold} sold ·{" "}
+                  {s.breakEvenOn
+                    ? <>paid for itself on <strong>{new Date(`${s.breakEvenOn}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</strong></>
+                    : s.costIn > 0 ? <>{formatMoney(Math.max(0, s.costIn - s.netOut))} more to break even</> : "no cost entered"}
+                </p>
+                {s.topCategories.length > 0 && (
+                  <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                    Best: {s.topCategories.map((c) => `${c.name} (${c.sold} sold, ${formatMoney(c.net)})`).join(" · ")}
+                  </p>
+                )}
                 {s.unsoldCost > 0 && <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{formatMoney(s.unsoldCost)} of cost still in unsold items.</p>}
 
                 {adding === h.id && (

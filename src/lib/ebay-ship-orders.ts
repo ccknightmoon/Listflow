@@ -6,6 +6,7 @@ import { orderIdOf, shipState } from "@/lib/ship-status";
 import { readWithFallback } from "@/lib/ebay-modern/fallback";
 import { compareRecords } from "@/lib/ebay-modern/compare";
 import { fetchUnshippedOrdersModern } from "@/lib/ebay-modern/orders";
+import { CANCEL_REQUEST_STATUSES, sortForShipping } from "@/lib/ship-by";
 
 // Moved out of api/ebay/ship/route.ts so the daily-digest cron
 // (src/app/api/cron/daily-digest/route.ts) can get an unshipped-orders
@@ -44,6 +45,10 @@ export interface UnshippedOrder {
   galleryUrl: string | null;
   buyerUserId?: string | null;
   orderId?: string | null;
+  /** eBay's ship-by deadline (Trading HandleByTime / Fulfillment shipByDate). */
+  shipBy?: string | null;
+  /** Buyer asked to cancel and eBay hasn't closed it: don't ship. */
+  cancelRequested?: boolean;
 }
 
 export interface FetchUnshippedOrdersResult {
@@ -134,9 +139,10 @@ export async function fetchUnshippedOrdersLegacy(): Promise<FetchUnshippedOrders
         galleryUrl: xmlFind(pictureDetails, "GalleryURL") || xmlFind(itemBlock, "GalleryURL") || null,
         buyerUserId: xmlFind(xmlFind(tx, "Buyer"), "UserID") || null,
         orderId: orderIdOf(tx),
+        shipBy: xmlFind(tx, "HandleByTime") || null,
+        cancelRequested: CANCEL_REQUEST_STATUSES.has(xmlFind(xmlFind(tx, "ContainingOrder"), "CancelStatus") || xmlFind(xmlFind(tx, "Status"), "CancelStatus")),
       });
     }
   }
-  items.sort((a, b) => Date.parse(a.paidAt) - Date.parse(b.paidAt)); // oldest (most urgent) first
-  return { items };
+  return { items: sortForShipping(items) }; // cancel requests, then earliest ship-by
 }

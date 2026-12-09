@@ -13,8 +13,12 @@ import SourcingTipsPanel from "@/components/business/SourcingTipsPanel";
 
 // Business: the money side of reselling. Hauls + profit (Phase 1); aging
 // stock with views and the price-drop ladder preview (Phase 2).
-const TABS = [{ id: "week", label: "This week" }, { id: "hauls", label: "Hauls & profit" }, { id: "aging", label: "Aging stock" }, { id: "coach", label: "Pricing coach" }, { id: "profit", label: "Store profit" }, { id: "sourcing", label: "Sourcing tips" }, { id: "taxes", label: "Taxes" }] as const;
+// 5 tabs (plan item 9, was 7): aging + pricing coach are one "Aging &
+// prices" view, store profit + taxes one "Profit & taxes" view. Old links
+// (?tab=coach / ?tab=taxes) land on the merged tab.
+const TABS = [{ id: "week", label: "Last 7 days" }, { id: "hauls", label: "Hauls" }, { id: "aging", label: "Aging & prices" }, { id: "profit", label: "Profit & taxes" }, { id: "sourcing", label: "Sourcing tips" }] as const;
 type TabId = (typeof TABS)[number]["id"];
+const OLD_TABS: Record<string, TabId> = { coach: "aging", taxes: "profit" };
 
 export default function BusinessPage() {
   const [tab, setTab] = useState<TabId>("week");
@@ -22,7 +26,8 @@ export default function BusinessPage() {
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- read the URL once on arrival
-    if (t && TABS.some((x) => x.id === t)) setTab(t as TabId);
+    const mapped = t ? OLD_TABS[t] ?? t : null;
+    if (mapped && TABS.some((x) => x.id === mapped)) setTab(mapped as TabId);
   }, []);
   // Keep the tab in the URL (replace, not push) so Back returns to it.
   const selectTab = (id: TabId) => {
@@ -43,7 +48,7 @@ export default function BusinessPage() {
       <div className="flex gap-2 mb-4 overflow-x-auto" role="tablist">
         {TABS.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} type="button" onClick={() => selectTab(t.id)}
-            className="text-xs px-3 py-1.5 rounded-full whitespace-nowrap"
+            className="text-xs px-3 min-h-[36px] rounded-full whitespace-nowrap"
             style={{ background: tab === t.id ? "var(--accent-tint)" : "var(--glass)", color: tab === t.id ? "var(--accent-soft)" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>
             {t.label}
           </button>
@@ -51,11 +56,9 @@ export default function BusinessPage() {
       </div>
       {tab === "week" && <WeeklyPanel />}
       {tab === "hauls" && <HaulsPanel />}
-      {tab === "aging" && <AgingPanel />}
-      {tab === "coach" && <PricingCoachPanel />}
-      {tab === "profit" && <StoreProfitPanel thisYear={thisYear} />}
+      {tab === "aging" && <div className="flex flex-col gap-6"><AgingPanel /><section><h2 className="text-sm font-semibold mb-2">Pricing coach</h2><PricingCoachPanel /></section></div>}
+      {tab === "profit" && <div className="flex flex-col gap-6"><StoreProfitPanel thisYear={thisYear} /><section><h2 className="text-sm font-semibold mb-2">Taxes</h2><TaxPanel thisYear={thisYear} /></section></div>}
       {tab === "sourcing" && <SourcingTipsPanel />}
-      {tab === "taxes" && <TaxPanel thisYear={thisYear} />}
     </main>
   );
 }

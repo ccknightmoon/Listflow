@@ -25,6 +25,8 @@ let serverOff = false;
  */
 const sent = new Map<string, { batch: string; at: number }>();
 const REPEAT_TAP_MS = 5_000;
+/** Shown on a tray row that lists from this phone because the server didn't answer. */
+export const PHONE_ONLY_NOTE = "Listing from this phone: keep Listflow open";
 /** How long "List all ready" treats a sent draft as still on its way. */
 const IN_FLIGHT_MS = 5 * 60_000;
 
@@ -48,14 +50,30 @@ export async function publishInBackground(item: DurableItem, deps: { publish?: t
     // goes into a fresh batch.
     if (!current || now - current.at > BATCH_IDLE_MS || before?.batch === current.id) current = { id: crypto.randomUUID(), at: now };
     current.at = now;
-    try {
-      const r = await publish(current.id, [item.draftId]);
-      if (r?.available === false) throw new Error("unavailable");
+    // One retry on a failed call (same batch: the server keeps one job per
+    // draft per batch, so a lost answer can't make two). Only a definite
+    // "queue switched off" answer moves the rest of the session to the
+    // phone; a passing error falls back for this item only, and says so.
+    let r: { available?: boolean } | undefined;
+    let failed = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        r = (await publish(current.id, [item.draftId])) as { available?: boolean } | undefined;
+        failed = false;
+        break;
+      } catch {
+        failed = true;
+      }
+    }
+    if (!failed && r?.available !== false) {
       sent.set(item.draftId, { batch: current.id, at: now });
       if (typeof window !== "undefined") window.dispatchEvent(new Event("listflow:jobs-started"));
       return "server";
-    } catch {
-      serverOff = true; // this page session: in-app from now on
+    }
+    if (!failed) serverOff = true; // the server said its queue is off
+    else {
+      getPublishQueue().enqueue({ ...item, note: PHONE_ONLY_NOTE });
+      return "app";
     }
   }
   getPublishQueue().enqueue(item);

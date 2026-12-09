@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { _resetDurable, publishInBackground, sentToServer } from "./publish-durable";
+import { _resetDurable, PHONE_ONLY_NOTE, publishInBackground, sentToServer } from "./publish-durable";
 import { getPublishQueue } from "./publish-queue";
 
 beforeEach(() => _resetDurable());
@@ -35,5 +35,24 @@ describe("List taps go to the server queue (finish with the app closed)", () => 
     expect(await publishInBackground(item("x"), { publish })).toBe("app");
     expect(enqueue).toHaveBeenCalledWith(item("x"));
     enqueue.mockRestore();
+  });
+});
+
+describe("a passing server error doesn't switch the whole session to the phone", () => {
+  it("retries once, then falls back for that item only and says so", async () => {
+    const enqueue = vi.spyOn(getPublishQueue(), "enqueue").mockImplementation(() => {});
+    const failing = vi.fn(async () => { throw new Error("500"); });
+    expect(await publishInBackground(item("x"), { publish: failing, now: () => 0 })).toBe("app");
+    expect(failing).toHaveBeenCalledTimes(2);
+    expect(enqueue).toHaveBeenCalledWith({ ...item("x"), note: PHONE_ONLY_NOTE });
+    const ok = vi.fn(async () => ({ available: true }));
+    expect(await publishInBackground(item("y"), { publish: ok, now: () => 100 })).toBe("server");
+    enqueue.mockRestore();
+  });
+  it("a retry that works goes to the server", async () => {
+    let n = 0;
+    const flaky = vi.fn(async () => { if (n++ === 0) throw new Error("network"); return { available: true }; });
+    expect(await publishInBackground(item("z"), { publish: flaky, now: () => 0 })).toBe("server");
+    expect(flaky).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,6 +1,7 @@
 // Publishing and in-place revising through the Trading API (server only).
 // Builds on src/lib/trading-listing.ts (pure XML). Used by publishDraft()
 // when PUBLISH_API is "trading" (the default).
+import { autoAcceptFor } from "./offer-auto-accept";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { apiModeFor } from "@/lib/ebay-modern/mode";
 import { NextResponse } from "next/server";
@@ -83,9 +84,13 @@ export type DraftRow = Record<string, unknown> & {
  * floor is saved. With no floor: off for a new listing, untouched on a
  * revise (so Best Offer set up in the eBay app isn't switched off).
  */
-export function draftBestOffer(draft: Pick<DraftRow, "suggested_price" | "best_offer_floor">, mode: "add" | "revise"): TradingItemInput["bestOffer"] {
+export function draftBestOffer(draft: Pick<DraftRow, "suggested_price" | "best_offer_floor">, mode: "add" | "revise", autoAcceptPct?: number | null): TradingItemInput["bestOffer"] {
   const terms = bestOfferTerms(Number(draft.suggested_price), draft.best_offer_floor);
-  if (terms.enabled) return { enabled: true, autoDecline: terms.autoDecline };
+  if (terms.enabled) {
+    // Plan item 23: auto-accept at the seller's % (always above the floor).
+    const autoAccept = autoAcceptFor(draft.suggested_price, terms.autoDecline, autoAcceptPct);
+    return { enabled: true, autoDecline: terms.autoDecline, ...(autoAccept != null ? { autoAccept } : {}) };
+  }
   return mode === "add" ? { enabled: false } : undefined;
 }
 
@@ -207,7 +212,7 @@ export async function buildItemForDraft(draft: DraftRow, opts: { categoryId: str
       // The "untyped" retry (eBay refused the package type) still drops the type.
       package: { weightOz, lengthIn: declared.lengthIn, widthIn: declared.widthIn, heightIn: declared.heightIn, packageType: opts.packageTyped === false ? undefined : declared.packageType },
       storeCategoryId: draft.store_category_id ? String(draft.store_category_id) : null,
-      bestOffer: draftBestOffer(draft, draft.ebay_listing_id ? "revise" : "add"),
+      bestOffer: draftBestOffer(draft, draft.ebay_listing_id ? "revise" : "add", opts.descPrefs?.offerAutoAcceptPct ?? null),
     },
   };
 }
@@ -289,7 +294,11 @@ export async function itemStatus(itemId: string): Promise<string | null> {
   try {
     const { getLiveItem } = await import("@/lib/ebay-item");
     const r = await getLiveItem(itemId);
-    return "error" in r ? null : r.status ?? null;
+    if ("error" in r) return null;
+    // eBay says "Completed" for sold items too: report those as "Sold" so a
+    // relist never puts an item that already sold back up for sale.
+    if ((r.status === "Completed" || r.status === "Ended") && (r.quantitySold ?? 0) > 0) return "Sold";
+    return r.status ?? null;
   } catch {
     return null;
   }
@@ -336,6 +345,9 @@ export async function publishDraftTrading(
   let keptMatch = false;
   for (let hop = 0; itemId && !add.ok && hop < 8; hop++) {
     const status = await statusOf(itemId);
+    if (status === "Sold") {
+      return NextResponse.json({ error: "This item already sold on eBay, so it wasn't listed again. If you have another one, use Duplicate and list the copy.", sold: true, missingRequiredAspects }, { status: 400 });
+    }
     if (status !== "Completed" && status !== "Ended") { keptMatch = true; break; }
     const fresh = { ...v.item, uuid: listingUuid(a.draft.id, itemId) };
     add = await call("AddFixedPriceItem", fresh);

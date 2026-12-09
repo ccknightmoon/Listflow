@@ -28,6 +28,18 @@ export const MAX_DROPS_PER_RUN = 25;
 export const STEP_GAP_DAYS = 14;
 /** In "mixed" mode, steps from this age go out as an eBay sale. */
 export const SALE_FROM_DAYS = 90;
+/**
+ * Days between steps that go out as an eBay sale: the 14-day sale plus 30
+ * days back at full price, so the crossed-out "was" price is one buyers
+ * really saw (eBay's pricing terms; Florida's deceptive-pricing law).
+ * Back-to-back sales every 14 days would make the "was" price fake.
+ */
+export const SALE_GAP_DAYS = 14 + 30;
+
+/** True when this ladder step would run as an eBay sale (not a quiet price cut). */
+export function isSaleStep(mode: AgingSettings["mode"], stepDays: number): boolean {
+  return mode === "sale" || (mode === "mixed" && stepDays >= SALE_FROM_DAYS);
+}
 
 /** Default floor for items with no floor and no cost: % of the base price. null = off. */
 export function defaultFloorFor(basePrice: number, pct: DefaultFloorPct | null): number | null {
@@ -101,6 +113,8 @@ export interface PastDrop {
   fromPrice?: number | null;
   toPrice?: number | null;
   at?: string | null;
+  /** This step ran as an eBay sale (markdown), not a quiet price cut. */
+  sale?: boolean;
 }
 
 export type DropSkip = "too_new" | "step_done" | "too_soon" | "no_price" | "no_floor_or_cost" | "at_floor" | "in_season";
@@ -183,7 +197,11 @@ export function planPriceDrops(
     const step = reached.find((s) => s.days > lastDays);
     if (!step) { skip("step_done"); continue; }
     const lastAt = history.reduce((m, h) => Math.max(m, h.at ? Date.parse(h.at) || 0 : 0), 0);
-    if (lastAt && now - lastAt < STEP_GAP_DAYS * 86_400_000) { skip("too_soon"); continue; }
+    // After an eBay sale, the next sale waits until the item has been back
+    // at full price for 30 days, so the next "was" price is a real one.
+    const lastWasSale = history.length > 0 && !!history[history.length - 1].sale;
+    const gapDays = lastWasSale && isSaleStep(settings.mode, step.days) ? SALE_GAP_DAYS : STEP_GAP_DAYS;
+    if (lastAt && now - lastAt < gapDays * 86_400_000) { skip("too_soon"); continue; }
     if (it.price == null || !Number.isFinite(it.price) || it.price <= MIN_PRICE) { skip("no_price"); continue; }
     if (inSeasonHold(it.title, now)) { skip("in_season"); continue; }
     const base = history.length ? history[0].basePrice : it.price;
@@ -206,7 +224,7 @@ export function planPriceDrops(
 export const DROP_SKIP_LABELS: Record<DropSkip, string> = {
   too_new: "Not old enough for the first step",
   step_done: "This step was already applied",
-  too_soon: "Dropped less than 2 weeks ago",
+  too_soon: "Dropped recently (2 weeks between cuts; 30 days at full price between eBay sales)",
   no_price: "No price",
   no_floor_or_cost: "Needs a floor or cost first",
   at_floor: "Already at its floor/cost",

@@ -3,6 +3,7 @@
 // (+ their "Include in listings" switch, migration 051), Store intro and
 // "Measurements: see photos" (migration 036). Each read on its own so a
 // database without the newer columns still works.
+import { isValidAutoAcceptPct } from "./offer-auto-accept";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { descriptionPrefsFrom, footerIncluded, type DescriptionPrefs } from "@/lib/store-intro";
 
@@ -17,5 +18,8 @@ export async function loadDescriptionSettings(supabase: SupabaseClient, userId: 
     .select("store_intro_enabled, store_intro_text, measurements_see_photos")
     .eq("user_id", userId)
     .maybeSingle();
-  return { storeFooter, descPrefs: descriptionPrefsFrom(introRow as Record<string, unknown> | null) };
+  // Migration 064; a missing column just leaves auto-accept off.
+  const { data: aaRow, error: aaErr } = await supabase.from("app_settings").select("offer_auto_accept_pct").eq("user_id", userId).maybeSingle();
+  const pct = aaErr ? null : (aaRow as { offer_auto_accept_pct?: number | null } | null)?.offer_auto_accept_pct ?? null;
+  return { storeFooter, descPrefs: { ...descriptionPrefsFrom(introRow as Record<string, unknown> | null), offerAutoAcceptPct: isValidAutoAcceptPct(pct) ? pct : null } };
 }

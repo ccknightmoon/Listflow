@@ -6,6 +6,7 @@
 import { inventoryRequest } from "@/lib/ebay-inventory";
 import type { UnshippedOrder, FetchUnshippedOrdersResult, ShippingAddress } from "@/lib/ebay-ship-orders";
 import { ModernApiError } from "./graphql";
+import { sortForShipping } from "@/lib/ship-by";
 
 export const ORDERS_PAGE = 200;
 const MAX_PAGES = 10;
@@ -31,7 +32,9 @@ export function unshippedFromOrder(order: unknown): UnshippedOrder[] {
   const o = obj(order);
   if (s(o.orderPaymentStatus) !== "PAID") return [];
   const cancel = s(obj(o.cancelStatus).cancelState);
-  if (cancel === "CANCELED" || cancel === "IN_PROGRESS") return [];
+  if (cancel === "CANCELED") return [];
+  // A buyer's cancel request still open: keep the row, flagged, so it isn't shipped.
+  const cancelRequested = cancel === "IN_PROGRESS";
   const shipTo = obj(obj(arr(o.fulfillmentStartInstructions)[0]?.shippingStep).shipTo);
   const ca = obj(shipTo.contactAddress);
   const address: ShippingAddress | null = s(ca.city) || s(ca.postalCode)
@@ -60,6 +63,8 @@ export function unshippedFromOrder(order: unknown): UnshippedOrder[] {
         galleryUrl: s(obj(li.image).imageUrl) || null,
         buyerUserId: s(obj(o.buyer).username) || null,
         orderId: s(o.orderId) || null,
+        shipBy: s(obj(li.lineItemFulfillmentInstructions).shipByDate) || null,
+        cancelRequested,
       };
     });
 }
@@ -80,6 +85,5 @@ export async function fetchUnshippedOrdersModern(request = inventoryRequest, now
     const k = `${i.orderId}-${i.listingId}-${i.transactionId}`;
     return seen.has(k) ? false : (seen.add(k), true);
   });
-  unique.sort((a, b) => Date.parse(a.paidAt) - Date.parse(b.paidAt)); // oldest (most urgent) first
-  return { items: unique };
+  return { items: sortForShipping(unique) }; // cancel requests, then earliest ship-by
 }

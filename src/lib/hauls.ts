@@ -76,6 +76,10 @@ export interface HaulSale {
   fee: number;
   /** Ad fee / label cost already attributed to this sale, if known. */
   otherCosts?: number;
+  /** When it sold (ISO), for the break-even day. */
+  soldAt?: string | null;
+  /** Category label (from the Sales feed), for "best categories". */
+  category?: string | null;
 }
 
 export interface HaulSummary {
@@ -91,6 +95,10 @@ export interface HaulSummary {
   profit: number; // net - cost of the items SOLD
   roi: number | null; // netOut / costIn (whole haul), null when cost is 0
   unsoldCost: number; // cost still sitting in unsold items
+  /** YYYY-MM-DD the money back first covered the haul's cost; null = not yet (or no dates). */
+  breakEvenOn: string | null;
+  /** Up to 3 categories by money back (net), best first. */
+  topCategories: Array<{ name: string; sold: number; net: number }>;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -105,6 +113,8 @@ export function haulSummary(haul: Pick<Haul, "id" | "totalCost">, drafts: HaulDr
     byListing.set(s.listingId, arr);
   }
   let sold = 0, listed = 0, gross = 0, fees = 0, other = 0, soldCost = 0, unsoldCost = 0;
+  const dated: Array<{ at: number; net: number }> = [];
+  const cats = new Map<string, { sold: number; net: number }>();
   for (const d of mine) {
     if (d.listingId) listed++;
     const ss = d.listingId ? byListing.get(d.listingId) ?? [] : [];
@@ -116,12 +126,37 @@ export function haulSummary(haul: Pick<Haul, "id" | "totalCost">, drafts: HaulDr
         gross += s.itemTotal;
         fees += s.fee;
         other += s.otherCosts ?? 0;
+        const n = s.itemTotal - s.fee - (s.otherCosts ?? 0);
+        const at = s.soldAt ? Date.parse(s.soldAt) : NaN;
+        if (Number.isFinite(at)) dated.push({ at, net: n });
+        const c = (s.category ?? "").trim() || "Other";
+        const row = cats.get(c) ?? { sold: 0, net: 0 };
+        row.net += n;
+        cats.set(c, row);
       }
+      const c0 = (ss[0].category ?? "").trim() || "Other";
+      cats.get(c0)!.sold++;
     } else {
       unsoldCost += cost;
     }
   }
   const net = gross - fees - other;
+  let breakEvenOn: string | null = null;
+  if (haul.totalCost > 0) {
+    let run = 0;
+    for (const d of dated.sort((a, b) => a.at - b.at)) {
+      run += d.net;
+      if (run >= haul.totalCost - 0.005) {
+        const t = new Date(d.at);
+        breakEvenOn = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+        break;
+      }
+    }
+  }
+  const topCategories = [...cats.entries()]
+    .map(([name, v]) => ({ name, sold: v.sold, net: r2(v.net) }))
+    .sort((a, b) => b.net - a.net || b.sold - a.sold)
+    .slice(0, 3);
   return {
     haulId: haul.id,
     items: mine.length,
@@ -135,6 +170,8 @@ export function haulSummary(haul: Pick<Haul, "id" | "totalCost">, drafts: HaulDr
     profit: r2(net - soldCost),
     roi: haul.totalCost > 0 ? net / haul.totalCost : null,
     unsoldCost: r2(unsoldCost),
+    breakEvenOn,
+    topCategories,
   };
 }
 

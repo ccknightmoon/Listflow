@@ -2,6 +2,8 @@
 // seller) and the background queue worker (Volume Phase 3), which runs it
 // with the service-role client -- so EVERY drafts query below is scoped to
 // ctx.userId explicitly, not left to RLS.
+import { brandMisuse } from "@/lib/listing-policy";
+import { highRiskBrand } from "@/lib/brand-watch";
 import { loadDescriptionSettings } from "@/lib/description-settings-server";
 import { scheduleAtForPublish } from "@/lib/schedule-time";
 import { logStepTiming } from "@/lib/step-timing";
@@ -265,6 +267,18 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
     }
     if (!draft.condition || !CONDITION_MAP[draft.condition]) {
       return NextResponse.json({ error: "Choose a valid item condition before listing." }, { status: 400 });
+    }
+    // eBay rules (VeRO / search manipulation): no other brand's name to
+    // borrow its traffic, and a high-risk brand is confirmed genuine first.
+    {
+      const d = draft as { brand?: string | null; description?: string | null; authenticity_checked?: boolean | null };
+      const misuse = brandMisuse([draft.title, d.description], d.brand ?? null);
+      if (misuse.length) return NextResponse.json({ error: `Remove other brand names before listing ("${misuse.slice(0, 2).join('", "')}"). eBay doesn't allow naming a brand the item isn't.` }, { status: 400 });
+      const risky = highRiskBrand(d.brand ?? null);
+      // Only for new listings: items already live on eBay (revise) aren't blocked.
+      if (risky && d.authenticity_checked === false && !(draft as { ebay_listing_id?: string | null }).ebay_listing_id) {
+        return NextResponse.json({ error: `${risky} is often faked. Check the tag, then tick "I checked it's genuine" on the draft before listing.`, needsAuthenticity: true }, { status: 400 });
+      }
     }
 
     // Pick a CALCULATED shipping policy from the seller's real eBay

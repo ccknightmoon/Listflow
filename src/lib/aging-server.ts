@@ -6,6 +6,7 @@
 //   markdown sale (mode "sale") -> MARKDOWN_SALES_ENABLED (+ sell.marketing)
 //   promoted listings           -> PROMOTED_LISTINGS_ENABLED (+ sell.marketing)
 // Every change is logged in price_drop_log (migration 045).
+import { logAppEvent } from "@/lib/app-events";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-context";
 import { fetchAllOfListType, isListTypeError, toListing, invalidateListings } from "@/lib/ebay-listings";
@@ -127,7 +128,7 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
       if (l.mode === "promote") continue;
       const arr = past.get(String(l.ebay_listing_id)) ?? [];
       const n = (v: unknown) => (v == null ? null : Number(v));
-      arr.push({ stepDays: Number(l.step_days), basePrice: Number(l.base_price), status: l.status === "pending" ? "pending" : "done", fromPrice: n(l.from_price), toPrice: n(l.to_price), at: (l.created_at as string) ?? null });
+      arr.push({ stepDays: Number(l.step_days), basePrice: Number(l.base_price), status: l.status === "pending" ? "pending" : "done", fromPrice: n(l.from_price), toPrice: n(l.to_price), at: (l.created_at as string) ?? null, sale: l.mode === "sale" });
       past.set(String(l.ebay_listing_id), arr);
       if (l.draft_id) {
         const k = `draft:${l.draft_id}`;
@@ -158,6 +159,7 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
     };
 
     const asSale = (p: PlannedDrop) => s.aging.mode === "sale" || (s.aging.mode === "mixed" && salesOk && p.stepDays >= SALE_FROM_DAYS);
+    const floorsSet: string[] = [];
     const quietDrops = plan.drops.filter((p) => !asSale(p) && (s.aging.mode !== "mixed" || live.drops));
     const saleDrops = plan.drops.filter(asSale);
     if (dropsGo && s.aging.mode !== "sale") {
@@ -174,6 +176,7 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
           const f2 = floorFromPercent(p.to, 80, cost == null ? null : Number(cost));
           if (f2 != null && (await ebay.reviseFloor(p.listingId, f2).catch(() => false)) === true) {
             if (p.draftId) await deps.logDb?.from("drafts").update({ best_offer_floor: f2 }).eq("id", p.draftId).eq("user_id", userId);
+            floorsSet.push(p.title ? `${p.title.slice(0, 40)} ($${f2.toFixed(2)})` : `$${f2.toFixed(2)}`);
             r = await ebay.revise(p.listingId, p.to, sku).catch((e: Error) => ({ ok: false, error: e.message }));
           }
         }
@@ -184,6 +187,10 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
         await finish(id, r.ok, r.error);
       }
       if (done) invalidateListings(userId);
+      // Small note from the Dec 9 plan: say when Listflow set a floor by itself.
+      if (floorsSet.length && deps.logDb) {
+        await logAppEvent(deps.logDb, userId, { source: "cron", level: "info", code: "automation.floor_auto_set", message: `Set an offer floor of 80% of the new price on ${floorsSet.length} listing${floorsSet.length === 1 ? "" : "s"}: a floor set in the eBay app was blocking the price drop. ${floorsSet.slice(0, 5).join("; ")}${floorsSet.length > 5 ? "…" : ""}`, detail: { count: floorsSet.length } }).catch(() => false);
+      }
     }
 
     if (dropsGo && saleDrops.length) {

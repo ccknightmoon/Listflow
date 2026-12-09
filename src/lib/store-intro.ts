@@ -39,6 +39,8 @@ export interface DescriptionPrefs {
   storeIntro: string | null;
   /** Replace the AI's measurement list with "See photos for measurements." */
   measurementsSeePhotos: boolean;
+  /** Listing-wide pref carried with these: Best Offer auto-accept % (plan item 23); null/absent = off. */
+  offerAutoAcceptPct?: number | null;
 }
 
 export const NO_DESCRIPTION_PREFS: DescriptionPrefs = { storeIntro: null, measurementsSeePhotos: false };

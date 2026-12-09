@@ -121,6 +121,15 @@ describe("publishDraftTrading", () => {
     expect(body).toMatchObject({ success: true, listingId: "256000000005" });
   });
 
+  it("never relists an item that already SOLD (no double sale)", async () => {
+    const call = vi.fn(async (c: string) => (c === "AddFixedPriceItem" ? fail("488", "Duplicate UUID used.", ["X", "256000000009"]) : ok()));
+    const res = await publishDraftTrading(args(), call as never, async () => "Sold");
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ sold: true });
+    expect(call.mock.calls.filter(([c]) => c === "AddFixedPriceItem")).toHaveLength(1);
+    expect(fake.calls.some((c) => c.ops.some(([m]) => m === "update"))).toBe(false);
+  });
+
   it("a duplicate UUID for a still-live listing keeps that listing", async () => {
     const call = vi.fn(async (c: string) => (c === "AddFixedPriceItem" ? fail("488", "Duplicate UUID used.", ["X", "256000000009"]) : ok()));
     const body = await (await publishDraftTrading(args(), call as never, async () => "Active")).json();

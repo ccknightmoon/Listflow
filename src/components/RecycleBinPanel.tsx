@@ -24,7 +24,7 @@ export default function RecycleBinPanel({ refreshKey, onRestored, onAvailability
   const load = useCallback(() => {
     apiFetch<{ items?: Item[]; available?: boolean }>("/api/drafts/trash", { redirectOnUnauthorized: false })
       .then((r) => { setItems(r.available ? r.items ?? [] : []); onAvailability?.(!!r.available); })
-      .catch(() => {});
+      .catch(() => setError("Couldn't load the recycle bin. Pull to refresh or try again later."));
   }, [onAvailability]);
   useEffect(() => { load(); }, [load, refreshKey]);
 
@@ -50,6 +50,7 @@ export default function RecycleBinPanel({ refreshKey, onRestored, onAvailability
   async function purge(ids: string[]) {
     if (!(await confirmAction({ title: ids.length === 1 ? "Delete for good?" : `Delete ${ids.length} for good?`, message: "Removes them and their photos from Listflow now. This can't be undone. Anything on eBay stays on eBay.", confirmLabel: "Delete for good", destructive: true }))) return;
     setBusy(ids.length === 1 ? ids[0] : "all");
+    setError(null);
     try {
       const r = await apiFetch<{ purged?: string[]; error?: string }>("/api/drafts/trash", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
       if (r.error) throw new Error(r.error);

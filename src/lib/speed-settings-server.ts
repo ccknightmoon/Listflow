@@ -1,6 +1,9 @@
 // Server helpers for speed settings (migration 054). Best-effort reads.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { parseSpeedSettings } from "@/lib/speed-settings";
+import { parseSpeedSettings, vacationOver } from "@/lib/speed-settings";
+import { localClock, parseSchedule } from "@/lib/automation-schedule";
+import { logAppEvent } from "@/lib/app-events";
+import { sendPush } from "@/lib/push";
 
 /**
  * Sellers who tapped "Pause all automations". Used before automations that
@@ -24,4 +27,27 @@ export async function pausedAutomationUsers(db: Pick<SupabaseClient, "from">, us
     return new Set(userIds); // couldn't check -> treat as paused
   }
   return out;
+}
+
+/**
+ * Vacation mode: on the seller's return day (their time zone), switch
+ * automations back on and clear the date. Runs every hour from the cron,
+ * before the pause list is read. Returns the sellers switched back on.
+ */
+export async function endVacations(db: SupabaseClient, now = Date.now()): Promise<string[]> {
+  const ended: string[] = [];
+  const { data, error } = await db.from("app_settings").select("user_id, speed_settings, automation_schedule").not("speed_settings->>vacationUntil", "is", null).limit(1000);
+  if (error) return ended;
+  for (const r of (data ?? []) as Array<{ user_id: string; speed_settings?: unknown; automation_schedule?: unknown }>) {
+    const s = parseSpeedSettings(r.speed_settings ?? null);
+    const tz = parseSchedule(r.automation_schedule ?? null).timeZone;
+    if (!vacationOver(s, localClock(now, tz).date)) continue;
+    const raw = (r.speed_settings && typeof r.speed_settings === "object" ? r.speed_settings : {}) as Record<string, unknown>;
+    const { error: uErr } = await db.from("app_settings").update({ speed_settings: { ...raw, automationsPaused: false, vacationUntil: null } }).eq("user_id", r.user_id);
+    if (uErr) continue;
+    ended.push(r.user_id);
+    await logAppEvent(db, r.user_id, { source: "cron", level: "info", code: "vacation.ended", message: "Welcome back: vacation mode ended and automations are on again. Turn off Time Away in eBay if it's still on." });
+    await sendPush(db, r.user_id, { title: "Welcome back", body: "Automations are on again. Turn off Time Away in eBay if it's still on.", url: "/settings" }).catch(() => 0);
+  }
+  return ended;
 }

@@ -6,6 +6,7 @@
 // locally by deriveView() in src/lib/sales-analytics.ts. Switching tabs never
 // waits on eBay.
 
+import ElsewhereSalesCard from "@/components/ElsewhereSalesCard";
 import CurrencyInput from "@/components/CurrencyInput";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -468,7 +469,7 @@ export default function SalesPage() {
           )}
         </div>
         {view && view.sales.length > 0 && (
-          <button onClick={handleExportCsv} title="Export CSV" aria-label="Export CSV" className="p-2 rounded-lg transition-colors">
+          <button onClick={handleExportCsv} title="Export CSV" aria-label="Export CSV" className="w-11 h-11 flex items-center justify-center rounded-lg transition-colors">
             <Download className="w-4 h-4 text-[var(--text-secondary)]" />
           </button>
         )}
@@ -477,7 +478,7 @@ export default function SalesPage() {
           disabled={refreshing || loading}
           title="Refresh from eBay"
           aria-label="Refresh from eBay"
-          className="p-2 rounded-lg transition-colors"
+          className="w-11 h-11 flex items-center justify-center rounded-lg transition-colors"
         >
           {refreshing || loading
             ? <Loader2 className="w-4 h-4 animate-spin text-[var(--text-secondary)]" />
@@ -551,6 +552,7 @@ export default function SalesPage() {
           {/* Desktop (lg): 3 columns — profit | where the money goes | KPIs + chart. Phones: one column, same order as before. */}
           <div className="lg:grid lg:grid-cols-3 lg:gap-4 lg:items-start">
           <div className="min-w-0">
+          <ElsewhereSalesCard start={view.period.start} end={view.period.end} />
           {/* Hero: profit first, money from eBay Finances */}
           {fin && (
             <div className="card p-4 mb-3">

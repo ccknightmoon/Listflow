@@ -70,12 +70,20 @@ export const EBAY_MODERN_SCOPES = {
 export const EBAY_MODERN_SCOPE_LIST = [...EBAY_EXTENDED_SCOPE_LIST, ...Object.values(EBAY_MODERN_SCOPES)];
 export const EBAY_MODERN_SCOPE_STRING = EBAY_MODERN_SCOPE_LIST.join(" ");
 
+// Plan item 28 (Dec 2026): Feedback API (leave feedback for buyers, read and
+// reply to feedback received). Asked for ONLY via ?scopes=feedback (modern +
+// this one), so a keyset without it can never break the other reconnects:
+// if eBay refuses it, the existing connection stays as it was.
+export const EBAY_FEEDBACK_SCOPE = "https://api.ebay.com/oauth/api_scope/commerce.feedback";
+export const EBAY_FEEDBACK_SCOPE_LIST = [...EBAY_MODERN_SCOPE_LIST, EBAY_FEEDBACK_SCOPE];
+export const EBAY_FEEDBACK_SCOPE_STRING = EBAY_FEEDBACK_SCOPE_LIST.join(" ");
+
 /** Which scope set a connect/callback round trip asked for (cookie value). */
 export function scopeSetFor(kind: string | null | undefined): string {
-  return kind === "modern" ? EBAY_MODERN_SCOPE_STRING : kind === "extended" ? EBAY_EXTENDED_SCOPES : EBAY_SCOPES;
+  return kind === "feedback" ? EBAY_FEEDBACK_SCOPE_STRING : kind === "modern" ? EBAY_MODERN_SCOPE_STRING : kind === "extended" ? EBAY_EXTENDED_SCOPES : EBAY_SCOPES;
 }
 
-const KNOWN_SCOPES = new Set<string>(EBAY_MODERN_SCOPE_LIST);
+const KNOWN_SCOPES = new Set<string>(EBAY_FEEDBACK_SCOPE_LIST);
 
 /**
  * Scopes to ask for on refresh: what the seller granted (stored in
@@ -86,7 +94,7 @@ export function scopesForRefresh(granted: string | null | undefined): string {
   if (!granted) return EBAY_SCOPES;
   const list = granted.split(/\s+/).filter((x) => KNOWN_SCOPES.has(x));
   if (!EBAY_BASE_SCOPE_LIST.every((b) => list.includes(b))) return EBAY_SCOPES;
-  return EBAY_MODERN_SCOPE_LIST.filter((x) => list.includes(x)).join(" ");
+  return EBAY_FEEDBACK_SCOPE_LIST.filter((x) => list.includes(x)).join(" ");
 }
 
 /** Has the seller granted this permission? (null granted = base set only) */

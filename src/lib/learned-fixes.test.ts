@@ -57,3 +57,18 @@ describe("applyLearnedFixes", () => {
     expect(applyLearnedFixes(x, rules).learnedFixes).toBeUndefined();
   });
 });
+
+describe("titleFixesPromptText", () => {
+  it("is empty with no real fixes", async () => {
+    const { titleFixesPromptText } = await import("./learned-fixes");
+    expect(titleFixesPromptText([])).toBe("");
+    expect(titleFixesPromptText([{ from: "Nike Shirt", to: "nike shirt" }])).toBe("");
+  });
+  it("lists up to 6 fixes", async () => {
+    const { titleFixesPromptText } = await import("./learned-fixes");
+    const fixes = Array.from({ length: 9 }, (_, i) => ({ from: `Old ${i}`, to: `New title ${i}` }));
+    const text = titleFixesPromptText(fixes);
+    expect(text).toContain('"Old 0" -> "New title 0"');
+    expect(text).not.toContain("Old 6");
+  });
+});

@@ -114,3 +114,17 @@ export function correctionFromRow(r: Record<string, unknown>): CorrectionRow | n
   if (!(field in LEARNABLE)) return null;
   return { field, from: String(r.from_value ?? ""), to: String(r.to_value ?? ""), count: Number(r.count ?? 0) };
 }
+
+
+/** Plan item 25: the seller's own title rewrites (AI title -> what they changed it to). */
+export interface TitleFix { from: string; to: string }
+
+/** Prompt lines with up to 6 of the seller's own title fixes; "" when there are none. */
+export function titleFixesPromptText(fixes: TitleFix[]): string {
+  const rows = fixes
+    .map((f) => ({ from: clean(f.from).slice(0, 100), to: clean(f.to).slice(0, 100) }))
+    .filter((f) => f.from && f.to && !same(f.from, f.to))
+    .slice(0, 6);
+  if (!rows.length) return "";
+  return `\n\nThis seller often rewrites titles. Recent examples (your title -> their fix). Follow the same habits (word order, brand spelling, words they add or remove), but only state what the photos show:\n${rows.map((r) => `- "${r.from}" -> "${r.to}"`).join("\n")}`;
+}

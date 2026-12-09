@@ -16,3 +16,13 @@ describe("AI reply drafts", () => {
     expect(REPLY_TEMPLATES.length).toBeGreaterThanOrEqual(5);
   });
 });
+
+describe("buyer details never reach the AI", () => {
+  it("redacts emails, phones, order and tracking numbers, addresses and the buyer ID", async () => {
+    const { redactBuyerText } = await import("./reply-draft");
+    const t = redactBuyerText("Hi it's vintagefan_88, email me jo@x.com or 305-555-1234. Order 12-34567-89012 to 120 SW 8th St, tracking 9400111899223344556677", "vintagefan_88");
+    expect(t).not.toMatch(/jo@x|555|12-34567|8th St|9400111|vintagefan/);
+    expect(t).toMatch(/\[email\].*\[phone\].*\[order number\].*\[address\].*\[number\]/);
+    expect(buildReplyPrompt({ question: "Does it fit a 40 chest?", buyer: "bob" })).toContain("Does it fit a 40 chest?");
+  });
+});

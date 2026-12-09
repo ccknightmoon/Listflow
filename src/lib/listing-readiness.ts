@@ -1,4 +1,6 @@
 import { checkPriceAndFloor } from "@/lib/offer-floor";
+import { brandMisuse } from "@/lib/listing-policy";
+import { bootlegWatch, highRiskBrand } from "@/lib/brand-watch";
 
 export type ListingReadinessInput = {
   photoCount: number;
@@ -19,6 +21,17 @@ export type ListingReadinessInput = {
   invalidSpecifics?: Array<{ name: string; value: string }>;
   /** The store category clearly belongs to another kind of item. */
   storeCategoryIssue?: string | null;
+  /**
+   * The item's Brand (pass it, even null, to run the eBay brand checks:
+   * another brand named in the title/description blocks; a high-risk brand
+   * waits for authenticityChecked).
+   */
+  brand?: string | null;
+  description?: string | null;
+  /** Print/band subject (bootleg reminder). */
+  subject?: string | null;
+  /** Seller ticked "I checked it's genuine" for a high-risk brand. */
+  authenticityChecked?: boolean | null;
 };
 
 export type ListingReadiness = {
@@ -56,6 +69,14 @@ export function getListingReadiness(input: ListingReadinessInput): ListingReadin
     blockers.push("Confirm the eBay category (it doesn't look right for this item)");
   }
   for (const i of input.categoryIssues ?? []) if (!/^Category looks wrong/.test(i)) warnings.push(i);
+  if (input.brand !== undefined) {
+    const misuse = brandMisuse([input.title, input.description], input.brand);
+    if (misuse.length) blockers.push(`Remove other brand names ("${misuse.slice(0, 2).join('", "')}"): eBay doesn't allow them`);
+    const risky = highRiskBrand(input.brand);
+    if (risky && !input.authenticityChecked) blockers.push(`Confirm this ${risky} is genuine (tick "I checked it's genuine")`);
+    const bootleg = bootlegWatch(input.brand, input.subject, input.title);
+    if (bootleg) warnings.push(`${bootleg} merch is often bootlegged: check the tag and print date before listing`);
+  }
   if (input.shippingPolicyConfigured === false) {
     blockers.push("Finish the shipping policy in eBay settings");
   }

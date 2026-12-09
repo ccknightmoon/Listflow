@@ -12,8 +12,8 @@ describe("bottom nav visibility", () => {
   });
   it("bar holds at most 5 items including +, and every nav screen is reachable", () => {
     expect(NAV_TABS.length + 1 /* + */ + 1 /* More */).toBeLessThanOrEqual(5);
-    const reachable = new Set([...NAV_TABS.map((t) => t.href), ...MORE_LINKS.map((t) => t.href)]);
-    for (const r of NAV_VISIBLE_ROUTES) expect(reachable.has(r), r).toBe(true);
+    const reachable = new Set<string>([...NAV_TABS.map((t) => t.href), ...MORE_LINKS.map((t) => t.href)]);
+    for (const r of NAV_VISIBLE_ROUTES) expect(reachable.has(r) || r === "/messages", r).toBe(true);
   });
 });
 
@@ -45,7 +45,7 @@ describe("desktop layout switch", () => {
     }
   });
   it("lists every requested destination, and marks sub-routes active", () => {
-    expect(SIDEBAR_LINKS.map((l) => l.label)).toEqual(["Home", "Inventory", "Sales", "Messages", "Offers", "To ship", "Business", "Settings"]);
+    expect(SIDEBAR_LINKS.map((l) => l.label)).toEqual(["Home", "Inventory", "Sales", "Buyers", "To ship", "Business", "Settings"]);
     expect(isSidebarLinkActive("/inventory", "/drafts/123")).toBe(true);
     expect(isSidebarLinkActive("/inventory", "/store/edit/123")).toBe(true);
     expect(isSidebarLinkActive("/inventory", "/dashboard")).toBe(false);

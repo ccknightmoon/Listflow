@@ -13,7 +13,7 @@ import { autoOffersLive } from "@/lib/auto-offers";
 import { runAutoOffers } from "@/lib/auto-offers-server";
 import { envOn, runAging } from "@/lib/aging-server";
 import { runSmartRelist, smartRelistLive } from "@/lib/smart-relist-server";
-import { pausedAutomationUsers } from "@/lib/speed-settings-server";
+import { endVacations, pausedAutomationUsers } from "@/lib/speed-settings-server";
 import { maybeSendWeekly } from "@/lib/weekly-summary-server";
 import { runDailyDigest } from "@/lib/daily-digest-server";
 import { runVolumeDiscountRequests } from "@/lib/volume-discount-server";
@@ -185,6 +185,8 @@ export async function GET(req: NextRequest) {
   // Speed plan: Settings → Listing speed → "Pause all automations" stops
   // every eBay-writing automation below for that seller (one switch). If the
   // switch can't be read, the seller counts as paused.
+  // Vacation mode: switch automations back on for anyone whose return day has come.
+  await endVacations(supabase).catch(() => []);
   const pausedUsers = await pausedAutomationUsers(supabase, [...due.keys()]);
   const connectionOf = (row: ConnectionRow) => ({
     userId: row.user_id,

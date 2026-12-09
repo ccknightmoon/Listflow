@@ -202,6 +202,54 @@ export default function SpeedSettingsCard({ onSkuModeChange }: { onSkuModeChange
   );
 }
 
+const TIME_AWAY_HELP = "https://www.ebay.com/help/selling/selling-tools/time-away?id=5137";
+
+function localDay(offsetDays: number) {
+  const d = new Date(Date.now() + offsetDays * 86_400_000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Vacation mode: pause automations until a return date, then they switch
+ *  back on by themselves (hourly cron, seller's time zone). Handling time is
+ *  left to eBay's own Time Away, which extends it for orders placed while away. */
+function VacationMode({ s, save }: { s: SpeedSettings; save: (p: Partial<SpeedSettings>) => Promise<boolean> }) {
+  const [until, setUntil] = useState(localDay(7));
+  const [open, setOpen] = useState(false);
+  const label = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  if (s.vacationUntil) {
+    return (
+      <div className="py-3 border-b" style={{ borderColor: "var(--glass-line)" }} data-testid="vacation-on">
+        <p className="text-sm font-medium">On vacation until {label(s.vacationUntil)}</p>
+        <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
+          Price drops, offers, relists and auto-list are paused. They switch back on by themselves that morning. Keep eBay&apos;s{" "}
+          <a href={TIME_AWAY_HELP} target="_blank" rel="noreferrer" className="underline">Time Away</a> on so buyers see longer handling.
+        </p>
+        <button type="button" className="btn text-xs mt-2 py-1.5 px-3" onClick={() => void save({ vacationUntil: null, automationsPaused: false })}>I&apos;m back now</button>
+      </div>
+    );
+  }
+  return (
+    <div className="py-3 border-b" style={{ borderColor: "var(--glass-line)" }} data-testid="vacation-off">
+      <button type="button" className="w-full text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <p className="text-sm font-medium">Vacation mode</p>
+        <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>Pause automations while you&apos;re away and turn them back on the day you return.</p>
+      </button>
+      {open && (
+        <div className="mt-2 flex flex-col gap-2">
+          <label className="text-xs">I&apos;m back on
+            <input type="date" className="input w-full mt-1" value={until} min={localDay(1)} max={localDay(60)} onChange={(e) => setUntil(e.target.value)} />
+          </label>
+          <ol className="text-xs list-decimal pl-4" style={{ color: "var(--text-secondary)" }}>
+            <li>Listflow pauses price drops, offers, relists and auto-list until that day.</li>
+            <li>Turn on <a href={TIME_AWAY_HELP} target="_blank" rel="noreferrer" className="underline">Time Away in eBay</a> with &ldquo;allow sales&rdquo; so handling time is extended and late shipping doesn&apos;t count against you.</li>
+          </ol>
+          <button type="button" className="btn btn-primary text-sm" disabled={!until} onClick={() => void save({ vacationUntil: until }).then((ok) => ok && setOpen(false))}>Start vacation mode</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The switches a seller flips most, shown at the top of Settings. Same
  *  saved values as the full Listing card (one /api/settings/speed row). */
 export function QuickSwitches() {
@@ -216,7 +264,8 @@ export function QuickSwitches() {
   );
   return (
     <div className="flex flex-col" data-testid="quick-switches">
-      {pause}
+      {s.vacationUntil ? null : pause}
+      <VacationMode s={s} save={save} />
       <Row
         title="Auto-list Ready items"
         sub={autoListLive ? "Lists checked items after a 10-minute Undo." : "Switched off on the server for now, so nothing lists by itself even when this is on."}

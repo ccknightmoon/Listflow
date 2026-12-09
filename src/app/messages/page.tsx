@@ -1,5 +1,6 @@
 "use client";
 
+import { BuyerTabs } from "@/components/buyers/BuyerTabs";
 import { goBack } from "@/lib/back-nav";
 import { formatMoney } from "@/lib/format";
 import { ListSkeleton } from "@/components/ui";
@@ -27,6 +28,8 @@ interface BuyerQuestion {
   price?: number | null;
   url?: string | null;
   context?: "listing" | "order" | "general";
+  /** After-sale message from eBay's Message API (replies go into that conversation). */
+  via?: "conversation";
 }
 
 const MAX_REPLY_LEN = 2000; // Matches eBay's own limit on a reply's Body field.
@@ -172,6 +175,7 @@ export default function MessagesPage() {
           itemId: q.itemId,
           body: text,
           displayToPublic: false,
+          via: q.via,
         }),
       });
       if (data.error) throw new Error(data.error);
@@ -221,7 +225,7 @@ export default function MessagesPage() {
           disabled={loading}
           aria-label="Refresh questions"
           title="Refresh questions"
-          className="p-2 rounded-lg hover:bg-[var(--bg-page)] transition-colors"
+          className="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-[var(--bg-page)] transition-colors"
         >
           {loading
             ? <Loader2 className="w-4 h-4 animate-spin text-[var(--text-secondary)]" />
@@ -229,6 +233,8 @@ export default function MessagesPage() {
           }
         </button>
       </div>
+
+      <BuyerTabs current="/messages" />
 
       <Toast
         type="error"
@@ -372,7 +378,7 @@ export default function MessagesPage() {
                       <p className="text-sm font-medium truncate">General message</p>
                     )}
                     <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
-                      {q.context === "order" ? "About their order · " : ""}{q.senderId || "Unknown buyer"}{timeAgo(q.createdAt) ? ` · ${timeAgo(q.createdAt)}` : ""}
+                      {q.context === "order" ? "About their order · " : q.via === "conversation" ? "Message · " : ""}{q.senderId || "Unknown buyer"}{timeAgo(q.createdAt) ? ` · ${timeAgo(q.createdAt)}` : ""}
                     </p>
                     <p className="text-sm mt-1.5">{q.body || q.subject || "(no message text)"}</p>
                   </div>

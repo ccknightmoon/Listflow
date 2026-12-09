@@ -29,6 +29,7 @@ import { formatMoney } from "@/lib/format";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { bootlegWatch, highRiskBrand } from "@/lib/brand-watch";
 import { ArrowLeft, Loader2, Trash2, Upload, ExternalLink, Sparkles, BadgeCheck, Camera, X, RefreshCw, Copy, ChevronLeft, ChevronRight, GripVertical, ShieldCheck, Smartphone, MoreHorizontal } from "lucide-react";
 import { estimateShipping, type ShippingMode } from "@/lib/shipping";
 import { apiFetch } from "@/lib/api";
@@ -213,6 +214,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const [floor, setFloor] = useState("");
   const priceCheck = checkPriceAndFloor(price, floor);
   const [cost, setCost] = useState(""); // cost_basis (migration 017, src/lib/profit.ts)
+  // "I checked it's genuine" for an often-faked brand (migration 063, plan item 16).
+  const [authChecked, setAuthChecked] = useState(false);
   // Bin + auto-offer opt-in (migrations 041/042); undefined = column not there yet.
   // Settings → Storage & pick list (OFF by default = no location field).
   const storage = useStorageSettings();
@@ -306,6 +309,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         setPrice(d.suggested_price != null ? String(d.suggested_price) : "");
         setFloor(d.best_offer_floor != null && d.best_offer_floor !== "" ? moneyText(Number(d.best_offer_floor)) : "");
         setCost(d.cost_basis != null ? String(d.cost_basis) : "");
+        setAuthChecked((d as { authenticity_checked?: boolean | null }).authenticity_checked === true);
         setExtras({
           bin: "bin_location" in d ? ((d.bin_location as string | null) ?? null) : undefined,
           optIn: "auto_offer_opt_in" in d ? !!d.auto_offer_opt_in : undefined,
@@ -521,6 +525,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     const payload: Record<string, unknown> = {
       title, brand, color, size, condition, flaws,
       costBasis: cost ? Number(cost) : null,
+      authenticityChecked: authChecked,
       itemType, style, material, theme,
       sleeveLength, neckline, fit, pattern, description,
       vintage, character, characterFamily, yearManufactured, season,
@@ -573,6 +578,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       missingRequiredSpecifics: missingSpecifics,
       categoryNeedsReview: specifics?.categoryNeedsReview,
       categoryIssues,
+      brand: brand || null, description, subject: character || null, authenticityChecked: authChecked,
     });
     if (!readiness.ready) {
       setError(`Before listing: ${readiness.blockers.join(" • ")}`);
@@ -708,9 +714,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         body: JSON.stringify({
           draftId: id,
           customSku: customSku || undefined,
-          shippingMode,
-          isHeavy: shippingMode === "buyer_pays",
-          shippingCost: shippingMode === "buyer_pays" && shippingCost ? parseFloat(shippingCost) : undefined,
+          shippingMode, // always "calculated" (Nov 15, 2026)
           // This is the one call site that should be allowed to change an
           // already-live listing (Trading API: revised in place, same item
           // number) -- the button reads "Update on eBay"
@@ -747,7 +751,11 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       localStorage.removeItem(`shippingCost-${id}`);
       localStorage.removeItem(`shippingMode-${id}`);
       afterListedOnEbay([id]);
-      setTimeout(() => router.push("/inventory?status=live"), 1500);
+      // Leave for Live only when there's nothing to read here: a warning
+      // (missing eBay fields, store shelf) stays on screen with its own
+      // "Go to Live" link instead of flashing past.
+      const hasWarning = (data.missingRequiredAspects?.length ?? 0) > 0 || !!data.storeCategoryWarning;
+      if (!hasWarning) setTimeout(() => router.push("/inventory?status=live"), 1500);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -1289,6 +1297,9 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           {storeCategoryWarning}
         </div>
       )}
+      {justListed && ((missingAspectsWarning?.length ?? 0) > 0 || storeCategoryWarning) && (
+        <Link href="/inventory?status=live" className="btn w-full mb-4 min-h-[44px] flex items-center justify-center text-sm">Go to Live</Link>
+      )}
 
       {/* Tap a photo: full-screen viewer over all of this draft's photos. */}
       <PhotoViewer
@@ -1582,24 +1593,39 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
 
       <div className="flex flex-col gap-3 mb-4">
         <div>
-          <label className="text-xs text-[var(--text-secondary)] mb-1 block">Title</label>
-          <input className="input w-full" maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)} />
+          <label htmlFor="draft-title" className="text-xs text-[var(--text-secondary)] mb-1 block">Title</label>
+          <input id="draft-title" className="input w-full" maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)} />
           <TitleCounter title={title} />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="text-xs text-[var(--text-secondary)] mb-1 block">Brand</label>
-            <input className="input w-full" value={brand} onChange={(e) => setBrand(e.target.value)} />
+            <label htmlFor="draft-brand" className="text-xs text-[var(--text-secondary)] mb-1 block">Brand</label>
+            <input id="draft-brand" className="input w-full" value={brand} onChange={(e) => setBrand(e.target.value)} />
           </div>
           <div>
-            <label className="text-xs text-[var(--text-secondary)] mb-1 block">Color</label>
-            <input className="input w-full" value={color} onChange={(e) => setColor(e.target.value)} />
+            <label htmlFor="draft-color" className="text-xs text-[var(--text-secondary)] mb-1 block">Color</label>
+            <input id="draft-color" className="input w-full" value={color} onChange={(e) => setColor(e.target.value)} />
           </div>
         </div>
+        {highRiskBrand(brand) && (
+          <label className="flex items-start gap-3 p-3 rounded-xl text-sm min-h-[44px]" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
+            <input type="checkbox" className="mt-0.5 w-5 h-5 flex-none" checked={authChecked} onChange={(e) => setAuthChecked(e.target.checked)} />
+            <span><strong>I checked it&apos;s genuine.</strong> {highRiskBrand(brand)} is often faked, and eBay removes fakes. Check the tag, stitching and labels first. Add a clear tag photo.</span>
+          </label>
+        )}
+        {(() => { const b = bootlegWatch(brand, character, title); return b ? (
+          <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{b} merch is often bootlegged. Check the tag and print date, and only call it vintage if the tag proves it.</p>
+        ) : null; })()}
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="text-xs text-[var(--text-secondary)] mb-1 block">Size</label>
-            <input className="input w-full" value={size} onChange={(e) => setSize(e.target.value)} />
+            <label htmlFor="draft-size" className="text-xs text-[var(--text-secondary)] mb-1 block">Size</label>
+            {(specifics?.aspects as Record<string, string[] | undefined> | undefined)?.["Size"]?.length ? (
+              <p id="draft-size" className="input w-full flex items-center text-sm" style={{ opacity: 0.85 }} title="Change it in Item specifics below">
+                {(specifics!.aspects as Record<string, string[]>)["Size"][0]} <span className="ml-auto text-[11px]" style={{ color: "var(--text-tertiary)" }}>set below</span>
+              </p>
+            ) : (
+              <input id="draft-size" className="input w-full" value={size} onChange={(e) => setSize(e.target.value)} />
+            )}
           </div>
         </div>
         <PriceFloorFields
@@ -1616,8 +1642,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           <CurrencyInput value={cost} onChange={setCost} placeholder="0.00" aria-label="What you paid" />
         </div>
         <div>
-          <label className="text-xs text-[var(--text-secondary)] mb-1 block">SKU (optional — alphanumeric only)</label>
-          <input
+          <label htmlFor="draft-sku-optional-alphanumeric-only" className="text-xs text-[var(--text-secondary)] mb-1 block">SKU (optional — alphanumeric only)</label>
+          <input id="draft-sku-optional-alphanumeric-only"
             className="input w-full"
             placeholder="e.g. HDSHIRT001"
             value={customSku}
@@ -1690,8 +1716,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           </div>
         )}
         <div>
-          <label className="text-xs text-[var(--text-secondary)] mb-1 block">Condition</label>
-          <select className="input w-full" value={condition} onChange={(e) => setCondition(e.target.value)}>
+          <label htmlFor="draft-condition" className="text-xs text-[var(--text-secondary)] mb-1 block">Condition</label>
+          <select id="draft-condition" className="input w-full" value={condition} onChange={(e) => setCondition(e.target.value)}>
             {CONDITIONS.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
@@ -1702,8 +1728,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           </p>
         </div>
         <div>
-          <label className="text-xs text-[var(--text-secondary)] mb-1 block">Flaws</label>
-          <textarea
+          <label htmlFor="draft-flaws" className="text-xs text-[var(--text-secondary)] mb-1 block">Flaws</label>
+          <textarea id="draft-flaws"
             className="input w-full"
             rows={2}
             value={flaws}
@@ -1746,6 +1772,9 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           specificsTouched.current = true;
           setSpecifics((prev) => ({ ...prev, categoryId: meta.categoryId ?? prev?.categoryId ?? null, aspects, measurements: prev?.measurements ?? [] }));
           setMissingSpecifics(meta.missingRequired);
+          // One Size (plan item 7): eBay's pick-list Size is the source of truth.
+          const sz = (aspects as Record<string, string[] | undefined>)["Size"]?.[0];
+          if (sz) setSize(sz);
         }}
       />
 
@@ -1765,77 +1794,90 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           })()}
       </div>
 
-      {/* Older free-text details. The eBay item specifics are the box above;
-          these feed the title, description and any specific left empty there. */}
+      {/* Description (plan item 7): one place to write it. The older
+          free-text detail fields below only fill eBay specifics left empty
+          in the box above, so they're folded away to avoid two places for
+          the same thing. */}
       <div className="card p-4 mb-4">
-        <div className="flex items-center justify-between mb-3">
-          <div>
-            <p className="text-sm font-medium">Extra details</p>
-            <p className="text-xs text-[var(--text-secondary)]">Used in the title and description, and to fill eBay specifics left empty above.</p>
-          </div>
-          <button
-            onClick={handleSuggest}
-            disabled={suggesting}
-            className="btn btn-primary flex items-center gap-1.5 text-sm px-3 py-1.5"
-          >
-            {suggesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            {suggesting ? "Thinking..." : "AI Suggest"}
-          </button>
-        </div>
-
         <div className="flex flex-col gap-3">
+          <div>
+            <label htmlFor="draft-description" className="text-sm font-medium mb-1 block">Description</label>
+            <textarea
+              id="draft-description"
+              className="input w-full"
+              rows={4}
+              placeholder="eBay listing description..."
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+            <StoreIntroHint className="mt-1" />
+          </div>
+        </div>
+        <details className="mt-3">
+          <summary className="text-xs min-h-[44px] flex items-center cursor-pointer" style={{ color: "var(--text-secondary)" }}>More details (only used where the eBay box above is empty)</summary>
+          <div className="flex justify-end mb-3">
+            <button
+              onClick={handleSuggest}
+              disabled={suggesting}
+              className="btn btn-primary flex items-center gap-1.5 text-sm px-3 py-1.5"
+            >
+              {suggesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              {suggesting ? "Thinking..." : "AI Suggest"}
+            </button>
+          </div>
+          <div className="flex flex-col gap-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Type</label>
-              <input className="input w-full" placeholder="T-Shirt, Hoodie, Jacket..." value={itemType} onChange={(e) => setItemType(e.target.value)} />
+              <label htmlFor="draft-type" className="text-xs text-[var(--text-secondary)] mb-1 block">Type</label>
+              <input id="draft-type" className="input w-full" placeholder="T-Shirt, Hoodie, Jacket..." value={itemType} onChange={(e) => setItemType(e.target.value)} />
             </div>
             <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Style</label>
-              <input className="input w-full" placeholder="Pullover, Zip-Up..." value={style} onChange={(e) => setStyle(e.target.value)} />
+              <label htmlFor="draft-style" className="text-xs text-[var(--text-secondary)] mb-1 block">Style</label>
+              <input id="draft-style" className="input w-full" placeholder="Pullover, Zip-Up..." value={style} onChange={(e) => setStyle(e.target.value)} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Material</label>
-              <input className="input w-full" placeholder="Cotton, Denim..." value={material} onChange={(e) => setMaterial(e.target.value)} />
+              <label htmlFor="draft-material" className="text-xs text-[var(--text-secondary)] mb-1 block">Material</label>
+              <input id="draft-material" className="input w-full" placeholder="Cotton, Denim..." value={material} onChange={(e) => setMaterial(e.target.value)} />
             </div>
             <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Theme</label>
-              <input className="input w-full" placeholder="Vintage, Band Tee..." value={theme} onChange={(e) => setTheme(e.target.value)} />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Sleeve Length</label>
-              <input className="input w-full" placeholder="Short Sleeve..." value={sleeveLength} onChange={(e) => setSleeveLength(e.target.value)} />
-            </div>
-            <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Neckline</label>
-              <input className="input w-full" placeholder="Crew Neck, V-Neck..." value={neckline} onChange={(e) => setNeckline(e.target.value)} />
+              <label htmlFor="draft-theme" className="text-xs text-[var(--text-secondary)] mb-1 block">Theme</label>
+              <input id="draft-theme" className="input w-full" placeholder="Vintage, Band Tee..." value={theme} onChange={(e) => setTheme(e.target.value)} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Fit</label>
-              <input className="input w-full" placeholder="Regular, Slim..." value={fit} onChange={(e) => setFit(e.target.value)} />
+              <label htmlFor="draft-sleeve-length" className="text-xs text-[var(--text-secondary)] mb-1 block">Sleeve Length</label>
+              <input id="draft-sleeve-length" className="input w-full" placeholder="Short Sleeve..." value={sleeveLength} onChange={(e) => setSleeveLength(e.target.value)} />
             </div>
             <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Pattern</label>
-              <input className="input w-full" placeholder="Solid, Graphic..." value={pattern} onChange={(e) => setPattern(e.target.value)} />
+              <label htmlFor="draft-neckline" className="text-xs text-[var(--text-secondary)] mb-1 block">Neckline</label>
+              <input id="draft-neckline" className="input w-full" placeholder="Crew Neck, V-Neck..." value={neckline} onChange={(e) => setNeckline(e.target.value)} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Vintage</label>
-              <select className="input w-full" value={vintage} onChange={(e) => setVintage(e.target.value)}>
+              <label htmlFor="draft-fit" className="text-xs text-[var(--text-secondary)] mb-1 block">Fit</label>
+              <input id="draft-fit" className="input w-full" placeholder="Regular, Slim..." value={fit} onChange={(e) => setFit(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="draft-pattern" className="text-xs text-[var(--text-secondary)] mb-1 block">Pattern</label>
+              <input id="draft-pattern" className="input w-full" placeholder="Solid, Graphic..." value={pattern} onChange={(e) => setPattern(e.target.value)} />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="draft-vintage" className="text-xs text-[var(--text-secondary)] mb-1 block">Vintage</label>
+              <select id="draft-vintage" className="input w-full" value={vintage} onChange={(e) => setVintage(e.target.value)}>
                 <option value="">—</option>
                 <option value="Yes">Yes</option>
                 <option value="No">No</option>
               </select>
             </div>
             <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Year Manufactured</label>
-              <select className="input w-full" value={yearManufactured} onChange={(e) => setYearManufactured(e.target.value)}>
+              <label htmlFor="draft-year-manufactured" className="text-xs text-[var(--text-secondary)] mb-1 block">Year Manufactured</label>
+              <select id="draft-year-manufactured" className="input w-full" value={yearManufactured} onChange={(e) => setYearManufactured(e.target.value)}>
                 <option value="">—</option>
                 <option>Pre-1960</option>
                 <option>1960-1969</option>
@@ -1850,17 +1892,17 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Character</label>
-              <input className="input w-full" placeholder="Mickey Mouse, Stitch..." value={character} onChange={(e) => setCharacter(e.target.value)} />
+              <label htmlFor="draft-character" className="text-xs text-[var(--text-secondary)] mb-1 block">Character</label>
+              <input id="draft-character" className="input w-full" placeholder="Mickey Mouse, Stitch..." value={character} onChange={(e) => setCharacter(e.target.value)} />
             </div>
             <div>
-              <label className="text-xs text-[var(--text-secondary)] mb-1 block">Character Family</label>
-              <input className="input w-full" placeholder="Disney, Marvel..." value={characterFamily} onChange={(e) => setCharacterFamily(e.target.value)} />
+              <label htmlFor="draft-character-family" className="text-xs text-[var(--text-secondary)] mb-1 block">Character Family</label>
+              <input id="draft-character-family" className="input w-full" placeholder="Disney, Marvel..." value={characterFamily} onChange={(e) => setCharacterFamily(e.target.value)} />
             </div>
           </div>
           <div>
-            <label className="text-xs text-[var(--text-secondary)] mb-1 block">Season</label>
-            <select className="input w-full" value={season} onChange={(e) => setSeason(e.target.value)}>
+            <label htmlFor="draft-season" className="text-xs text-[var(--text-secondary)] mb-1 block">Season</label>
+            <select id="draft-season" className="input w-full" value={season} onChange={(e) => setSeason(e.target.value)}>
               <option value="">—</option>
               <option>All Seasons</option>
               <option>Fall</option>
@@ -1869,18 +1911,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               <option>Winter</option>
             </select>
           </div>
-          <div>
-            <label className="text-xs text-[var(--text-secondary)] mb-1 block">Description</label>
-            <textarea
-              className="input w-full"
-              rows={4}
-              placeholder="eBay listing description..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-            <StoreIntroHint className="mt-1" />
           </div>
-        </div>
+        </details>
       </div>
 
       </div>

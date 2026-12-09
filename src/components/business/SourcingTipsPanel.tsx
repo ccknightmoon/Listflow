@@ -20,8 +20,27 @@ export function TipsView({ tips, window, enoughHistory, sales }: { tips: Seasona
 
 export default function SourcingTipsPanel() {
   const [d, setD] = useState<{ tips: SeasonalTip[]; window: string; enoughHistory: boolean; sales: number } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
-    fetch("/api/business/sourcing-tips").then((r) => r.json()).then(setD).catch(() => setD({ tips: [], window: "", enoughHistory: false, sales: 0 }));
-  }, []);
+    let live = true;
+    fetch("/api/business/sourcing-tips")
+      .then(async (r) => {
+        const j = await r.json().catch(() => null);
+        if (!live) return;
+        // An error answer ({error}) used to reach TipsView and crash the page.
+        if (!r.ok || !j || !Array.isArray(j.tips)) { setErr((j && typeof j.error === "string" && j.error) || "Couldn't load sourcing tips."); return; }
+        setErr(null);
+        setD(j);
+      })
+      .catch(() => { if (live) setErr("Couldn't load sourcing tips. Check your connection."); });
+    return () => { live = false; };
+  }, [tick]);
+  if (err) return (
+    <div className="text-sm flex items-center gap-3" role="alert">
+      <span>{err}</span>
+      <button type="button" className="btn text-xs min-h-[44px] px-3" onClick={() => { setErr(null); setTick((t) => t + 1); }}>Retry</button>
+    </div>
+  );
   return d ? <TipsView {...d} /> : <p className="text-sm">Looking at your sales by month…</p>;
 }

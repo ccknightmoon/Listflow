@@ -31,7 +31,10 @@ describe("cross-listing helpers", () => {
   });
   it("validation + reminders", () => {
     expect(normalizePlatforms(["poshmark", "depop"])).toEqual(["poshmark", "depop"]);
-    expect(normalizePlatforms(["etsy"])).toBeNull();
+    expect(normalizePlatforms(["etsy"])).toEqual(["etsy"]);
+    expect(normalizePlatforms(["vinted"])).toBeNull();
+    expect(netAfterFees("etsy", 100)).toBe(90.05);
+    expect(netAfterFees("etsy", priceForNet("etsy", 40))).toBeGreaterThanOrEqual(40);
     expect(delistReminder(["poshmark", "mercari", "depop"])).toBe("Remove it from Poshmark, Mercari and Depop now so it can't sell twice.");
     expect(delistReminder([])).toBeNull();
     expect(stripHtml("a<br>b &amp; c")).toBe("a\nb & c");

@@ -83,4 +83,16 @@ describe("seasonal hold and watcher order (review items 29, 30)", () => {
     const p = planPriceDrops(on, [item({ listingId: "cold", watchCount: 0 }), item({ listingId: "hot", watchCount: 4 })], new Map(), NOW);
     expect(p.drops.map((d) => d.listingId)).toEqual(["hot", "cold"]);
   });
+  it("eBay sales: 30 days back at full price before the next sale (no fake 'was' price)", () => {
+    const sale = { ...on, mode: "sale" as const };
+    const afterSale = (d: number) => new Map([["1", [{ stepDays: 30, basePrice: 40, at: daysAgo(d), sale: true }]]]);
+    const old = item({ listedAt: daysAgo(200) });
+    expect(planPriceDrops(sale, [old], afterSale(20), NOW).skipped[0].reason).toBe("too_soon");
+    expect(planPriceDrops(sale, [old], afterSale(43), NOW).skipped[0].reason).toBe("too_soon");
+    expect(planPriceDrops(sale, [old], afterSale(45), NOW).drops[0]).toMatchObject({ stepDays: 45 });
+    // A quiet cut before the first sale (mixed mode) keeps the 2-week gap.
+    const mixed = { ...on, mode: "mixed" as const };
+    const quiet = new Map([["1", [{ stepDays: 60, basePrice: 40, at: daysAgo(15) }]]]);
+    expect(planPriceDrops(mixed, [item({ price: 32, listedAt: daysAgo(95) })], quiet, NOW).drops[0]).toMatchObject({ stepDays: 90 });
+  });
 });

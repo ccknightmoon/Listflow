@@ -1,19 +1,22 @@
 // Safe cross-listing helpers (Phase 3): copy-ready text + a fee-aware price
-// for Poshmark, Mercari and Depop. Listflow NEVER posts to those sites (no
+// for Poshmark, Mercari, Depop and Etsy. Listflow NEVER posts to those sites (no
 // bots, no browser automation -- Poshmark forbids it and it risks the
 // account). Sel pastes the text and uploads the photos himself.
 //
 // Fee baselines (Nov 2026; they change -- check each site before relying
 // on them): Poshmark $2.95 under $15, else 20%. Mercari ~10% of the total.
-// Depop ~3.3% + $0.45 payment processing.
+// Depop ~3.3% + $0.45 payment processing. Etsy (US): 6.5% transaction +
+// 3% + $0.25 payment processing + $0.20 listing fee.
 
-export type Platform = "poshmark" | "mercari" | "depop";
-export const PLATFORMS: Platform[] = ["poshmark", "mercari", "depop"];
+export type Platform = "poshmark" | "mercari" | "depop" | "etsy";
+export const PLATFORMS: Platform[] = ["poshmark", "mercari", "depop", "etsy"];
 
 export const PLATFORM_INFO: Record<Platform, { name: string; titleMax: number; descMax: number; sellUrl: string; feeNote: string }> = {
   poshmark: { name: "Poshmark", titleMax: 80, descMax: 1500, sellUrl: "https://poshmark.com/create-listing", feeNote: "$2.95 under $15, else 20%" },
   mercari: { name: "Mercari", titleMax: 80, descMax: 1000, sellUrl: "https://www.mercari.com/sell/", feeNote: "about 10% of the total" },
   depop: { name: "Depop", titleMax: 80, descMax: 1000, sellUrl: "https://www.depop.com/products/create/", feeNote: "about 3.3% + $0.45" },
+  // Etsy (strong for vintage; items must be 20+ years old to be "vintage" there).
+  etsy: { name: "Etsy", titleMax: 140, descMax: 5000, sellUrl: "https://www.etsy.com/your/shops/me/listing-editor/create", feeNote: "6.5% + 3% + $0.25 payment + $0.20 listing" },
 };
 
 /** What the seller keeps from a sale at `price` on the platform. */
@@ -21,6 +24,7 @@ export function netAfterFees(platform: Platform, price: number): number {
   let fee: number;
   if (platform === "poshmark") fee = price < 15 ? 2.95 : price * 0.2;
   else if (platform === "mercari") fee = price * 0.1;
+  else if (platform === "etsy") fee = price * 0.095 + 0.45;
   else fee = price * 0.033 + 0.45;
   return Math.round((price - fee) * 100) / 100;
 }
@@ -31,6 +35,7 @@ export function priceForNet(platform: Platform, targetNet: number): number {
   let p: number;
   if (platform === "poshmark") p = targetNet + 2.95 < 15 ? targetNet + 2.95 : targetNet / 0.8;
   else if (platform === "mercari") p = targetNet / 0.9;
+  else if (platform === "etsy") p = (targetNet + 0.45) / 0.905;
   else p = (targetNet + 0.45) / 0.967;
   let c = Math.ceil(p * 100);
   while (netAfterFees(platform, c / 100) < targetNet) c++;
@@ -100,7 +105,7 @@ export function buildCrossDraft(platform: Platform, it: CrossItem): CrossDraft {
 }
 
 export function normalizePlatforms(v: unknown): Platform[] | null {
-  if (!Array.isArray(v) || v.length > 3) return null;
+  if (!Array.isArray(v) || v.length > PLATFORMS.length) return null;
   const out = [...new Set(v)].filter((x): x is Platform => PLATFORMS.includes(x as Platform));
   return out.length === v.length ? out : null;
 }

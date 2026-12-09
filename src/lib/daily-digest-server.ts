@@ -1,5 +1,6 @@
 // Daily email digest, shared by /api/cron/daily-digest and the hourly
 // automation call (/api/cron/snapshot-listings), which runs every hour.
+import { localClock, parseSchedule } from "@/lib/automation-schedule";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptToken } from "@/lib/ebay-token-crypto";
 import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-context";
@@ -42,7 +43,7 @@ async function countsForUser(): Promise<{ shipCount: number; offersCount: number
     fetchAllOfListType("ActiveList"),
   ]);
 
-  const shipCount = shipResult.error ? 0 : shipResult.items.length;
+  const shipCount = shipResult.error ? 0 : shipResult.items.filter((i) => !i.cancelRequested).length;
   if (shipResult.error) warnings.push(`ship: ${shipResult.error}`);
 
   const offersCount = "error" in offersResult ? 0 : offersResult.offers.length;
@@ -67,7 +68,7 @@ export async function runDailyDigest(supabase: SupabaseClient) {
 
   const [{ data: connections, error: connError }, { data: settingsRows, error: settingsError }] = await Promise.all([
     supabase.from("ebay_connections").select("*"),
-    supabase.from("app_settings").select("user_id, notification_email_enabled, notification_email_hour_utc, notification_email_last_sent_at"),
+    supabase.from("app_settings").select("user_id, notification_email_enabled, notification_email_hour_utc, notification_email_last_sent_at, automation_schedule"),
   ]);
 
   if (connError) throw new Error(connError.message);
@@ -87,7 +88,12 @@ export async function runDailyDigest(supabase: SupabaseClient) {
     // setting already works).
     if (!settings) continue;
     if (settings.notification_email_enabled === false) continue;
-    if ((settings.notification_email_hour_utc ?? -1) !== currentHourUtc) continue;
+    // Local time in the seller's own time zone when they picked one (no
+    // hour drift at daylight-saving changes); else the older UTC hour.
+    const sched = parseSchedule((settings as { automation_schedule?: unknown }).automation_schedule);
+    if (sched.timeZoneSet && sched.digestHour != null) {
+      if (localClock(Date.now(), sched.timeZone).hour !== sched.digestHour) continue;
+    } else if ((settings.notification_email_hour_utc ?? -1) !== currentHourUtc) continue;
 
     if (settings.notification_email_last_sent_at) {
       const hoursSinceLastSend = (Date.now() - new Date(settings.notification_email_last_sent_at).getTime()) / 3_600_000;

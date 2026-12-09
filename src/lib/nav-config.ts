@@ -22,9 +22,11 @@ export const NAV_TABS = [
   { href: "/sales", label: "Sales" },
 ] as const;
 
+// "Buyers" = one inbox for offers and buyer questions (tabs on both screens).
+export const BUYER_ROUTES = ["/offers", "/messages"] as const;
+
 export const MORE_LINKS = [
-  { href: "/messages", label: "Messages" },
-  { href: "/offers", label: "Offers" },
+  { href: "/offers", label: "Buyers" },
   { href: "/ship", label: "To ship" },
   { href: "/business", label: "Business" },
   { href: "/settings", label: "Settings" },
@@ -56,8 +58,7 @@ export const SIDEBAR_LINKS = [
   { href: "/dashboard", label: "Home" },
   { href: "/inventory", label: "Inventory" },
   { href: "/sales", label: "Sales" },
-  { href: "/messages", label: "Messages" },
-  { href: "/offers", label: "Offers" },
+  { href: "/offers", label: "Buyers" },
   { href: "/ship", label: "To ship" },
   { href: "/business", label: "Business" },
   { href: "/settings", label: "Settings" },
@@ -65,7 +66,7 @@ export const SIDEBAR_LINKS = [
 
 /** Sidebar link is "current" on its own route and its sub-routes (Drafts on /drafts/123). */
 // Inventory also owns the draft editor and the eBay listing editor/opener.
-const ALSO_ACTIVE: Record<string, string[]> = { "/inventory": ["/drafts", "/store"] };
+const ALSO_ACTIVE: Record<string, string[]> = { "/inventory": ["/drafts", "/store"], "/offers": ["/messages", "/returns", "/feedback"] };
 
 export function isSidebarLinkActive(href: string, pathname: string | null | undefined): boolean {
   if (!pathname) return false;

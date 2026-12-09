@@ -146,6 +146,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(body.packageOverride !== undefined && { package_override: packageOverrideValue(body.packageOverride) }),
       ...(body.photoHash !== undefined && { photo_hash: body.photoHash ?? null }),
       ...(body.photoOriginals !== undefined && { photo_originals: photoOriginalsValue(body.photoOriginals) }),
+      ...(typeof body.authenticityChecked === "boolean" && { authenticity_checked: body.authenticityChecked }),
   };
   // "Learn my fixes" (migration 043): remember what the seller changed.
   // Read-only here; recorded after the response, best-effort.

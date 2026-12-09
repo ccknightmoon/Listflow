@@ -5,6 +5,8 @@ import { ebayContext } from "@/lib/ebay-request-context";
 import { runSyncPass } from "@/lib/ebay-auto-sync";
 import { importAfterSync } from "@/lib/ebay-auto-import-sync";
 import { featureBlocked } from "@/lib/billing/entitlements";
+import { maybeSendShipAlert } from "@/lib/ship-alert-server";
+import { maybeAutoFeedback } from "@/lib/feedback-server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -41,7 +43,11 @@ export async function GET(req: NextRequest) {
           const pass = await runSyncPass(db, userId, { editLimit: 15 });
           // Listings made in the eBay app -> Listflow (read-only on eBay).
           const imp = await importAfterSync(db, userId, pass.state, pass.persisted, { budgetMs: 20_000 });
-          return { ...pass, imported: imp.imported };
+          // 3 PM local: phone alert for orders due to ship today (once a day).
+          const shipAlert = await maybeSendShipAlert(db, userId).catch(() => ({ skipped: "error" }));
+          // Plan item 28: positive feedback for buyers, only if the seller turned it on.
+          const feedback = await maybeAutoFeedback(db, userId, conn.grantedScopes).catch(() => ({ skipped: "error" }));
+          return { ...pass, imported: imp.imported, shipAlert, feedback };
         });
         results.push({ userId, changed: r.summary?.changed ?? false, skipped: r.skipped, imported: r.imported });
       } catch (e) {

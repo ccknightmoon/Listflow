@@ -5,6 +5,7 @@ import { loadSellerHistory } from "@/lib/seller-history-server";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
 import { analyzeGroupSmart, type InImage } from "@/lib/analyze-core";
+import { loadAnalyzeContext } from "@/lib/analyze-context";
 import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
 import { resolveImagesForOpenAI } from "@/lib/private-photos-server";
 import { checkAndConsumeAiUsage, AI_USAGE_LIMIT_MESSAGE } from "@/lib/ai-usage";
@@ -64,7 +65,7 @@ export async function POST(req: NextRequest) {
     let parsed;
     try {
       // Same read as batch upload: tag finder picks the label shots for full detail.
-      parsed = await analyzeGroupSmart(apiKey, resolved, {});
+      parsed = await analyzeGroupSmart(apiKey, resolved, {}, (await loadAnalyzeContext(auth.supabase, auth.user.id).catch(() => null))?.titleHints ?? "");
     } catch (err) {
       if (err instanceof SyntaxError) return NextResponse.json({ error: "Could not parse OpenAI's response." }, { status: 502 });
       throw err;

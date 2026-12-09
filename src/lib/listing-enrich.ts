@@ -248,9 +248,17 @@ export function vintageEvidence(v: Vision, now = new Date()): boolean {
 }
 
 /** The label's model/designation and extra buyer search words, for the title. */
-export function titleExtras(v: Vision): { model: string | null; keywords: string[] } {
+// Era words ("Vintage", "80s", "Vietnam Era", "Y2K", "1970s") claim an age.
+// eBay requires item details to be accurate, so they only reach the title
+// when there's evidence (vintageEvidence); otherwise they're dropped.
+const ERA_WORD = /\b(vintage|retro|antique|era|y2k|(19|20)?[0-9]0'?s|(19|20)[0-9]{2}s?|vietnam|korean war|wwii|ww2|world war)\b/i;
+
+export function titleExtras(v: Vision, now = new Date()): { model: string | null; keywords: string[] } {
   const model = str(v.model) || null;
-  const keywords = Array.isArray(v.keywords) ? (v.keywords as unknown[]).map(str).filter(Boolean).slice(0, 8) : [];
+  const evidence = vintageEvidence(v, now);
+  const keywords = Array.isArray(v.keywords)
+    ? (v.keywords as unknown[]).map(str).filter(Boolean).filter((k) => evidence || !ERA_WORD.test(k)).slice(0, 8)
+    : [];
   return { model, keywords };
 }
 
@@ -324,6 +332,8 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
     .map((d) => `${d.name}: "${d.value}" isn't one of eBay's values — pick one from the list.`);
   const issues = [...measurementFlagIssues(tape), ...consistencyIssues({ title: titleForCategory, kind, categoryPath: cat?.categoryPath ?? null, aspects: merged.aspects, measurementKeys: ms.map((m) => m.key) }), ...new Set(rejected)];
   if (cat?.needsReview) issues.unshift("Couldn't find an eBay category that clearly fits this item — please choose one.");
+  // Possible reprint/bootleg (plan item 16): a warning to check before listing as original/vintage.
+  if (str(v.reprintSigns)) issues.push(`Check it's not a reprint: ${str(v.reprintSigns).slice(0, 140)}`);
   // SEO title from the validated specifics (never contradicts them); the
   // AI's own title only if the specifics are too thin to build one.
   const ev = tagEvidence(v);

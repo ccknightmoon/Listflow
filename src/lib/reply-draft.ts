@@ -23,6 +23,26 @@ export const REPLY_TEMPLATES: Array<{ id: string; label: string; text: string }>
 
 const clip = (s: string | null | undefined, n: number) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
+/**
+ * Buyer text with personal details taken out before it goes to the AI
+ * (eBay API License: personal information only as needed). Emails, phone
+ * numbers, eBay order numbers, tracking-style numbers, street addresses and
+ * the buyer's own user ID are replaced with a placeholder.
+ */
+export function redactBuyerText(text: string, buyer?: string | null): string {
+  let t = text ?? "";
+  t = t.replace(/\b[\w.+-]+@[\w-]+\.[\w.]+\b/g, "[email]");
+  t = t.replace(/\b\d{2}-\d{5}-\d{5}\b/g, "[order number]");
+  t = t.replace(/\b(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g, "[phone]");
+  t = t.replace(/\b(?:9[2-5]\d{18,20}|1Z[0-9A-Z]{16}|\d{12,22})\b/g, "[number]");
+  t = t.replace(/\b\d{1,6}\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.' -]{2,40}\s(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place|Ter|Terrace|Cir|Circle|Hwy|Pkwy|Parkway)\b\.?/gi, "[address]");
+  if (buyer && buyer.trim().length >= 3) {
+    const esc = buyer.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    t = t.replace(new RegExp(esc, "gi"), "[buyer]");
+  }
+  return t;
+}
+
 export function buildReplyPrompt(f: ReplyFacts): string {
   const facts = [
     f.title && `Item: ${clip(f.title, 100)}`,
@@ -43,7 +63,7 @@ Listing facts:
 ${facts || "(none available)"}
 
 Buyer's message:
-"""${clip(f.question, 1500)}"""
+"""${clip(redactBuyerText(f.question, f.buyer), 1500)}"""
 
 Reply:`;
 }

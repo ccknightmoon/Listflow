@@ -68,3 +68,27 @@ describe("haulBodyError", () => {
     expect(haulBodyError({ notes: "ok" }, true)).toBeNull();
   });
 });
+
+describe("haul report: break-even day and best categories", () => {
+  const drafts = [
+    { id: "a", haulId: "h", title: "A", costBasis: 10, listingId: "1", price: 40 },
+    { id: "b", haulId: "h", title: "B", costBasis: 10, listingId: "2", price: 40 },
+    { id: "c", haulId: "h", title: "C", costBasis: 10, listingId: "3", price: 40 },
+  ];
+  it("finds the day money back first covered the cost", () => {
+    const sales = [
+      { listingId: "2", itemTotal: 25, fee: 5, soldAt: "2026-11-20T15:00:00", category: "Jackets" },
+      { listingId: "1", itemTotal: 15, fee: 5, soldAt: "2026-11-10T15:00:00", category: "Tees" },
+    ];
+    const s = haulSummary({ id: "h", totalCost: 30 }, drafts, sales);
+    expect(s.breakEvenOn).toBe("2026-11-20");
+    expect(s.topCategories[0]).toEqual({ name: "Jackets", sold: 1, net: 20 });
+    expect(s.topCategories[1]).toEqual({ name: "Tees", sold: 1, net: 10 });
+  });
+  it("is null before break-even and with no cost", () => {
+    const sales = [{ listingId: "1", itemTotal: 15, fee: 5, soldAt: "2026-11-10T15:00:00" }];
+    expect(haulSummary({ id: "h", totalCost: 30 }, drafts, sales).breakEvenOn).toBeNull();
+    expect(haulSummary({ id: "h", totalCost: 0 }, drafts, sales).breakEvenOn).toBeNull();
+    expect(haulSummary({ id: "h", totalCost: 30 }, drafts, sales).topCategories[0].name).toBe("Other");
+  });
+});

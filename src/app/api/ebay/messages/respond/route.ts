@@ -5,6 +5,7 @@ import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { invalidateDashboardSummary } from "@/lib/dashboard-summary";
 import { respondToQuestion } from "@/lib/ebay-messages";
+import { replyInConversation } from "@/lib/ebay-after-sale";
 
 export const runtime = "nodejs";
 
@@ -23,6 +24,8 @@ interface RespondBody {
   itemId?: string;
   body?: string;
   displayToPublic?: boolean;
+  /** "conversation" = an after-sale Message API conversation (messageId is its id). */
+  via?: string;
 }
 
 export async function POST(req: Request) {
@@ -41,7 +44,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
   }
 
-  const { messageId, senderId, itemId, body, displayToPublic } = parsed;
+  const { messageId, senderId, itemId, body, displayToPublic, via } = parsed;
 
   if (!isNonEmptyShortString(messageId, 200)) {
     return NextResponse.json({ error: "Invalid or missing messageId." }, { status: 400 });
@@ -57,7 +60,7 @@ export async function POST(req: Request) {
   }
 
   return ebayContext.run(connection, async () => {
-    const result = await respondToQuestion({
+    const result = via === "conversation" ? await replyInConversation(messageId, body) : await respondToQuestion({
       parentMessageId: messageId,
       recipientId: senderId,
       itemId: itemId ?? null,
