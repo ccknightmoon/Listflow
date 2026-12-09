@@ -66,7 +66,7 @@ export const SIDEBAR_LINKS = [
 
 /** Sidebar link is "current" on its own route and its sub-routes (Drafts on /drafts/123). */
 // Inventory also owns the draft editor and the eBay listing editor/opener.
-const ALSO_ACTIVE: Record<string, string[]> = { "/inventory": ["/drafts", "/store"], "/offers": ["/messages", "/returns"] };
+const ALSO_ACTIVE: Record<string, string[]> = { "/inventory": ["/drafts", "/store"], "/offers": ["/messages", "/returns", "/feedback"] };
 
 export function isSidebarLinkActive(href: string, pathname: string | null | undefined): boolean {
   if (!pathname) return false;

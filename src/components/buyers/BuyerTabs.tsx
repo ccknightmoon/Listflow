@@ -11,10 +11,11 @@ const TABS = [
   { href: "/offers", label: "Offers" },
   { href: "/messages", label: "Messages" },
   { href: "/returns", label: "Returns" },
+  { href: "/feedback", label: "Feedback" },
   { href: "/ship", label: "To ship" },
 ] as const;
 
-export function BuyerTabs({ current }: { current: "/offers" | "/messages" | "/returns" }) {
+export function BuyerTabs({ current }: { current: "/offers" | "/messages" | "/returns" | "/feedback" }) {
   return (
     <nav aria-label="Buyers" className="flex gap-1 p-1 mb-5 rounded-2xl" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}>
       {TABS.map((t) => {

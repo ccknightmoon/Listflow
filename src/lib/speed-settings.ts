@@ -20,6 +20,10 @@ export interface SpeedSettings {
   automationsPaused: boolean;
   /** Vacation mode: the day the seller is back (YYYY-MM-DD, their time zone). While set, automations are paused; the hourly cron switches them back on that day. */
   vacationUntil: string | null;
+  /** Plan item 28: leave positive feedback for buyers by itself (hourly sync). OFF by default. */
+  autoBuyerFeedback: boolean;
+  /** The comment used for that feedback (max 500, eBay's limit). */
+  buyerFeedbackText: string;
   /** Speed plan P3-2: per item type (tee, polo, jacket…), what is always the same. */
   templates: Record<string, ItemTemplate>;
 }
@@ -42,6 +46,8 @@ export const SPEED_DEFAULTS: SpeedSettings = {
   defaultCosts: {},
   automationsPaused: false,
   vacationUntil: null,
+  autoBuyerFeedback: false,
+  buyerFeedbackText: "Great buyer, quick payment. Thank you!",
   templates: {},
 };
 
@@ -94,6 +100,8 @@ export function parseSpeedSettings(raw: unknown): SpeedSettings {
     defaultCosts: parseCosts(o.defaultCosts),
     automationsPaused: o.automationsPaused === true,
     vacationUntil: isVacationDate(o.vacationUntil) ? o.vacationUntil : null,
+    autoBuyerFeedback: o.autoBuyerFeedback === true,
+    buyerFeedbackText: typeof o.buyerFeedbackText === "string" && o.buyerFeedbackText.trim() && o.buyerFeedbackText.length <= 500 ? o.buyerFeedbackText.trim() : SPEED_DEFAULTS.buyerFeedbackText,
     templates: parseTemplates(o.templates),
   };
 }
@@ -136,6 +144,15 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
       values.vacationUntil = b.vacationUntil;
       values.automationsPaused = true;
     }
+  }
+  if ("autoBuyerFeedback" in b) {
+    if (typeof b.autoBuyerFeedback !== "boolean") return { error: "autoBuyerFeedback must be true or false." };
+    values.autoBuyerFeedback = b.autoBuyerFeedback;
+  }
+  if ("buyerFeedbackText" in b) {
+    const t = typeof b.buyerFeedbackText === "string" ? b.buyerFeedbackText.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim() : "";
+    if (!t || t.length > 500) return { error: "Feedback text must be 1-500 characters." };
+    values.buyerFeedbackText = t;
   }
   if ("templates" in b) {
     if (!b.templates || typeof b.templates !== "object" || Array.isArray(b.templates)) return { error: "Templates must be a list of item type → template." };

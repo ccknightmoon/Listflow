@@ -28,7 +28,7 @@ export async function GET(req: Request) {
 
   // ?scopes=modern (2027 migration) = extended + Listing/Message API reads.
   const asked = new URL(req.url).searchParams.get("scopes");
-  const kind = asked === "modern" || asked === "extended" ? asked : "base";
+  const kind = asked === "modern" || asked === "extended" || asked === "feedback" ? asked : "base";
   cookieStore.set(EBAY_OAUTH_SCOPES_COOKIE, kind, {
     httpOnly: true,
     secure: true,
