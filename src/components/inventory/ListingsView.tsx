@@ -8,6 +8,7 @@ import Lightbox from "@/components/Lightbox";
 import type { RowAction } from "@/components/RowMenu";
 import { useIsDesktop } from "@/lib/use-is-desktop";
 import PriceSheet from "@/components/PriceSheet";
+import SoldElsewhereSheet, { type SoldElsewhereTarget } from "@/components/inventory/SoldElsewhereSheet";
 import { getPublishQueue } from "@/lib/publish-queue";
 import type { CutRow } from "@/lib/price-cut";
 import { startServerPriceRun, PRICE_CHANGED_EVENT } from "@/lib/price-runs";
@@ -321,6 +322,7 @@ export default function ListingsView() {
   // selection). Changes run in the background queue, 2 at a time with a
   // short pause between calls to stay well inside eBay's rate limits.
   const [priceFor, setPriceFor] = useState<StoreListing[] | null>(null);
+  const [soldElsewhere, setSoldElsewhere] = useState<SoldElsewhereTarget | null>(null);
   const [offerEligible, setOfferEligible] = useState<Set<string>>(new Set());
   const [offerAvailable, setOfferAvailable] = useState(true);
   useEffect(() => {
@@ -647,6 +649,7 @@ export default function ListingsView() {
       { label: "Edit in Listflow", icon: <ChevronRight className="w-3.5 h-3.5" />, href: l.draftId ? `/drafts/${l.draftId}` : `/store/edit/${l.listingId}` } as RowAction,
       ...(editUrl ? [{ label: "Edit on eBay", icon: <Pencil className="w-3.5 h-3.5" />, href: editUrl, external: true, hint: ebayNote ?? undefined } as RowAction] : []),
       ...view,
+      { label: "Sold on another site…", icon: <Tag className="w-3.5 h-3.5" />, onAction: () => setSoldElsewhere({ listingId: l.listingId, draftId: l.draftId ?? null, title: l.title, price: l.price }) },
       { label: "End listing", tone: "danger", icon: <Trash2 className="w-3.5 h-3.5" />, disabled: deleting.has(l.listingId), onAction: () => void handleDelist(l) },
     ];
   }
@@ -1238,6 +1241,15 @@ export default function ListingsView() {
           </div>
         </div>
       )}
+      <SoldElsewhereSheet
+        item={soldElsewhere}
+        onClose={() => setSoldElsewhere(null)}
+        onDone={(id) => {
+          setSoldElsewhere(null);
+          setListings((prev) => prev.filter((x) => x.listingId !== id));
+          window.dispatchEvent(new Event("listflow:counts-changed"));
+        }}
+      />
       <PriceSheet
         open={priceFor !== null}
         items={(priceFor ?? []).map((l) => ({ id: l.listingId, title: l.title, price: l.price, costBasis: l.costBasis ?? null, offerFloor: l.offerFloor ?? null }))}
