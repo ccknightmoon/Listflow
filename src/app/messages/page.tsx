@@ -28,6 +28,8 @@ interface BuyerQuestion {
   price?: number | null;
   url?: string | null;
   context?: "listing" | "order" | "general";
+  /** After-sale message from eBay's Message API (replies go into that conversation). */
+  via?: "conversation";
 }
 
 const MAX_REPLY_LEN = 2000; // Matches eBay's own limit on a reply's Body field.
@@ -173,6 +175,7 @@ export default function MessagesPage() {
           itemId: q.itemId,
           body: text,
           displayToPublic: false,
+          via: q.via,
         }),
       });
       if (data.error) throw new Error(data.error);
@@ -375,7 +378,7 @@ export default function MessagesPage() {
                       <p className="text-sm font-medium truncate">General message</p>
                     )}
                     <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
-                      {q.context === "order" ? "About their order · " : ""}{q.senderId || "Unknown buyer"}{timeAgo(q.createdAt) ? ` · ${timeAgo(q.createdAt)}` : ""}
+                      {q.context === "order" ? "About their order · " : q.via === "conversation" ? "Message · " : ""}{q.senderId || "Unknown buyer"}{timeAgo(q.createdAt) ? ` · ${timeAgo(q.createdAt)}` : ""}
                     </p>
                     <p className="text-sm mt-1.5">{q.body || q.subject || "(no message text)"}</p>
                   </div>

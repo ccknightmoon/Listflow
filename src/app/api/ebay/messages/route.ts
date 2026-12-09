@@ -3,6 +3,8 @@ import { requireUser } from "@/lib/auth";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { fetchUnansweredQuestions } from "@/lib/ebay-messages";
+import { fetchAfterSaleConversations } from "@/lib/ebay-after-sale";
+import { getEbayContext } from "@/lib/ebay-request-context";
 import { fetchAllOfListType, isListTypeError, toListing } from "@/lib/ebay-listings";
 import { lookupItems } from "@/lib/ebay-items";
 import { fetchUnshippedOrders, type UnshippedOrder } from "@/lib/ebay-ship-orders";
@@ -25,7 +27,8 @@ export async function GET() {
 
   return ebayContext.run(connection, async () => {
     try {
-      const { questions, error, reconnect } = await fetchUnansweredQuestions();
+      const asq = await fetchUnansweredQuestions();
+      const { error, reconnect } = asq;
       if (error) {
         console.error("GET /api/ebay/messages: eBay returned an error:", error);
         const friendlyError = reconnect
@@ -33,6 +36,9 @@ export async function GET() {
           : "Couldn't load buyer questions right now. Try refreshing in a moment.";
         return NextResponse.json({ error: friendlyError, connect: false, reconnect: !!reconnect }, { status: 200 });
       }
+      // Plan item 20: after-sale messages (Message API), best-effort.
+      const extra = await fetchAfterSaleConversations(getEbayContext().ebayUserId ?? null, asq.questions);
+      const questions = [...asq.questions, ...extra];
 
       // Attach title/thumbnail from active listings for any question that
       // has an item attached -- same cheap single-listing-page-fetch join

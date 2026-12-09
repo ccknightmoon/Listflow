@@ -5,7 +5,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { goBack } from "@/lib/back-nav";
-import { ArrowLeft, ExternalLink, ListChecks, Loader2, Package, Printer, RefreshCw, Shirt } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ExternalLink, FileText, ListChecks, Loader2, Package, Printer, RefreshCw, Shirt, Truck, Upload } from "lucide-react";
+import { TrackingForm } from "@/components/ship/TrackingForm";
+import { PackingSlips } from "@/components/ship/PackingSlips";
+import { shipByStatus, sortForShipping } from "@/lib/ship-by";
+import { parseTrackingCsv } from "@/lib/ship-tracking";
+import { confirmAction } from "@/lib/confirm";
 import { groupPickList, sortPickList, STORAGE_DEFAULTS, UNASSIGNED, type StorageSettings } from "@/lib/storage-locations";
 import { delistReminder, type Platform } from "@/lib/crosslist";
 import Toast from "@/components/Toast";
@@ -42,7 +47,14 @@ interface ShipItem {
   sku?: string | null;
   /** Also listed on these sites (Phase 3). */
   crosslistedOn?: string[];
+  /** eBay's ship-by deadline, when eBay sent one. */
+  shipBy?: string | null;
+  /** Buyer asked to cancel (still open on eBay): don't ship. */
+  cancelRequested?: boolean;
 }
+
+const rowKey = (i: Pick<ShipItem, "listingId" | "transactionId">) => `${i.listingId}-${i.transactionId}`;
+const TZ = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/New_York" : "America/New_York";
 
 function daysSince(dateStr: string): number {
   return Math.floor((Date.now() - new Date(dateStr).getTime()) / 86400000);
@@ -74,6 +86,52 @@ export default function ShipPage() {
   const [storage, setStorage] = useState<Pick<StorageSettings, "enabled" | "mode">>(STORAGE_DEFAULTS);
   const storageFull: StorageSettings = { ...STORAGE_DEFAULTS, ...storage };
   const byLocation = storage.enabled && storage.mode !== "sku_only";
+  // Tracking upload (plan item 22): one open form at a time.
+  const [trackingFor, setTrackingFor] = useState<string | null>(null);
+  const [slipsMode, setSlipsMode] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  // Cancellation requests never go on the pick list or slips (plan item 19).
+  const toShip = items.filter((i) => !i.cancelRequested);
+  const cancelRequests = items.filter((i) => i.cancelRequested);
+
+  function markShipped(key: string) {
+    setTrackingFor(null);
+    setItems((prev) => {
+      const next = prev.filter((i) => rowKey(i) !== key);
+      setPageCache(SHIP_CACHE_KEY, next);
+      return next;
+    });
+  }
+
+  async function importTrackingFile(file: File) {
+    const rows = parseTrackingCsv(await file.text());
+    const matches = rows.flatMap((r) => {
+      const ref = r.orderRef.toUpperCase();
+      const item = ref ? toShip.find((i) => (i.orderId ?? "").toUpperCase() === ref || rowKey(i) === ref) : undefined;
+      return item && r.carrier ? [{ item, tracking: r.tracking, carrier: r.carrier }] : [];
+    });
+    if (!matches.length) {
+      setError(rows.length ? "None of the tracking numbers in that file match an order here (the file needs an Order ID column with eBay's order number)." : "That file has no tracking numbers in it.");
+      return;
+    }
+    if (!(await confirmAction({ title: `Mark ${matches.length} order${matches.length === 1 ? "" : "s"} shipped?`, message: `Sends ${matches.length} tracking number${matches.length === 1 ? "" : "s"} to eBay and tells the buyer${matches.length === 1 ? "" : "s"} it shipped.${rows.length > matches.length ? ` ${rows.length - matches.length} row${rows.length - matches.length === 1 ? "" : "s"} didn't match an order and will be skipped.` : ""}`, confirmLabel: "Send to eBay" }))) return;
+    setImporting(true);
+    let ok = 0;
+    const failed: string[] = [];
+    for (const m of matches) {
+      try {
+        await apiFetch("/api/ebay/ship/tracking", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ itemId: m.item.listingId, transactionId: m.item.transactionId, orderId: m.item.orderId ?? null, tracking: m.tracking, carrier: m.carrier }) });
+        ok++;
+        markShipped(rowKey(m.item));
+      } catch (e) {
+        failed.push(`${m.item.title || m.item.listingId}: ${(e as { data?: { error?: string } }).data?.error || (e as Error).message}`);
+      }
+    }
+    setImporting(false);
+    setNotice(`${ok} marked shipped on eBay.`);
+    if (failed.length) setError(`${failed.length} didn't go through: ${failed.slice(0, 3).join("; ")}`);
+  }
 
   useEffect(() => { load(); }, []);
 
@@ -97,8 +155,9 @@ export default function ShipPage() {
         if (data.connect || data.reconnect) setItems([]);
         return;
       }
-      setItems(data.items ?? []);
-      setPageCache(SHIP_CACHE_KEY, data.items ?? []);
+      const sorted = sortForShipping(data.items ?? []);
+      setItems(sorted);
+      setPageCache(SHIP_CACHE_KEY, sorted);
     } catch (err) {
       setError((err as Error)?.message || "Failed to load shipments");
       setLoadFailed((err as Error)?.message || "Failed to load shipments");
@@ -152,7 +211,7 @@ export default function ShipPage() {
           disabled={checking}
           aria-label="Check with eBay"
           title="Refresh — check with eBay"
-          className="p-2 rounded-lg hover:bg-[var(--bg-page)] transition-colors"
+          className="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-[var(--bg-page)] transition-colors"
         >
           {checking
             ? <Loader2 className="w-4 h-4 animate-spin text-[var(--text-secondary)]" />
@@ -165,28 +224,58 @@ export default function ShipPage() {
         <div className="flex items-center gap-2 mb-3 print:hidden">
           <button
             type="button"
-            onClick={() => setPickMode((v) => !v)}
+            onClick={() => { setPickMode((v) => !v); setSlipsMode(false); }}
             aria-pressed={pickMode}
-            className="btn text-xs py-1.5 px-2.5"
+            className="btn text-xs py-1.5 px-2.5 min-h-[36px]"
           >
             <ListChecks className="w-3.5 h-3.5" /> {pickMode ? "Normal view" : byLocation ? "Pick list (by location)" : "Pick list (by SKU)"}
           </button>
-          {pickMode && (
-            <button type="button" onClick={() => window.print()} className="btn text-xs py-1.5 px-2.5">
+          <button
+            type="button"
+            onClick={() => { setSlipsMode((v) => !v); setPickMode(false); }}
+            aria-pressed={slipsMode}
+            className="btn text-xs py-1.5 px-2.5 min-h-[36px]"
+          >
+            <FileText className="w-3.5 h-3.5" /> {slipsMode ? "Normal view" : "Packing slips"}
+          </button>
+          <label className="btn text-xs py-1.5 px-2.5 min-h-[36px] cursor-pointer" tabIndex={0} role="button" title="Import a tracking file (CSV) from Pirate Ship or another label site"
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.querySelector("input")?.click(); } }}>
+            {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />} Tracking file
+            <input type="file" accept=".csv,text/csv" className="hidden" disabled={importing} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importTrackingFile(f); }} />
+          </label>
+          {(pickMode || slipsMode) && (
+            <button type="button" onClick={() => window.print()} className="btn text-xs py-1.5 px-2.5 min-h-[36px]">
               <Printer className="w-3.5 h-3.5" /> Print
             </button>
           )}
         </div>
       )}
 
-      {!loading && pickMode && items.length > 0 && (
+      {!loading && cancelRequests.length > 0 && (
+        <div className="card p-3 mb-3 print:hidden" style={{ border: "1px solid var(--danger)", background: "color-mix(in srgb, var(--danger) 8%, var(--bg-surface))" }} data-testid="cancel-requests" role="alert">
+          <p className="text-sm font-semibold flex items-center gap-1.5" style={{ color: "var(--danger)" }}>
+            <AlertTriangle className="w-4 h-4" /> Don&apos;t ship: {cancelRequests.length} buyer{cancelRequests.length === 1 ? " asked" : "s asked"} to cancel
+          </p>
+          <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>Answer the request on eBay first. Shipping a cancelled order means paying postage both ways. These are left off the pick list and slips.</p>
+        </div>
+      )}
+
+      {!loading && slipsMode && toShip.length > 0 && (
+        <PackingSlips orders={toShip.map((i) => ({ key: rowKey(i), title: i.title, qty: i.qty, sku: i.sku, location: i.location, orderId: i.orderId, paidAt: i.paidAt, address: i.address }))} />
+      )}
+
+      {notice && (
+        <Toast type="success" message={notice} onClose={() => setNotice(null)} />
+      )}
+
+      {!loading && pickMode && toShip.length > 0 && (
         <div className="card p-3 mb-4" data-testid="pick-list">
           <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>
             {byLocation
               ? (storage.mode === "sku_boxes" ? "Grab them in this order: by box, then SKU. Items whose SKU isn't in a box are under Unassigned." : "Grab them in this order: by location, then SKU. Items without a location are last.")
               : "Grab them in SKU order."}
           </p>
-          {groupPickList(items.map((it, i) => ({ ...it, key: `${it.listingId}-${it.transactionId}-${i}`, location: it.location ?? null, sku: it.sku ?? null, title: it.title ?? "" })), storageFull).map((g) => (
+          {groupPickList(toShip.map((it, i) => ({ ...it, key: `${it.listingId}-${it.transactionId}-${i}`, location: it.location ?? null, sku: it.sku ?? null, title: it.title ?? "" })), storageFull).map((g) => (
             <div key={g.location ?? "all"} className="mb-2">
               {byLocation && <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: "var(--text-tertiary)" }}>{g.location === UNASSIGNED ? (storage.mode === "sku_boxes" ? "Unassigned" : "No location") : g.location}</p>}
               <ul className="text-sm">
@@ -240,15 +329,17 @@ export default function ShipPage() {
         </p>
       )}
 
-      {!loading && items.length > 0 && (
+      {!loading && !slipsMode && items.length > 0 && (
         <div className="flex flex-col gap-2 lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:gap-3 lg:items-start">
-          {(pickMode ? sortPickList(items.map((it, i) => ({ ...it, key: String(i), location: it.location ?? null, sku: it.sku ?? null, title: it.title ?? "" })), storageFull) : items).map((item, i) => {
+          {(pickMode ? sortPickList(toShip.map((it, i) => ({ ...it, key: String(i), location: it.location ?? null, sku: it.sku ?? null, title: it.title ?? "" })), storageFull) : items).map((item, i) => {
             const days = daysSince(item.paidAt);
             const orderUrl = ebayOrderUrl(item);
-            const isUrgent = days >= 3;
+            const due = shipByStatus(item.shipBy, Date.now(), TZ);
+            const isUrgent = due.tone === "unknown" ? days >= 3 : due.tone === "overdue" || due.tone === "today";
+            const key = rowKey(item);
 
             return (
-              <div key={i} className={`card stagger p-3 flex items-start gap-3 ${i < 6 ? `d${i + 1}` : ""}`}>
+              <div key={key + i} className={`card stagger p-3 flex flex-wrap items-start gap-3 ${i < 6 ? `d${i + 1}` : ""}`} style={item.cancelRequested ? { border: "1px solid var(--danger)" } : undefined}>
                 {item.thumbnail ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -266,6 +357,9 @@ export default function ShipPage() {
 
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium truncate">{item.title || "Unknown item"}</p>
+                  {item.cancelRequested && (
+                    <p className="text-[11px] mt-0.5 font-bold" style={{ color: "var(--danger)" }} data-testid="cancel-badge">Buyer asked to cancel: don&apos;t ship</p>
+                  )}
                   {delistReminder(item.crosslistedOn as Platform[] | undefined) && (
                     <p className="text-[11px] mt-0.5 font-medium" style={{ color: "var(--danger)" }} data-testid="delist-reminder">{delistReminder(item.crosslistedOn as Platform[] | undefined)}</p>
                   )}
@@ -297,7 +391,7 @@ export default function ShipPage() {
                         color: isUrgent ? "var(--danger)" : "var(--success)",
                       }}
                     >
-                      {days === 0 ? "Paid today" : days === 1 ? "Paid yesterday" : `Paid ${days}d ago`}
+                      {due.tone !== "unknown" ? due.text : days === 0 ? "Paid today" : days === 1 ? "Paid yesterday" : `Paid ${days}d ago`}
                     </span>
                     <span className="text-xs text-[var(--text-secondary)]">${item.total.toFixed(2)}</span>
                   </div>
@@ -312,9 +406,26 @@ export default function ShipPage() {
                   title="Opens this order in eBay Seller Hub — tap “Purchase shipping label” there"
                   className="flex items-center gap-1 min-h-[44px] px-3 text-xs font-semibold text-[var(--accent-soft)] bg-[var(--accent-tint)] flex-shrink-0 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                 >
-                  Print label
+                  {item.cancelRequested ? "Answer on eBay" : "Print label"}
                   <ExternalLink className="w-3 h-3" />
                 </a>}
+                {!item.cancelRequested && item.orderId && (
+                  trackingFor === key ? (
+                    <div className="basis-full">
+                      <TrackingForm order={item} onDone={() => { markShipped(key); setNotice("Marked shipped on eBay. The buyer gets the tracking number."); }} onCancel={() => setTrackingFor(null)} />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setTrackingFor(key)}
+                      className="basis-full sm:basis-auto flex items-center justify-center gap-1 min-h-[40px] px-3 text-xs font-semibold rounded-lg print:hidden"
+                      style={{ background: "var(--glass)", border: "1px solid var(--glass-line)", color: "var(--text-secondary)" }}
+                      aria-label={`Add tracking for ${item.title || "this order"}`}
+                    >
+                      <Truck className="w-3.5 h-3.5" /> Add tracking (label bought elsewhere)
+                    </button>
+                  )
+                )}
               </div>
             );
           })}

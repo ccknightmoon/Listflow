@@ -12,6 +12,8 @@ import Switch from "@/components/Switch";
 import AutomationScheduleCard from "@/components/AutomationScheduleCard";
 import { DEFAULT_SCHEDULE, RECOMMENDED_HOURS, hourLabel, type AutomationPart, type AutomationSchedule } from "@/lib/automation-schedule";
 export { default as Switch } from "@/components/Switch";
+import { confirmAction } from "@/lib/confirm";
+import { AUTO_ACCEPT_RECOMMENDED_PCT } from "@/lib/offer-auto-accept";
 
 interface AgingS { enabled: boolean; mode: "price" | "sale" | "mixed"; steps: Array<{ days: number; percent: number }> }
 interface AutomationResponse {
@@ -28,6 +30,8 @@ interface AutomationResponse {
   paused?: boolean;
   defaultFloor?: { under50: number; over50: number } | null;
   noFloorCount?: number | null;
+  offerAutoAcceptPct?: number | null;
+  liveWithFloorCount?: number | null;
 }
 interface PreviewResponse { available: boolean; reason?: string; plan?: OfferPlan; log?: Array<{ ebay_listing_id: string; discount_percent: number; offer_price: number | null; status: string; created_at: string }> }
 
@@ -217,6 +221,9 @@ export default function AutomationSettings() {
         </div>
       )}
 
+      {/* Best Offer auto-accept (plan item 23) */}
+      {data.offerAutoAcceptPct !== undefined && <AutoAcceptCard data={data} save={save} />}
+
       {/* Promoted listings */}
       <div className="card p-3" data-testid="promoted-settings">
         <div className="flex items-center gap-3">
@@ -260,6 +267,70 @@ export default function AutomationSettings() {
         </details>
       )}
       {msg && <p className="text-[11px]" role="status" style={{ color: "var(--text-tertiary)" }}>{msg}</p>}
+    </div>
+  );
+}
+
+function AutoAcceptCard({ data, save }: { data: AutomationResponse; save: (body: Record<string, unknown>, next: AutomationResponse) => Promise<void> }) {
+  const pct = data.offerAutoAcceptPct ?? null;
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const live = data.liveWithFloorCount ?? 0;
+
+  async function bulk(remove: boolean) {
+    const ok = await confirmAction({
+      title: remove ? "Remove auto-accept from live listings?" : `Auto-accept ${pct}% offers on live listings?`,
+      message: remove
+        ? `Takes auto-accept off up to ${live} live listing${live === 1 ? "" : "s"} with Best Offer on. Offers will wait for you again.`
+        : `eBay will accept any offer at ${pct}% of the price or more on up to ${live} live listing${live === 1 ? "" : "s"} with Best Offer on. Only the auto-accept price changes. Items where ${pct}% isn't above the floor are skipped.`,
+      confirmLabel: remove ? "Remove" : "Apply",
+    });
+    if (!ok) return;
+    setBusy(true);
+    setNote(null);
+    let offset: number | null = 0, done = 0, skipped = 0, failed = 0;
+    try {
+      while (offset !== null) {
+        const r: { done: number; skipped: number; failed: unknown[]; next: number | null; rateLimited?: boolean } = await apiFetch("/api/listings/auto-accept", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true, remove, offset }) });
+        done += r.done; skipped += r.skipped; failed += r.failed.length;
+        offset = r.next;
+        setNote(`Working… ${done} done so far`);
+      }
+      setNote(`${done} updated on eBay${skipped ? `, ${skipped} skipped (floor too close to the price)` : ""}${failed ? `, ${failed} eBay refused` : ""}.`);
+    } catch (e) {
+      setNote(`${done} updated, then it stopped: ${(e as { data?: { error?: string } }).data?.error || (e as Error).message}. Tap again later to finish.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card p-3" data-testid="auto-accept-settings">
+      <div className="flex items-center gap-3">
+        <div className="flex-1">
+          <p className="text-sm font-medium">Accept good offers automatically</p>
+          <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+            eBay accepts any offer at this share of the price or more, even overnight. Always above your floor. New and updated listings get it. Recommended: {AUTO_ACCEPT_RECOMMENDED_PCT}%.
+          </p>
+        </div>
+        <Switch label="Auto-accept offers" checked={pct != null} onChange={(v) => void save({ offerAutoAcceptPct: v ? AUTO_ACCEPT_RECOMMENDED_PCT : null }, { ...data, offerAutoAcceptPct: v ? AUTO_ACCEPT_RECOMMENDED_PCT : null })} />
+      </div>
+      {pct != null && (
+        <div className="mt-2 flex items-center gap-2">
+          <label htmlFor="aa-pct" className="text-xs">Accept at</label>
+          <select id="aa-pct" className="input text-base py-1.5 w-auto" value={pct} onChange={(e) => { const v = Number(e.target.value); void save({ offerAutoAcceptPct: v }, { ...data, offerAutoAcceptPct: v }); }}>
+            {[80, 85, 88, 90, 92, 95].map((v) => <option key={v} value={v}>{v}%{v === AUTO_ACCEPT_RECOMMENDED_PCT ? " (Recommended)" : ""}</option>)}
+          </select>
+          <span className="text-xs" style={{ color: "var(--text-secondary)" }}>of the price</span>
+        </div>
+      )}
+      {live > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {pct != null && <button type="button" className="btn text-xs min-h-[40px]" disabled={busy} onClick={() => void bulk(false)}>{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Apply to {live} live listing{live === 1 ? "" : "s"}</button>}
+          <button type="button" className="btn text-xs min-h-[40px]" disabled={busy} onClick={() => void bulk(true)}>Remove from live listings</button>
+        </div>
+      )}
+      {note && <p className="text-[11px] mt-1.5" role="status" style={{ color: "var(--text-secondary)" }}>{note}</p>}
     </div>
   );
 }

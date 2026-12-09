@@ -20,8 +20,15 @@ describe("Fulfillment getOrders -> Ship rows", () => {
     expect(unshippedFromOrder(order())).toEqual([{
       listingId: "256000000001", transactionId: "2765432109", title: "Nike Hoodie", price: 34.99, qty: 1, total: 34.99,
       paidAt: "2026-11-28T10:05:00.000Z", address: { name: "Pat Buyer", street1: "1 Main St", street2: "", city: "Miami", state: "FL", zip: "33125" },
-      galleryUrl: null, buyerUserId: "buyer_1", orderId: "12-34567-89012",
+      galleryUrl: null, buyerUserId: "buyer_1", orderId: "12-34567-89012", shipBy: null, cancelRequested: false,
     }]);
+  });
+  it("keeps an open cancel request (flagged, so it isn't shipped) and reads the ship-by date", () => {
+    const [r] = unshippedFromOrder(order({
+      cancelStatus: { cancelState: "IN_PROGRESS" },
+      lineItems: [{ legacyItemId: "256000000001", lineItemId: "9", quantity: 1, lineItemCost: { value: "10.00" }, lineItemFulfillmentInstructions: { shipByDate: "2026-12-01T04:59:59.000Z" } }],
+    }));
+    expect(r).toMatchObject({ cancelRequested: true, shipBy: "2026-12-01T04:59:59.000Z" });
   });
   it("skips unpaid, cancelled and already-shipped lines", () => {
     expect(unshippedFromOrder(order({ orderPaymentStatus: "PENDING" }))).toEqual([]);

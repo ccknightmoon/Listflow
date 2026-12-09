@@ -1,0 +1,44 @@
+"use client";
+
+/** Printable packing slips, one per order (plan item 22). */
+export interface SlipOrder {
+  key: string;
+  title: string;
+  qty: number;
+  sku?: string | null;
+  location?: string | null;
+  orderId?: string | null;
+  paidAt: string;
+  address: { name: string; street1: string; street2: string; city: string; state: string; zip: string } | null;
+}
+
+export function PackingSlips({ orders, storeName }: { orders: SlipOrder[]; storeName?: string | null }) {
+  return (
+    <div data-testid="packing-slips" className="flex flex-col gap-3">
+      {orders.map((o) => (
+        <section key={o.key} className="card p-4 text-sm break-after-page print:shadow-none print:border print:border-black" style={{ pageBreakAfter: "always" }}>
+          <p className="font-display font-bold text-base">{storeName || "Thank you for your order"}</p>
+          {o.orderId && <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Order {o.orderId} · paid {new Date(o.paidAt).toLocaleDateString("en-US")}</p>}
+          {o.address && (
+            <p className="mt-2 text-xs leading-snug">
+              {o.address.name}<br />
+              {o.address.street1}{o.address.street2 ? <><br />{o.address.street2}</> : null}<br />
+              {[o.address.city, o.address.state, o.address.zip].filter(Boolean).join(", ")}
+            </p>
+          )}
+          <table className="w-full mt-3 text-xs">
+            <thead><tr className="text-left"><th className="py-1">Item</th><th className="py-1 w-10">Qty</th><th className="py-1 w-24">SKU / bin</th></tr></thead>
+            <tbody>
+              <tr className="border-t border-[var(--glass-line)]">
+                <td className="py-1 pr-2">{o.title || "Item"}</td>
+                <td className="py-1">{o.qty}</td>
+                <td className="py-1 font-mono">{[o.sku, o.location].filter(Boolean).join(" / ") || "—"}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="mt-3 text-xs">Thank you for shopping with us! If anything isn&apos;t right, please message us on eBay before opening a return. We&apos;ll make it right.</p>
+        </section>
+      ))}
+    </div>
+  );
+}

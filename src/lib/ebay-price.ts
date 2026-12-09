@@ -9,6 +9,7 @@
 // Fallbacks: listings made with the Inventory API (error 21919474) go through
 // their offer; anything else ReviseInventoryStatus refuses (e.g. a variation
 // listing that needs a SKU) is retried once with ReviseFixedPriceItem.
+import { AUTO_ACCEPT_ERROR, autoAcceptAfterDrop, reviseAutoAcceptXml } from "./offer-auto-accept";
 import { tradingRequest, isValidEbayItemId } from "@/lib/ebay-inventory";
 import { isInventoryModelResponse, updateInventoryListingPrice } from "@/lib/legacy-inventory";
 import { parseTradingResponse } from "@/lib/trading-listing";
@@ -65,8 +66,14 @@ export async function reviseListingPrice(listingId: string, price: number, sku?:
   if (!isValidEbayItemId(listingId)) return { ok: false, error: "Invalid eBay listing ID" };
   if (!Number.isFinite(price) || price < MIN_PRICE) return { ok: false, error: "Price below eBay's minimum" };
 
-  const status = await tradingRequest("ReviseInventoryStatus", reviseInventoryStatusXml(listingId, price));
+  let status = await tradingRequest("ReviseInventoryStatus", reviseInventoryStatusXml(listingId, price));
   if (accepted(status.body)) return { ok: true, method: "status" };
+  // Plan item 23: an auto-accept price at/above the new price blocks the drop.
+  // Move it under the new price (same share of the price), or remove it, then retry once.
+  if (AUTO_ACCEPT_ERROR.test(status.body) && (await moveAutoAcceptUnder(listingId, price))) {
+    status = await tradingRequest("ReviseInventoryStatus", reviseInventoryStatusXml(listingId, price));
+    if (accepted(status.body)) return { ok: true, method: "status" };
+  }
 
   const inventory = async (): Promise<PriceResult> => {
     const inv = await updateInventoryListingPrice(listingId, price, sku ?? null);
@@ -78,6 +85,32 @@ export async function reviseListingPrice(listingId: string, price: number, sku?:
   if (isInventoryModelResponse(full.body)) return inventory();
   if (accepted(full.body)) return { ok: true, method: "revise" };
   return { ok: false, error: priceErrorMessage(full.body) };
+}
+
+/** Reads the live listing's price, auto-accept and floor, then moves the auto-accept under `newPrice` (or removes it). */
+async function moveAutoAcceptUnder(listingId: string, newPrice: number): Promise<boolean> {
+  try {
+    const { body } = await tradingRequest("GetItem", `<?xml version="1.0" encoding="utf-8"?><GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><ItemID>${listingId}</ItemID></GetItemRequest>`);
+    const num = (tag: string) => { const m = body.match(new RegExp(`<${tag}[^>]*>([0-9.]+)</${tag}>`)); return m ? Number(m[1]) : NaN; };
+    const oldPrice = num("StartPrice");
+    const oldAA = num("BestOfferAutoAcceptPrice");
+    const floor = num("MinimumBestOfferPrice");
+    const next = Number.isFinite(oldAA) ? autoAcceptAfterDrop(oldPrice, oldAA, newPrice, Number.isFinite(floor) ? floor : null) : null;
+    return accepted((await tradingRequest("ReviseFixedPriceItem", reviseAutoAcceptXml(listingId, next))).body);
+  } catch {
+    return false;
+  }
+}
+
+/** Sets (or with null, removes) a live listing's Best Offer auto-accept price. */
+export async function reviseListingAutoAccept(listingId: string, value: number | null): Promise<{ ok: boolean; error?: string }> {
+  if (!isValidEbayItemId(listingId)) return { ok: false, error: "Invalid eBay listing ID" };
+  try {
+    const { body } = await tradingRequest("ReviseFixedPriceItem", reviseAutoAcceptXml(listingId, value));
+    return accepted(body) ? { ok: true } : { ok: false, error: priceErrorMessage(body) };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
 }
 
 /** eBay takes up to 4 listings in one ReviseInventoryStatus call. */

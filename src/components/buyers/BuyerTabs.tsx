@@ -9,11 +9,12 @@ import Link from "next/link";
  */
 const TABS = [
   { href: "/offers", label: "Offers" },
-  { href: "/messages", label: "Questions" },
+  { href: "/messages", label: "Messages" },
+  { href: "/returns", label: "Returns" },
   { href: "/ship", label: "To ship" },
 ] as const;
 
-export function BuyerTabs({ current }: { current: "/offers" | "/messages" }) {
+export function BuyerTabs({ current }: { current: "/offers" | "/messages" | "/returns" }) {
   return (
     <nav aria-label="Buyers" className="flex gap-1 p-1 mb-5 rounded-2xl" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}>
       {TABS.map((t) => {
@@ -24,7 +25,7 @@ export function BuyerTabs({ current }: { current: "/offers" | "/messages" }) {
             href={t.href}
             replace={t.href !== "/ship"}
             aria-current={active ? "page" : undefined}
-            className="flex-1 min-h-[40px] flex items-center justify-center rounded-xl text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            className="flex-1 min-h-[40px] px-1 flex items-center justify-center rounded-xl text-[13px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             style={{ background: active ? "var(--accent)" : "transparent", color: active ? "#fff" : "var(--text-secondary)" }}
           >
             {t.label}

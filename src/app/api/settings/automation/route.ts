@@ -7,6 +7,7 @@ import { isValidAdRate } from "@/lib/ebay-marketing";
 import { automationSwitches } from "@/lib/automation-status";
 import { parseSchedule, parseSchedulePatch, RECOMMENDED_HOURS } from "@/lib/automation-schedule";
 import { parseSpeedSettings } from "@/lib/speed-settings";
+import { isValidAutoAcceptPct } from "@/lib/offer-auto-accept";
 
 export const runtime = "nodejs";
 
@@ -28,12 +29,16 @@ export async function GET() {
     supabase.from("app_settings").select("price_drops_enabled, price_drop_mode, price_drop_steps, promoted_enabled, promoted_ad_rate").eq("user_id", user.id).maybeSingle(),
     supabase.from("app_settings").select("automation_schedule, automation_last_runs").eq("user_id", user.id).maybeSingle(),
   ]);
-  const [paused, floorRow, noFloor] = await Promise.all([
+  const [paused, floorRow, noFloor, aaRow, withFloor] = await Promise.all([
     supabase.from("app_settings").select("speed_settings").eq("user_id", user.id).maybeSingle(),
     supabase.from("app_settings").select("automation_default_floor").eq("user_id", user.id).maybeSingle(),
     // Live items with no Best Offer floor and no cost (review item 4).
     supabase.from("drafts").select("id", { count: "exact", head: true }).eq("user_id", user.id).not("ebay_listing_id", "is", null).is("best_offer_floor", null).is("cost_basis", null).is("sold_at", null),
+    // Best Offer auto-accept % (migration 064), and live items with Best Offer on (a floor).
+    supabase.from("app_settings").select("offer_auto_accept_pct").eq("user_id", user.id).maybeSingle(),
+    supabase.from("drafts").select("id", { count: "exact", head: true }).eq("user_id", user.id).not("ebay_listing_id", "is", null).not("best_offer_floor", "is", null).is("sold_at", null),
   ]);
+  const aaPct = (aaRow.data as { offer_auto_accept_pct?: number | null } | null)?.offer_auto_accept_pct ?? null;
   const ar = (aging.data ?? {}) as Record<string, unknown>;
   return NextResponse.json({
     autoOffers: auto.error ? null : settingsFromRow(auto.data as Record<string, unknown> | null),
@@ -49,6 +54,8 @@ export async function GET() {
     // Safe floor for items with no floor and no cost (migration 060); null = off.
     defaultFloor: floorRow.error ? undefined : parseDefaultFloor((floorRow.data as { automation_default_floor?: unknown } | null)?.automation_default_floor),
     noFloorCount: noFloor.error ? null : noFloor.count ?? 0,
+    offerAutoAcceptPct: aaRow.error ? undefined : isValidAutoAcceptPct(aaPct) ? aaPct : null,
+    liveWithFloorCount: withFloor.error ? null : withFloor.count ?? 0,
     paused: !paused.error && parseSpeedSettings((paused.data as { speed_settings?: unknown } | null)?.speed_settings ?? null).automationsPaused,
     live: { drops: envOn("PRICE_DROPS_ENABLED"), sales: envOn("MARKDOWN_SALES_ENABLED"), promoted: envOn("PROMOTED_LISTINGS_ENABLED") },
     // On/off only, never the values.
@@ -99,6 +106,10 @@ export async function PATCH(req: NextRequest) {
       patch.automation_default_floor = { under50: (df as Record<string, number>).under50, over50: (df as Record<string, number>).over50 };
     } else return bad("defaultFloor (false, or under50/over50 between 50 and 95)");
   }
+  if (body.offerAutoAcceptPct !== undefined) {
+    if (body.offerAutoAcceptPct !== null && !isValidAutoAcceptPct(body.offerAutoAcceptPct)) return bad("offerAutoAcceptPct (70–98, or null for off)");
+    patch.offer_auto_accept_pct = body.offerAutoAcceptPct;
+  }
   if (body.schedule !== undefined) {
     const sp = parseSchedulePatch(body.schedule);
     if ("error" in sp) return bad(sp.error);
@@ -116,8 +127,8 @@ export async function PATCH(req: NextRequest) {
   if (!Object.keys(patch).length) return NextResponse.json({ error: "Nothing to change." }, { status: 400 });
   const { error } = await supabase.from("app_settings").upsert({ user_id: user.id, ...patch }, { onConflict: "user_id" });
   if (error) {
-    const pending = /auto_offers|learn_fixes|price_drop|promoted_|automation_schedule/.test(error.message ?? "") || error.code === "PGRST204" || error.code === "42703";
-    return NextResponse.json({ error: pending ? "This setting needs a one-time database update (migrations 042/043/045/059)." : "Couldn't save.", needsMigration: pending }, { status: pending ? 409 : 500 });
+    const pending = /auto_offers|learn_fixes|price_drop|promoted_|automation_schedule|offer_auto_accept/.test(error.message ?? "") || error.code === "PGRST204" || error.code === "42703";
+    return NextResponse.json({ error: pending ? "This setting needs a one-time database update (migrations 042/043/045/059/064)." : "Couldn't save.", needsMigration: pending }, { status: pending ? 409 : 500 });
   }
   return NextResponse.json({ ok: true });
 }
