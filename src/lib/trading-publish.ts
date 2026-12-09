@@ -289,7 +289,11 @@ export async function itemStatus(itemId: string): Promise<string | null> {
   try {
     const { getLiveItem } = await import("@/lib/ebay-item");
     const r = await getLiveItem(itemId);
-    return "error" in r ? null : r.status ?? null;
+    if ("error" in r) return null;
+    // eBay says "Completed" for sold items too: report those as "Sold" so a
+    // relist never puts an item that already sold back up for sale.
+    if ((r.status === "Completed" || r.status === "Ended") && (r.quantitySold ?? 0) > 0) return "Sold";
+    return r.status ?? null;
   } catch {
     return null;
   }
@@ -336,6 +340,9 @@ export async function publishDraftTrading(
   let keptMatch = false;
   for (let hop = 0; itemId && !add.ok && hop < 8; hop++) {
     const status = await statusOf(itemId);
+    if (status === "Sold") {
+      return NextResponse.json({ error: "This item already sold on eBay, so it wasn't listed again. If you have another one, use Duplicate and list the copy.", sold: true, missingRequiredAspects }, { status: 400 });
+    }
     if (status !== "Completed" && status !== "Ended") { keptMatch = true; break; }
     const fresh = { ...v.item, uuid: listingUuid(a.draft.id, itemId) };
     add = await call("AddFixedPriceItem", fresh);

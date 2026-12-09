@@ -1,5 +1,6 @@
 "use client";
 
+import { highRiskBrand } from "@/lib/brand-watch";
 import CurrencyInput from "@/components/CurrencyInput";
 import PriceFloorFields from "@/components/PriceFloorFields";
 import StoreIntroHint from "@/components/StoreIntroHint";
@@ -2928,6 +2929,7 @@ export default function BatchUploadPage() {
         ...(priceOk ? { suggestedPrice: priceCheck.price } : {}),
         ...(priceCheck.ok ? { bestOfferFloor: priceCheck.floor } : {}),
         costBasis: costs[index] ? Number(costs[index]) : null,
+        authenticityChecked: !!result.authenticityChecked,
         avgSold: hasRealPricing ? suggestion.avgSold : null,
         activeRangeLow: hasRealPricing ? suggestion.activeRangeLow : null,
         activeRangeHigh: hasRealPricing ? suggestion.activeRangeHigh : null,
@@ -3115,6 +3117,7 @@ export default function BatchUploadPage() {
       categoryIssues: result.issues,
       invalidSpecifics: result.invalidSpecifics,
       storeCategoryIssue: storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[index]),
+      brand: result.brand ?? null, description: result.description ?? null, subject: result.character ?? null, authenticityChecked: !!result.authenticityChecked,
     });
     if (!readiness.ready) {
       setListStatus((prev) => ({ ...prev, [index]: "error" }));
@@ -3219,6 +3222,7 @@ export default function BatchUploadPage() {
       categoryIssues: result.issues,
       invalidSpecifics: result.invalidSpecifics,
       storeCategoryIssue: storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[index]),
+      brand: result.brand ?? null, description: result.description ?? null, subject: result.character ?? null, authenticityChecked: !!result.authenticityChecked,
     });
     if (!readiness.ready) {
       setCheckStatus((prev) => ({ ...prev, [index]: { state: "error", message: `Fix first: ${readiness.blockers.join(" • ")}` } }));
@@ -3340,6 +3344,7 @@ export default function BatchUploadPage() {
       shippingMode: defaultShippingMode, missingRequiredSpecifics: r.missingRequired, categoryNeedsReview: r.categoryNeedsReview,
       categoryIssues: r.issues, invalidSpecifics: r.invalidSpecifics,
       storeCategoryIssue: storeCategoryConflict({ title: r.suggestedTitle, itemType: r.itemType }, storeCategoryChoice[i]),
+      brand: r.brand ?? null, description: r.description ?? null, subject: r.character ?? null, authenticityChecked: !!r.authenticityChecked,
     });
     const ap = (r.pricing ?? {}) as AutopilotPrice;
     const confidence = withPriceCheck(currentConfidence(r, group.length), pc);
@@ -4682,6 +4687,7 @@ export default function BatchUploadPage() {
               categoryIssues: result.issues,
               invalidSpecifics: result.invalidSpecifics,
               storeCategoryIssue: storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[i]),
+              brand: result.brand ?? null, description: result.description ?? null, subject: result.character ?? null, authenticityChecked: !!result.authenticityChecked,
             });
             const locked = isCardLocked(saveStatus[i], listStatus[i]);
             const storeIssue = storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[i]);
@@ -4850,6 +4856,13 @@ export default function BatchUploadPage() {
                       }}
                     />
                     <TitleCounter title={result.suggestedTitle} className="!mt-0" />
+                    {highRiskBrand(result.brand) && (
+                      <label className="flex items-start gap-2 p-2 mt-1 rounded-lg text-xs min-h-[44px]" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
+                        <input type="checkbox" className="mt-0.5 w-5 h-5 flex-none" disabled={locked} checked={!!result.authenticityChecked}
+                          onChange={(e) => { const v = e.target.checked; markEdited(i); setResults((prev) => prev.map((r, j) => j === i ? { ...r, authenticityChecked: v } : r)); }} />
+                        <span><strong>I checked it&apos;s genuine.</strong> {highRiskBrand(result.brand)} is often faked; check the tag first.</span>
+                      </label>
+                    )}
                       <button
                         type="button"
                         onClick={() => setExpandedCards((prev) => ({ ...prev, [i]: !showDetails }))}

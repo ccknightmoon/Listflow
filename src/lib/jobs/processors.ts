@@ -452,6 +452,8 @@ export async function scheduleAutoList(
     photoCount: urls.length, title: analysis.suggestedTitle, price: pc.price, bestOfferFloor: payload.bestOfferFloor ?? null, condition: analysis.condition,
     shippingMode: "calculated", missingRequiredSpecifics: analysis.missingRequired, categoryNeedsReview: analysis.categoryNeedsReview,
     categoryIssues: analysis.issues, invalidSpecifics: (analysis as { invalidSpecifics?: Array<{ name: string; value: string }> }).invalidSpecifics,
+    // A high-risk brand never auto-lists: the seller confirms it's genuine first.
+    brand: analysis.brand ?? null, description: analysis.description ?? null, authenticityChecked: false,
   });
   const dups = deps.duplicates ? await deps.duplicates(job.user_id, { title: analysis.suggestedTitle ?? null, brand: analysis.brand ?? null, size: analysis.size ?? null }, draftId).catch(() => 1) : 1;
   const gate = autoListGate({

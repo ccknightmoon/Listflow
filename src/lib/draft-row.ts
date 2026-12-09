@@ -101,6 +101,7 @@ export function draftRowFromBody(userId: string, body: Body) {
         ...(body.packageOverride !== undefined && { package_override: packageOverrideValue(body.packageOverride) }),
         ...(body.photoHash !== undefined && { photo_hash: body.photoHash ?? null }),
         ...(body.photoOriginals !== undefined && { photo_originals: photoOriginalsValue(body.photoOriginals) }),
+        ...(typeof body.authenticityChecked === "boolean" && { authenticity_checked: body.authenticityChecked }),
       };
   return row;
 }
@@ -110,7 +111,7 @@ export function draftRowFromBody(userId: string, body: Body) {
  * a write fails because one is missing, returns the values without it so
  * the rest still saves; null when the error is something else.
  */
-export const OPTIONAL_DRAFT_COLUMNS = ["item_specifics", "best_offer_floor", "package_override", "photo_hash", "photo_originals"] as const;
+export const OPTIONAL_DRAFT_COLUMNS = ["item_specifics", "best_offer_floor", "package_override", "photo_hash", "photo_originals", "authenticity_checked"] as const;
 export function withoutMissingColumn<T extends Record<string, unknown>>(values: T, error: { code?: string; message?: string } | null | undefined): T | null {
   for (const col of OPTIONAL_DRAFT_COLUMNS) {
     if (col in values && isMissingColumnError(error, col)) {

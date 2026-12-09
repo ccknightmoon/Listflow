@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sanitizeListingDescription, titlePolicyIssues, isEbayUrl, crossListablePhotos } from "./listing-policy";
+import { brandMisuse, sanitizeListingDescription, titlePolicyIssues, isEbayUrl, crossListablePhotos } from "./listing-policy";
 import { finalizeListingDescription } from "./store-intro";
 import { buildDescriptionHtml } from "./item-specifics";
 
@@ -66,5 +66,22 @@ describe("crossListablePhotos", () => {
       photos: ["https://x.supabase.co/storage/v1/object/public/photos/a.jpg", "/api/photo/c"],
       ebayHosted: 1,
     });
+  });
+});
+
+describe("brandMisuse (blocks listing: another brand's name)", () => {
+  it("catches '<brand> style / inspired / type' and 'like <brand>' in title or description", () => {
+    expect(brandMisuse(["Vintage Chanel Style Tweed Jacket"], "Unbranded")).toEqual(["Chanel Style"]);
+    expect(brandMisuse(["Supreme Inspired Box Logo Hoodie"], null)).toEqual(["Supreme Inspired"]);
+    expect(brandMisuse(["Gucci Type Belt Bag"], null)).toEqual(["Gucci Type"]);
+    expect(brandMisuse(["Cotton tee.", "Fits like Levi's 505 jeans"], "Wrangler")).toEqual(["like Levi's"]);
+    expect(brandMisuse(["Track jacket", "<p>Looks like Prada nylon</p>"], null)).toContain("like Prada");
+    expect(brandMisuse(["Denim jacket not Wrangler"], "Levi's")).toEqual(["not Wrangler"]);
+  });
+  it("leaves the item's own brand and ordinary words alone", () => {
+    expect(brandMisuse(["Nike Style 90s Windbreaker"], "Nike")).toEqual([]);
+    expect(brandMisuse(["Polo Ralph Lauren Style Oxford"], "Ralph Lauren")).toEqual([]);
+    expect(brandMisuse(["Vintage Western Style Pearl Snap Shirt", "Fits like a medium. Style: Bomber. Like new."], "Wrangler")).toEqual([]);
+    expect(brandMisuse(["Military Style Field Jacket", "Hawaiian Style Aloha Shirt"], null)).toEqual([]);
   });
 });

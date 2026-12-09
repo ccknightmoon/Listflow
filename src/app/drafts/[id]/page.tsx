@@ -29,6 +29,7 @@ import { formatMoney } from "@/lib/format";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { bootlegWatch, highRiskBrand } from "@/lib/brand-watch";
 import { ArrowLeft, Loader2, Trash2, Upload, ExternalLink, Sparkles, BadgeCheck, Camera, X, RefreshCw, Copy, ChevronLeft, ChevronRight, GripVertical, ShieldCheck, Smartphone, MoreHorizontal } from "lucide-react";
 import { estimateShipping, type ShippingMode } from "@/lib/shipping";
 import { apiFetch } from "@/lib/api";
@@ -213,6 +214,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const [floor, setFloor] = useState("");
   const priceCheck = checkPriceAndFloor(price, floor);
   const [cost, setCost] = useState(""); // cost_basis (migration 017, src/lib/profit.ts)
+  // "I checked it's genuine" for an often-faked brand (migration 063, plan item 16).
+  const [authChecked, setAuthChecked] = useState(false);
   // Bin + auto-offer opt-in (migrations 041/042); undefined = column not there yet.
   // Settings → Storage & pick list (OFF by default = no location field).
   const storage = useStorageSettings();
@@ -306,6 +309,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         setPrice(d.suggested_price != null ? String(d.suggested_price) : "");
         setFloor(d.best_offer_floor != null && d.best_offer_floor !== "" ? moneyText(Number(d.best_offer_floor)) : "");
         setCost(d.cost_basis != null ? String(d.cost_basis) : "");
+        setAuthChecked((d as { authenticity_checked?: boolean | null }).authenticity_checked === true);
         setExtras({
           bin: "bin_location" in d ? ((d.bin_location as string | null) ?? null) : undefined,
           optIn: "auto_offer_opt_in" in d ? !!d.auto_offer_opt_in : undefined,
@@ -521,6 +525,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     const payload: Record<string, unknown> = {
       title, brand, color, size, condition, flaws,
       costBasis: cost ? Number(cost) : null,
+      authenticityChecked: authChecked,
       itemType, style, material, theme,
       sleeveLength, neckline, fit, pattern, description,
       vintage, character, characterFamily, yearManufactured, season,
@@ -573,6 +578,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       missingRequiredSpecifics: missingSpecifics,
       categoryNeedsReview: specifics?.categoryNeedsReview,
       categoryIssues,
+      brand: brand || null, description, subject: character || null, authenticityChecked: authChecked,
     });
     if (!readiness.ready) {
       setError(`Before listing: ${readiness.blockers.join(" • ")}`);
@@ -1595,14 +1601,23 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="text-xs text-[var(--text-secondary)] mb-1 block">Brand</label>
-            <input className="input w-full" value={brand} onChange={(e) => setBrand(e.target.value)} />
+            <label htmlFor="draft-brand" className="text-xs text-[var(--text-secondary)] mb-1 block">Brand</label>
+            <input id="draft-brand" className="input w-full" value={brand} onChange={(e) => setBrand(e.target.value)} />
           </div>
           <div>
             <label className="text-xs text-[var(--text-secondary)] mb-1 block">Color</label>
             <input className="input w-full" value={color} onChange={(e) => setColor(e.target.value)} />
           </div>
         </div>
+        {highRiskBrand(brand) && (
+          <label className="flex items-start gap-3 p-3 rounded-xl text-sm min-h-[44px]" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
+            <input type="checkbox" className="mt-0.5 w-5 h-5 flex-none" checked={authChecked} onChange={(e) => setAuthChecked(e.target.checked)} />
+            <span><strong>I checked it&apos;s genuine.</strong> {highRiskBrand(brand)} is often faked, and eBay removes fakes. Check the tag, stitching and labels first. Add a clear tag photo.</span>
+          </label>
+        )}
+        {(() => { const b = bootlegWatch(brand, character, title); return b ? (
+          <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{b} merch is often bootlegged. Check the tag and print date, and only call it vintage if the tag proves it.</p>
+        ) : null; })()}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="text-xs text-[var(--text-secondary)] mb-1 block">Size</label>

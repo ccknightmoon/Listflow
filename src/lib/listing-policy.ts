@@ -17,6 +17,8 @@
 //    search-manipulation / keyword-spam policy calls out: "L@@K", "WOW",
 //    "!!!", and comparisons with other brands ("not Nike", "like Supreme"). Policy: https://www.ebay.com/help/policies/listing-policies/search-manipulation-policy?id=4255
 
+import { isKnownBrand } from "@/lib/brand-watch";
+
 const EBAY_HOST = /^(?:[a-z0-9-]+\.)*(?:ebay\.(?:com|ca|co\.uk|com\.au|de|fr|it|es|ie|at|ch|be|nl|pl|com\.hk|com\.sg|com\.my|ph|in)|ebayimg\.com|ebaystatic\.com)$/i;
 
 /** True for an http(s) URL on an eBay-owned host. */
@@ -63,7 +65,62 @@ const SPAM_PATTERNS: Array<[RegExp, string]> = [
 ];
 const COMPARISON = /\b(?:[Nn]ot|NOT|[Ll]ike|LIKE|[Ss]imilar to|[Cc]ompare to|[Ss]ame as|[Ss]tyle of|[Ii]nspired by)\s+([A-Z][A-Za-z&'.-]+)/;
 // Words that look like "X style" but aren't brand comparisons.
-const NOT_BRANDS = new Set(["Vintage", "Western", "Boho", "Retro", "Workwear", "Military", "Varsity", "Bomber", "Biker", "Moto", "Trucker", "Cargo", "Polo", "Oversized", "Relaxed", "Slim", "Cropped", "Graphic", "Button", "Pullover", "Zip", "Crew", "Hoodie", "Jersey", "Denim", "Leather", "Wool", "Cotton", "Silk", "Y2K", "Grunge", "Punk", "Skater", "Preppy", "Athletic", "Cottagecore", "Streetwear", "Hawaiian", "Camp", "Aloha", "Tie", "Bowling", "Baseball", "Football", "Hockey", "Basketball", "Soccer", "Golf", "Tennis", "Racing", "Hunting", "Fishing", "Outdoor", "Mens", "Men's", "Womens", "Women's", "Unisex", "Kids", "Same", "Nice", "New", "Worn", "Used", "Included", "Tested", "Working", "Perfect", "Mint", "Brand", "Great", "Classic", "Modern", "Casual", "Formal", "Sports", "Sport"]);
+const NOT_BRANDS = new Set(["Vintage", "Western", "Boho", "Retro", "Workwear", "Military", "Varsity", "Bomber", "Biker", "Moto", "Trucker", "Cargo", "Polo", "Oversized", "Relaxed", "Slim", "Cropped", "Graphic", "Button", "Pullover", "Zip", "Crew", "Hoodie", "Jersey", "Denim", "Leather", "Wool", "Cotton", "Silk", "Y2K", "Grunge", "Punk", "Skater", "Preppy", "Athletic", "Cottagecore", "Streetwear", "Hawaiian", "Camp", "Aloha", "Tie", "Bowling", "Baseball", "Football", "Hockey", "Basketball", "Soccer", "Golf", "Tennis", "Racing", "Hunting", "Fishing", "Outdoor", "Mens", "Men's", "Womens", "Women's", "Unisex", "Kids", "Same", "Nice", "New", "Worn", "Used", "Included", "Tested", "Working", "Perfect", "Mint", "Brand", "Great", "Classic", "Modern", "Casual", "Formal", "Sports", "Sport", "Like", "Look", "Style", "Type", "Western-style", "Military-style", "Navy", "Army", "Marine", "Usa", "USA", "American", "Japanese", "French", "Italian", "Mexican", "Native", "Southwestern", "Aztec", "Tribal", "Floral", "Plaid", "Striped", "Stripe", "Tie-Dye", "Tie", "Dye", "Rock", "Band", "Tour", "Concert", "Anime", "Cartoon", "Disney-style", "Rodeo", "Cowboy", "Ranch", "Country", "Victorian", "Edwardian", "Mod", "Hippie", "Disco", "Rockabilly", "Gothic", "Goth", "Emo", "Surf", "Beach", "Ski", "Varsity-style", "Letterman", "Chore", "Work", "Utility", "Safari", "Field", "Flight", "Pilot", "Aviator", "Peacoat", "Trench", "Shacket", "Shirt", "Tee", "Dress", "Jacket", "Coat", "Pants", "Jeans", "Skirt", "Sweater", "Cardigan", "Vest", "Kimono", "Peasant", "Prairie", "Babydoll", "Slip", "Wrap", "Shift", "Maxi", "Midi", "Mini", "Color", "Colour", "Old", "School", "Old-school", "Retro-style", "Japanese-style", "Asian", "Chinese", "Korean", "Mid", "Century", "Art", "Deco", "Nouveau", "Southern", "Northern", "Eastern", "Nautical", "Sailor", "Collegiate", "College", "University", "Ivy", "League", "Tennis-style", "Golf-style", "Track", "Warm", "Up", "Warmup", "Windbreaker", "Coaches", "Souvenir", "Tourist", "Biker-style", "Harley-style", "I", "A", "The", "This", "That", "It", "Its", "In", "On", "With", "And", "Very", "Super", "Really", "Cute", "Cool", "Rare", "Unique", "Beautiful", "Lovely", "Fun", "Funky", "Quirky", "Statement", "Designer", "Luxury", "Boxy", "Fitted", "Loose", "Baggy", "Wide", "Leg", "Straight", "Flare", "Bootcut", "Skinny", "Tapered", "High", "Low", "Rise", "Waisted", "Long", "Short", "Sleeve", "Sleeveless", "Hooded", "Lined", "Unlined", "Heavy", "Light", "Lightweight", "Heavyweight", "Thick", "Thin", "Soft", "Faded", "Distressed", "Washed", "Acid", "Stone", "Raw", "Selvedge", "Dark", "Black", "White", "Red", "Blue", "Green", "Yellow", "Pink", "Purple", "Orange", "Brown", "Gray", "Grey", "Tan", "Beige", "Cream", "Olive", "Khaki", "Camo", "Camouflage"]);
+
+// "Chanel style", "Supreme inspired", "Gucci type", "Nike-like", "Prada dupe".
+const SUFFIX_WORDS = new Set(["style", "styled", "inspired", "type", "look", "lookalike", "vibe", "vibes", "esque", "like", "dupe", "replica", "homage"]);
+// "like Nike", "not Levis", "inspired by Chanel".
+const PREFIX_PHRASES = [["not"], ["like"], ["similar", "to"], ["compare", "to"], ["same", "as"], ["style", "of"], ["inspired", "by"], ["looks", "like"], ["dupe", "of"], ["homage", "to"]];
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+const isName = (w: string | undefined) => !!w && /^[A-Z][A-Za-z&'.]{2,}$/.test(w) && !NOT_BRANDS.has(w) && !NOT_BRANDS.has(w.replace(/['.]/g, ""));
+
+/**
+ * Another brand named to borrow its search traffic ("like Nike", "Chanel
+ * style", "Supreme inspired"). eBay's VeRO and search-manipulation rules
+ * forbid it, so this BLOCKS listing (unlike the title warnings). The item's
+ * own brand is fine ("Nike style 1990s" on a real Nike item isn't flagged).
+ * Checks the title and the description text.
+ */
+export function brandMisuse(texts: Array<string | null | undefined>, ownBrand?: string | null): string[] {
+  return scanComparisons(texts, ownBrand).filter((c) => c.known).map((c) => c.phrase);
+}
+
+function scanComparisons(texts: Array<string | null | undefined>, ownBrand?: string | null): Array<{ phrase: string; known: boolean }> {
+  const own = norm(ownBrand ?? "");
+  const isOwn = (b: string) => !!own && (norm(b) === own || own.includes(norm(b)) || norm(b).includes(own));
+  const found = new Map<string, boolean>();
+  // Two-word brands ("North Face", "Louis Vuitton"): try the pair first.
+  const brandAt = (w1: string | undefined, w2: string | undefined): string | null => {
+    if (w1 && w2 && isKnownBrand(`${w1} ${w2}`)) return `${w1} ${w2}`;
+    return w1 ?? null;
+  };
+  for (const raw of texts) {
+    const text = (raw ?? "").replace(/<[^>]+>/g, " ");
+    // Sentences/lines are separate: a phrase never spans "." or a line break.
+    for (const part of text.split(/[.!?;:,\n\r()|/]+/)) {
+      const words = part.split(/[\s-]+/).filter(Boolean);
+      for (let i = 0; i < words.length; i++) {
+        const lw = words[i].toLowerCase();
+        // Suffix: "<Brand> style".
+        if (SUFFIX_WORDS.has(lw) && i > 0 && !(lw === "like" && isName(words[i + 1]))) {
+          const pair = i > 1 && isKnownBrand(`${words[i - 2]} ${words[i - 1]}`) ? `${words[i - 2]} ${words[i - 1]}` : null;
+          const b = pair ?? words[i - 1];
+          if ((pair || isName(b)) && !isOwn(b)) found.set(`${b} ${words[i]}`, isKnownBrand(b));
+        }
+        // Prefix: "like <Brand>".
+        for (const ph of PREFIX_PHRASES) {
+          if (ph.every((w, k) => words[i + k]?.toLowerCase() === w)) {
+            const at = i + ph.length;
+            const b = brandAt(words[at], words[at + 1]);
+            if (b && (isName(words[at]) || isKnownBrand(b)) && !isOwn(b)) found.set(`${ph.join(" ")} ${b}`, isKnownBrand(b));
+          }
+        }
+      }
+    }
+  }
+  return [...found].map(([phrase, known]) => ({ phrase, known }));
+}
 
 /** Plain-English warnings for a listing title (empty = fine). Never blocks publishing. */
 export function titlePolicyIssues(title: string | null | undefined): string[] {
@@ -75,6 +132,9 @@ export function titlePolicyIssues(title: string | null | undefined): string[] {
   const brand = m ? m[1] : null;
   if (brand && !NOT_BRANDS.has(brand)) {
     issues.push(`Title compares the item to another brand ("${m![0].trim()}") -- eBay doesn't allow other brand names in a title. Remove it.`);
+  }
+  for (const c of scanComparisons([t])) {
+    if (!c.known && !issues.some((x) => x.includes(c.phrase))) issues.push(`Title may compare the item to another brand ("${c.phrase}") -- if that's a brand, remove it.`);
   }
   const letters = t.replace(/[^A-Za-z]/g, "");
   if (letters.length >= 20 && letters === letters.toUpperCase()) issues.push("Title is ALL CAPS -- easier to read (and search) in normal case.");

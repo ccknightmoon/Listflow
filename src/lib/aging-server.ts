@@ -127,7 +127,7 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
       if (l.mode === "promote") continue;
       const arr = past.get(String(l.ebay_listing_id)) ?? [];
       const n = (v: unknown) => (v == null ? null : Number(v));
-      arr.push({ stepDays: Number(l.step_days), basePrice: Number(l.base_price), status: l.status === "pending" ? "pending" : "done", fromPrice: n(l.from_price), toPrice: n(l.to_price), at: (l.created_at as string) ?? null });
+      arr.push({ stepDays: Number(l.step_days), basePrice: Number(l.base_price), status: l.status === "pending" ? "pending" : "done", fromPrice: n(l.from_price), toPrice: n(l.to_price), at: (l.created_at as string) ?? null, sale: l.mode === "sale" });
       past.set(String(l.ebay_listing_id), arr);
       if (l.draft_id) {
         const k = `draft:${l.draft_id}`;

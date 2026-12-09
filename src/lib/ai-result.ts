@@ -7,6 +7,8 @@ import { titleIssues } from "@/lib/seo-title";
 // the prompt that produces it). Previously duplicated near-identically in
 // batch-upload/page.tsx and the draft editor.
 export interface AiResult {
+  /** Seller ticked "I checked it's genuine" (often-faked brand; plan item 16). */
+  authenticityChecked?: boolean;
   /** "AI learns your history" (release/v3): e.g. "You've listed 4 like this before (2 sold), typical $32.00." */
   historyHint?: string;
   itemType: string;
