@@ -13,7 +13,7 @@ import { serviceDb } from "@/lib/jobs/supabase-store";
 // drafts/[id]'s own localStorage cache, which a draft saved from
 // new-listing/batch-upload never touched at all).
 const DRAFTS_SELECT_COLUMNS =
-  "id, title, suggested_price, sell_odds, condition, thumbnail_url, photo_urls, created_at, updated_at, ebay_listing_id, is_heavy, shipping_cost, shipping_mode, custom_sku";
+  "id, title, suggested_price, sell_odds, condition, thumbnail_url, photo_urls, created_at, updated_at, ebay_listing_id, is_heavy, shipping_cost, shipping_mode, custom_sku, brand, description, authenticity_checked";
 
 const SORT_KEYS = new Set(["newest", "oldest", "edited", "price-desc", "price-asc"]);
 const FILTER_KEYS = new Set(["all", "ready", "needs-photo", "needs-price"]);
@@ -127,6 +127,9 @@ export async function GET(req: NextRequest) {
         price: d.suggested_price,
         condition: d.condition,
         shippingMode: "calculated", // calculated-only since Nov 15, 2026
+        brand: d.brand ?? null,
+        description: d.description ?? null,
+        authenticityChecked: d.authenticity_checked === true,
       }).ready
     );
     const total = matching.length;

@@ -86,9 +86,20 @@ export function brandMisuse(texts: Array<string | null | undefined>, ownBrand?: 
   return scanComparisons(texts, ownBrand).filter((c) => c.known).map((c) => c.phrase);
 }
 
+/** Product lines that belong to a parent brand ("Air Jordan style" on a Nike item is its own brand). */
+const BRAND_FAMILIES: string[][] = [
+  ["nike", "jordan", "airjordan", "air jordan", "converse"],
+  ["adidas", "yeezy", "reebok"],
+  ["ralph lauren", "polo", "polo ralph lauren", "rrl", "lauren"],
+  ["tommy hilfiger", "tommy", "tommy jeans"],
+  ["levis", "levi's", "levi"],
+  ["the north face", "north face", "tnf"],
+];
+
 function scanComparisons(texts: Array<string | null | undefined>, ownBrand?: string | null): Array<{ phrase: string; known: boolean }> {
   const own = norm(ownBrand ?? "");
-  const isOwn = (b: string) => !!own && (norm(b) === own || own.includes(norm(b)) || norm(b).includes(own));
+  const family = BRAND_FAMILIES.find((f) => f.some((x) => norm(x) === own))?.map(norm) ?? [];
+  const isOwn = (b: string) => !!own && (norm(b) === own || own.includes(norm(b)) || norm(b).includes(own) || family.includes(norm(b)));
   const found = new Map<string, boolean>();
   // Two-word brands ("North Face", "Louis Vuitton"): try the pair first.
   const brandAt = (w1: string | undefined, w2: string | undefined): string | null => {

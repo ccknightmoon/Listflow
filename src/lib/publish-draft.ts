@@ -275,7 +275,8 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
       const misuse = brandMisuse([draft.title, d.description], d.brand ?? null);
       if (misuse.length) return NextResponse.json({ error: `Remove other brand names before listing ("${misuse.slice(0, 2).join('", "')}"). eBay doesn't allow naming a brand the item isn't.` }, { status: 400 });
       const risky = highRiskBrand(d.brand ?? null);
-      if (risky && d.authenticity_checked === false) {
+      // Only for new listings: items already live on eBay (revise) aren't blocked.
+      if (risky && d.authenticity_checked === false && !(draft as { ebay_listing_id?: string | null }).ebay_listing_id) {
         return NextResponse.json({ error: `${risky} is often faked. Check the tag, then tick "I checked it's genuine" on the draft before listing.`, needsAuthenticity: true }, { status: 400 });
       }
     }

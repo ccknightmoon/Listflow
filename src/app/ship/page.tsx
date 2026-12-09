@@ -106,16 +106,19 @@ export default function ShipPage() {
 
   async function importTrackingFile(file: File) {
     const rows = parseTrackingCsv(await file.text());
+    let unmatched = 0;
     const matches = rows.flatMap((r) => {
       const ref = r.orderRef.toUpperCase();
-      const item = ref ? toShip.find((i) => (i.orderId ?? "").toUpperCase() === ref || rowKey(i) === ref) : undefined;
-      return item && r.carrier ? [{ item, tracking: r.tracking, carrier: r.carrier }] : [];
+      // Every line of a combined order shares one box and one tracking number.
+      const lines = ref && r.carrier ? toShip.filter((i) => (i.orderId ?? "").toUpperCase() === ref || rowKey(i) === ref) : [];
+      if (!lines.length) unmatched++;
+      return lines.map((item) => ({ item, tracking: r.tracking, carrier: r.carrier! }));
     });
     if (!matches.length) {
       setError(rows.length ? "None of the tracking numbers in that file match an order here (the file needs an Order ID column with eBay's order number)." : "That file has no tracking numbers in it.");
       return;
     }
-    if (!(await confirmAction({ title: `Mark ${matches.length} order${matches.length === 1 ? "" : "s"} shipped?`, message: `Sends ${matches.length} tracking number${matches.length === 1 ? "" : "s"} to eBay and tells the buyer${matches.length === 1 ? "" : "s"} it shipped.${rows.length > matches.length ? ` ${rows.length - matches.length} row${rows.length - matches.length === 1 ? "" : "s"} didn't match an order and will be skipped.` : ""}`, confirmLabel: "Send to eBay" }))) return;
+    if (!(await confirmAction({ title: `Mark ${matches.length} item${matches.length === 1 ? "" : "s"} shipped?`, message: `Sends ${matches.length} tracking number${matches.length === 1 ? "" : "s"} to eBay and tells the buyer${matches.length === 1 ? "" : "s"} it shipped.${unmatched ? ` ${unmatched} row${unmatched === 1 ? "" : "s"} didn't match an order and will be skipped.` : ""}`, confirmLabel: "Send to eBay" }))) return;
     setImporting(true);
     let ok = 0;
     const failed: string[] = [];

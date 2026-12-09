@@ -213,7 +213,7 @@ export async function buildDashboardSummary(nowMs = Date.now()): Promise<Dashboa
     weeklyRevenue: weekly ? Math.round(weekly.revenue * 100) / 100 : null,
     weeklySales: weekly ? weekly.sales : null,
     trendSales: trend,
-    shipCount: shipRes && !shipRes.error ? shipRes.items.length : null,
+    shipCount: shipRes && !shipRes.error ? shipRes.items.filter((i) => !i.cancelRequested).length : null,
     pendingOffers: settled(offers),
     buyerQuestions: q && !q.error ? q.questions.length : null,
     staleListings: settled(stale)?.stale ?? null,

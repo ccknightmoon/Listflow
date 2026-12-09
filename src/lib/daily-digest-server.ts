@@ -43,7 +43,7 @@ async function countsForUser(): Promise<{ shipCount: number; offersCount: number
     fetchAllOfListType("ActiveList"),
   ]);
 
-  const shipCount = shipResult.error ? 0 : shipResult.items.length;
+  const shipCount = shipResult.error ? 0 : shipResult.items.filter((i) => !i.cancelRequested).length;
   if (shipResult.error) warnings.push(`ship: ${shipResult.error}`);
 
   const offersCount = "error" in offersResult ? 0 : offersResult.offers.length;

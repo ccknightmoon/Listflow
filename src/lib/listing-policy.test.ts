@@ -85,3 +85,11 @@ describe("brandMisuse (blocks listing: another brand's name)", () => {
     expect(brandMisuse(["Military Style Field Jacket", "Hawaiian Style Aloha Shirt"], null)).toEqual([]);
   });
 });
+
+describe("brand families", () => {
+  it("lets a Nike item mention Air Jordan style", async () => {
+    const { brandMisuse } = await import("./listing-policy");
+    expect(brandMisuse(["Nike Air Jordan style sneakers"], "Nike")).toEqual([]);
+    expect(brandMisuse(["Supreme style tee"], "Nike").length).toBeGreaterThan(0);
+  });
+});
