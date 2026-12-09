@@ -9,7 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-context";
 import { fetchAllOfListType, isListTypeError, toListing } from "@/lib/ebay-listings";
 import { fetchEligibleListingIds, sendOfferToInterestedBuyers } from "@/lib/watcher-offers";
-import { autoOffersLive, planAutoOffers, settingsFromRow, type AutoOfferSettings, type OfferCandidate, type OfferPlan } from "@/lib/auto-offers";
+import { autoOffersLive, planAutoOffers, OFFER_AFTER_DROP_HOURS, settingsFromRow, type AutoOfferSettings, type OfferCandidate, type OfferPlan } from "@/lib/auto-offers";
 import { isMissingRelation } from "@/lib/db-errors";
 
 export const AUTO_OFFER_MESSAGE = "Thanks for watching — here's a special price, just for you.";
@@ -107,6 +107,18 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
       .limit(5000);
     for (const l of log ?? []) if (!lastSent.has(String(l.ebay_listing_id))) lastSent.set(String(l.ebay_listing_id), String(l.created_at));
 
+    // Items whose price the drop ladder lowered in the last day: their
+    // watchers already get eBay's price-drop notice, so the offer waits.
+    const droppedAt = new Map<string, string>();
+    const { data: drops } = await deps.db
+      .from("price_drop_log")
+      .select("ebay_listing_id, created_at")
+      .eq("user_id", userId)
+      .eq("status", "done")
+      .gte("created_at", new Date(now - OFFER_AFTER_DROP_HOURS * 3_600_000).toISOString())
+      .limit(5000);
+    for (const d of drops ?? []) droppedAt.set(String(d.ebay_listing_id), String(d.created_at));
+
     const num = (v: unknown) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
     const candidates: OfferCandidate[] = active.filter((a) => eligible.has(a.listingId)).map((a) => {
       const d = drafts.get(a.listingId);
@@ -119,6 +131,7 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
         optIn: d?.auto_offer_opt_in === true,
         floor: num(d?.best_offer_floor),
         cost: num(d?.cost_basis),
+        priceDroppedAt: droppedAt.get(a.listingId) ?? null,
       };
     });
     const plan = planAutoOffers(settings, candidates, eligible, lastSent, now);

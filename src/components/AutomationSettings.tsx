@@ -10,6 +10,8 @@ import { SKIP_LABELS, type AutoOfferSettings, type OfferPlan } from "@/lib/auto-
 import { formatMoney } from "@/lib/format";
 import SaleAlertsSettings from "@/components/SaleAlertsSettings";
 import Switch from "@/components/Switch";
+import AutomationScheduleCard from "@/components/AutomationScheduleCard";
+import { DEFAULT_SCHEDULE, RECOMMENDED_HOURS, hourLabel, type AutomationPart, type AutomationSchedule } from "@/lib/automation-schedule";
 export { default as Switch } from "@/components/Switch";
 
 interface AgingS { enabled: boolean; mode: "price" | "sale"; steps: Array<{ days: number; percent: number }> }
@@ -21,6 +23,8 @@ interface AutomationResponse {
   promoted?: { enabled: boolean; adRate: number } | null;
   live?: { drops: boolean; sales: boolean; promoted: boolean };
   switches?: Array<{ env: string; label: string; on: boolean }>;
+  schedule?: (AutomationSchedule & { timeZoneSet: boolean }) | null;
+  recommendedHours?: Record<AutomationPart, number>;
 }
 interface PreviewResponse { available: boolean; reason?: string; plan?: OfferPlan; log?: Array<{ ebay_listing_id: string; discount_percent: number; offer_price: number | null; status: string; created_at: string }> }
 
@@ -81,18 +85,26 @@ export default function AutomationSettings() {
     finally { setPreviewing(false); }
   }
 
+  const saveSchedule = (patch: Partial<AutomationSchedule>) => {
+    if (!data?.schedule) return;
+    void save({ schedule: patch }, { ...data, schedule: { ...data.schedule, ...patch, timeZoneSet: data.schedule.timeZoneSet || "timeZone" in patch } });
+  };
+
   if (!data) return <p className="text-xs flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Loading…</p>;
   const a = data.autoOffers;
+  const sched = data.schedule ?? DEFAULT_SCHEDULE;
   const setA = (patch: Partial<AutoOfferSettings>) => a && void save({ autoOffers: patch }, { ...data, autoOffers: { ...a, ...patch } });
 
   return (
     <div className="flex flex-col gap-3" data-testid="automation-settings">
+      <AutomationScheduleCard schedule={data.schedule} recommended={data.recommendedHours ?? RECOMMENDED_HOURS} onChange={saveSchedule} />
+
       {/* Automatic offers to watchers */}
       <div className="card p-3">
         <div className="flex items-center gap-3">
           <div className="flex-1">
             <p className="text-sm font-medium">Automatic offers to watchers</p>
-            <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>Once a day, send an offer to people watching your items. Never below the item&apos;s floor or cost.</p>
+            <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>Once a day around {hourLabel(sched.offersHour)}, send an offer to people watching your items. Never below the item&apos;s floor or cost.</p>
           </div>
           {a && <Switch label="Automatic offers" checked={a.enabled} onChange={(v) => setA({ enabled: v })} />}
         </div>
@@ -155,7 +167,7 @@ export default function AutomationSettings() {
           <div className="flex-1">
             <p className="text-sm font-medium">Price drops for old listings</p>
             <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-              Once a day: {(data.aging?.steps ?? []).map((st) => `${st.days} days → ${st.percent}% off`).join(", ") || "30/45/60 days → 10/15/20% off"} (each step once, off the original price). Never below the floor or cost.
+              Once a day around {hourLabel(sched.morningHour)}: {(data.aging?.steps ?? []).map((st) => `${st.days} days → ${st.percent}% off`).join(", ") || "30/45/60 days → 10/15/20% off"} (each step once, off the original price). Never below the floor or cost.
             </p>
           </div>
           {data.aging && <Switch label="Price drops" checked={data.aging.enabled} onChange={(v) => void save({ aging: { enabled: v } }, { ...data, aging: { ...data.aging!, enabled: v } })} />}

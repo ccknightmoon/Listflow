@@ -39,6 +39,8 @@ export interface OfferCandidate {
   optIn: boolean;
   floor: number | null;
   cost: number | null;
+  /** When Listflow last lowered this item's price (price-drop ladder), if known. */
+  priceDroppedAt?: string | null;
 }
 
 export type SkipReason =
@@ -48,7 +50,11 @@ export type SkipReason =
   | "sent_recently"
   | "no_price"
   | "no_floor_or_cost"
-  | "at_floor";
+  | "at_floor"
+  | "price_dropped_today";
+
+/** A watcher offer waits this long after a price drop, so buyers don't get two messages in one day. */
+export const OFFER_AFTER_DROP_HOURS = 20;
 
 export interface PlannedOffer {
   listingId: string;
@@ -116,6 +122,10 @@ export function planAutoOffers(
     }
     const last = lastSentAt.get(c.listingId);
     if (last && (now - Date.parse(last)) / 86_400_000 < settings.repeatDays) { skip(c, "sent_recently"); continue; }
+    if (c.priceDroppedAt) {
+      const hrs = (now - Date.parse(c.priceDroppedAt)) / 3_600_000;
+      if (Number.isFinite(hrs) && hrs >= 0 && hrs < OFFER_AFTER_DROP_HOURS) { skip(c, "price_dropped_today"); continue; }
+    }
     if (c.price == null || !Number.isFinite(c.price) || c.price <= MIN_PRICE) { skip(c, "no_price"); continue; }
     const hasFloor = typeof c.floor === "number" && Number.isFinite(c.floor) && c.floor > 0;
     const hasCost = typeof c.cost === "number" && Number.isFinite(c.cost) && c.cost > 0;
@@ -147,6 +157,7 @@ export const SKIP_LABELS: Record<SkipReason, string> = {
   no_price: "No price",
   no_floor_or_cost: "Needs a floor or cost first (so offers can't go too low)",
   at_floor: "Already at its floor/cost — even 5% off would go below it",
+  price_dropped_today: "Price was lowered today — offer waits until tomorrow",
 };
 
 export function settingsFromRow(r: Record<string, unknown> | null | undefined): AutoOfferSettings {

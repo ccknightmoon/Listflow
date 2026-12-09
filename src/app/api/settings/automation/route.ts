@@ -5,6 +5,7 @@ import { agingSettingsFromRow, parseSteps } from "@/lib/aging";
 import { envOn } from "@/lib/aging-server";
 import { isValidAdRate } from "@/lib/ebay-marketing";
 import { automationSwitches } from "@/lib/automation-status";
+import { parseSchedule, parseSchedulePatch, RECOMMENDED_HOURS } from "@/lib/automation-schedule";
 
 export const runtime = "nodejs";
 
@@ -20,10 +21,11 @@ export async function GET() {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
   const { supabase, user } = auth;
-  const [auto, learn, aging] = await Promise.all([
+  const [auto, learn, aging, sched] = await Promise.all([
     supabase.from("app_settings").select(AUTO_COLS).eq("user_id", user.id).maybeSingle(),
     supabase.from("app_settings").select("learn_fixes_enabled").eq("user_id", user.id).maybeSingle(),
     supabase.from("app_settings").select("price_drops_enabled, price_drop_mode, price_drop_steps, promoted_enabled, promoted_ad_rate").eq("user_id", user.id).maybeSingle(),
+    supabase.from("app_settings").select("automation_schedule").eq("user_id", user.id).maybeSingle(),
   ]);
   const ar = (aging.data ?? {}) as Record<string, unknown>;
   return NextResponse.json({
@@ -32,6 +34,9 @@ export async function GET() {
     learnFixes: learn.error ? null : (learn.data as { learn_fixes_enabled?: boolean } | null)?.learn_fixes_enabled === true,
     aging: aging.error ? null : agingSettingsFromRow(ar),
     promoted: aging.error ? null : { enabled: ar.promoted_enabled === true, adRate: Number(ar.promoted_ad_rate ?? 3) },
+    // When each automation runs (migration 059); null = not available yet.
+    schedule: sched.error ? null : parseSchedule((sched.data as { automation_schedule?: unknown } | null)?.automation_schedule),
+    recommendedHours: RECOMMENDED_HOURS,
     live: { drops: envOn("PRICE_DROPS_ENABLED"), sales: envOn("MARKDOWN_SALES_ENABLED"), promoted: envOn("PROMOTED_LISTINGS_ENABLED") },
     // On/off only, never the values.
     switches: automationSwitches().map(({ env, label, on }) => ({ env, label, on })),
@@ -73,11 +78,25 @@ export async function PATCH(req: NextRequest) {
     if (pr.enabled !== undefined) { if (typeof pr.enabled !== "boolean") return bad("promoted.enabled"); patch.promoted_enabled = pr.enabled; }
     if (pr.adRate !== undefined) { if (!isValidAdRate(pr.adRate)) return bad("ad rate (2–20%)"); patch.promoted_ad_rate = pr.adRate; }
   }
+  if (body.schedule !== undefined) {
+    const sp = parseSchedulePatch(body.schedule);
+    if ("error" in sp) return bad(sp.error);
+    const { data: cur, error: readErr } = await supabase.from("app_settings").select("automation_schedule").eq("user_id", user.id).maybeSingle();
+    if (readErr) return NextResponse.json({ error: "Automation times need a one-time database update (migration 059).", needsMigration: true }, { status: 409 });
+    const { timeZoneSet: _set, ...current } = parseSchedule((cur as { automation_schedule?: unknown } | null)?.automation_schedule);
+    void _set;
+    const stored = ((cur as { automation_schedule?: Record<string, unknown> } | null)?.automation_schedule ?? {}) as Record<string, unknown>;
+    // Keep "time zone not chosen yet" until one is sent, so the browser's
+    // own zone can still fill it in.
+    const merged: Record<string, unknown> = { ...current, ...sp.values };
+    if (!("timeZone" in sp.values) && !stored.timeZone) delete merged.timeZone;
+    patch.automation_schedule = merged;
+  }
   if (!Object.keys(patch).length) return NextResponse.json({ error: "Nothing to change." }, { status: 400 });
   const { error } = await supabase.from("app_settings").upsert({ user_id: user.id, ...patch }, { onConflict: "user_id" });
   if (error) {
-    const pending = /auto_offers|learn_fixes|price_drop|promoted_/.test(error.message ?? "") || error.code === "PGRST204" || error.code === "42703";
-    return NextResponse.json({ error: pending ? "This setting needs a one-time database update (migrations 042/043/045)." : "Couldn't save.", needsMigration: pending }, { status: pending ? 409 : 500 });
+    const pending = /auto_offers|learn_fixes|price_drop|promoted_|automation_schedule/.test(error.message ?? "") || error.code === "PGRST204" || error.code === "42703";
+    return NextResponse.json({ error: pending ? "This setting needs a one-time database update (migrations 042/043/045/059)." : "Couldn't save.", needsMigration: pending }, { status: pending ? 409 : 500 });
   }
   return NextResponse.json({ ok: true });
 }

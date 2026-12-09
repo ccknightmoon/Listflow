@@ -13,6 +13,14 @@ describe("auto offers planner", () => {
     expect(AUTO_OFFER_DEFAULTS.enabled).toBe(false);
     expect(AUTO_OFFER_DEFAULTS.allItems).toBe(false);
   });
+  it("waits a day after a price drop, then sends", () => {
+    const set = new Set(["111111"]);
+    const dropped = planAutoOffers(on, [cand({ priceDroppedAt: "2026-11-26T10:30:00Z" })], set, new Map(), NOW);
+    expect(dropped.send).toEqual([]);
+    expect(dropped.skipped[0].reason).toBe("price_dropped_today");
+    const older = planAutoOffers(on, [cand({ priceDroppedAt: "2026-11-25T10:00:00Z" })], set, new Map(), NOW);
+    expect(older.send).toHaveLength(1);
+  });
   it("sends the configured % when it stays above floor and cost", () => {
     const p = planAutoOffers(on, [cand()], new Set(["111111"]), new Map(), NOW);
     expect(p.send).toEqual([expect.objectContaining({ discountPercent: 15, offerPrice: 34, limitedBy: null, minAllowed: 30 })]);

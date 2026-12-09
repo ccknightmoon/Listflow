@@ -296,3 +296,10 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Offers: seller-wide GetBestOffers first, active listings read only when there are offers. Inventory → Sold uses the cached analytics feed. JobsIndicator sweeps on open only if this device queued server work in 24 h (or every 6 h).
 - Drafts "List selected" = publishInBackground (server queue), sent drafts hidden. /new-listing deleted (redirect stays). Home: Batches tile only with recent server work, else Business; "Earlier batch" card for a set-aside batch (`src/lib/parked-batch.ts`). Aging links → Inventory stale view; Business opens on This week.
 - AUTO_LIST_ENABLED is NOT set in Vercel: auto-list never lists even when the switch is on (Quick switches says so).
+
+### Dec 9, 2026: automation times per seller
+- `vercel.json` calls `/api/cron/snapshot-listings` in every UTC hour (24 daily jobs; Hobby allows only daily schedules). Each call runs, per seller, the parts whose local hour has come (`src/lib/automation-schedule.ts`, `dueParts`, 3-hour catch-up, once per local day via `app_settings.automation_last_runs`, claimed before running).
+- Parts: morning (snapshot/sync, self-check, price drops/markdown/promoted, smart relist, weekly summary) recommended 5 AM; offers to watchers 7 PM; bundle offers 8 PM. `app_settings.automation_schedule` (migration 059) holds `{timeZone, morningHour, offersHour, bundlesHour}`; null = recommended, America/New_York until the Settings page saves the browser's zone.
+- Settings → Automation → "When automations run" (`AutomationScheduleCard`) shows Recommended and lets each seller change each hour and the time zone.
+- Watcher offers skip items the price-drop ladder lowered in the last 20 h (`price_dropped_today`).
+- Weekly backup + event purge run on the 10:00 UTC call. Manual: `?part=morning|offers|bundles|all&force=1` with the cron secret.
