@@ -8,7 +8,7 @@ import { activeRules, correctionFromRow, LEARNABLE, BODY_KEY, type Correction, t
 export async function loadLearnedRules(db: SupabaseClient, userId: string): Promise<Correction[]> {
   try {
     const { data: s, error } = await db.from("app_settings").select("learn_fixes_enabled").eq("user_id", userId).maybeSingle();
-    if (error || (s as { learn_fixes_enabled?: boolean } | null)?.learn_fixes_enabled !== true) return [];
+    if (error || (s as { learn_fixes_enabled?: boolean } | null)?.learn_fixes_enabled === false) return [];
     const { data, error: cErr } = await db.from("ai_corrections").select("field, from_value, to_value, count").eq("user_id", userId).gte("count", 2).limit(2000);
     if (cErr) return [];
     return activeRules((data ?? []).map((r) => correctionFromRow(r as Record<string, unknown>)).filter((r): r is CorrectionRow => !!r));
@@ -52,7 +52,7 @@ export async function recordCorrections(db: SupabaseClient, userId: string, corr
 export async function loadTitleFixes(db: SupabaseClient, userId: string): Promise<TitleFix[]> {
   try {
     const { data: s, error } = await db.from("app_settings").select("learn_fixes_enabled").eq("user_id", userId).maybeSingle();
-    if (error || (s as { learn_fixes_enabled?: boolean } | null)?.learn_fixes_enabled !== true) return [];
+    if (error || (s as { learn_fixes_enabled?: boolean } | null)?.learn_fixes_enabled === false) return [];
     const { data, error: dErr } = await db.from("drafts").select("ai_title, title").eq("user_id", userId).not("ai_title", "is", null).order("updated_at", { ascending: false }).limit(60);
     if (dErr) return [];
     return (data ?? [])

@@ -178,6 +178,8 @@ interface AiResult extends BaseAiResult {
   timings?: ItemServerTiming;
   /** Values eBay won't take for list-only specifics (Size "9"), from SpecificsEditor. */
   invalidSpecifics?: Array<{ name: string; value: string }>;
+  /** Learn my fixes: values changed from the AI's answer because of the seller's own repeated edits. */
+  learnedFixes?: Array<{ field: string; from: string; to: string }>;
 }
 
 interface Thumbnail {
@@ -4856,6 +4858,12 @@ export default function BatchUploadPage() {
                       }}
                     />
                     <TitleCounter title={result.suggestedTitle} className="!mt-0" />
+                    {!!result.learnedFixes?.length && (
+                      <p className="text-[11px] mt-1" data-testid="learned-tag" style={{ color: "var(--text-tertiary)" }}>
+                        <span className="px-1.5 py-0.5 rounded-full font-semibold mr-1" style={{ background: "var(--glass)", color: "var(--accent)" }}>Learned</span>
+                        {result.learnedFixes.slice(0, 3).map((f) => `${f.field.replace("_", " ")}: ${f.from} → ${f.to}`).join(" · ")}
+                      </p>
+                    )}
                     {highRiskBrand(result.brand) && (
                       <label className="flex items-start gap-2 p-2 mt-1 rounded-lg text-xs min-h-[44px]" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
                         <input type="checkbox" className="mt-0.5 w-5 h-5 flex-none" disabled={locked} checked={!!result.authenticityChecked}
