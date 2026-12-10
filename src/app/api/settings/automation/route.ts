@@ -43,7 +43,7 @@ export async function GET() {
   return NextResponse.json({
     autoOffers: auto.error ? null : settingsFromRow(auto.data as Record<string, unknown> | null),
     autoOffersLive: autoOffersLive(),
-    learnFixes: learn.error ? null : (learn.data as { learn_fixes_enabled?: boolean } | null)?.learn_fixes_enabled === true,
+    learnFixes: learn.error ? null : (learn.data as { learn_fixes_enabled?: boolean } | null)?.learn_fixes_enabled !== false,
     aging: aging.error ? null : agingSettingsFromRow(ar),
     promoted: aging.error ? null : { enabled: ar.promoted_enabled === true, adRate: Number(ar.promoted_ad_rate ?? 3) },
     // When each automation runs (migration 059); null = not available yet.

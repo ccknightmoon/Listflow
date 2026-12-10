@@ -38,6 +38,11 @@ export default function PrivacyPage() {
             To generate listing suggestions, estimate pricing, save your drafts, and publish listings to eBay on
             your behalf. We do not use your data for advertising, and we do not sell your personal information.
           </p>
+          <p className="mt-2">
+            Listflow remembers the edits you make to its suggestions (for example a brand spelling or how you word
+            titles) to improve your own future suggestions. Your edits are used only for your account, never shared
+            with other sellers. You can turn this off, or forget everything it learned, in Settings → Automation.
+          </p>
         </Section>
 
         <Section title="3. Who we share it with">

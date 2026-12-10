@@ -59,6 +59,11 @@ function LearnedFixesList() {
           </li>
         ))}
       </ul>
+      <button type="button" className="underline mt-1" style={{ color: "var(--danger)" }} onClick={async () => {
+        if (!(await confirmAction({ title: "Forget everything Listflow learned?", message: "Your saved fixes and title examples are cleared. It starts learning again from your next edits.", confirmLabel: "Forget all", destructive: true }))) return;
+        await apiFetch("/api/ai-corrections", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ all: true }) }).catch(() => null);
+        setData({ ...data, corrections: [] });
+      }}>Forget all</button>
     </details>
   );
 }
