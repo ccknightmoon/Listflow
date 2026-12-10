@@ -157,3 +157,55 @@ export function crossListablePhotos(urls: string[]): { photos: string[]; ebayHos
   const photos = urls.filter((u) => !isEbayUrl(u));
   return { photos, ebayHosted: urls.length - photos.length };
 }
+
+// 3. usedClothingBlock -- eBay's used clothing policy: "Used underwear and
+//    socks are not allowed, even if they are clean." Bras and swimwear are
+//    fine. Only NEW items (with or without tags) may be listed.
+//    Policy: https://www.ebay.com/help/policies/prohibited-restricted-items/used-clothing-policy?id=4281
+const UNDERWEAR = /\b(?:underwear|under\s?pants|boxer\s?(?:shorts|briefs)|boxers|(?<!swim\s)briefs?|panties|panty(?!\s?hose)|thongs?|g[-\s]?strings?|jock\s?straps?|athletic\s+supporters?|long\s+johns|undershorts|knickers|bloomers|diapers?|nappies)\b/i;
+const SOCKS = /\b(?:socks?|stockings?(?!\s+stuffer)|knee[-\s]?highs?)\b/i;
+const NOT_SOCKS = /\b(?:sock\s?monkey|sock\s?puppet|windsocks?)\b/i;
+
+/** Plain-words blocker when a USED item is underwear or socks (null = fine). */
+export function usedClothingBlock(input: { title?: string | null; itemType?: string | null; condition?: string | null }): string | null {
+  const condition = (input.condition ?? "").trim().toLowerCase();
+  if (!condition || condition.startsWith("new")) return null;
+  const text = `${input.title ?? ""} ${input.itemType ?? ""}`;
+  if (UNDERWEAR.test(text)) return "eBay doesn't allow used underwear, even if it's clean. Only list it if it's new (with or without tags).";
+  if (SOCKS.test(text) && !NOT_SOCKS.test(text)) return "eBay doesn't allow used socks, even if they're clean. Only list them if they're new (with or without tags).";
+  return null;
+}
+
+// 4. buyerTextIssues -- eBay's member-to-member contact policy: messages,
+//    feedback and replies can't share contact details (email, phone, social
+//    media, outside links) or offer to buy/pay outside eBay. Checked before
+//    any text Listflow sends to a buyer.
+//    Policy: https://www.ebay.com/help/policies/member-behavior-policies/membertomember-contact-policy?id=4262
+const EMAIL = /\b[\w.+-]+@[\w-]+\.[a-z]{2,}\b/i;
+const PHONE = /(?<![\d-])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}(?![\d-])|(?<!\d)\d{10}(?!\d)/;
+const URL_OR_DOMAIN = /\b(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|net|org|co|io|shop|store|me|us|biz|info|app|link|ly)\b(?:\/\S*)?/gi;
+const OFF_EBAY_PAY = /\b(?:venmo|zelle|cash\s?app|cashapp|paypal\.me|pay\s?pal\s+me|western\s+union|money\s?gram|apple\s+pay\s+me|crypto|bitcoin)\b/i;
+const SOCIAL = /\b(?:instagram|insta|facebook|fb\s+marketplace|whats\s?app|telegram|snapchat|tik\s?tok|twitter|depop|poshmark|mercari|etsy|my\s+website)\b/i;
+const OFF_EBAY_DEAL = /\b(?:outside\s+(?:of\s+)?ebay|off\s+(?:of\s+)?ebay|avoid\s+(?:the\s+)?(?:ebay\s+)?fees|text\s+me|call\s+me|email\s+me)\b/i;
+
+/** Plain-words reasons this buyer-facing text breaks eBay's contact rules (empty = fine). */
+export function buyerTextIssues(text: string | null | undefined): string[] {
+  const t = text ?? "";
+  if (!t.trim()) return [];
+  const issues: string[] = [];
+  if (EMAIL.test(t)) issues.push("an email address");
+  if (PHONE.test(t)) issues.push("a phone number");
+  const links = (t.match(URL_OR_DOMAIN) ?? []).filter((u) => !isEbayUrl(/^https?:\/\//i.test(u) ? u : `https://${u.replace(/^www\./i, "www.")}`));
+  if (links.length) issues.push("a link to another website");
+  if (SOCIAL.test(t)) issues.push("another app or selling site");
+  if (OFF_EBAY_PAY.test(t)) issues.push("a payment app outside eBay");
+  if (OFF_EBAY_DEAL.test(t)) issues.push("an offer to deal outside eBay");
+  return issues;
+}
+
+/** One plain sentence for an API error, or null when the text is fine. */
+export function buyerTextError(text: string | null | undefined): string | null {
+  const issues = buyerTextIssues(text);
+  if (!issues.length) return null;
+  return `eBay doesn't allow ${issues.join(", ")} in messages or feedback. Take it out and send again.`;
+}

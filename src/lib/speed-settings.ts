@@ -1,6 +1,7 @@
 // Speed plan settings (migration 054: app_settings.speed_settings jsonb).
 // One JSON column so later phases add keys without another migration.
 // Missing column / row / key = the defaults below. Pure: parse + merge.
+import { buyerTextError } from "@/lib/listing-policy";
 import { parseCardStats, parseSkuCardMode, type CardStats, type SkuCardMode } from "@/lib/sku-markers";
 
 export interface SpeedSettings {
@@ -159,6 +160,8 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
   if ("buyerFeedbackText" in b) {
     const t = typeof b.buyerFeedbackText === "string" ? b.buyerFeedbackText.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim() : "";
     if (!t || t.length > 500) return { error: "Feedback text must be 1-500 characters." };
+    const contactErr = buyerTextError(t);
+    if (contactErr) return { error: contactErr };
     values.buyerFeedbackText = t;
   }
   if ("costTracking" in b) {

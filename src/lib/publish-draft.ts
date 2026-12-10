@@ -2,7 +2,7 @@
 // seller) and the background queue worker (Volume Phase 3), which runs it
 // with the service-role client -- so EVERY drafts query below is scoped to
 // ctx.userId explicitly, not left to RLS.
-import { brandMisuse } from "@/lib/listing-policy";
+import { brandMisuse, usedClothingBlock } from "@/lib/listing-policy";
 import { highRiskBrand } from "@/lib/brand-watch";
 import { loadDescriptionSettings } from "@/lib/description-settings-server";
 import { scheduleAtForPublish } from "@/lib/schedule-time";
@@ -267,6 +267,12 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
     }
     if (!draft.condition || !CONDITION_MAP[draft.condition]) {
       return NextResponse.json({ error: "Choose a valid item condition before listing." }, { status: 400 });
+    }
+    // eBay used clothing policy: no used underwear or socks (new listings only;
+    // an item already live is revised, never blocked here).
+    if (!(draft as { ebay_listing_id?: string | null }).ebay_listing_id) {
+      const usedBan = usedClothingBlock({ title: draft.title, itemType: draft.item_type, condition: draft.condition });
+      if (usedBan) return NextResponse.json({ error: usedBan }, { status: 400 });
     }
     // eBay rules (VeRO / search manipulation): no other brand's name to
     // borrow its traffic, and a high-risk brand is confirmed genuine first.

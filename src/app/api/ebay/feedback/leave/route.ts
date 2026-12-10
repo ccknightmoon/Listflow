@@ -4,6 +4,7 @@ import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { leaveFeedbackForAwaiting } from "@/lib/feedback-server";
 import { cleanFeedbackText, DEFAULT_BUYER_FEEDBACK } from "@/lib/ebay-feedback";
+import { buyerTextError } from "@/lib/listing-policy";
 
 export const runtime = "nodejs";
 
@@ -14,6 +15,8 @@ export async function POST(req: Request) {
   const b = (await req.json().catch(() => null)) as { text?: unknown } | null;
   const text = b?.text === undefined ? DEFAULT_BUYER_FEEDBACK : cleanFeedbackText(b.text);
   if (!text) return NextResponse.json({ error: "Feedback text must be 1-500 characters." }, { status: 400 });
+  const contactErr = buyerTextError(text);
+  if (contactErr) return NextResponse.json({ error: contactErr }, { status: 400 });
   const connection = await requireEbayConnection(auth);
   if (!connection) return NextResponse.json({ error: "eBay not connected.", connect: true }, { status: 400 });
   const r = await ebayContext.run(connection, () => leaveFeedbackForAwaiting(text));

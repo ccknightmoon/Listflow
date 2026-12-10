@@ -223,3 +223,12 @@ describe("publish helpers", () => {
     expect(r.blockers).toContain("Fill eBay's required specifics: Size, Department");
   });
 });
+
+import { pickCondition as pickConditionNoUpgrade } from "./item-specifics";
+describe("pickCondition never upgrades (eBay item condition policy)", () => {
+  it("Fair never becomes Good, Good never becomes Very Good", () => {
+    expect(pickConditionNoUpgrade("Fair - notable flaws", ["USED_GOOD", "USED_VERY_GOOD"])).toBeNull();
+    expect(pickConditionNoUpgrade("Good - minor flaws", ["USED_VERY_GOOD", "USED_ACCEPTABLE"])).toBe("USED_ACCEPTABLE");
+    expect(pickConditionNoUpgrade("Good - minor flaws", ["USED_VERY_GOOD"])).toBeNull();
+  });
+});

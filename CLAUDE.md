@@ -319,3 +319,9 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Auto mode runs as before and records `auto_done` proposals ("What Listflow did"). Price drops on items ≥ $150 (`ALWAYS_ASK_OVER`) always ask.
 - Safer drops: $50 max per step (`RECOMMENDED_MAX_STEP_DOLLARS`), items with 3+ watchers get a watcher offer first when offers are on, seasonal holds (`seasonHold`: warm wear held Oct–Dec and May–Aug; summer wear May–Jul and Nov–Feb).
 - Item costs setting: `speed_settings.costTracking` off | per_haul | per_item (default). Off/per haul hide the per-item cost boxes and default costs. Sel: off.
+
+### Dec 10, 2026: eBay policy check (Doc: claude.ai/artifact/8z9F5khmaCb3v3xXUqw2F5)
+- `usedClothingBlock` (`src/lib/listing-policy.ts`): used underwear/socks can't be listed (readiness blocker + server check in `publishDraft`, new listings only). eBay used clothing policy.
+- `buyerTextError`: replies to buyers, feedback left/replied, and the saved feedback text are refused if they hold an email, phone, outside link, other selling app, off-eBay payment app or off-eBay deal. Tracking/order numbers pass.
+- `pickCondition` fallbacks only go down a grade (Fair never → Good, Good never → Very Good).
+- Open (Sel's call): API License §9.5 forbids using eBay content "to suggest or model prices" without eBay's written consent (§8.5(c)); Listflow's Browse-comps price suggestion does exactly that. Before launch: keep eBay-linked tables out of backups (§8.2.1), delete unused Vercel vars (EBAY_USER_TOKEN, EBAY_OAUTH_REFRESH_TOKEN, EBAY_SHIPPING_*, EBAY_RETURN_POLICY_ID, BUNDLE_OFFERS_ENABLED).

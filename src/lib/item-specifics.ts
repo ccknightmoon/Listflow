@@ -471,8 +471,11 @@ const CONDITION_PREFS: Record<ConditionLabel, string[]> = {
   "New with tags": ["NEW"],
   "New without tags": ["NEW_OTHER", "NEW_WITH_DEFECTS"],
   "Excellent used": ["PRE_OWNED_EXCELLENT", "USED_EXCELLENT", "USED_VERY_GOOD", "USED_GOOD"],
-  "Good - minor flaws": ["USED_EXCELLENT", "USED_GOOD", "USED_VERY_GOOD"],
-  "Fair - notable flaws": ["PRE_OWNED_FAIR", "USED_ACCEPTABLE", "USED_GOOD"],
+  // Fallbacks only go DOWN a grade, never up (eBay item condition policy:
+  // the condition must not be better than the item). "Very good" is above
+  // "Good" and "Good" is above "Fair", so neither is a fallback here.
+  "Good - minor flaws": ["USED_EXCELLENT", "USED_GOOD", "USED_ACCEPTABLE"],
+  "Fair - notable flaws": ["PRE_OWNED_FAIR", "USED_ACCEPTABLE"],
 };
 
 /**
