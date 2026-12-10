@@ -10,9 +10,9 @@ import { runSyncPass } from "@/lib/ebay-auto-sync";
 import { importAfterSync } from "@/lib/ebay-auto-import-sync";
 import { sendBackupEmail } from "@/lib/email";
 import { autoOffersLive } from "@/lib/auto-offers";
-import { runAutoOffers } from "@/lib/auto-offers-server";
-import { envOn, runAging } from "@/lib/aging-server";
-import { runSmartRelist, smartRelistLive } from "@/lib/smart-relist-server";
+import { envOn } from "@/lib/aging-server";
+import { smartRelistLive } from "@/lib/smart-relist-server";
+import { runMorningAutomations, runOffersAutomation } from "@/lib/approvals-cron";
 import { endVacations, pausedAutomationUsers } from "@/lib/speed-settings-server";
 import { maybeSendWeekly } from "@/lib/weekly-summary-server";
 import { runDailyDigest } from "@/lib/daily-digest-server";
@@ -196,38 +196,28 @@ export async function GET(req: NextRequest) {
     policies: {},
   });
 
-  // Aging automation (Phase 2): price-drop ladder / markdown sale /
-  // promoted listings — FIRST in the morning so the time limit never cuts
-  // it short. Each needs its env switch AND the seller's setting (runAging
-  // re-checks both); floor/cost protected; stops at the deadline.
-  const aging: Array<{ userId: string; done?: number; failed?: number; promoted?: number; reason?: string }> = [];
-  const agingOn = envOn("PRICE_DROPS_ENABLED") || envOn("MARKDOWN_SALES_ENABLED") || envOn("PROMOTED_LISTINGS_ENABLED");
+  // Aging automation (price drops / eBay sales / Promoted listings) and smart
+  // relisting -- FIRST in the morning so the time limit never cuts them
+  // short. Ask-first (Dec 10, 2026, Sel): each part in "ask" mode (the
+  // default) only plans and writes a proposal for the seller's OK on
+  // /approvals; "auto" runs as before. Env switch + seller setting still
+  // both needed (the runners re-check them).
+  const aging: Array<{ userId: string; reason?: string; [k: string]: unknown }> = [];
+  const relists: Array<{ userId: string; reason?: string }> = [];
+  const morningOn = envOn("PRICE_DROPS_ENABLED") || envOn("MARKDOWN_SALES_ENABLED") || envOn("PROMOTED_LISTINGS_ENABLED") || smartRelistLive();
   for (const row of morningRows) {
-    if (!agingOn) break;
+    if (!morningOn) break;
     if (pausedUsers.has(row.user_id)) { aging.push({ userId: row.user_id, reason: "paused" }); continue; }
     try {
-      const r = await runAging({ db: supabase, logDb: supabase, connection: connectionOf(row) }, row.user_id, { send: true, deadline });
-      aging.push({ userId: row.user_id, done: r.done, failed: r.failed, promoted: r.promoted, reason: r.reason });
-      await report(row.user_id, "morning", "Price drops", r);
+      const r = await runMorningAutomations(supabase, row.user_id, connectionOf(row), deadline);
+      aging.push({ userId: row.user_id, ...r });
+      const a = r.aging as { failed?: number; reason?: string } | undefined;
+      if (a) await report(row.user_id, "morning", "Price drops", a);
+      const rl = r.relist as { failed?: number; reason?: string } | undefined;
+      if (rl) await report(row.user_id, "morning", "Smart relisting", rl);
     } catch (e) {
       aging.push({ userId: row.user_id, reason: (e as Error).message });
-      await problem(row.user_id, "morning", "automation.morning_error", `Price drops stopped: ${(e as Error).message}`);
-    }
-  }
-
-  // Smart relisting (release/v3): setting + SMART_RELIST_ENABLED=1 (runSmartRelist re-checks both).
-  const relists: Array<{ userId: string; done?: number; failed?: number; reason?: string }> = [];
-  if (smartRelistLive()) {
-    for (const row of morningRows) {
-      if (pausedUsers.has(row.user_id)) { relists.push({ userId: row.user_id, reason: "paused" }); continue; }
-      try {
-        const r = await runSmartRelist({ db: supabase, connection: connectionOf(row) }, row.user_id, { send: true, deadline });
-        relists.push({ userId: row.user_id, done: r.done, failed: r.failed, reason: r.reason });
-        await report(row.user_id, "morning", "Smart relisting", r);
-      } catch (e) {
-        relists.push({ userId: row.user_id, reason: (e as Error).message });
-        await problem(row.user_id, "morning", "automation.morning_error", `Smart relisting stopped: ${(e as Error).message}`);
-      }
+      await problem(row.user_id, "morning", "automation.morning_error", `Morning automations stopped: ${(e as Error).message}`);
     }
   }
 
@@ -278,7 +268,7 @@ export async function GET(req: NextRequest) {
     if (!autoOffersLive()) { markDone(row.user_id, "offers"); continue; }
     if (pausedUsers.has(row.user_id)) { autoOffers.push({ userId: row.user_id, reason: "paused" }); markDone(row.user_id, "offers"); continue; }
     try {
-      const r = await runAutoOffers({ db: supabase, logDb: supabase, connection: connectionOf(row) }, row.user_id, { send: true, deadline });
+      const r = await runOffersAutomation(supabase, row.user_id, connectionOf(row), deadline);
       autoOffers.push({ userId: row.user_id, sent: r.sent, failed: r.failed, reason: r.reason });
       await report(row.user_id, "offers", "Offers to watchers", r);
     } catch (e) {

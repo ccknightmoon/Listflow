@@ -24,6 +24,10 @@ export interface AutoOfferRun {
   plan?: OfferPlan;
   sent?: number;
   failed?: number;
+  sentIds?: string[];
+  failedIds?: Array<{ listingId: string; error: string }>;
+  /** Approved items that no longer match (price changed, no longer eligible): not sent. */
+  staleIds?: string[];
 }
 
 export async function readAutoOfferSettings(db: SupabaseClient, userId: string): Promise<AutoOfferSettings | null> {
@@ -61,7 +65,7 @@ const realEbay: NonNullable<AutoOfferDeps["ebay"]> = {
   send: (id, pct, msg) => sendOfferToInterestedBuyers(id, pct, msg),
 };
 
-export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: { send: boolean; settingsOverride?: Partial<AutoOfferSettings>; deadline?: number }): Promise<AutoOfferRun> {
+export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: { send: boolean; settingsOverride?: Partial<AutoOfferSettings>; deadline?: number; only?: Map<string, { price: number; offerPrice: number }> }): Promise<AutoOfferRun> {
   const live = autoOffersLive();
   const now = deps.now ?? Date.now();
   const ebay = deps.ebay ?? realEbay;
@@ -148,6 +152,17 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
     });
     const plan = planAutoOffers(settings, candidates, eligible, lastSent, now, lastPercent);
     if (!opts.send) return { available: true, live, settings, plan };
+    // Approved items only, and only if price and offer are what was approved
+    // (eBay's list of eligible watchers changes daily).
+    const staleIds: string[] = [];
+    if (opts.only) {
+      const c = (n: number) => Math.round(n * 100);
+      const kept = plan.send.filter((o) => { const w = opts.only!.get(o.listingId); return !!w && c(w.price) === c(o.price) && c(w.offerPrice) === c(o.offerPrice); });
+      for (const id of opts.only.keys()) if (!kept.some((o) => o.listingId === id)) staleIds.push(id);
+      plan.send = kept;
+    }
+    const sentIds: string[] = [];
+    const failedIds: Array<{ listingId: string; error: string }> = [];
 
     // Real send (env on + setting on, checked above).
     let sent = 0, failed = 0;
@@ -171,9 +186,9 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
         logId = String((ins as { id: unknown }).id);
       }
       const r = await ebay.send(o.listingId, o.discountPercent, AUTO_OFFER_MESSAGE).catch((e: Error) => ({ ok: false, error: e.message }));
-      if (r.ok) sent++; else failed++;
+      if (r.ok) { sent++; sentIds.push(o.listingId); } else { failed++; failedIds.push({ listingId: o.listingId, error: r.error ?? "eBay didn't send the offer." }); }
       if (logId) await deps.logDb?.from("auto_offer_log").update({ status: r.ok ? "sent" : "failed", detail: r.ok ? null : (r.error ?? "").slice(0, 500) }).eq("id", logId);
     }
-    return { available: true, live, settings, plan, sent, failed };
+    return { available: true, live, settings, plan, sent, failed, sentIds, failedIds, staleIds };
   });
 }

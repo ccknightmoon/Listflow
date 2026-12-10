@@ -39,6 +39,16 @@ export interface AgingRun {
   done?: number;
   failed?: number;
   promoted?: number;
+  /** Listing ids actually changed on eBay this run. */
+  doneIds?: string[];
+  failedIds?: Array<{ listingId: string; error: string }>;
+  /** Approved items that no longer match eBay (price changed, plan changed): not sent. */
+  staleIds?: string[];
+  /** Drops kept back for a tap (auto mode, items at/over ALWAYS_ASK_OVER). */
+  held?: PlannedDrop[];
+  /** Listflow items not yet in the Promoted campaign (ask mode preview). */
+  promoCandidates?: Array<{ listingId: string; draftId: string | null; title: string; price: number | null }>;
+  promotedIds?: string[];
   live: { drops: boolean; sales: boolean; promoted: boolean };
 }
 
@@ -89,7 +99,21 @@ const realEbay: NonNullable<AgingDeps["ebay"]> = {
   ads: (c, ids, rate) => addAds(c, ids, rate),
 };
 
-export async function runAging(deps: AgingDeps, userId: string, opts: { send: boolean; previewEnabled?: boolean; deadline?: number }): Promise<AgingRun> {
+export interface AgingOpts {
+  send: boolean;
+  previewEnabled?: boolean;
+  deadline?: number;
+  /** Which parts may act (ask-first: a part in "ask" mode only plans). Default both. */
+  parts?: { drops: boolean; promo: boolean };
+  /** Approved items only (ask-first execution), each with the price it was approved at. */
+  only?: Map<string, { from: number; to: number }>;
+  /** Approved promoted items only. */
+  promoOnly?: string[];
+  /** Auto mode: drops on items priced at/over this wait for a tap (returned in `held`). */
+  holdOver?: number;
+}
+
+export async function runAging(deps: AgingDeps, userId: string, opts: AgingOpts): Promise<AgingRun> {
   const live = { drops: envOn("PRICE_DROPS_ENABLED"), sales: envOn("MARKDOWN_SALES_ENABLED"), promoted: envOn("PROMOTED_LISTINGS_ENABLED") };
   const now = deps.now ?? Date.now();
   const ebay = deps.ebay ?? realEbay;
@@ -101,8 +125,9 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
   // "mixed": younger steps are quiet price drops; 90+ day steps go into an
   // eBay sale when sales are allowed, else they're quiet drops too.
   const salesOk = live.sales && canMarketing;
-  const dropsGo = opts.send && s.aging.enabled && (s.aging.mode === "price" ? live.drops : s.aging.mode === "sale" ? salesOk : live.drops || salesOk);
-  const promoGo = opts.send && s.promo.enabled && live.promoted && canMarketing;
+  const parts = opts.parts ?? { drops: true, promo: true };
+  const dropsGo = opts.send && parts.drops && s.aging.enabled && (s.aging.mode === "price" ? live.drops : s.aging.mode === "sale" ? salesOk : live.drops || salesOk);
+  const promoGo = opts.send && parts.promo && s.promo.enabled && live.promoted && canMarketing;
   if (opts.send && !dropsGo && !promoGo) return { available: true, live, settings, promo: s.promo, reason: "Nothing switched on (setting + env switch both needed).", done: 0, failed: 0 };
 
   return ebayContext.run(deps.connection, async () => {
@@ -115,10 +140,21 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
       for (const d of data ?? []) drafts.set(String(d.ebay_listing_id), d);
     }
     const num = (v: unknown) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
-    const items: AgingItem[] = active.map((a) => {
+    // Offers to watchers in the last 14 days (watchers get an offer before a cut),
+    // and in the last 20 h (an approved cut waits a day after an offer).
+    const offered14 = new Set<string>();
+    const offered20h = new Set<string>();
+    const { data: offerLog } = await deps.db.from("auto_offer_log").select("ebay_listing_id, created_at").eq("user_id", userId).in("status", ["sent", "pending"]).gte("created_at", new Date(now - 14 * 86_400_000).toISOString()).limit(5000);
+    for (const o of offerLog ?? []) {
+      offered14.add(String(o.ebay_listing_id));
+      if (now - Date.parse(String(o.created_at)) < 20 * 3_600_000) offered20h.add(String(o.ebay_listing_id));
+    }
+    let items: AgingItem[] = active.map((a) => {
       const d = drafts.get(a.listingId);
-      return { listingId: a.listingId, title: a.title, price: a.price, listedAt: a.startTime ?? (d?.ebay_listed_at as string | null) ?? null, draftId: (d?.id as string) ?? null, floor: num(d?.best_offer_floor), cost: num(d?.cost_basis), watchCount: a.watchCount ?? null };
+      return { listingId: a.listingId, title: a.title, price: a.price, listedAt: a.startTime ?? (d?.ebay_listed_at as string | null) ?? null, draftId: (d?.id as string) ?? null, floor: num(d?.best_offer_floor), cost: num(d?.cost_basis), watchCount: a.watchCount ?? null, offeredRecently: offered14.has(a.listingId) };
     });
+    const allItems = items;
+    if (opts.only) items = items.filter((i) => opts.only!.has(i.listingId) && !offered20h.has(i.listingId));
 
     const past = new Map<string, PastDrop[]>();
     const { data: log, error: logErr } = await deps.db.from("price_drop_log").select("ebay_listing_id, draft_id, step_days, base_price, from_price, to_price, mode, status, created_at").eq("user_id", userId).in("status", ["done", "pending"]).order("created_at", { ascending: true }).limit(10000);
@@ -137,8 +173,34 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
     }
     // A relisted item has a new item number: its history follows the draft.
     for (const it of items) if (it.draftId && !past.has(it.listingId) && past.has(`draft:${it.draftId}`)) past.set(it.listingId, past.get(`draft:${it.draftId}`)!);
-    const plan = planPriceDrops(settings, items, past, now);
-    if (!opts.send) return { available: true, live, settings, promo: s.promo, plan, items };
+    // Watchers first only makes sense when offers to watchers are on.
+    const { data: aoRow } = await deps.db.from("app_settings").select("auto_offers_enabled").eq("user_id", userId).maybeSingle();
+    const watchersFirst = (aoRow as { auto_offers_enabled?: unknown } | null)?.auto_offers_enabled === true;
+    const plan = planPriceDrops({ ...settings, watchersFirst }, items, past, now);
+    // Listflow items not yet sent to the Promoted campaign (from the proposal history).
+    const promoCandidates = async () => {
+      const { data: seen } = await deps.db.from("automation_proposal_items").select("ebay_listing_id, decision, exec_status").eq("user_id", userId).in("ebay_listing_id", allItems.filter((i) => i.draftId).map((i) => i.listingId).slice(0, 1000)).neq("decision", "pending");
+      // Already added (done) or the seller said no: don't ask again.
+      const done = new Set((seen ?? []).filter((r) => r.decision === "skipped" || r.exec_status === "done").map((r) => String(r.ebay_listing_id)));
+      return allItems.filter((i) => i.draftId && !done.has(i.listingId)).map((i) => ({ listingId: i.listingId, draftId: i.draftId, title: i.title, price: i.price }));
+    };
+    if (!opts.send) return { available: true, live, settings, promo: s.promo, plan, items, promoCandidates: s.promo.enabled && !parts.promo ? await promoCandidates().catch(() => []) : undefined };
+
+    // Approved items: send only those still matching what was approved.
+    const staleIds: string[] = [];
+    if (opts.only) {
+      const kept = plan.drops.filter((p) => {
+        const want = opts.only!.get(p.listingId);
+        return !!want && Math.round(want.from * 100) === Math.round(p.from * 100) && Math.round(want.to * 100) === Math.round(p.to * 100);
+      });
+      for (const id of opts.only.keys()) if (!kept.some((p) => p.listingId === id)) staleIds.push(id);
+      plan.drops = kept;
+    }
+    // Auto mode: expensive items wait for a tap.
+    const held = opts.holdOver ? plan.drops.filter((p) => p.from >= opts.holdOver!) : [];
+    if (held.length) plan.drops = plan.drops.filter((p) => !held.includes(p));
+    const doneIds: string[] = [];
+    const failedIds: Array<{ listingId: string; error: string }> = [];
 
     let done = 0, failed = 0, promoted = 0;
     let stopped: string | undefined;
@@ -182,8 +244,9 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
         }
         if (r.ok) {
           done++;
+          doneIds.push(p.listingId);
           if (p.draftId) await deps.logDb?.from("drafts").update({ suggested_price: p.to }).eq("id", p.draftId).eq("user_id", userId);
-        } else failed++;
+        } else { failed++; failedIds.push({ listingId: p.listingId, error: r.error ?? "eBay didn't accept the price." }); }
         await finish(id, r.ok, r.error);
       }
       if (done) invalidateListings(userId);
@@ -206,20 +269,22 @@ export async function runAging(deps: AgingDeps, userId: string, opts: { send: bo
         const r = await ebay.markdown(buildMarkdownPromotion({ name: `Listflow ${pct}% off`, percent: pct, listingIds: list.map((x) => x.listingId), imageUrl: image, start: new Date(now + 5 * 60_000) }))
           .catch((e: Error) => ({ ok: false, error: e.message }));
         for (const p of list) {
-          if (r.ok) done++; else failed++;
+          if (r.ok) { done++; doneIds.push(p.listingId); } else { failed++; failedIds.push({ listingId: p.listingId, error: r.error ?? "eBay didn't create the sale." }); }
           await deps.logDb?.from("price_drop_log").insert(row(p, "sale", r.ok ? "done" : "failed", r.error, Math.floor(p.from * (100 - pct)) / 100));
         }
       }
     }
 
+    let promotedIds: string[] | undefined;
     if (promoGo) {
       const camp = await ebay.campaign(s.promo.adRate, s.promo.campaignId);
       if (camp.id) {
         if (camp.id !== s.promo.campaignId) await deps.logDb?.from("app_settings").update({ promoted_campaign_id: camp.id }).eq("user_id", userId);
-        const listflowIds = items.filter((i) => i.draftId).map((i) => i.listingId);
-        if (listflowIds.length) promoted = (await ebay.ads(camp.id, listflowIds, s.promo.adRate)).added;
+        const live = new Set(allItems.filter((i) => i.draftId).map((i) => i.listingId));
+        const listflowIds = opts.promoOnly ? opts.promoOnly.filter((id) => live.has(id)) : [...live];
+        if (listflowIds.length) { promoted = (await ebay.ads(camp.id, listflowIds, s.promo.adRate)).added; promotedIds = listflowIds; }
       }
     }
-    return { available: true, live, settings, promo: s.promo, plan, done, failed, promoted, reason: stopped };
+    return { available: true, live, settings, promo: s.promo, plan, done, failed, promoted, reason: stopped, doneIds, failedIds, staleIds, held, promotedIds };
   });
 }

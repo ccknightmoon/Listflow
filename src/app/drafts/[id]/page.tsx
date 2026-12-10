@@ -214,6 +214,14 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const [floor, setFloor] = useState("");
   const priceCheck = checkPriceAndFloor(price, floor);
   const [cost, setCost] = useState(""); // cost_basis (migration 017, src/lib/profit.ts)
+  // Settings → Item costs: the box shows only for "Per item" (default) or when this draft already has a cost.
+  const [costTracking, setCostTracking] = useState<string>("per_item");
+  useEffect(() => {
+    fetch("/api/settings/speed").then((r) => r.json()).then((d: { settings?: { costTracking?: unknown } }) => {
+      const v = d?.settings?.costTracking;
+      if (v === "off" || v === "per_haul") setCostTracking(v);
+    }).catch(() => {});
+  }, []);
   // "I checked it's genuine" for an often-faked brand (migration 063, plan item 16).
   const [authChecked, setAuthChecked] = useState(false);
   // Bin + auto-offer opt-in (migrations 041/042); undefined = column not there yet.
@@ -1637,10 +1645,12 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         />
         <CompsPanel draftId={id} title={title} brand={brand} size={size} condition={condition} onUsePrice={(p) => setPrice(String(p))} />
         <OwnSalesPanel title={title} brand={brand} itemType={itemType} size={size} onUsePrice={(p) => setPrice(String(p))} />
+        {(costTracking === "per_item" || cost !== "") && (
         <div>
           <label className="text-xs text-[var(--text-secondary)] mb-1 block">Cost (what you paid, optional)</label>
           <CurrencyInput value={cost} onChange={setCost} placeholder="0.00" aria-label="What you paid" />
         </div>
+        )}
         <div>
           <label htmlFor="draft-sku-optional-alphanumeric-only" className="text-xs text-[var(--text-secondary)] mb-1 block">SKU (optional — alphanumeric only)</label>
           <input id="draft-sku-optional-alphanumeric-only"

@@ -311,3 +311,11 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - eBay Trading calls counted per seller per day (`src/lib/ebay-call-count.ts`, table `ebay_call_counts`, migration 062); shown in App health.
 - `/api/cron/ebay-sync` runs every hour at :30 from vercel.json (24 daily entries).
 - Still open before other sellers: drop the global `drafts_custom_sku_unique` index (LAUNCH-READINESS #2), column-level protection for server-only fields, Upstash rate limiting, Supabase dashboard switches.
+
+### Dec 10, 2026: ask-first automations (Sel)
+- Every automation that changes listings or contacts buyers asks first by default: price drops (quiet + eBay sales), Promoted listings, offers to watchers, smart relist, buyer feedback. Mode per kind in `app_settings.speed_settings.approval` (`src/lib/approvals.ts`; missing/odd = "ask"). Settings → Automation → "Let Listflow act on its own" (`ApprovalModesCard`), plus per kind.
+- Ask mode: the cron (`runMorningAutomations` / `runOffersAutomation` in `src/lib/approvals-cron.ts`) only PLANS and writes a proposal (`automation_proposals` + `automation_proposal_items`, migration 068) with plain "what / why / your money" lines built only from the seller's own numbers. One open proposal per kind; the next run supersedes it; expiry 23 h (feedback 7 days). Skipped items aren't proposed again for 14 days.
+- `/approvals`: Approve all / picked / Skip. Approving claims items atomically, refuses while paused, then runs ONLY those items through the same runners (`executeApproved`, `only` maps) after re-checking eBay: changed items are marked stale, never sent. Home card "Waiting for your OK".
+- Auto mode runs as before and records `auto_done` proposals ("What Listflow did"). Price drops on items ≥ $150 (`ALWAYS_ASK_OVER`) always ask.
+- Safer drops: $50 max per step (`RECOMMENDED_MAX_STEP_DOLLARS`), items with 3+ watchers get a watcher offer first when offers are on, seasonal holds (`seasonHold`: warm wear held Oct–Dec and May–Aug; summer wear May–Jul and Nov–Feb).
+- Item costs setting: `speed_settings.costTracking` off | per_haul | per_item (default). Off/per haul hide the per-item cost boxes and default costs. Sel: off.

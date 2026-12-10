@@ -5122,6 +5122,7 @@ export default function BatchUploadPage() {
                   </div>
 
                     {showDetails && (<>
+                  {speed.costTracking === "per_item" && (
                   <div className="mb-3">
                     <label className="text-xs text-[var(--text-secondary)] mb-1 block">
                       Cost (what you paid) — optional
@@ -5133,6 +5134,7 @@ export default function BatchUploadPage() {
                       aria-label="What you paid"
                     />
                   </div>
+                  )}
 
                   <div className="grid grid-cols-3 gap-2 mb-3">
                     <MiniStat label="Similar listings" value={pricingReady ? `$${suggestion.avgSold}` : "—"} />

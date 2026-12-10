@@ -10,6 +10,7 @@ import { SKIP_LABELS, type AutoOfferSettings, type OfferPlan } from "@/lib/auto-
 import { formatMoney } from "@/lib/format";
 import Switch from "@/components/Switch";
 import AutomationScheduleCard from "@/components/AutomationScheduleCard";
+import ApprovalModesCard from "@/components/approvals/ApprovalModesCard";
 import { DEFAULT_SCHEDULE, RECOMMENDED_HOURS, hourLabel, type AutomationPart, type AutomationSchedule } from "@/lib/automation-schedule";
 export { default as Switch } from "@/components/Switch";
 import { confirmAction } from "@/lib/confirm";
@@ -115,6 +116,7 @@ export default function AutomationSettings() {
           <p>&ldquo;Pause all automations&rdquo; is on (Quick switches at the top of Settings). Turn it off to let these run again.</p>
         </div>
       )}
+      <ApprovalModesCard />
       <AutomationScheduleCard schedule={data.schedule} recommended={data.recommendedHours ?? RECOMMENDED_HOURS} onChange={saveSchedule} lastRuns={data.lastRuns} />
 
       {/* Automatic offers to watchers */}

@@ -72,10 +72,15 @@ describe("hourly automation call (static checks)", () => {
   });
   it("gives every eBay-changing automation a deadline, price drops first", () => {
     expect(cron).not.toContain("runBundleOffers"); // removed (eBay rules)
-    for (const fn of ["runAging", "runSmartRelist", "runAutoOffers"]) {
+    for (const fn of ["runMorningAutomations", "runOffersAutomation"]) {
       expect(cron).toMatch(new RegExp(`${fn}\\([^;]*deadline`));
     }
-    expect(cron.indexOf("runAging(")).toBeLessThan(cron.indexOf("snapshotOne(supabase, row"));
+    // Ask-first (Dec 10): the cron goes through approvals-cron, which hands the deadline on.
+    const ask = readFileSync("src/lib/approvals-cron.ts", "utf8");
+    for (const fn of ["runAging", "runSmartRelist", "runAutoOffers"]) {
+      expect(ask).toMatch(new RegExp(`${fn}\\([^;]*deadline`));
+    }
+    expect(cron.indexOf("runMorningAutomations(")).toBeLessThan(cron.indexOf("snapshotOne(supabase, row"));
   });
   it("backup and event purge run at 3 AM UTC, not during the morning run", () => {
     expect(cron).toContain("GLOBAL_UTC_HOUR = 3");

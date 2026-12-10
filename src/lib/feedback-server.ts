@@ -1,6 +1,8 @@
 // Plan item 28 (server): leave positive feedback for buyers who are waiting.
 // Used by the Feedback tab button and by the hourly sync when the seller
 // turned on "Leave feedback for buyers by itself". Run inside ebayContext.
+import { parseApprovalModes, feedbackBenefitLines } from "@/lib/approvals";
+import { createProposal, skippedRecently } from "@/lib/approvals-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseSpeedSettings } from "@/lib/speed-settings";
 import { EBAY_FEEDBACK_SCOPE, hasScope } from "@/lib/ebay-oauth";
@@ -10,7 +12,7 @@ import { AUTO_FEEDBACK_PER_RUN, fetchAwaitingFeedback, leavePositiveFeedback } f
 export async function leaveFeedbackForAwaiting(
   text: string,
   max = AUTO_FEEDBACK_PER_RUN,
-  opts: { skip?: Set<string>; budgetMs?: number } = {},
+  opts: { skip?: Set<string>; budgetMs?: number; only?: Set<string> } = {},
 ): Promise<{ left: number; skipped: number; failed: number; waiting: number; failedIds: string[]; error?: string }> {
   const deadline = Date.now() + (opts.budgetMs ?? 25_000);
   let items;
@@ -22,7 +24,7 @@ export async function leaveFeedbackForAwaiting(
   }
   let left = 0, skipped = 0, failed = 0;
   const failedIds: string[] = [];
-  const todo = items.filter((it) => !opts.skip?.has(it.orderLineItemId)).slice(0, max);
+  const todo = items.filter((it) => !opts.skip?.has(it.orderLineItemId) && (!opts.only || opts.only.has(it.orderLineItemId))).slice(0, max);
   for (const it of todo) {
     if (Date.now() > deadline) break;
     const r = await leavePositiveFeedback(it, text).catch(() => ({ success: false as const, already: false }));
@@ -46,6 +48,20 @@ export async function maybeAutoFeedback(db: SupabaseClient, userId: string, gran
   const s = parseSpeedSettings((data as { speed_settings?: unknown } | null)?.speed_settings ?? null);
   if (!s.autoBuyerFeedback) return { skipped: "off" };
   if (s.automationsPaused) return { skipped: "paused" };
+  // Ask-first (default): once a day, list the buyers waiting for feedback as
+  // a proposal; nothing is left until the seller approves.
+  const rawS = ((data as { speed_settings?: unknown } | null)?.speed_settings ?? {}) as Record<string, unknown>;
+  if (parseApprovalModes(rawS.approval).buyer_feedback === "ask") {
+    const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
+    const { data: recent } = await db.from("automation_proposals").select("id").eq("user_id", userId).eq("kind", "buyer_feedback").gte("created_at", since).limit(1);
+    if (recent?.length) return { skipped: "asked today" };
+    let waiting;
+    try { waiting = await fetchAwaitingFeedback(); } catch { return { skipped: "error" }; }
+    const skipped = await skippedRecently(db, userId, "buyer_feedback");
+    const list = waiting.filter((w) => !skipped.has(w.listingId)).slice(0, 50);
+    await createProposal(db, userId, "buyer_feedback", list.map((w) => ({ listingId: w.listingId, draftId: null, title: w.title, action: { orderLineItemId: w.orderLineItemId, text: s.buyerFeedbackText } })), { headline: `Leave positive feedback for ${list.length} buyer${list.length === 1 ? "" : "s"} who paid.`, lines: feedbackBenefitLines(list.length), count: list.length });
+    return { skipped: "asked" };
+  }
   // Items eBay refused in the last day are skipped, so a few bad ones can't
   // block newer buyers or burn calls every hour. Small batch + time limit:
   // this runs inside the hourly sync (60 s for every seller).

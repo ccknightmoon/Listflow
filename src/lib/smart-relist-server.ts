@@ -74,7 +74,7 @@ export async function runSmartRelist(deps: RelistDeps, userId: string, opts: { s
       const d = drafts.get(a.listingId);
       return { listingId: a.listingId, title: a.title, price: a.price, listedAt: a.startTime ?? (d?.ebay_listed_at as string | null) ?? null, watchCount: a.watchCount ?? null, floor: num(d?.best_offer_floor), cost: num(d?.cost_basis), draftId: (d?.id as string) ?? null };
     });
-    if (opts.only?.length) items = items.filter((i) => opts.only!.includes(i.listingId));
+    if (opts.only) items = items.filter((i) => opts.only!.includes(i.listingId));
     // Never end a listing a buyer has an offer on: check offers first (sending only).
     if (opts.send && ebay.pendingOffers) {
       const offers = await ebay.pendingOffers();
