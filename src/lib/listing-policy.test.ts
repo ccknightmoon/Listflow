@@ -93,3 +93,44 @@ describe("brand families", () => {
     expect(brandMisuse(["Supreme style tee"], "Nike").length).toBeGreaterThan(0);
   });
 });
+
+import { usedClothingBlock, buyerTextIssues, buyerTextError } from "./listing-policy";
+
+describe("usedClothingBlock (eBay used clothing policy)", () => {
+  const used = "Good - minor flaws";
+  it("blocks used underwear and socks", () => {
+    expect(usedClothingBlock({ title: "Vintage Hanes Boxer Briefs Men's Large", condition: used })).toMatch(/underwear/);
+    expect(usedClothingBlock({ title: "Calvin Klein Briefs 3 Pack M", condition: "Excellent used" })).toMatch(/underwear/);
+    expect(usedClothingBlock({ title: "Nike Crew Socks Large", condition: used })).toMatch(/socks/);
+    expect(usedClothingBlock({ title: "Lot", itemType: "Panties", condition: used })).toMatch(/underwear/);
+  });
+  it("allows new items, bras, swimwear and look-alike words", () => {
+    expect(usedClothingBlock({ title: "Hanes Boxer Briefs NWT", condition: "New with tags" })).toBeNull();
+    expect(usedClothingBlock({ title: "Nike Socks 6 Pack", condition: "New without tags" })).toBeNull();
+    expect(usedClothingBlock({ title: "Victoria's Secret Bra 34B", condition: used })).toBeNull();
+    expect(usedClothingBlock({ title: "Speedo Swim Briefs Men's 32", condition: used })).toBeNull();
+    expect(usedClothingBlock({ title: "Leather Briefcase Brown", condition: used })).toBeNull();
+    expect(usedClothingBlock({ title: "Sock Monkey Graphic T-Shirt L", condition: used })).toBeNull();
+    expect(usedClothingBlock({ title: "Boxer Dog Graphic Tee XL", condition: used })).toBeNull();
+    expect(usedClothingBlock({ title: "Pantyhose Sheer Nude", condition: used })).toBeNull();
+  });
+});
+
+describe("buyerTextIssues (eBay member-to-member contact policy)", () => {
+  it("flags contact details and off-eBay deals", () => {
+    expect(buyerTextIssues("Email me at sel@example.com")).toContain("an email address");
+    expect(buyerTextIssues("Call 305-555-1234 any time")).toContain("a phone number");
+    expect(buyerTextIssues("See more at www.mystore.com")).toContain("a link to another website");
+    expect(buyerTextIssues("I have it on Poshmark too")).toContain("another app or selling site");
+    expect(buyerTextIssues("I can take Venmo")).toContain("a payment app outside eBay");
+    expect(buyerTextIssues("We could do it outside eBay")).toContain("an offer to deal outside eBay");
+    expect(buyerTextError("text me 3055551234")).toMatch(/eBay doesn't allow/);
+  });
+  it("allows normal replies, eBay links, tracking and order numbers", () => {
+    expect(buyerTextIssues("Hi! Pit to pit is 22 in. Thanks for asking.")).toEqual([]);
+    expect(buyerTextIssues("Here it is: https://www.ebay.com/itm/123456789012")).toEqual([]);
+    expect(buyerTextIssues("Tracking 9400111899223344556677 for order 12-34567-89012")).toEqual([]);
+    expect(buyerTextIssues("Great buyer, quick payment. Thank you!")).toEqual([]);
+    expect(buyerTextIssues("Size is 10.5, price is $24.99")).toEqual([]);
+  });
+});

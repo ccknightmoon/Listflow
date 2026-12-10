@@ -1,5 +1,5 @@
 import { checkPriceAndFloor } from "@/lib/offer-floor";
-import { brandMisuse } from "@/lib/listing-policy";
+import { brandMisuse, usedClothingBlock } from "@/lib/listing-policy";
 import { bootlegWatch, highRiskBrand } from "@/lib/brand-watch";
 
 export type ListingReadinessInput = {
@@ -32,6 +32,8 @@ export type ListingReadinessInput = {
   subject?: string | null;
   /** Seller ticked "I checked it's genuine" for a high-risk brand. */
   authenticityChecked?: boolean | null;
+  /** AI item type (used with the title for eBay's used-clothing rule). */
+  itemType?: string | null;
 };
 
 export type ListingReadiness = {
@@ -57,6 +59,8 @@ export function getListingReadiness(input: ListingReadinessInput): ListingReadin
     if (f.floorError) blockers.push(`Fix the offer floor: ${f.floorError}`);
   }
   if (!input.condition?.trim()) blockers.push("Choose a condition");
+  const usedBan = usedClothingBlock({ title: input.title, itemType: input.itemType, condition: input.condition });
+  if (usedBan) blockers.push(usedBan);
   if (!input.shippingMode) blockers.push("Choose a shipping method");
   if (input.missingRequiredSpecifics && input.missingRequiredSpecifics.length > 0) {
     blockers.push(`Fill eBay's required specifics: ${input.missingRequiredSpecifics.join(", ")}`);

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isValidEbayItemId } from "@/lib/ebay-inventory";
+import { buyerTextError } from "@/lib/listing-policy";
 import { requireUser } from "@/lib/auth";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
@@ -58,6 +59,9 @@ export async function POST(req: Request) {
   if (!isNonEmptyShortString(body, MAX_BODY_LEN)) {
     return NextResponse.json({ error: `Reply must be between 1 and ${MAX_BODY_LEN} characters.` }, { status: 400 });
   }
+  // eBay member-to-member contact policy: no contact details or off-eBay deals.
+  const contactErr = buyerTextError(body);
+  if (contactErr) return NextResponse.json({ error: contactErr }, { status: 400 });
 
   return ebayContext.run(connection, async () => {
     const result = via === "conversation" ? await replyInConversation(messageId, body) : await respondToQuestion({
