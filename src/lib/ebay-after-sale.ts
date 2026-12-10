@@ -22,6 +22,9 @@ export function extraConversations(questions: BuyerQuestion[], conversations: Bu
 
 /** Best-effort: [] when the Message API permission is missing or eBay errors. */
 export async function fetchAfterSaleConversations(sellerUsername: string | null, questions: BuyerQuestion[]): Promise<ConversationMessage[]> {
+  // Without the seller's eBay username we can't tell who wrote last, so
+  // answered conversations would show as waiting (and invite a 2nd reply).
+  if (!sellerUsername) return [];
   try {
     const { questions: convs } = await fetchUnansweredQuestionsModern(sellerUsername);
     return extraConversations(questions, convs);

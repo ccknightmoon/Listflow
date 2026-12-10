@@ -33,6 +33,12 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Invalid eBay listing ID" }, { status: 400 });
       }
 
+      // Marked "Sold on another site" (or sold on eBay): never put it back up.
+      const { data: soldRow } = await auth.supabase.from("drafts").select("id").eq("user_id", auth.user!.id).eq("ebay_listing_id", listingId).not("sold_at", "is", null).limit(1).maybeSingle();
+      if (soldRow) {
+        return NextResponse.json({ error: "This item is marked as sold, so it wasn't relisted. If that's wrong, open the draft and list it again from there." }, { status: 409 });
+      }
+
       const result = await relistItemByListingId(listingId);
       if (!result.success) {
         return NextResponse.json({ error: `eBay relist failed: ${result.error || "(empty response)"}` }, { status: 400 });

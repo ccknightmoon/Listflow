@@ -10,7 +10,16 @@
 //  3. Cost of goods sold: each sold item with its cost.
 import { buildLedger, dollars, type LedgerTx, type PeriodRange } from "@/lib/ledger";
 
-export interface SoldItemCost { listingId: string; title: string; soldAt: string; cost: number | null }
+export interface SoldItemCost {
+  listingId: string; title: string; soldAt: string; cost: number | null;
+  /** "Sold on another site": where and for how much (entered by the seller). eBay Finances never sees these. */
+  elsewherePlace?: string | null; elsewherePrice?: number | null;
+}
+
+/** Money from items marked "Sold on another site", in cents (the seller-entered price; blank = 0). */
+export function otherSalesCents(sold: SoldItemCost[]): number {
+  return sold.reduce((a, s) => a + (s.elsewherePlace && typeof s.elsewherePrice === "number" && s.elsewherePrice > 0 ? Math.round(s.elsewherePrice * 100) : 0), 0);
+}
 
 export function csvCell(v: unknown): string {
   const s = v == null ? "" : String(v);
@@ -36,6 +45,7 @@ export function buildTaxCsv(o: { period: PeriodRange & { label: string }; ledger
   const inPeriod = o.sold.filter((s) => { const t = Date.parse(s.soldAt); return t >= o.period.start && t < o.period.end; });
   const withCost = inPeriod.filter((s) => typeof s.cost === "number");
   const cogsC = withCost.reduce((a, s) => a + Math.round((s.cost as number) * 100), 0);
+  const otherC = otherSalesCents(inPeriod);
   const summary = {
     grossSales: dollars(line("sales")),
     refunds: dollars(line("refunds")),
@@ -44,8 +54,9 @@ export function buildTaxCsv(o: { period: PeriodRange & { label: string }; ledger
     shippingLabels: dollars(line("labels")),
     otherCharges: dollars(line("other_charges") + line("disputes") + line("adjustments") + line("credits") + line("unclassified")),
     netFromEbay: dollars(L.netCents),
+    otherPlatformSales: dollars(otherC),
     cogs: dollars(cogsC),
-    profit: dollars(L.netCents - cogsC),
+    profit: dollars(L.netCents + otherC - cogsC),
     itemsSold: inPeriod.length,
     itemsMissingCost: inPeriod.length - withCost.length,
   };
@@ -63,7 +74,8 @@ export function buildTaxCsv(o: { period: PeriodRange & { label: string }; ledger
   out.push(row("Other eBay charges/credits/adjustments", money(line("other_charges") + line("disputes") + line("adjustments") + line("credits") + line("unclassified"))));
   out.push(row("Net from eBay", money(L.netCents)));
   out.push(row("Cost of goods sold (items with a cost in Listflow)", money(-cogsC)));
-  out.push(row("Profit (net from eBay minus COGS)", money(L.netCents - cogsC)));
+  if (otherC) out.push(row("Sales on other sites (prices you entered with \"Sold on another site\")", money(otherC)));
+  out.push(row(otherC ? "Profit (net from eBay plus other-site sales, minus COGS)" : "Profit (net from eBay minus COGS)", money(L.netCents + otherC - cogsC)));
   out.push(row("Items sold (tracked by Listflow)", String(inPeriod.length)));
   out.push(row("…of which missing a cost", String(summary.itemsMissingCost)));
   out.push("");
@@ -74,9 +86,9 @@ export function buildTaxCsv(o: { period: PeriodRange & { label: string }; ledger
   }
   out.push("");
   out.push(row("Cost of goods sold"));
-  out.push(row("Sold on", "eBay item", "Title", "Cost"));
+  out.push(row("Sold on", "eBay item", "Title", "Cost", "Where it sold", "Sale price (other site)"));
   for (const s of [...inPeriod].sort((a, b) => a.soldAt.localeCompare(b.soldAt))) {
-    out.push(row(s.soldAt.slice(0, 10), s.listingId, s.title, typeof s.cost === "number" ? s.cost.toFixed(2) : "missing"));
+    out.push(row(s.soldAt.slice(0, 10), s.listingId, s.title, typeof s.cost === "number" ? s.cost.toFixed(2) : "missing", s.elsewherePlace ? s.elsewherePlace : "eBay", s.elsewherePlace && typeof s.elsewherePrice === "number" ? s.elsewherePrice.toFixed(2) : ""));
   }
   return { csv: out.join("\r\n") + "\r\n", summary };
 }

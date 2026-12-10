@@ -6,6 +6,7 @@ import { endItemByListingId, isValidEbayItemId } from "@/lib/ebay-inventory";
 import { invalidateListingsAround } from "@/lib/ebay-listings";
 import { ALREADY_ENDED, parseSoldElsewhere, SOLD_ELSEWHERE_LABEL } from "@/lib/sold-elsewhere";
 import { logAppEvent } from "@/lib/app-events";
+import { itemStatus } from "@/lib/trading-publish";
 
 export const runtime = "nodejs";
 
@@ -31,6 +32,11 @@ export async function POST(req: NextRequest) {
     const end = await endItemByListingId(listingId);
     if (!end.success && end.error && !ALREADY_ENDED.test(end.error)) {
       return NextResponse.json({ error: `eBay didn't end the listing: ${end.error}. It is still live, so nothing was marked sold.` }, { status: 400 });
+    }
+    // "Cannot be ended" is also eBay's answer for a listing that just SOLD on
+    // eBay: never stamp an eBay sale as sold elsewhere (it would count twice).
+    if (!end.success && (await itemStatus(listingId)) === "Sold") {
+      return NextResponse.json({ error: "This listing already sold on eBay, so it wasn't marked as sold somewhere else. Check Sales and To ship." }, { status: 409 });
     }
     const now = new Date().toISOString();
     let recorded = false;

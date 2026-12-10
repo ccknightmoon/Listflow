@@ -27,7 +27,7 @@ export default function TaxPanel({ thisYear }: { thisYear: number }) {
 
   const rows: Array<[string, string]> = [
     ["grossSales", "Gross sales"], ["refunds", "Refunds"], ["ebayFees", "eBay fees"], ["adFees", "Ad fees"],
-    ["shippingLabels", "Shipping labels"], ["otherCharges", "Other eBay charges"], ["netFromEbay", "Net from eBay"],
+    ["shippingLabels", "Shipping labels"], ["otherCharges", "Other eBay charges"], ["netFromEbay", "Net from eBay"], ["otherPlatformSales", "Sales on other sites"],
     ["cogs", "Cost of goods sold"], ["profit", "Profit"],
   ];
   return (
@@ -47,7 +47,7 @@ export default function TaxPanel({ thisYear }: { thisYear: number }) {
       {summary && (
         <table className="text-xs w-full max-w-sm">
           <tbody>
-            {rows.map(([k, label]) => <tr key={k}><td className="py-0.5">{label}</td><td className="text-right">{formatMoney(summary[k] ?? 0)}</td></tr>)}
+            {rows.filter(([k]) => k !== "otherPlatformSales" || summary[k]).map(([k, label]) => <tr key={k}><td className="py-0.5">{label}</td><td className="text-right">{formatMoney(summary[k] ?? 0)}</td></tr>)}
             <tr><td className="pt-1" colSpan={2} style={{ color: "var(--text-tertiary)" }}>{summary.itemsSold} items sold tracked; {summary.itemsMissingCost} without a cost (add costs in Hauls or the item editor).</td></tr>
           </tbody>
         </table>

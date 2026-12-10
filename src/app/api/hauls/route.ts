@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
-import { haulBodyError, haulFromRow, isMissingRelation } from "@/lib/hauls";
+import { elsewhereHaulSale, haulBodyError, haulFromRow, isMissingRelation, type HaulSale } from "@/lib/hauls";
 
 export const runtime = "nodejs";
 
@@ -32,6 +32,15 @@ export async function GET() {
     if (isMissingRelation(dErr, "haul_id")) return NextResponse.json(PENDING);
     return NextResponse.json({ error: "Couldn't load haul items." }, { status: 500 });
   }
+  // Items marked "Sold on another site" (migration 065): eBay's sales feed
+  // never has them, so they're sent as sales of their own (entered price, no eBay fee).
+  const { data: elsewhere } = await supabase
+    .from("drafts")
+    .select("id, ebay_listing_id, sold_at, sold_elsewhere_platform, sold_elsewhere_price")
+    .eq("user_id", user.id)
+    .not("haul_id", "is", null)
+    .not("sold_elsewhere_platform", "is", null)
+    .limit(5000);
   // Items not in any haul yet (newest first), for "Add items".
   const { data: cands } = await supabase
     .from("drafts")
@@ -52,6 +61,7 @@ export async function GET() {
       createdAt: d.created_at,
     })),
     hauls: (hauls ?? []).map(haulFromRow),
+    elsewhereSales: (elsewhere ?? []).map(elsewhereHaulSale).filter((x): x is HaulSale => x != null),
     drafts: (drafts ?? []).map((d) => ({
       id: d.id,
       haulId: d.haul_id,

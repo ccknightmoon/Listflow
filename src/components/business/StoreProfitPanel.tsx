@@ -14,11 +14,11 @@ export function StoreProfitView({ months, total, missing }: { months: MonthRow[]
     <div className="flex flex-col gap-3 text-sm" data-testid="store-profit">
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
-          <thead><tr className="text-left" style={{ color: "var(--text-secondary)" }}><th>Month</th><th>Sales</th><th>eBay costs</th><th>Net</th><th>Your costs</th><th>Profit</th><th>Sold</th><th>No cost</th></tr></thead>
+          <thead><tr className="text-left" style={{ color: "var(--text-secondary)" }}><th>Month</th><th>Sales</th><th>eBay costs</th><th>Net</th>{total.otherSales ? <th>Other sites</th> : null}<th>Your costs</th><th>Profit</th><th>Sold</th><th>No cost</th></tr></thead>
           <tbody>
             {[...months, total].map((m) => (
               <tr key={m.month} className={m === total ? "font-medium" : ""}>
-                <td>{m === total ? `Total ${m.month}` : m.month}</td><td>{money(m.grossSales)}</td><td>{money(m.ebayCosts)}</td><td>{money(m.netFromEbay)}</td><td>{money(-m.cogs)}</td><td>{money(m.profit)}</td><td>{m.itemsSold}</td><td>{m.missingCost || ""}</td>
+                <td>{m === total ? `Total ${m.month}` : m.month}</td><td>{money(m.grossSales)}</td><td>{money(m.ebayCosts)}</td><td>{money(m.netFromEbay)}</td>{total.otherSales ? <td>{money(m.otherSales ?? 0)}</td> : null}<td>{money(-m.cogs)}</td><td>{money(m.profit)}</td><td>{m.itemsSold}</td><td>{m.missingCost || ""}</td>
               </tr>
             ))}
           </tbody>

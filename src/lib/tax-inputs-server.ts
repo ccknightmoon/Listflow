@@ -11,15 +11,22 @@ export type SoldWithDraft = SoldItemCost & { draftId?: string | null; imported?:
 
 export async function loadSoldItems(db: SupabaseClient, userId: string, connection: EbayConnectionContext, period: { start: number; end: number }): Promise<SoldWithDraft[]> {
   const sold = new Map<string, SoldWithDraft>();
-  const { data: stamped, error } = await db
-    .from("drafts")
-    .select("id, ebay_listing_id, title, sold_at, cost_basis, imported_from_ebay_at")
-    .eq("user_id", userId)
+  // sold_elsewhere_* come with migration 065; fall back without them.
+  const query = (c: string) => db.from("drafts").select(c).eq("user_id", userId)
     .gte("sold_at", new Date(period.start).toISOString())
     .lt("sold_at", new Date(period.end).toISOString())
     .limit(20000);
-  if (!error) for (const d of stamped ?? []) {
-    sold.set(String(d.ebay_listing_id), { listingId: String(d.ebay_listing_id), title: (d.title as string) ?? "", soldAt: d.sold_at as string, cost: d.cost_basis == null ? null : Number(d.cost_basis), draftId: d.id as string, imported: !!d.imported_from_ebay_at });
+  const base = "id, ebay_listing_id, title, sold_at, cost_basis, imported_from_ebay_at";
+  let res = await query(`${base}, sold_elsewhere_platform, sold_elsewhere_price`);
+  if (res.error) res = await query(base);
+  const { data: stamped, error } = res;
+  if (!error) for (const d of (stamped ?? []) as unknown as Array<Record<string, unknown>>) {
+    const place = typeof d.sold_elsewhere_platform === "string" && d.sold_elsewhere_platform ? d.sold_elsewhere_platform : null;
+    sold.set(String(d.ebay_listing_id), {
+      listingId: String(d.ebay_listing_id), title: (d.title as string) ?? "", soldAt: d.sold_at as string,
+      cost: d.cost_basis == null ? null : Number(d.cost_basis), draftId: d.id as string, imported: !!d.imported_from_ebay_at,
+      elsewherePlace: place, elsewherePrice: place && d.sold_elsewhere_price != null ? Number(d.sold_elsewhere_price) : null,
+    });
   }
   const feed = await loadSalesFeed(db, userId, connection).catch(() => null);
   if (feed && !("error" in feed)) for (const s of feed.sales) {

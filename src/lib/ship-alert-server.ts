@@ -28,15 +28,20 @@ export async function maybeSendShipAlert(db: SupabaseClient, userId: string, now
   if (!pushConfigured()) return { skipped: "push off" };
   const { data: subs } = await db.from("push_subscriptions").select("id").eq("user_id", userId).limit(1);
   if (!subs?.length) return { skipped: "no device" };
-  const { data: row } = await db.from("app_settings").select("automation_schedule").eq("user_id", userId).maybeSingle();
+  const { data: row } = await db.from("app_settings").select("automation_schedule, automation_last_runs").eq("user_id", userId).maybeSingle();
   const tz = parseSchedule(row?.automation_schedule).timeZone;
   const w = shipAlertWindow(now, tz);
   if (!w.due) return { skipped: "not 3 PM" };
-  const { data: claimed, error } = await db.rpc("claim_automation_part", { p_user: userId, p_part: "shipAlert", p_date: w.date });
-  if (error || claimed !== true) return { skipped: "already sent" };
+  const last = (row?.automation_last_runs ?? {}) as Record<string, unknown>;
+  if (last.shipAlert === w.date) return { skipped: "already sent" };
+  // Read eBay FIRST and claim the day only when there's something to send:
+  // claiming before the read burned the whole day on one eBay hiccup or a
+  // timed-out run (the 4 PM and 5 PM retries then saw "already sent").
   const r = await fetchUnshippedOrders();
   if (r.error) return { skipped: "eBay error" };
   const msg = shipAlertMessage(dueTodayCount(r.items, now, tz), r.items.filter((i) => i.cancelRequested).length);
   if (!msg) return { skipped: "nothing due" };
+  const { data: claimed, error } = await db.rpc("claim_automation_part", { p_user: userId, p_part: "shipAlert", p_date: w.date });
+  if (error || claimed !== true) return { skipped: "already sent" };
   return { sent: await sendPush(db, userId, msg) };
 }

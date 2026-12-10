@@ -38,7 +38,7 @@ import { findDuplicates, type DupRow } from "@/lib/duplicates";
 import { selectAllRows } from "@/lib/db-pages";
 import type { Processor, ProcessorContext } from "./worker";
 import { processPrice, type PriceJobDeps } from "./price-job";
-import { createPriceBatcher, reviseListingFloor } from "@/lib/ebay-price";
+import { createPriceBatcher, keepAutoAcceptShare, reviseListingFloor } from "@/lib/ebay-price";
 import { invalidateListings } from "@/lib/ebay-listings";
 import { backstopDecision, BACKSTOP_RECHECK_MS, type SessionStatus } from "@/lib/batch-session";
 
@@ -397,6 +397,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
         return priceBatcher.revise(connection.userId, listingId, price, sku);
       },
       reviseFloor: (connection, listingId, floor) => ebayContext.run(connection, () => reviseListingFloor(listingId, floor)),
+      afterRaise: (connection, listingId, from, to) => ebayContext.run(connection, () => keepAutoAcceptShare(listingId, from, to)),
       async savePrice(userId, draftId, price, floor) {
         invalidateListings(userId);
         return db.from("drafts").update({ suggested_price: price, ...(floor !== undefined ? { best_offer_floor: floor } : {}) }).eq("id", draftId).eq("user_id", userId);

@@ -43,11 +43,15 @@ export async function endVacations(db: SupabaseClient, now = Date.now()): Promis
     const tz = parseSchedule(r.automation_schedule ?? null).timeZone;
     if (!vacationOver(s, localClock(now, tz).date)) continue;
     const raw = (r.speed_settings && typeof r.speed_settings === "object" ? r.speed_settings : {}) as Record<string, unknown>;
-    const { error: uErr } = await db.from("app_settings").update({ speed_settings: { ...raw, automationsPaused: false, vacationUntil: null } }).eq("user_id", r.user_id);
+    // Back to how the seller had it before the trip (paused stays paused).
+    const { pausedBeforeVacation, ...rest } = raw;
+    const stayPaused = pausedBeforeVacation === true;
+    const { error: uErr } = await db.from("app_settings").update({ speed_settings: { ...rest, automationsPaused: stayPaused, vacationUntil: null } }).eq("user_id", r.user_id);
     if (uErr) continue;
     ended.push(r.user_id);
-    await logAppEvent(db, r.user_id, { source: "cron", level: "info", code: "vacation.ended", message: "Welcome back: vacation mode ended and automations are on again. Turn off Time Away in eBay if it's still on." });
-    await sendPush(db, r.user_id, { title: "Welcome back", body: "Automations are on again. Turn off Time Away in eBay if it's still on.", url: "/settings" }).catch(() => 0);
+    const what = stayPaused ? "automations stay paused, as you had them before the trip" : "automations are on again";
+    await logAppEvent(db, r.user_id, { source: "cron", level: "info", code: "vacation.ended", message: `Welcome back: vacation mode ended and ${what}. Turn off Time Away in eBay if it's still on.` });
+    await sendPush(db, r.user_id, { title: "Welcome back", body: `Vacation mode ended: ${what}. Turn off Time Away in eBay if it's still on.`, url: "/settings" }).catch(() => 0);
   }
   return ended;
 }
