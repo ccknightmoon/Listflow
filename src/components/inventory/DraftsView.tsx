@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { loadSnapshot, saveSnapshot } from "@/lib/persisted-snapshot";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Shirt, Loader2, Trash2, Upload, Search, X, Copy, Pencil } from "lucide-react";
+import { ArrowLeft, Shirt, Loader2, Trash2, Upload, Search, X, Copy, Pencil, Layers } from "lucide-react";
 import BulkEditSheet from "@/components/BulkEditSheet";
 import SwipeRow from "@/components/SwipeRow";
 import { getListingReadiness } from "@/lib/listing-readiness";
@@ -31,6 +31,8 @@ import DraftsOnEbayPanel from "@/components/DraftsOnEbayPanel";
 import { useInventoryEmbed } from "@/components/inventory/InventoryEmbed";
 import { onEbayChanged } from "@/lib/ebay-sync-client";
 import type { ShippingMode } from "@/lib/shipping";
+import LotIdeasCard, { makeLotRequest, type LotIdeaView } from "@/components/LotIdeasCard";
+import { isLotCandidate } from "@/lib/lots";
 
 // Drafts rarely changes shape between visits within one tab (add/remove a
 // few items at most) — showing the last list instantly while a fresh fetch
@@ -61,6 +63,10 @@ interface Draft {
   brand?: string | null;
   description?: string | null;
   authenticity_checked?: boolean | null;
+  item_type?: string | null;
+  size?: string | null;
+  /** Set on a lot draft: one entry per piece (src/lib/lots.ts). */
+  lot_items?: unknown[] | null;
 }
 
 /** What a draft still needs before it can list (same rules as listing). */
@@ -125,6 +131,18 @@ export default function DraftsView() {
   const [sort, setSort] = useState<SortKey>("newest");
   const [filter, setFilter] = useState<DraftFilter>("all");
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+  // "List it or lot it": ideas + the $ line (Settings → Listing → Lots).
+  const [lotIdeas, setLotIdeas] = useState<LotIdeaView[]>([]);
+  const [lotUnder, setLotUnder] = useState(0);
+  const [lotBusy, setLotBusy] = useState(false);
+  const [lotKey, setLotKey] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    apiFetch<{ under: number; ideas: LotIdeaView[] }>("/api/lots/ideas")
+      .then((r) => { if (alive) { setLotIdeas(r.ideas ?? []); setLotUnder(r.under ?? 0); } })
+      .catch(() => { /* ideas are optional */ });
+    return () => { alive = false; };
+  }, [lotKey]);
 
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(() => getPageCache<Draft[]>(DRAFTS_CACHE_KEY)?.length ?? 0);
@@ -525,6 +543,23 @@ export default function DraftsView() {
   const hasSelection = selected.size > 0;
 
 
+  // Selected drafts -> one lot draft (same kind + size; the server says why not).
+  async function handleMakeLot() {
+    if (selected.size < 2 || lotBusy) return;
+    setLotBusy(true);
+    setError(null);
+    try {
+      const r = await makeLotRequest(Array.from(selected));
+      setSelected(new Set());
+      setLotKey((k) => k + 1);
+      router.push(`/drafts/${r.id}?lot=new`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLotBusy(false);
+    }
+  }
+
   return (
     <main className="relative min-h-screen max-w-md lg:max-w-[1360px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8 pb-8 overflow-hidden" style={{ viewTransitionName: "drafts-panel" }}>
       <div
@@ -558,6 +593,12 @@ export default function DraftsView() {
           setTotal((t) => Math.max(0, t - ids.length));
           loadDrafts();
         }}
+      />
+
+      <LotIdeasCard
+        ideas={lotIdeas}
+        under={lotUnder}
+        onMade={(lot) => { setLotKey((k) => k + 1); router.push(`/drafts/${lot.id}?lot=new`); }}
       />
 
       {!loading && drafts.length > 0 && (
@@ -782,6 +823,11 @@ export default function DraftsView() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-medium truncate">{d.title ?? "Untitled item"}</p>
+                      {Array.isArray(d.lot_items) && d.lot_items.length > 0 ? (
+                        <span className="flex-none text-[10px] font-bold rounded-full px-1.5 py-0.5" style={{ background: "var(--accent-tint)", color: "var(--accent)" }} data-testid="lot-pill">Lot of {d.lot_items.length}</span>
+                      ) : isLotCandidate(d.suggested_price, lotUnder) ? (
+                        <span className="flex-none text-[10px] font-semibold rounded-full px-1.5 py-0.5" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)", color: "var(--text-secondary)" }} data-testid="lot-it-pill">Lot it?</span>
+                      ) : null}
                     </div>
                     {(() => {
                       const fix = draftFixes(d);
@@ -849,6 +895,18 @@ export default function DraftsView() {
             >
               <Pencil className="w-4 h-4" /> Edit
             </button>
+            {selected.size >= 2 && (
+              <button
+                type="button"
+                onClick={() => void handleMakeLot()}
+                disabled={lotBusy}
+                className="btn px-3"
+                aria-label={`Make a lot of ${selected.size} selected`}
+                data-testid="make-lot"
+              >
+                {lotBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Layers className="w-4 h-4" />} Lot
+              </button>
+            )}
             <button
               onClick={handleDeleteSelected}
               disabled={deleting}

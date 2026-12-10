@@ -1,6 +1,7 @@
 // Speed plan settings (migration 054: app_settings.speed_settings jsonb).
 // One JSON column so later phases add keys without another migration.
 // Missing column / row / key = the defaults below. Pure: parse + merge.
+import { parseLotUnder, LOT_UNDER_DEFAULT } from "@/lib/lots";
 import { parseCardStats, parseSkuCardMode, type CardStats, type SkuCardMode } from "@/lib/sku-markers";
 
 export interface SpeedSettings {
@@ -28,6 +29,8 @@ export interface SpeedSettings {
   templates: Record<string, ItemTemplate>;
   /** Item costs (Dec 10, Sel chose Off for his store): off = cost boxes hidden, profit "after eBay fees"; per_haul = one total per sourcing trip (Business → Hauls); per_item = a cost box on every item (default). */
   costTracking: CostTracking;
+  /** "List it or lot it": items priced under this $ get a "Lot it?" tag (0 = off). Default $10. */
+  lotUnder: number;
 }
 
 export type CostTracking = "off" | "per_haul" | "per_item";
@@ -55,6 +58,7 @@ export const SPEED_DEFAULTS: SpeedSettings = {
   buyerFeedbackText: "Great buyer, quick payment. Thank you!",
   templates: {},
   costTracking: "per_item",
+  lotUnder: LOT_UNDER_DEFAULT,
 };
 
 /** Longest vacation Listflow will hold automations for. */
@@ -110,6 +114,7 @@ export function parseSpeedSettings(raw: unknown): SpeedSettings {
     buyerFeedbackText: typeof o.buyerFeedbackText === "string" && o.buyerFeedbackText.trim() && o.buyerFeedbackText.length <= 500 ? o.buyerFeedbackText.trim() : SPEED_DEFAULTS.buyerFeedbackText,
     templates: parseTemplates(o.templates),
     costTracking: o.costTracking === "off" || o.costTracking === "per_haul" ? o.costTracking : "per_item",
+    lotUnder: o.lotUnder === undefined ? LOT_UNDER_DEFAULT : parseLotUnder(o.lotUnder),
   };
 }
 
@@ -164,6 +169,11 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
   if ("costTracking" in b) {
     if (b.costTracking !== "off" && b.costTracking !== "per_haul" && b.costTracking !== "per_item") return { error: "Item costs: pick Off, Per haul or Per item." };
     values.costTracking = b.costTracking;
+  }
+  if ("lotUnder" in b) {
+    const n = typeof b.lotUnder === "number" ? b.lotUnder : Number(b.lotUnder);
+    if (!Number.isFinite(n) || n < 0 || n > 100) return { error: "Lot line: type a dollar amount from 0 to 100 (0 turns lot ideas off)." };
+    values.lotUnder = parseLotUnder(n);
   }
   if ("templates" in b) {
     if (!b.templates || typeof b.templates !== "object" || Array.isArray(b.templates)) return { error: "Templates must be a list of item type → template." };

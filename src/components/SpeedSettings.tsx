@@ -57,6 +57,7 @@ const MODES: Array<{ mode: SkuCardMode; title: string; sub: string }> = [
 export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings; onSave: (p: Partial<SpeedSettings>) => void | Promise<unknown>; msg?: string | null; saving?: boolean }) {
   const learned = learnedPosition(s.skuCardStats);
   const [floor, setFloor] = useState(String(s.floorPercent));
+  const [lotLine, setLotLine] = useState(String(s.lotUnder));
   const [newType, setNewType] = useState("");
   const [newCost, setNewCost] = useState("");
   const costs = Object.entries(s.defaultCosts).sort((a, b) => a[0].localeCompare(b[0]));
@@ -102,6 +103,16 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
       </div>
 
       <BulkFloorCard />
+
+      <div className="flex flex-col gap-1" data-testid="lot-under">
+        <label className="font-medium" htmlFor="lot-under">Lot ideas</label>
+        <p className="text-xs" style={sec}>Items priced under this get a &quot;Lot it?&quot; tag, and same-kind, same-size ones are suggested as a lot. Nothing changes until you tap Make lot. 0 turns lot ideas off.</p>
+        <div className="flex items-center gap-2">
+          <span>Under $</span>
+          <input id="lot-under" className="input w-20" inputMode="decimal" value={lotLine} onChange={(e) => setLotLine(e.target.value.replace(/[^0-9.]/g, "").slice(0, 6))} />
+          <button type="button" className="btn text-xs py-1 px-2" disabled={saving || lotLine === String(s.lotUnder) || !Number.isFinite(Number(lotLine))} onClick={() => void onSave({ lotUnder: Number(lotLine) })}>Save</button>
+        </div>
+      </div>
 
 
 

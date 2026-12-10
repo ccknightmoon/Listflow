@@ -1,4 +1,5 @@
 import { coveredTopics, dropRepeats, tightenSummary } from "@/lib/description-tighten";
+import { lotIncludedLines, parseLotItems } from "@/lib/lots";
 // Listing quality (Nov 2026): eBay item specifics, measurements, condition,
 // title and description, built like a pro reseller's listing.
 //
@@ -589,6 +590,8 @@ export interface DescriptionInput {
   intro?: string | null;
   /** Vintage backed by a tag/date/era; otherwise the word is dropped from the summary. */
   vintageEvidence?: boolean;
+  /** A lot: one line per piece ("What's included"). Never carries SKUs. */
+  included?: string[];
 }
 
 /**
@@ -614,6 +617,7 @@ export function buildDescriptionHtml(d: DescriptionInput): string {
   const parts = [
     `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;max-width:700px">`,
     summary ? p(esc(summary)) : "",
+    d.included?.length ? h(`What's included (${d.included.length} items)`) + `<ol style="margin:0 0 10px;padding-left:22px">${d.included.map((i) => `<li>${esc(i)}</li>`).join("")}</ol>` : "",
     details.length ? h("Details") + ul(details) : "",
     meas.length ? h(measHeader) + ul(meas) : "",
     h("Condition") + p(esc(condition)),
@@ -740,7 +744,7 @@ export function measurementsFromDescription(desc: string | null | undefined): Me
 
 /** The listing's HTML description from the draft + its final aspects. */
 export function listingDescriptionHtml(
-  draft: { title?: string | null; description?: string | null; condition?: string | null; flaws?: string | null; custom_sku?: string | null },
+  draft: { title?: string | null; description?: string | null; condition?: string | null; flaws?: string | null; custom_sku?: string | null; lot_items?: unknown },
   aspects: Aspects,
   measurements: Measurement[],
   notes: string | null | undefined,
@@ -776,6 +780,7 @@ export function listingDescriptionHtml(
     sku: draft.custom_sku ?? null,
     intro: intro ?? null,
     vintageEvidence: first("Vintage") === "Yes" || !!first("Decade"),
+    included: lotIncludedLines(parseLotItems(draft.lot_items)),
   });
 }
 

@@ -52,6 +52,8 @@ interface ShipItem {
   shipBy?: string | null;
   /** Buyer asked to cancel (still open on eBay): don't ship. */
   cancelRequested?: boolean;
+  /** A sold lot: every piece's SKU and where it is. */
+  lotPieces?: Array<{ sku: string | null; title: string | null; location: string | null }>;
 }
 
 const rowKey = (i: Pick<ShipItem, "listingId" | "transactionId">) => `${i.listingId}-${i.transactionId}`;
@@ -270,7 +272,7 @@ export default function ShipPage() {
       )}
 
       {!loading && slipsMode && toShip.length > 0 && (
-        <PackingSlips coupon={slipCoupon} orders={toShip.map((i) => ({ key: rowKey(i), title: i.title, qty: i.qty, sku: i.sku, location: i.location, orderId: i.orderId, paidAt: i.paidAt, address: i.address }))} />
+        <PackingSlips coupon={slipCoupon} orders={toShip.map((i) => ({ key: rowKey(i), title: i.title, qty: i.qty, sku: i.sku, location: i.location, pieces: i.lotPieces, orderId: i.orderId, paidAt: i.paidAt, address: i.address }))} />
       )}
 
       {notice && (
@@ -383,6 +385,20 @@ export default function ShipPage() {
                     </p>
                   )}
 
+                  {item.lotPieces && item.lotPieces.length > 0 && (
+                    <div className="mt-1 text-[11px]" data-testid="ship-lot-pieces" style={{ color: "var(--text-secondary)" }}>
+                      <p className="font-semibold">Lot of {item.lotPieces.length}: grab every piece</p>
+                      <ul className="mt-0.5 flex flex-col gap-0.5">
+                        {item.lotPieces.map((p, k) => (
+                          <li key={k} className="flex gap-2 flex-wrap">
+                            <span className="font-mono">{p.sku ? `SKU ${p.sku}` : "No SKU"}</span>
+                            {p.location && <span className="font-semibold px-1.5 rounded" style={{ background: "var(--accent-tint)", color: "var(--accent-soft)" }}>→ {p.location}</span>}
+                            <span className="truncate">{p.title}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {item.address && (
                     <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate lg:whitespace-normal">
                       {item.address.name ? `${item.address.name} · ` : ""}

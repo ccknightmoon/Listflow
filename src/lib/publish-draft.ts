@@ -185,6 +185,10 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
       .single();
 
     if (dbError || !draft) return NextResponse.json({ error: "Draft not found" }, { status: 404 });
+    // A piece of a lot never lists on its own (the lot listing sells it).
+    if (draft.lot_parent_id) {
+      return NextResponse.json({ error: "This item is part of a lot. List the lot, or split the lot first.", inLot: true, lotId: draft.lot_parent_id }, { status: 409 });
+    }
 
     // Shipping presets (migration 052): an item with no package of its own
     // gets the preset for its type, the same values the review card shows.

@@ -56,7 +56,8 @@ export async function POST(req: NextRequest) {
     .select("id, title")
     .in("id", draftIds)
     .eq("user_id", userId)
-    .is("ebay_listing_id", null);
+    .is("ebay_listing_id", null)
+    .is("lot_parent_id", null);
   if (dErr) return NextResponse.json({ error: dErr.message }, { status: 500 });
 
   // Speed plan: {auto: true} = auto-list after the 10-minute Undo window

@@ -157,7 +157,7 @@ export async function importOne(db: Db, userId: string, live: LiveItem, nowIso: 
   // SKU we recognise: the one unlinked draft with exactly this title, saved
   // shortly before the listing started, is this item -> link it instead of
   // making a second copy (Dec 1, 2026).
-  const unlinked = await db.from("drafts").select("id, title, updated_at, created_at").eq("user_id", userId).is("ebay_listing_id", null).is("imported_from_ebay_at", null).limit(1000);
+  const unlinked = await db.from("drafts").select("id, title, updated_at, created_at").eq("user_id", userId).is("ebay_listing_id", null).is("imported_from_ebay_at", null).is("lot_parent_id", null).limit(1000);
   if (!unlinked.error) {
     const hit = draftByTitleAndTime((unlinked.data ?? []) as Array<{ id: string; title: string | null; updated_at: string | null; created_at: string | null }>, live);
     if (hit) {

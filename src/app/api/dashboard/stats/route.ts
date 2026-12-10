@@ -28,7 +28,8 @@ export async function GET() {
   const draftsResult = await supabase
     .from("drafts")
     .select("id", { count: "exact", head: true })
-    .is("ebay_listing_id", null);
+    .is("ebay_listing_id", null)
+    .is("lot_parent_id", null);
 
   let drafts: number | null = null;
   if (draftsResult.count != null) {
