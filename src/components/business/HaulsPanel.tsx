@@ -13,7 +13,7 @@ import { chooseFee, resolveCategory, type AnalyticsSale } from "@/lib/sales-anal
 import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 
 type Item = HaulDraft & { thumbnail?: string | null; createdAt?: string };
-interface HaulsResponse { available: boolean; error?: string; hauls?: Haul[]; drafts?: Item[]; candidates?: Item[] }
+interface HaulsResponse { available: boolean; error?: string; hauls?: Haul[]; drafts?: Item[]; candidates?: Item[]; elsewhereSales?: HaulSale[] }
 interface SalesResponse { sales?: AnalyticsSale[]; feePercent?: number; error?: string; feedStart?: string }
 
 const today = () => {
@@ -60,7 +60,10 @@ export default function HaulsPanel() {
 
   const summaries = useMemo(() => {
     const m = new Map<string, ReturnType<typeof haulSummary>>();
-    for (const h of data?.hauls ?? []) m.set(h.id, haulSummary(h, data?.drafts ?? [], sales));
+    // eBay sales + items marked "Sold on another site" (not in eBay's feed).
+    const seen = new Set(sales.map((s) => s.listingId));
+    const all = [...sales, ...(data?.elsewhereSales ?? []).filter((s) => !seen.has(s.listingId))];
+    for (const h of data?.hauls ?? []) m.set(h.id, haulSummary(h, data?.drafts ?? [], all));
     return m;
   }, [data, sales]);
 

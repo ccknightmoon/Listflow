@@ -69,6 +69,18 @@ export interface HaulDraft {
   price: number | null;
 }
 
+/**
+ * A draft marked "Sold on another site" as a haul sale: the price the seller
+ * entered, no eBay fee (review round 3: these used to count at the old eBay
+ * asking price minus an eBay fee, or not at all). null = not sold elsewhere.
+ */
+export function elsewhereHaulSale(d: { id: unknown; ebay_listing_id?: unknown; sold_at?: unknown; sold_elsewhere_platform?: unknown; sold_elsewhere_price?: unknown }): HaulSale | null {
+  if (!d.sold_at || typeof d.sold_elsewhere_platform !== "string" || !d.sold_elsewhere_platform) return null;
+  const price = Number(d.sold_elsewhere_price);
+  const listingId = typeof d.ebay_listing_id === "string" && d.ebay_listing_id ? d.ebay_listing_id : `draft:${String(d.id)}`;
+  return { listingId, itemTotal: Number.isFinite(price) && price > 0 ? price : 0, fee: 0, soldAt: String(d.sold_at) };
+}
+
 export interface HaulSale {
   listingId: string;
   itemTotal: number;

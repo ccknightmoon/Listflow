@@ -33,6 +33,8 @@ export interface PriceJobDeps {
   saveFloor?(userId: string, draftId: string, floor: number | null): Promise<unknown>;
   /** Puts a moved Best Offer floor on eBay (best-effort; absent = skip). */
   reviseFloor?(connection: EbayConnectionContext, listingId: string, floor: number | null): Promise<boolean>;
+  /** After a raise: keep eBay's auto-accept at the same share of the price (best-effort; absent = skip). */
+  afterRaise?(connection: EbayConnectionContext, listingId: string, from: number, to: number): Promise<unknown>;
 }
 
 const num = (v: unknown): number | null => {
@@ -103,6 +105,7 @@ export async function processPrice(job: Job, deps: PriceJobDeps): Promise<Outcom
     return { type: "retry", error: msg, rateLimited: isRate(msg) || !!(e as { isRateLimit?: boolean })?.isRateLimit };
   }
   if (r.ok) {
+    if (deps.afterRaise && p.from != null && cents(p.to) > cents(p.from)) await deps.afterRaise(connection, p.listingId, p.from, p.to).catch(() => null);
     if (p.draftId) {
       // The draft keeps eBay's floor: the moved one only if eBay took it.
       await deps.savePrice(job.user_id, p.draftId, p.to, floorMoved ? floor : undefined).catch(() => null);

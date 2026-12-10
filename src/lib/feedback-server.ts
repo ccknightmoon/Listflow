@@ -57,7 +57,11 @@ export async function maybeAutoFeedback(db: SupabaseClient, userId: string, gran
   const r = await leaveFeedbackForAwaiting(s.buyerFeedbackText, 10, { skip: new Set(Object.keys(skipMap)), budgetMs: 12_000 });
   if (r.failedIds.length || Object.keys(skipMap).length !== Object.keys(prevSkip).length) {
     for (const id of r.failedIds) skipMap[id] = new Date(now).toISOString();
-    await db.from("app_settings").update({ speed_settings: { ...raw, feedbackSkip: skipMap } }).eq("user_id", userId);
+    // Re-read first: eBay calls above take seconds, and a Settings save made
+    // meanwhile (pause, vacation, auto-feedback off) must not be undone.
+    const fresh = await db.from("app_settings").select("speed_settings").eq("user_id", userId).maybeSingle();
+    const latest = (!fresh.error && fresh.data && typeof (fresh.data as { speed_settings?: unknown }).speed_settings === "object" ? (fresh.data as { speed_settings: Record<string, unknown> }).speed_settings : null);
+    if (latest) await db.from("app_settings").update({ speed_settings: { ...latest, feedbackSkip: skipMap } }).eq("user_id", userId);
   }
   if (r.error) {
     await logAppEvent(db, userId, { source: "cron", level: "warning", code: "feedback.auto_failed", message: `Automatic buyer feedback didn't run: ${r.error}` });

@@ -35,7 +35,14 @@ export async function PATCH(req: NextRequest) {
   const { error: rErr, raw } = await readRaw(auth as never);
   if (rErr) return saveError(rErr);
   const current = parseSpeedSettings(raw);
-  const next = { ...current, ...parsed.values };
+  // Keep keys the server writes on its own (feedbackSkip, pausedBeforeVacation):
+  // rebuilding only from the parsed settings used to wipe them on every save.
+  const extra = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const next: Record<string, unknown> = { ...extra, ...current, ...parsed.values };
+  // Vacation starting: remember whether automations were already paused, so
+  // the return day puts them back the way the seller had them.
+  if (typeof parsed.values.vacationUntil === "string" && !current.vacationUntil) next.pausedBeforeVacation = current.automationsPaused;
+  if (parsed.values.vacationUntil === null) delete next.pausedBeforeVacation;
   const { error } = await auth.supabase.from("app_settings").upsert({ user_id: auth.user.id, speed_settings: next }, { onConflict: "user_id" });
   if (error) return saveError(error);
   return NextResponse.json({ ok: true, settings: parseSpeedSettings(next) });
@@ -51,6 +58,7 @@ export async function POST(req: NextRequest) {
   if (rErr) return NextResponse.json({ ok: false }); // not set up yet: learning just waits
   const current = parseSpeedSettings(raw);
   const stats = recordCardPosition(current.skuCardStats, { position: pos as CardPosition, reason: "structure" });
-  const { error } = await auth.supabase.from("app_settings").upsert({ user_id: auth.user.id, speed_settings: { ...current, skuCardStats: stats } }, { onConflict: "user_id" });
+  const extra = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const { error } = await auth.supabase.from("app_settings").upsert({ user_id: auth.user.id, speed_settings: { ...extra, ...current, skuCardStats: stats } }, { onConflict: "user_id" });
   return NextResponse.json({ ok: !error, skuCardStats: stats });
 }

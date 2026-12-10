@@ -102,6 +102,29 @@ async function moveAutoAcceptUnder(listingId: string, newPrice: number): Promise
   }
 }
 
+/**
+ * After a price RAISE (review round 3): eBay keeps the old auto-accept dollar
+ * amount, so a $40 listing auto-accepting at $36 raised to $60 would still
+ * accept $36 (60%). Keep the same share of the price instead. Best-effort:
+ * true when there was nothing to change or eBay took the new value.
+ */
+export async function keepAutoAcceptShare(listingId: string, oldPrice: number | null, newPrice: number): Promise<boolean> {
+  if (oldPrice == null || !(oldPrice > 0) || Math.round(newPrice * 100) <= Math.round(oldPrice * 100)) return true;
+  if (!isValidEbayItemId(listingId)) return false;
+  try {
+    const { body } = await tradingRequest("GetItem", `<?xml version="1.0" encoding="utf-8"?><GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><ItemID>${listingId}</ItemID></GetItemRequest>`);
+    const num = (tag: string) => { const m = body.match(new RegExp(`<${tag}[^>]*>([0-9.]+)</${tag}>`)); return m ? Number(m[1]) : NaN; };
+    const oldAA = num("BestOfferAutoAcceptPrice");
+    if (!Number.isFinite(oldAA)) return true; // no auto-accept on this listing
+    const floor = num("MinimumBestOfferPrice");
+    const next = autoAcceptAfterDrop(oldPrice, oldAA, newPrice, Number.isFinite(floor) ? floor : null);
+    if (next != null && Math.round(next * 100) === Math.round(oldAA * 100)) return true;
+    return accepted((await tradingRequest("ReviseFixedPriceItem", reviseAutoAcceptXml(listingId, next))).body);
+  } catch {
+    return false;
+  }
+}
+
 /** Sets (or with null, removes) a live listing's Best Offer auto-accept price. */
 export async function reviseListingAutoAccept(listingId: string, value: number | null): Promise<{ ok: boolean; error?: string }> {
   if (!isValidEbayItemId(listingId)) return { ok: false, error: "Invalid eBay listing ID" };

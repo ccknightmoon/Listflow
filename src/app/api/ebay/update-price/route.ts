@@ -5,7 +5,7 @@ import { invalidateListingsAround } from "@/lib/ebay-listings";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { MIN_PRICE, priceFloor } from "@/lib/price-floor";
-import { reviseListingFloor, reviseListingPrice } from "@/lib/ebay-price";
+import { keepAutoAcceptShare, reviseListingFloor, reviseListingPrice } from "@/lib/ebay-price";
 import { floorForNewPrice, floorFromPercent } from "@/lib/price-autopilot";
 import { OFFER_FLOOR_ERROR } from "@/lib/offer-floor-error";
 
@@ -104,6 +104,9 @@ export async function POST(req: NextRequest) {
       if (movedFloor !== undefined && draftId) await supabase.from("drafts").update({ best_offer_floor: movedFloor }).eq("id", draftId).eq("user_id", auth.user.id);
       return NextResponse.json({ error: result.error ?? "eBay update failed" }, { status: 400 });
     }
+
+    // A raise leaves eBay's old auto-accept dollar amount behind: keep its share of the price.
+    if (oldPrice != null && numPrice > oldPrice) await keepAutoAcceptShare(String(listingId), oldPrice, numPrice);
 
     // Keep Supabase in sync for Listflow items
     if (draftId) {
