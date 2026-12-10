@@ -60,6 +60,11 @@ export interface AiResult {
   /** Values left blank on purpose (tape unclear / implausible / no tape photo). */
   measurementFlags?: import("./tape-measurements").MeasurementFlag[];
   tapeDetected?: boolean;
+  /** AI's pick for the first eBay photo (0-based, in the order sent). See aiCoverIndex. */
+  coverPhoto?: number | string;
+  tapePhotos?: number[];
+  /** Client only: the batch photo id the AI picked as cover. */
+  coverPhotoId?: number;
   /** Package typed on the review card (Shipping presets fill only what's empty). */
   packageOverride?: import("./shipping-presets").PackageFields | null;
 }

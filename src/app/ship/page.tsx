@@ -2,6 +2,7 @@
 
 import { ListSkeleton } from "@/components/ui";
 import { useEffect, useState } from "react";
+import type { RepeatCoupon } from "@/lib/repeat-coupon";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { goBack } from "@/lib/back-nav";
@@ -80,6 +81,11 @@ export default function ShipPage() {
   const [checking, setChecking] = useState(true);
   const [needsConnect, setNeedsConnect] = useState(false);
   const [needsReconnect, setNeedsReconnect] = useState(false);
+  // Thank-you coupon printed on packing slips (Settings → Automation).
+  const [slipCoupon, setSlipCoupon] = useState<RepeatCoupon | null>(null);
+  useEffect(() => {
+    fetch("/api/automation/repeat-coupon").then((r) => (r.ok ? r.json() : null)).then((j: { coupon?: RepeatCoupon | null } | null) => setSlipCoupon(j?.coupon ?? null)).catch(() => {});
+  }, []);
   // Pick list: by storage location then SKU (or SKU only when storage is
   // off -- the default), with a printable view.
   const [pickMode, setPickMode] = useState(false);
@@ -264,7 +270,7 @@ export default function ShipPage() {
       )}
 
       {!loading && slipsMode && toShip.length > 0 && (
-        <PackingSlips orders={toShip.map((i) => ({ key: rowKey(i), title: i.title, qty: i.qty, sku: i.sku, location: i.location, orderId: i.orderId, paidAt: i.paidAt, address: i.address }))} />
+        <PackingSlips coupon={slipCoupon} orders={toShip.map((i) => ({ key: rowKey(i), title: i.title, qty: i.qty, sku: i.sku, location: i.location, orderId: i.orderId, paidAt: i.paidAt, address: i.address }))} />
       )}
 
       {notice && (

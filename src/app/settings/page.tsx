@@ -52,6 +52,7 @@ import { ACCENT_PRESETS, getStoredAccent, setStoredAccent, type AccentColor } fr
 import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 import SaleAlertsSettings from "@/components/SaleAlertsSettings";
 import VolumeDiscountCard from "@/components/VolumeDiscountCard";
+import RepeatCouponCard from "@/components/RepeatCouponCard";
 
 // Converts between the server's stored UTC hour (app_settings.
 // notification_email_hour_utc, an integer 0-23) and an <input type="time">
@@ -1154,6 +1155,9 @@ export default function SettingsPage() {
         </div>
         <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
           <VolumeDiscountCard />
+        </div>
+        <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
+          <RepeatCouponCard />
         </div>
       </SettingsSection>
 

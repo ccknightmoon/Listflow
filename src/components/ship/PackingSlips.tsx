@@ -1,5 +1,7 @@
 "use client";
 
+import { couponSlipLines, type RepeatCoupon } from "@/lib/repeat-coupon";
+
 /** Printable packing slips, one per order (plan item 22). */
 export interface SlipOrder {
   key: string;
@@ -12,7 +14,8 @@ export interface SlipOrder {
   address: { name: string; street1: string; street2: string; city: string; state: string; zip: string } | null;
 }
 
-export function PackingSlips({ orders, storeName }: { orders: SlipOrder[]; storeName?: string | null }) {
+export function PackingSlips({ orders, storeName, coupon }: { orders: SlipOrder[]; storeName?: string | null; coupon?: RepeatCoupon | null }) {
+  const c = coupon ? couponSlipLines(coupon) : null;
   return (
     <div data-testid="packing-slips" className="flex flex-col gap-3">
       {orders.map((o) => (
@@ -37,6 +40,12 @@ export function PackingSlips({ orders, storeName }: { orders: SlipOrder[]; store
             </tbody>
           </table>
           <p className="mt-3 text-xs">Thank you for shopping with us! If anything isn&apos;t right, please message us on eBay before opening a return. We&apos;ll make it right.</p>
+          {c && (
+            <div className="mt-3 p-2 text-xs border border-dashed rounded" data-testid="slip-coupon">
+              <p className="font-semibold">{c.headline}</p>
+              <p className="mt-0.5" style={{ fontSize: 10 }}>{c.terms}</p>
+            </div>
+          )}
         </section>
       ))}
     </div>

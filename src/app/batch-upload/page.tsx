@@ -80,7 +80,7 @@ import { reportSession, reportTiming } from "@/lib/timing-report";
 import { correctedFields, newSession, recordInteraction, recordItemDone, reviewSnapshot, summarizeSession, type ItemSnapshot, type ReviewField, type SessionState } from "@/lib/session-metrics";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
 import { fillFromPreset, packageOverrideFor, presetFor } from "@/lib/shipping-presets";
-import { pickCover, withCoverFirst } from "@/lib/photo-enhance";
+import { aiCoverIndex, pickCover, withCoverFirst } from "@/lib/photo-enhance";
 import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
 import { DECODE_CONCURRENCY, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
@@ -1014,7 +1014,7 @@ export default function BatchUploadPage() {
     setCosts({});
     setCustomSkus({});
     setHeavyItems({});
-    setStoreCategoryChoice({});
+    setStoreCategoryChoice({}); coverChosen.current = new Set();
     setStoreCategoryPickerOpen(null);
     setSelected({});
     setRetrying({});
@@ -2058,18 +2058,20 @@ export default function BatchUploadPage() {
     }
     const out: { url?: string; data?: string; mediaType?: string }[] = [];
     let inline = 0;
+    const sent: number[] = [];
     for (let k = 0; k < idxs.length; k++) {
       const idx = idxs[k];
-      if (urls[k]) out.push({ url: urls[k] });
+      if (urls[k]) { out.push({ url: urls[k] }); sent.push(idx); }
       else if (inline < MAX_PHOTOS_PER_ITEM && photoList[idx]) {
         const data = await photoBase64(photoList[idx]);
         if (data) {
           out.push({ data, mediaType: photoList[idx].mediaType });
+          sent.push(idx);
           inline++;
         }
       }
     }
-    return out;
+    return Object.assign(out, { sent });
   }
 
   // One analyze-batch call for one item, retried after a pause when
@@ -2095,7 +2097,12 @@ export default function BatchUploadPage() {
         await delay(retryDelayMs(attempt, { isRateLimit: true }));
         continue;
       }
-      if (r && !r.error) recordItemServer(timingsRef.current, r.timings);
+      if (r && !r.error) {
+        recordItemServer(timingsRef.current, r.timings);
+        // AI cover pick (biggest graphic side first) -> the photo's id in this batch.
+        const k = aiCoverIndex(r.coverPhoto, images.length, r.tapePhotos);
+        if (k > 0 && images.sent[k] !== undefined) r.coverPhotoId = images.sent[k];
+      }
       bumpTimings();
       return data;
     }
@@ -2310,7 +2317,17 @@ export default function BatchUploadPage() {
   // match, then AI if on) and price lookup, right away (speed plan P1-2).
   // Pricing is still at most PRICING_CONCURRENCY at once (eBay Browse limits).
   const pricingLimiter = useRef(createLimiter(PRICING_CONCURRENCY));
+  /** Items whose first photo was already set (by the AI pick or by the seller). */
+  const coverChosen = useRef<Set<number>>(new Set());
   function finishItem(result: AiResult, i: number) {
+    // AI's first-photo pick (Sel, Dec 10): move it to the front once, unless
+    // the seller already chose a cover for this item.
+    const cover = result.coverPhotoId;
+    if (typeof cover === "number" && !coverChosen.current.has(i)) {
+      coverChosen.current.add(i);
+      setGroups((prev) => prev.map((g, gi) => (gi === i && g.includes(cover) && g[0] !== cover ? [cover, ...g.filter((x) => x !== cover)] : g)));
+      queueEditSync(i); // a draft saved before this pick gets the new order too
+    }
     // Optional default cost for this item type (Settings; blank = none). Never overwrites a typed cost.
     const dc = defaultCostFor(speed, result.itemType);
     if (dc !== null) setCosts((prev) => (prev[i] ? prev : { ...prev, [i]: String(dc) }));
@@ -2472,7 +2489,7 @@ export default function BatchUploadPage() {
     // very same items keeps their draft rows so nothing is duplicated.
     if (!sameGroups(analyzedGroups.current, groups)) resetPerItemState();
     else {
-      setStoreCategoryChoice({});
+      setStoreCategoryChoice({}); coverChosen.current = new Set();
       setListStatus({});
       setListErrors({}); setDupMatches({}); setDupDismissed({}); dupChecked.current = {};
       setListFieldErrors({});
@@ -5256,6 +5273,7 @@ export default function BatchUploadPage() {
           onSetCover={(draftId, k) => {
             const i = queueIndexOf(draftId);
             if (i < 0 || groups[i]?.[k] === undefined) return;
+            coverChosen.current.add(i);
             setGroups((prev) => prev.map((g, gi) => (gi === i ? [g[k], ...g.filter((_, x) => x !== k)] : g)));
             markEdited(i);
           }}

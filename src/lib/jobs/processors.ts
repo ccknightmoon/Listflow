@@ -24,6 +24,7 @@ import type { PriceSuggestion } from "@/lib/pricing";
 import { computePriceSuggestion, type PriceInput } from "@/lib/pricing-suggest";
 import { publishDraft, type PublishContext } from "@/lib/publish-draft";
 import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
+import { aiCoverIndex, withCoverFirst } from "@/lib/photo-enhance";
 import { applyChunk, initialGroupingState, isGroupingDone, nextChunk, type GroupingState } from "./grouping-state";
 import type { Job, JobKind, JobStore, NewJob, Outcome } from "./types";
 import { parseSpeedSettings, defaultCostFor, floorPercentFor, templateFor, applyTemplateSpecifics, AUTO_LIST_DELAY_MS, type SpeedSettings } from "@/lib/speed-settings";
@@ -177,7 +178,9 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
   const presets = deps.shippingPresets ? await deps.shippingPresets(userId).catch(() => PRESETS_DEFAULT) : PRESETS_DEFAULT;
   const speed = deps.speedSettings ? await deps.speedSettings(userId).catch(() => parseSpeedSettings(null)) : null;
   const tpl = speed ? templateFor(speed, analysis.itemType) : null;
-  const built = buildDraftPayload(applyTemplateSpecifics(analysis, tpl), r.pricing as PriceSuggestion | null, urls, presets);
+  // AI's first-photo pick (biggest graphic side first, Sel Dec 10).
+  const photoOrder = withCoverFirst(urls, aiCoverIndex((analysis as { coverPhoto?: unknown }).coverPhoto, Math.min(urls.length, MAX_ANALYSIS_PHOTOS), (analysis as { tapePhotos?: unknown }).tapePhotos));
+  const built = buildDraftPayload(applyTemplateSpecifics(analysis, tpl), r.pricing as PriceSuggestion | null, photoOrder, presets);
   // Speed plan: SKU from the item's card, default cost for its type, floor at
   // Settings % of the price (never under cost). Without speed settings
   // (older callers/tests) the payload is exactly as before.
@@ -216,7 +219,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
     result: {
       ...(auto ? { autoList: auto } : {}),
       title: analysis.suggestedTitle ?? "",
-      thumbnail: urls[0],
+      thumbnail: photoOrder[0],
       price: payload.suggestedPrice,
       floor: payload.bestOfferFloor,
       ready: conf.ready,
