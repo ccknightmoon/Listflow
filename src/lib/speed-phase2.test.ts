@@ -17,7 +17,8 @@ describe("speed plan Phase 2 extras", () => {
     // Can't read the switch -> treat as paused (fail closed).
     expect([...(await pausedAutomationUsers({ from: () => { throw new Error("x"); } } as never, ["a"]))]).toEqual(["a"]);
     const cron = readFileSync("src/app/api/cron/snapshot-listings/route.ts", "utf8");
-    expect(cron.match(/pausedUsers\.has\(row\.user_id\)/g)?.length).toBe(3); // drops, relist, offers (bundle messages removed)
+    expect(cron.match(/pausedUsers\.has\(row\.user_id\)/g)?.length).toBe(2); // morning (drops + relist, via approvals-cron), offers
+    expect(readFileSync("src/lib/approvals-server.ts", "utf8")).toContain("automationsPaused"); // approving waits while paused
     expect(readFileSync("src/app/api/listings/bulk-floor/route.ts", "utf8")).toContain("automationsPaused");
   });
   it("haul cost in one tap: split by price to the cent", () => {

@@ -26,7 +26,12 @@ export interface SpeedSettings {
   buyerFeedbackText: string;
   /** Speed plan P3-2: per item type (tee, polo, jacket…), what is always the same. */
   templates: Record<string, ItemTemplate>;
+  /** Item costs (Dec 10, Sel chose Off for his store): off = cost boxes hidden, profit "after eBay fees"; per_haul = one total per sourcing trip (Business → Hauls); per_item = a cost box on every item (default). */
+  costTracking: CostTracking;
 }
+
+export type CostTracking = "off" | "per_haul" | "per_item";
+export const COST_TRACKING_LABELS: Record<CostTracking, string> = { off: "Off", per_haul: "Per haul", per_item: "Per item" };
 
 export interface ItemTemplate {
   /** Floor % for this type (else the general one). */
@@ -49,6 +54,7 @@ export const SPEED_DEFAULTS: SpeedSettings = {
   autoBuyerFeedback: false,
   buyerFeedbackText: "Great buyer, quick payment. Thank you!",
   templates: {},
+  costTracking: "per_item",
 };
 
 /** Longest vacation Listflow will hold automations for. */
@@ -103,6 +109,7 @@ export function parseSpeedSettings(raw: unknown): SpeedSettings {
     autoBuyerFeedback: o.autoBuyerFeedback === true,
     buyerFeedbackText: typeof o.buyerFeedbackText === "string" && o.buyerFeedbackText.trim() && o.buyerFeedbackText.length <= 500 ? o.buyerFeedbackText.trim() : SPEED_DEFAULTS.buyerFeedbackText,
     templates: parseTemplates(o.templates),
+    costTracking: o.costTracking === "off" || o.costTracking === "per_haul" ? o.costTracking : "per_item",
   };
 }
 
@@ -154,6 +161,10 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
     if (!t || t.length > 500) return { error: "Feedback text must be 1-500 characters." };
     values.buyerFeedbackText = t;
   }
+  if ("costTracking" in b) {
+    if (b.costTracking !== "off" && b.costTracking !== "per_haul" && b.costTracking !== "per_item") return { error: "Item costs: pick Off, Per haul or Per item." };
+    values.costTracking = b.costTracking;
+  }
   if ("templates" in b) {
     if (!b.templates || typeof b.templates !== "object" || Array.isArray(b.templates)) return { error: "Templates must be a list of item type → template." };
     values.templates = parseTemplates(b.templates);
@@ -167,7 +178,8 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
 }
 
 /** Default cost for an item type (exact type, else its last word: "graphic t-shirt" -> "t-shirt"). null = none set. */
-export function defaultCostFor(s: Pick<SpeedSettings, "defaultCosts">, itemType: unknown): number | null {
+export function defaultCostFor(s: Pick<SpeedSettings, "defaultCosts"> & { costTracking?: CostTracking }, itemType: unknown): number | null {
+  if (s.costTracking && s.costTracking !== "per_item") return null; // costs off / per haul: no per-item cost
   const k = costKey(itemType);
   if (!k) return null;
   if (s.defaultCosts[k] !== undefined) return s.defaultCosts[k];

@@ -57,7 +57,16 @@ export interface AgingSettings {
   steps: LadderStep[];
   /** Floor for items with no floor/cost (null = skip them). */
   defaultFloor?: DefaultFloorPct | null;
+  /** Biggest cut in one step, in dollars (null = no cap). Review round 3. */
+  maxStepDollars?: number | null;
+  /** Items with WATCHERS_FIRST+ watchers get an offer to watchers before a price cut (when offers are on). */
+  watchersFirst?: boolean;
 }
+
+/** Watchers needed before "offer first, cut later" applies. */
+export const WATCHERS_FIRST = 3;
+/** Recommended cap per step: a $1,499.99 item lost $250 in one step on Dec 9. */
+export const RECOMMENDED_MAX_STEP_DOLLARS = 50;
 export const AGING_DEFAULTS: AgingSettings = { enabled: false, mode: "price", steps: DEFAULT_STEPS, defaultFloor: RECOMMENDED_DEFAULT_FLOOR };
 
 /** Valid ladder: 1..5 steps, days 7..365 ascending, percent 5..50 ascending. */
@@ -91,6 +100,7 @@ export function agingSettingsFromRow(r: Record<string, unknown> | null | undefin
     mode: r.price_drop_mode === "sale" ? "sale" : r.price_drop_mode === "mixed" ? "mixed" : "price",
     steps: parseSteps(r.price_drop_steps) ?? DEFAULT_STEPS,
     defaultFloor: parseDefaultFloor(r.automation_default_floor),
+    maxStepDollars: r.price_drop_max_step === null ? null : typeof r.price_drop_max_step === "number" && r.price_drop_max_step > 0 ? r.price_drop_max_step : RECOMMENDED_MAX_STEP_DOLLARS,
   };
 }
 
@@ -103,6 +113,8 @@ export interface AgingItem {
   floor: number | null;
   cost: number | null;
   watchCount?: number | null;
+  /** An offer to watchers went out in the last 14 days. */
+  offeredRecently?: boolean;
 }
 
 export interface PastDrop {
@@ -117,7 +129,7 @@ export interface PastDrop {
   sale?: boolean;
 }
 
-export type DropSkip = "too_new" | "step_done" | "too_soon" | "no_price" | "no_floor_or_cost" | "at_floor" | "in_season";
+export type DropSkip = "too_new" | "step_done" | "too_soon" | "no_price" | "no_floor_or_cost" | "at_floor" | "in_season" | "off_season" | "has_watchers";
 
 /**
  * Seasonal (review item 29): coats and jackets sell best in late fall and
@@ -128,6 +140,23 @@ const OUTERWEAR = /\b(jacket|coat|parka|puffer|anorak|peacoat|overcoat|windbreak
 export function inSeasonHold(title: string, now: number): boolean {
   const m = new Date(now).getUTCMonth(); // 0 = Jan
   return m >= 9 && OUTERWEAR.test(title);
+}
+
+/**
+ * Seasonal push (review round 3, upgrade 3). Two holds, US seasons:
+ *  * in season = buyers are shopping it now: keep full price (cold-weather
+ *    wear Oct-Dec, summer wear May-Jul);
+ *  * off season = a cut won't sell it now, it just gives money away: wait
+ *    (cold-weather wear May-Aug, summer wear Nov-Feb).
+ * Everything else follows the ladder as before.
+ */
+const WARM_WEAR = /\b(jacket|coat|parka|puffer|anorak|peacoat|overcoat|windbreaker|bomber|trench|sweater|sweatshirt|hoodie|flannel|fleece|cardigan|thermal|beanie|scarf|gloves|turtleneck|pullover)s?\b/i;
+const SUMMER_WEAR = /\b(shorts|swim\w*|bikini|tank top|sundress|sandals?|hawaiian|aloha|board ?shorts)\b/i;
+export function seasonHold(title: string, now: number): "in_season" | "off_season" | null {
+  const m = new Date(now).getUTCMonth(); // 0 = Jan
+  if (WARM_WEAR.test(title)) return m >= 9 ? "in_season" : m >= 4 && m <= 7 ? "off_season" : null;
+  if (SUMMER_WEAR.test(title)) return m >= 4 && m <= 6 ? "in_season" : m >= 10 || m <= 1 ? "off_season" : null;
+  return null;
 }
 
 /** History that really happened: drops a pending row never got to eBay are left out. */
@@ -203,7 +232,11 @@ export function planPriceDrops(
     const gapDays = lastWasSale && isSaleStep(settings.mode, step.days) ? SALE_GAP_DAYS : STEP_GAP_DAYS;
     if (lastAt && now - lastAt < gapDays * 86_400_000) { skip("too_soon"); continue; }
     if (it.price == null || !Number.isFinite(it.price) || it.price <= MIN_PRICE) { skip("no_price"); continue; }
-    if (inSeasonHold(it.title, now)) { skip("in_season"); continue; }
+    const season = seasonHold(it.title, now);
+    if (season) { skip(season); continue; }
+    // Interest but no sale: an offer to the watchers first (when offers are
+    // on); the cut waits until one has gone out.
+    if (settings.watchersFirst && (it.watchCount ?? 0) >= WATCHERS_FIRST && !it.offeredRecently) { skip("has_watchers"); continue; }
     const base = history.length ? history[0].basePrice : it.price;
     const hasFloor = typeof it.floor === "number" && it.floor > 0;
     const hasCost = typeof it.cost === "number" && it.cost > 0;
@@ -214,6 +247,8 @@ export function planPriceDrops(
     const { min, by } = dropMinCents(floor, it.cost);
     let limitedBy: PlannedDrop["limitedBy"] = null;
     if (toCents < min) { toCents = min; limitedBy = by; }
+    const cap = settings.maxStepDollars;
+    if (typeof cap === "number" && cap > 0 && fromC0 - toCents > toC(cap)) toCents = fromC0 - toC(cap);
     if (toCents >= fromC0) { skip("at_floor"); continue; }
     drops.push({ listingId: it.listingId, draftId: it.draftId, title: it.title, stepDays: step.days, percent: step.percent, basePrice: fromC(toC(base)), from: it.price, to: fromC(toCents), limitedBy, defaultFloor: !hasFloor && !hasCost ? floor : null });
     if (drops.length >= MAX_DROPS_PER_RUN) break;
@@ -228,7 +263,9 @@ export const DROP_SKIP_LABELS: Record<DropSkip, string> = {
   no_price: "No price",
   no_floor_or_cost: "Needs a floor or cost first",
   at_floor: "Already at its floor/cost",
-  in_season: "Coat/jacket season: full price until January",
+  in_season: "In season now (buyers are shopping it): full price for now",
+  off_season: "Out of season: a cut won't sell it now, so it waits for its season",
+  has_watchers: "People are watching: an offer to them goes first",
 };
 
 // ---------------------------------------------------------------- board

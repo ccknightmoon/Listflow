@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { Row } from "@/components/V3Settings";
 import { learnedPosition, type SkuCardMode } from "@/lib/sku-markers";
-import { parseSpeedSettings, SPEED_DEFAULTS, costKey, type SpeedSettings } from "@/lib/speed-settings";
+import { parseSpeedSettings, SPEED_DEFAULTS, costKey, COST_TRACKING_LABELS, type CostTracking, type SpeedSettings } from "@/lib/speed-settings";
 import { confirmAction } from "@/lib/confirm";
 import BulkFloorCard from "@/components/BulkFloorCard";
 import TemplatesEditor from "@/components/TemplatesEditor";
@@ -105,6 +105,23 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
 
 
 
+      <div className="flex flex-col gap-1.5" data-testid="cost-tracking">
+        <p className="font-medium">Item costs</p>
+        <p className="text-xs" style={sec}>What you paid for items, used for profit and taxes. Never needed to list.</p>
+        <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="Item costs">
+          {(Object.keys(COST_TRACKING_LABELS) as CostTracking[]).map((k) => (
+            <label key={k} className="flex items-start gap-2 min-h-[44px]">
+              <input type="radio" name="cost-tracking" className="mt-1" checked={s.costTracking === k} onChange={() => void onSave({ costTracking: k })} />
+              <span>
+                <span className="font-medium">{COST_TRACKING_LABELS[k]}</span>
+                <span className="block text-xs" style={sec}>{k === "off" ? "No cost boxes. Profit shows \"after eBay fees\"; price drops stop at your offer floor." : k === "per_haul" ? "Enter what each sourcing trip cost (Business → Hauls); no box on each item." : "A cost box on every item. Most exact, most typing."}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      {s.costTracking === "per_item" && (
       <div className="flex flex-col gap-1.5">
         <p className="font-medium">Default cost by item type (optional)</p>
         <p className="text-xs" style={sec}>Blank is fine — cost never blocks listing. When set, new items of that type get it, so profit numbers fill in by themselves. Without it you&apos;ll see “add costs for profit”.</p>
@@ -139,6 +156,7 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
         </div>
         {costs.length > 0 && <FillOlderCosts typesKey={costs.map(([t, c]) => `${t}:${c}`).join("|")} />}
       </div>
+      )}
 
       <TemplatesEditor templates={s.templates} onSave={(t) => onSave({ templates: t })} />
 

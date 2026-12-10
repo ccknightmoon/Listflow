@@ -6,6 +6,7 @@ import OnboardingChecklist from "@/components/OnboardingChecklist";
 import { SyncIndicator, UnlinkedAlert } from "@/components/SyncStatus";
 import HealthAlert from "@/components/HealthAlert";
 import ContinueBatchCard from "@/components/ContinueBatchCard";
+import ApprovalsHomeCard from "@/components/approvals/ApprovalsHomeCard";
 import SpeedStatsCard from "@/components/SpeedStatsCard";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import { getPublishQueue, type PublishItem } from "@/lib/publish-queue";
@@ -471,6 +472,7 @@ export default function DashboardPage() {
         </div>
 
         <div className="col-span-2 lg:col-start-9 lg:col-span-4 lg:row-start-1 lg:row-span-3 lg:self-start">
+        <ApprovalsHomeCard />
         <OnboardingChecklist />
         <UnlinkedAlert />
         <HealthAlert />
