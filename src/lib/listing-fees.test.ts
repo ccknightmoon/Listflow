@@ -8,6 +8,10 @@ describe("planFromSubscription", () => {
     expect(planFromSubscription({ subscriptions: [{ subscriptionType: "EBAY_STORE", subscriptionLevel: "STARTER" }] })).toBe("starter");
     expect(planFromSubscription({ subscriptions: [{ subscriptionType: "EBAY_STORE", subscriptionLevel: "Premium" }] })).toBe("premium");
   });
+  it("reads eBay's STORE_PLAN type and Featured (= Premium) level", () => {
+    expect(planFromSubscription({ subscriptions: [{ subscriptionType: "STORE_PLAN", subscriptionLevel: "Featured", term: 1 }] })).toBe("premium");
+    expect(planFromSubscription({ subscriptions: [{ subscriptionType: "STORE_PLAN", subscriptionLevel: "Basic" }] })).toBe("basic");
+  });
   it("reads GetUser-style codes", () => {
     expect(planFromSubscription("EBayStoreFeatured")).toBe("premium");
     expect(planFromSubscription("EBayStoreAnchor")).toBe("anchor");

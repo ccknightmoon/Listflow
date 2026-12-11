@@ -53,6 +53,7 @@ import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 import SaleAlertsSettings from "@/components/SaleAlertsSettings";
 import VolumeDiscountCard from "@/components/VolumeDiscountCard";
 import CombinedShippingCard from "@/components/CombinedShippingCard";
+import StorePlanCard from "@/components/StorePlanCard";
 import RepeatCouponCard from "@/components/RepeatCouponCard";
 
 // Converts between the server's stored UTC hour (app_settings.
@@ -977,6 +978,10 @@ export default function SettingsPage() {
             )}
           </div>
         )}
+      </SettingsSection>
+
+      <SettingsSection delay="d5" group="ebay" title="eBay Store plan" description="Read from eBay by itself. Used to work out listing fees." icon={Store}>
+        <StorePlanCard />
       </SettingsSection>
 
       <SettingsSection

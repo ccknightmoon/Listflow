@@ -26,7 +26,7 @@ const FIX_STEPS = [
 ];
 
 export function checkCombinedShipping(data: unknown): CombinedCheck {
-  if (!data || typeof data !== "object") return { status: "unknown", message: "Couldn't read your combined-shipping settings from eBay.", steps: [], duration: null, calculatedRule: null };
+  if (!data || typeof data !== "object") return { status: "unknown", message: "eBay didn't answer just now, so this couldn't be checked. Try again later; if it keeps happening, reconnect eBay in Settings → eBay.", steps: [], duration: null, calculatedRule: null };
   const d = data as Record<string, unknown>;
   const durationRaw = typeof d.combinedDuration === "string" ? d.combinedDuration : null;
   const duration = durationRaw && DURATION_LABELS[durationRaw] ? DURATION_LABELS[durationRaw] : null;
