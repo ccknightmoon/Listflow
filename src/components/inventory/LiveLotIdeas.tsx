@@ -4,7 +4,6 @@
 // each piece's listing on eBay (confirmed), then makes one lot draft the
 // seller reviews and lists. Hidden when there are no ideas.
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { Layers, Loader2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm";
@@ -14,7 +13,6 @@ import { LIVE_LOT_MIN_DAYS } from "@/lib/lots";
 interface Idea { key: string; label: string; items: Array<{ id: string; title: string | null; price: number | null }> }
 
 export default function LiveLotIdeas() {
-  const router = useRouter();
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [under, setUnder] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -54,7 +52,7 @@ export default function LiveLotIdeas() {
     }
     try {
       const r = await apiFetch<{ id: string }>("/api/lots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftIds: ended }) });
-      router.push(`/drafts/${r.id}`);
+      window.location.assign(`/drafts/${r.id}`);
     } catch (e) {
       setBusy(null);
       setNote(`The listings ended, but the lot wasn't made (${(e as Error).message}). They're in Drafts.`);
