@@ -10,6 +10,7 @@ import { takePendingPhotos } from "@/lib/pending-photos";
 import { groupingNoticeLines } from "@/lib/grouping-repair";
 import { buildGroupsFromDividers, countMarkedItems } from "@/lib/manual-dividers";
 import { readCaptureTimeMs } from "@/lib/exif-time";
+import { captureOrder } from "@/lib/capture-order";
 import { planTimeGroups, resolveTimeGroups, sameItemFromAiGroups } from "@/lib/time-grouping";
 import BatchCamera, { type CapturedShot } from "@/components/BatchCamera";
 import ReviewQueue from "@/components/ReviewQueue";
@@ -1456,7 +1457,12 @@ export default function BatchUploadPage() {
     // with no warning, easy to not notice until grouping produced far
     // fewer items than expected.
     const room = MAX_PHOTOS - photos.length;
-    const incoming = Array.from(files);
+    const picked = Array.from(files);
+    // Shot order, not the picker's order (it can return photos shuffled,
+    // which made SKU cards cut items in the wrong place).
+    pickBusy.current = true; // held from here: reading times is async
+    const pickedTimes = await Promise.all(picked.map((f) => readCaptureTimeMs(f))).finally(() => { pickBusy.current = false; });
+    const incoming = captureOrder(pickedTimes, picked.map((f) => f.lastModified)).map((i) => picked[i]);
     const fileArray = incoming.slice(0, Math.max(room, 0));
     const skipped = incoming.length - fileArray.length;
     if (fileArray.length === 0) {

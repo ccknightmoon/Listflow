@@ -149,6 +149,24 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(ms).toBeLessThan(30_000);
   }, 60_000);
 
+  it("picker hands photos back shuffled (every 3 reversed, iPhone Dec 11): shot order restored, each item gets only its own photos", async () => {
+    start();
+    const files = batchFiles(4, 3, "last");
+    const shuffled: File[] = [];
+    for (let i = 0; i < files.length; i += 3) shuffled.push(...files.slice(i, i + 3).reverse());
+    setPendingPhotos("batch", shuffled);
+    mount();
+    await until(() => savedDrafts().length >= 4, "4 drafts");
+    await settle(20, 5);
+    const skus = savedDrafts().map((d) => String(d.customSku ?? d.custom_sku)).sort();
+    expect(skus).toEqual(["2000", "2001", "2002", "2003"]);
+    for (const c of analyzeCalls()) {
+      const imgs = (c.body as { groups: Array<{ images: Array<{ data?: string; url?: string }> }> }).groups[0].images;
+      const items = new Set(imgs.map((im) => /ITEM:(\d+)/.exec(im.data ? Buffer.from(im.data, "base64").toString() : decodeURIComponent(String(im.url)))?.[1] ?? "?"));
+      expect(items.size).toBe(1);
+    }
+  }, 60_000);
+
   it("SKU card FIRST works the same", async () => {
     start();
     setPendingPhotos("batch", batchFiles(6, 3, "first"));
