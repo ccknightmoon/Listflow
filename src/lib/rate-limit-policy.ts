@@ -41,6 +41,7 @@ const AI_PREFIXES = [
   "/api/pricing/suggest",
   "/api/pricing/comps",
   "/api/listings/refresh/plan", // photo read + specifics fill, one item per call
+  "/api/sourcing/buy-or-skip", // optional photo read
 ];
 
 const BULK_PREFIXES = [

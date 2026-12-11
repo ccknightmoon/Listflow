@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import HaulsPanel from "@/components/business/HaulsPanel";
 import AgingPanel from "@/components/business/AgingPanel";
+import ListingFeesPanel from "@/components/business/ListingFeesPanel";
+import ShippingWeightsPanel from "@/components/business/ShippingWeightsPanel";
 import TaxPanel from "@/components/business/TaxPanel";
 import PricingCoachPanel from "@/components/business/PricingCoachPanel";
 import WeeklyPanel from "@/components/business/WeeklyPanel";
@@ -59,9 +61,9 @@ export default function BusinessPage() {
       </div>
       {tab === "week" && <WeeklyPanel />}
       {tab === "hauls" && <HaulsPanel />}
-      {tab === "aging" && <div className="flex flex-col gap-6"><AgingPanel /><section><h2 className="text-sm font-semibold mb-2">Pricing coach</h2><PricingCoachPanel /></section></div>}
-      {tab === "profit" && <div className="flex flex-col gap-6"><StoreProfitPanel thisYear={thisYear} /><section><h2 className="text-sm font-semibold mb-2">Are ads paying?</h2><PromotedRoiPanel /></section><section><h2 className="text-sm font-semibold mb-2">Taxes</h2><TaxPanel thisYear={thisYear} /></section><section><h2 className="text-sm font-semibold mb-2">Miles &amp; supplies</h2><ExpensesLog thisYear={thisYear} /></section></div>}
-      {tab === "sourcing" && <div className="flex flex-col gap-6"><FunnelPanel /><section><h2 className="text-sm font-semibold mb-2">What to buy now</h2><SourcingTipsPanel /></section></div>}
+      {tab === "aging" && <div className="flex flex-col gap-6"><AgingPanel /><section><h2 className="text-sm font-semibold mb-2">Listing fees</h2><ListingFeesPanel /></section><section><h2 className="text-sm font-semibold mb-2">Pricing coach</h2><PricingCoachPanel /></section></div>}
+      {tab === "profit" && <div className="flex flex-col gap-6"><StoreProfitPanel thisYear={thisYear} /><section><h2 className="text-sm font-semibold mb-2">Are ads paying?</h2><PromotedRoiPanel /></section><section><h2 className="text-sm font-semibold mb-2">Shipping weights</h2><ShippingWeightsPanel /></section><section><h2 className="text-sm font-semibold mb-2">Taxes</h2><TaxPanel thisYear={thisYear} /></section><section><h2 className="text-sm font-semibold mb-2">Miles &amp; supplies</h2><ExpensesLog thisYear={thisYear} /></section></div>}
+      {tab === "sourcing" && <div className="flex flex-col gap-6"><Link href="/buy-or-skip" className="card p-4 flex flex-col gap-1" data-testid="buy-or-skip-link"><span className="text-sm font-semibold">Buy or skip?</span><span className="text-xs" style={{ color: "var(--text-secondary)" }}>At the rag house: type a brand or snap the tag to see how items like it sold for you.</span></Link><FunnelPanel /><section><h2 className="text-sm font-semibold mb-2">What to buy now</h2><SourcingTipsPanel /></section></div>}
     </main>
   );
 }

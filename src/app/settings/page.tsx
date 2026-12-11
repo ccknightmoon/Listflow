@@ -52,6 +52,7 @@ import { ACCENT_PRESETS, getStoredAccent, setStoredAccent, type AccentColor } fr
 import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 import SaleAlertsSettings from "@/components/SaleAlertsSettings";
 import VolumeDiscountCard from "@/components/VolumeDiscountCard";
+import CombinedShippingCard from "@/components/CombinedShippingCard";
 import RepeatCouponCard from "@/components/RepeatCouponCard";
 
 // Converts between the server's stored UTC hour (app_settings.
@@ -1142,6 +1143,10 @@ export default function SettingsPage() {
 
       <SettingsSection delay="d8" group="shipping" title="Shipping presets" description="Weight and package by item type, filled in on new items. On by default; anything you type on an item wins." icon={Package}>
         <ShippingPresetsCard />
+      </SettingsSection>
+
+      <SettingsSection delay="d8" group="shipping" title="Combined shipping" description="Buy 2 / Buy 3 only works if a buyer of 2+ items pays shipping once. This checks your eBay setting." icon={Package}>
+        <CombinedShippingCard />
       </SettingsSection>
 
       <SettingsSection delay="d8" group="shipping" title="Storage & pick list" description="Where your items live, so To-ship can tell you where to grab each one. Off by default." icon={Package}>
