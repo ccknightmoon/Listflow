@@ -106,7 +106,7 @@ export interface AgingOpts {
   /** Which parts may act (ask-first: a part in "ask" mode only plans). Default both. */
   parts?: { drops: boolean; promo: boolean };
   /** Approved items only (ask-first execution), each with the price it was approved at. */
-  only?: Map<string, { from: number; to: number }>;
+  only?: Map<string, { from: number; to: number; send?: number | null }>;
   /** Approved promoted items only. */
   promoOnly?: string[];
   /** Auto mode: drops on items priced at/over this wait for a tap (returned in `held`). */
@@ -194,7 +194,17 @@ export async function runAging(deps: AgingDeps, userId: string, opts: AgingOpts)
         return !!want && Math.round(want.from * 100) === Math.round(p.from * 100) && Math.round(want.to * 100) === Math.round(p.to * 100);
       });
       for (const id of opts.only.keys()) if (!kept.some((p) => p.listingId === id)) staleIds.push(id);
-      plan.drops = kept;
+      // A price the seller changed on the card (Lighter/Deeper/typed): sent
+      // instead of the plan's, only when it is still inside today's limits
+      // (above the floor/cost minimum and the $ cap, below today's price).
+      plan.drops = [];
+      for (const p of kept) {
+        const send = opts.only.get(p.listingId)?.send;
+        if (send == null) { plan.drops.push(p); continue; }
+        const c = Math.round(send * 100);
+        if (c >= Math.round(p.from * 100) || (p.lowest != null && c < Math.round(p.lowest * 100))) { staleIds.push(p.listingId); continue; }
+        plan.drops.push({ ...p, to: c / 100 });
+      }
     }
     // Auto mode: expensive items wait for a tap.
     const held = opts.holdOver ? plan.drops.filter((p) => p.from >= opts.holdOver!) : [];

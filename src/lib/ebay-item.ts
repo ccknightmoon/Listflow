@@ -17,6 +17,8 @@ export interface LiveItem {
   price: number | null;
   quantity: number;
   quantitySold: number;
+  /** Bids so far (auctions; 0 for fixed price). */
+  bidCount?: number;
   sku: string | null;
   conditionId: number | null;
   conditionName: string | null;
@@ -67,6 +69,7 @@ export function parseGetItem(xml: string): LiveItem | null {
     price: Number.isFinite(price) ? price : null,
     quantity: Number.isFinite(qty) ? qty : 1,
     quantitySold: Number.isFinite(sold) ? sold : 0,
+    bidCount: (() => { const b = num(first(first(item, "SellingStatus"), "BidCount")); return Number.isFinite(b) ? b : 0; })(),
     sku: text(first(item, "SKU")) || null,
     conditionId: Number.isFinite(cond) ? cond : null,
     conditionName: text(first(item, "ConditionDisplayName")) || null,

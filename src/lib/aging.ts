@@ -179,6 +179,8 @@ export interface PlannedDrop {
   from: number;
   to: number;
   limitedBy: "floor" | "cost" | "minimum" | null;
+  /** Lowest price this item may go to (floor/cost/$0.99 and the $ cap per step). */
+  lowest?: number;
   /** Set when the item had no floor/cost and the seller's default floor was used. */
   defaultFloor?: number | null;
 }
@@ -250,7 +252,8 @@ export function planPriceDrops(
     const cap = settings.maxStepDollars;
     if (typeof cap === "number" && cap > 0 && fromC0 - toCents > toC(cap)) toCents = fromC0 - toC(cap);
     if (toCents >= fromC0) { skip("at_floor"); continue; }
-    drops.push({ listingId: it.listingId, draftId: it.draftId, title: it.title, stepDays: step.days, percent: step.percent, basePrice: fromC(toC(base)), from: it.price, to: fromC(toCents), limitedBy, defaultFloor: !hasFloor && !hasCost ? floor : null });
+    const lowest = typeof cap === "number" && cap > 0 ? Math.max(min, fromC0 - toC(cap)) : min;
+    drops.push({ listingId: it.listingId, draftId: it.draftId, title: it.title, stepDays: step.days, percent: step.percent, basePrice: fromC(toC(base)), from: it.price, to: fromC(toCents), lowest: fromC(lowest), limitedBy, defaultFloor: !hasFloor && !hasCost ? floor : null });
     if (drops.length >= MAX_DROPS_PER_RUN) break;
   }
   return { drops, skipped };
