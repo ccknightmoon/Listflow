@@ -5,12 +5,15 @@ import { parseNotificationsPatch, resolveNotifications, storeNotifications, type
 import { parseLotUnder, LOT_UNDER_DEFAULT } from "@/lib/lots";
 import { isStorePlan, type StorePlan } from "@/lib/listing-fees";
 import { parseCardStats, parseSkuCardMode, type CardStats, type SkuCardMode } from "@/lib/sku-markers";
+import { parseGroupLearn, type GroupLearn } from "@/lib/split-check";
 
 export interface SpeedSettings {
   /** SKU-card split: auto (first or last, learned) is ON by default (Sel, Dec 3). */
   skuCardMode: SkuCardMode;
   /** Learned: how many batches had the card first / last. Server-maintained. */
   skuCardStats: CardStats;
+  /** Learned from "It's fine" / fixes on flagged grouping spots. Server-maintained; missing = none yet. */
+  groupLearn?: GroupLearn;
   /** After a clean SKU split, start analysing right away (no Group / Analyze taps). */
   autoStart: boolean;
   /** Default Best Offer floor, % of price (Sel: 80). */
@@ -136,6 +139,7 @@ export function parseSpeedSettings(raw: unknown): SpeedSettings {
   return {
     skuCardMode: parseSkuCardMode(o.skuCardMode),
     skuCardStats: parseCardStats(o.skuCardStats),
+    ...(o.groupLearn ? { groupLearn: parseGroupLearn(o.groupLearn) } : {}),
     autoStart: o.autoStart === false ? false : true,
     floorPercent: Math.min(FLOOR_PERCENT_MAX, Math.max(FLOOR_PERCENT_MIN, pct)),
     autoListReady: o.autoListReady === true,

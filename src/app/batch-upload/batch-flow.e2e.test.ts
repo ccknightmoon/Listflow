@@ -167,6 +167,35 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     }
   }, 60_000);
 
+  it("missed SKU card: the self-check flags the long pause, nothing starts by itself, Split it fixes it", async () => {
+    start();
+    const files: File[] = [];
+    let t = Date.UTC(2026, 11, 11, 15);
+    for (let i = 0; i < 3; i++) {
+      for (let k = 0; k < 4; k++) { files.push(photo(`ITEM:${i}:${k}`, t)); t += 5_000; }
+      if (i !== 0) { files.push(photo(`CARD:${2000 + i}`, t)); t += 5_000; } // item 0's card was never shot
+      t += 150_000;
+    }
+    setPendingPhotos("batch", files);
+    mount();
+    await until(() => !!host.querySelector('[data-testid="split-suspects"]'), "split self-check");
+    await settle(20, 5);
+    expect(savedDrafts().length).toBe(0); // not started by itself
+    expect(text()).toMatch(/Item 1: a long pause in the middle/);
+    await click(buttons(/^Split it$/)[0], "Split it");
+    await until(() => !host.querySelector('[data-testid="split-suspects"]'), "flag cleared");
+    await click(buttons(/Analyze & price all/)[0], "Analyze");
+    await until(() => savedDrafts().length >= 3, "3 drafts");
+    await settle(20, 10);
+    const skus = savedDrafts().map((d) => String(d.customSku ?? d.custom_sku ?? ""));
+    expect(skus.filter((x) => x === "2001" || x === "2002").sort()).toEqual(["2001", "2002"]);
+    for (const c of analyzeCalls()) {
+      const imgs = (c.body as { groups: Array<{ images: Array<{ data?: string; url?: string }> }> }).groups[0].images;
+      const items = new Set(imgs.map((im) => /ITEM:(\d+)/.exec(im.data ? Buffer.from(im.data, "base64").toString() : decodeURIComponent(String(im.url)))?.[1] ?? "?"));
+      expect(items.size).toBe(1);
+    }
+  }, 60_000);
+
   it("SKU card FIRST works the same", async () => {
     start();
     setPendingPhotos("batch", batchFiles(6, 3, "first"));

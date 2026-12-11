@@ -15,8 +15,12 @@ export interface Marker { index: number; code: string }
 
 export interface CardStats { first: number; last: number }
 
-/** An item with more photos than this probably swallowed a missed SKU card. */
-export const MISSING_MARKER_PHOTOS = 14;
+/**
+ * An item with more photos than this is never started by itself (was 14,
+ * which flagged real 16-photo jackets). The split self-check
+ * (split-check.ts) finds missed cards from pauses and card numbers instead.
+ */
+export const MISSING_MARKER_PHOTOS = 30;
 
 export function parseSkuCardMode(v: unknown): SkuCardMode {
   return v === "first" || v === "last" || v === "off" || v === "auto" ? v : "auto";
@@ -146,9 +150,8 @@ export function skuSplitNotice(g: SkuGroups, d: PositionDecision): string {
   const n = g.groups.length;
   const where = d.position === "first" ? "first" : "last";
   const base = `Split into ${n} item${n === 1 ? "" : "s"} by ${g.cardPhotos.length} SKU card${g.cardPhotos.length === 1 ? "" : "s"} (card = ${where} photo of each item; cards aren't listing photos).`;
-  if (!g.tooBig.length) return base;
-  const list = g.tooBig.map((k) => `#${k + 1}`).join(", ");
-  return `${base} Item ${list} has more than ${MISSING_MARKER_PHOTOS} photos — a SKU card may be missing; split it if so.`;
+  // Big items are explained by the split self-check (split-check.ts), not here.
+  return base;
 }
 
 /**

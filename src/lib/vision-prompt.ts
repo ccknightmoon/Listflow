@@ -93,6 +93,8 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
   "yearManufactured": "decade range only if a date/copyright/date code is visible — one of: Pre-1960, 1960-1969, 1970-1979, 1980-1989, 1990-1999, 2000-2009, 2010-2019, 2020-2029. Else empty.",
   "season": "comma-separated, each one of: Fall, Winter, Spring, Summer, All Seasons — e.g. 'Fall, Winter' for outerwear. Never combine with a slash.",
   "tapePhotos": "array of the photo numbers (0-based, in order) that show a measuring tape laid on the item; [] if none",
+  "mixedItems": "true ONLY if the photos clearly show two or more DIFFERENT items (a different print, color, garment type or brand tag), e.g. a photo from the next item got in by mistake; false for the same item seen from different sides, close-ups, tags or tape shots",
+  "otherItemPhotos": "array of the photo numbers (0-based) that show a DIFFERENT item than most of the photos; [] if mixedItems is false",
   "coverPhoto": "the photo number (0-based) that should be the FIRST eBay photo: the whole item showing its biggest, most eye-catching graphic or design. If the back has a bigger graphic than the front (small chest logo in front, large print on the back), pick the BACK photo; same for jackets with a big back graphic. Brand-driven items without a big print (Carhartt, Levi's, workwear, denim) and items whose sides are plain or about equal: the full FRONT view. Only full-item shots: never a tag, label, tape-measure or flaw close-up. 0 if the first photo is already best or you're unsure.",
   "measurements": {
     "pitToPit": "TOPS — armpit to armpit from the tape, e.g. '22' (inches). Add ' approx' if the tape is hard to read. Empty if no tape photo.",

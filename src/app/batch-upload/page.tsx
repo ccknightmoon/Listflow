@@ -86,6 +86,7 @@ import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
 import { DECODE_CONCURRENCY, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
 import { buildSkuGroups, inferCardPosition, isCleanSplit, skuSplitNotice, type Marker } from "@/lib/sku-markers";
+import { checkSplit, fixSkuSequence, suspectText, type Suspect } from "@/lib/split-check";
 import { applyTemplateSpecifics, defaultCostFor, floorPercentFor, parseSpeedSettings, SPEED_DEFAULTS, templateFor, type SpeedSettings } from "@/lib/speed-settings";
 import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
 import { attentionFields, autoListGate, countdown } from "@/lib/auto-list";
@@ -368,6 +369,9 @@ export default function BatchUploadPage() {
   useEffect(() => { groupsRef.current = groups; }, [groups]);
   // SKU read from each item's card, by photo (survives merges/reorders in review).
   const skuByPhoto = useRef<Record<number, string>>({});
+  // Which end of an item its SKU card was on (decides who keeps the SKU when an item is split).
+  const cardPosRef = useRef<"first" | "last">("last");
+  const undoSkus = useRef<Record<number, string> | null>(null);
   // Last SKU-card search (which photos, what it found), so a second Group tap doesn't repeat it.
   const markerSearch = useRef<{ key: string; markers: { index: number; code: string }[] } | null>(null);
   // Full-screen photo viewer (tap any photo).
@@ -377,6 +381,8 @@ export default function BatchUploadPage() {
   // and the server auto-placed). Cleared when a new batch is grouped.
   const [groupingNotices, setGroupingNotices] = useState<string[]>([]);
   const [autoPlacedPhotos, setAutoPlacedPhotos] = useState<Set<number>>(new Set());
+  // Split self-check (src/lib/split-check.ts): spots that don't fit how the batch was shot.
+  const [splitSuspects, setSplitSuspects] = useState<Array<Suspect & { id: number; text: string; ai?: "different" | "same" }>>([]);
   const [results, setResults] = useState<AiResult[]>([]);
   const [retrying, setRetrying] = useState<Record<number, boolean>>({});
   const [retryingPricing, setRetryingPricing] = useState<Record<number, boolean>>({});
@@ -1702,6 +1708,89 @@ export default function BatchUploadPage() {
     return { groups: resolveTimeGroups(plan, answers), aiChecks };
   }
 
+  // Split self-check, step 2: a sharp AI look only where the free check
+  // doubts a cut (a pause inside an item, photos on the wrong side of a
+  // card). "Same item" from the AI drops a pause flag; a cut_off flag stays
+  // (the shot timing alone is strong). Max 4 looks a batch; a failed look
+  // keeps the flag. The AI never moves a photo.
+  async function reviewSuspects(found: Suspect[], codes: Array<string | undefined>) {
+    const out: Array<Suspect & { id: number; text: string; ai?: "different" | "same" }> = found.map((s, k) => ({ ...s, id: k, text: suspectText(s, codes) }));
+    const toCheck = out.filter((s) => (s.kind === "pause_inside" || s.kind === "cut_off") && s.before?.length && s.after?.length).slice(0, 4);
+    if (!toCheck.length) return out;
+    setGroupingProgress(`Double-checking ${toCheck.length} spot${toCheck.length === 1 ? "" : "s"}…`);
+    await mapLimit(toCheck, 4, async (s) => {
+      try {
+        const before = s.before!.slice(-2), after = s.after!.slice(0, 2);
+        const images = await Promise.all([...before, ...after].map((idx) => makeThumb(idx, 512)));
+        const data = await apiFetch<{ groups?: number[][] }>("/api/group-photos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ images }),
+        });
+        if (data.groups) s.ai = sameItemFromAiGroups(data.groups, before.length) ? "same" : "different";
+      } catch {
+        /* no answer: keep the flag */
+      }
+    });
+    return out
+      .filter((s) => !(s.kind === "pause_inside" && s.ai === "same"))
+      .map((s) => (s.ai === "different" ? { ...s, text: `${s.text} The AI agrees these look like different items.` } : s));
+  }
+
+  function showSuspects(list: Array<Suspect & { id: number; text: string; ai?: "different" | "same" }>) {
+    setSplitSuspects(list);
+    if (list.length) setAutoPlacedPhotos((prev) => { const n = new Set(prev); for (const s of list) for (const p of s.photos) n.add(p); return n; });
+  }
+
+  // Learning (src/lib/split-check.ts learnedThresholds): each answer on a pause/cut flag.
+  function teachGrouping(kind: string, outcome: "fine" | "fixed") {
+    if (kind !== "pause_inside" && kind !== "cut_off") return;
+    void fetch("/api/settings/speed", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ groupFeedback: { kind, outcome } }) }).catch(() => {});
+  }
+
+  function dismissSuspect(id: number) {
+    setSplitSuspects((prev) => {
+      const s = prev.find((x) => x.id === id);
+      if (s) setAutoPlacedPhotos((ap) => { const n = new Set(ap); for (const p of s.photos) n.delete(p); return n; });
+      return prev.filter((x) => x.id !== id);
+    });
+  }
+
+  function countGroupFix() {
+    sessionRef.current.groupFixes = (sessionRef.current.groupFixes ?? 0) + 1;
+  }
+
+  // One-tap fix for a flagged spot (the item it was found in may have moved since).
+  function applySuspectFix(id: number) {
+    const s = splitSuspects.find((x) => x.id === id);
+    if (!s?.fix) return;
+    const groupOf = (photo: number) => groups.findIndex((g) => g.includes(photo));
+    if (s.fix.splitAt !== undefined) {
+      const g = groupOf(s.fix.splitAt);
+      if (g >= 0) splitGroupAt(g, s.fix.splitAt);
+    } else if (s.fix.move) {
+      const { photos: moving, to } = s.fix.move;
+      const g = groupOf(moving[0]);
+      const target = to === "next" ? g + 1 : g - 1;
+      if (g < 0 || target < 0 || target >= groups.length) return;
+      const code = customSkus[target] || groups[target].map((i) => skuByPhoto.current[i]).find(Boolean);
+      for (const p of moving) { if (code) skuByPhoto.current[p] = code; else delete skuByPhoto.current[p]; }
+      setGroups((prev) => {
+        const next = prev.map((x) => x.filter((i) => !moving.includes(i)));
+        next[target] = to === "next" ? [...moving, ...next[target]] : [...next[target], ...moving];
+        return next;
+      });
+    }
+    countGroupFix();
+    teachGrouping(s.kind, "fixed");
+    dismissSuspect(id);
+  }
+
+  function showGroup(photo: number, fallback: number) {
+    const g = photo >= 0 ? groups.findIndex((x) => x.includes(photo)) : -1;
+    document.getElementById(`group-card-${g >= 0 ? g : fallback}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
   async function tryTimeGrouping(thumbFor: (idx: number) => Promise<Thumbnail>): Promise<boolean> {
     const byTime = await groupByTime(thumbFor);
     if (!byTime) return false;
@@ -1736,6 +1825,7 @@ export default function BatchUploadPage() {
     // AI-detected marker -- see buildGroupsFromManualDividers.
     setGroupingNotices([]);
     setAutoPlacedPhotos(new Set());
+    setSplitSuspects([]);
     if (anyManualMarks) {
       const finalGroups = buildGroupsFromDividers(manualDividers, newItemStarts, photos.length);
       setManualDividers(new Set());
@@ -1813,6 +1903,13 @@ export default function BatchUploadPage() {
             stats: speed.skuCardStats,
           })!;
           const split = buildSkuGroups(markers as Marker[], totalPhotos, decision.position);
+          cardPosRef.current = decision.position;
+          // Card numbers read wrong (1755 read as "1955") are fixed from their neighbours.
+          const seq = fixSkuSequence(split.groups.map((_, k) => split.skuByGroupIndex[k]));
+          for (const f of seq.fixed) split.skuByGroupIndex[f.group] = f.to;
+          // Self-check against when each photo was taken (free), then a sharp
+          // AI look only at the doubtful spots. Nothing is moved: flagged only.
+          const suspects = await reviewSuspects(checkSplit({ groups: split.groups, times: groupingTimes(photos), codes: seq.codes, position: decision.position, learn: speed.groupLearn }), seq.codes);
           const finalMarkerGroups = withCovers(split.groups, photos);
           skuByPhoto.current = {};
           split.groups.forEach((g, k) => {
@@ -1824,12 +1921,17 @@ export default function BatchUploadPage() {
           if (Object.keys(split.skuByGroupIndex).length > 0) {
             setCustomSkus((prev) => ({ ...prev, ...split.skuByGroupIndex }));
           }
-          setGroupingNotices([skuSplitNotice(split, decision)]);
+          setGroupingNotices([
+            skuSplitNotice(split, decision),
+            ...(seq.fixed.length ? [`Fixed ${seq.fixed.length} SKU number${seq.fixed.length === 1 ? "" : "s"} that looked misread: ${seq.fixed.map((f) => `${f.from || "?"} → ${f.to}`).join(", ")}.`] : []),
+          ]);
+          showSuspects(suspects);
+          sessionRef.current.groupFlags = (sessionRef.current.groupFlags ?? 0) + suspects.length;
           if (decision.reason === "structure" || decision.reason === "timing") {
             void fetch("/api/settings/speed", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cardPosition: decision.position }) }).catch(() => {});
           }
           setStep("review");
-          return { groups: finalMarkerGroups, clean: isCleanSplit(split) };
+          return { groups: finalMarkerGroups, clean: isCleanSplit(split) && suspects.length === 0 };
         }
         // Auto-start found no SKU cards: back to the upload screen, nothing changed.
         if (opts.auto) {
@@ -1981,6 +2083,7 @@ export default function BatchUploadPage() {
   // "Move to item…" picker under each photo (phone and desktop): any item,
   // or a brand-new item right after this one.
   function movePhotoToItem(photoIndex: number, fromGroup: number, target: string) {
+    countGroupFix();
     if (target === "new") {
       setGroups((prev) => {
         const next = prev.map((g) => g.filter((i) => i !== photoIndex));
@@ -2000,6 +2103,7 @@ export default function BatchUploadPage() {
   function removePhoto(photoIndex: number, fromGroup: number) {
     setUndoGroups(groups.map((g) => [...g]));
     setUndoLabel("Photo removed");
+    undoSkus.current = null;
     setGroups((prev) => {
       const next = prev.map((g) => [...g]);
       next[fromGroup] = next[fromGroup].filter((i) => i !== photoIndex);
@@ -2010,6 +2114,12 @@ export default function BatchUploadPage() {
   function removeGroup(gIdx: number) {
     setUndoGroups(groups.map((g) => [...g]));
     setUndoLabel("Item removed");
+    undoSkus.current = customSkus;
+    setCustomSkus((prev) => {
+      const next: Record<number, string> = {};
+      for (const [k, v] of Object.entries(prev)) { const n = Number(k); if (n !== gIdx) next[n > gIdx ? n - 1 : n] = v; }
+      return next;
+    });
     setGroups((prev) => prev.filter((_, i) => i !== gIdx));
   }
 
@@ -2020,6 +2130,8 @@ export default function BatchUploadPage() {
   // index after it.
   function handleUndoRemove() {
     if (!undoGroups) return;
+    if (undoSkus.current) setCustomSkus(undoSkus.current);
+    undoSkus.current = null;
     setGroups(undoGroups);
     setUndoGroups(null);
     setUndoLabel("");
@@ -2031,6 +2143,14 @@ export default function BatchUploadPage() {
   // group right before it and drops the now-empty group.
   function mergeGroupUp(gIdx: number) {
     if (gIdx <= 0) return;
+    setCustomSkus((prev) => {
+      const next: Record<number, string> = {};
+      for (const [k, v] of Object.entries(prev)) { const n = Number(k); if (n !== gIdx && n !== gIdx - 1) next[n > gIdx ? n - 1 : n] = v; }
+      const code = cardPosRef.current === "first" ? prev[gIdx - 1] ?? prev[gIdx] : prev[gIdx] ?? prev[gIdx - 1];
+      if (code) next[gIdx - 1] = code;
+      return next;
+    });
+    if (step === "review") countGroupFix();
     setGroups((prev) => {
       const next = prev.map((g) => [...g]);
       next[gIdx - 1] = [...next[gIdx - 1], ...next[gIdx]];
@@ -2044,6 +2164,22 @@ export default function BatchUploadPage() {
   // group inserted right after the current one, instead of requiring
   // each photo to be moved out individually.
   function splitGroupAt(gIdx: number, photoIndex: number) {
+    const cur = groups[gIdx] ?? [];
+    const at = cur.indexOf(photoIndex);
+    if (at > 0) {
+      // The half the card was on keeps the SKU; the other half gets a new one.
+      const loses = cardPosRef.current === "first" ? cur.slice(at) : cur.slice(0, at);
+      for (const p of loses) delete skuByPhoto.current[p];
+      setCustomSkus((prev) => {
+        const next: Record<number, string> = {};
+        for (const [k, v] of Object.entries(prev)) { const n = Number(k); next[n > gIdx ? n + 1 : n] = v; }
+        const code = prev[gIdx];
+        delete next[gIdx];
+        if (code) next[cardPosRef.current === "first" ? gIdx : gIdx + 1] = code;
+        return next;
+      });
+      if (step === "review") countGroupFix();
+    }
     setGroups((prev) => {
       const next = prev.map((g) => [...g]);
       const group = next[gIdx];
@@ -4103,6 +4239,28 @@ export default function BatchUploadPage() {
             <li className="text-xs" style={{ color: "var(--text-tertiary)" }}>Up to {MAX_ANALYSIS_PHOTOS} photos per item are read; tags at full detail.</li>
           </ul>
 
+          {splitSuspects.length > 0 && (
+            <div role="status" data-testid="split-suspects" className="card p-3 mb-4 text-sm" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)" }}>
+              <p className="font-semibold mb-1">Check {splitSuspects.length === 1 ? "this spot" : `these ${splitSuspects.length} spots`}</p>
+              <ul className="flex flex-col gap-2">
+                {splitSuspects.map((sp) => (
+                  <li key={sp.id} className="flex flex-col gap-1.5">
+                    <span>{sp.text}</span>
+                    <span className="flex flex-wrap gap-2">
+                      {sp.fix && (
+                        <button type="button" onClick={() => applySuspectFix(sp.id)} className="btn btn-primary text-xs min-h-[36px] px-3">
+                          {sp.fix.splitAt !== undefined ? "Split it" : sp.fix.move?.to === "next" ? "Move to next item" : "Move to previous item"}
+                        </button>
+                      )}
+                      <button type="button" onClick={() => showGroup(sp.photos[0] ?? -1, sp.group)} className="btn text-xs min-h-[36px] px-3">Show</button>
+                      <button type="button" onClick={() => { teachGrouping(sp.kind, "fine"); dismissSuspect(sp.id); }} className="btn text-xs min-h-[36px] px-3">It&apos;s fine</button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {groupingNotices.length > 0 && (
             <div role="status" className="card p-3 mb-4 flex items-start gap-3" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)" }}>
               <div className="flex-1 min-w-0 text-sm">
@@ -4152,6 +4310,7 @@ export default function BatchUploadPage() {
                   const { photoIndex, fromGroup } = JSON.parse(data);
                   movePhoto(photoIndex, fromGroup, gIdx);
                 }}
+                id={`group-card-${gIdx}`}
                 className="card p-3"
               >
                 <div className="flex items-center justify-between mb-2">
@@ -4944,6 +5103,11 @@ export default function BatchUploadPage() {
                       }}
                     />
                     <TitleCounter title={result.suggestedTitle} className="!mt-0" />
+                    {(result.mixedItems === true || result.mixedItems === "true") && (
+                      <p className="text-xs mt-1 p-2 rounded-lg" data-testid="mixed-items" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
+                        <strong>Check the photos:</strong> they look like more than one item{Array.isArray(result.otherItemPhotos) && result.otherItemPhotos.length ? ` (photo ${result.otherItemPhotos.filter((n) => Number.isInteger(n)).map((n) => n + 1).join(", ")} looks different)` : ""}. Remove any photo of another item before listing.
+                      </p>
+                    )}
                     {!!result.learnedFixes?.length && (
                       <p className="text-[11px] mt-1" data-testid="learned-tag" style={{ color: "var(--text-tertiary)" }}>
                         <span className="px-1.5 py-0.5 rounded-full font-semibold mr-1" style={{ background: "var(--glass)", color: "var(--accent)" }}>Learned</span>
