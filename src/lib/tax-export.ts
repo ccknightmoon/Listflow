@@ -9,6 +9,7 @@
 //  2. Every eBay money line (date, type, order, amount, fee).
 //  3. Cost of goods sold: each sold item with its cost.
 import { buildLedger, dollars, type LedgerTx, type PeriodRange } from "@/lib/ledger";
+import type { ExpenseSummary, StockSnapshot } from "@/lib/tax-pack";
 
 export interface SoldItemCost {
   listingId: string; title: string; soldAt: string; cost: number | null;
@@ -39,7 +40,7 @@ export function periodFor(year: number, quarter?: number | null): PeriodRange & 
   return { start: Date.UTC(year, 0, 1), end: Date.UTC(year + 1, 0, 1), label: String(year) };
 }
 
-export function buildTaxCsv(o: { period: PeriodRange & { label: string }; ledger: LedgerTx[]; sold: SoldItemCost[]; truncated?: boolean }): { csv: string; summary: Record<string, number> } {
+export function buildTaxCsv(o: { period: PeriodRange & { label: string }; ledger: LedgerTx[]; sold: SoldItemCost[]; truncated?: boolean; expenses?: ExpenseSummary; stock?: StockSnapshot }): { csv: string; summary: Record<string, number> } {
   const L = buildLedger(o.ledger, o.period);
   const line = (k: string) => L.lines.find((l) => l.key === k)?.cents ?? 0;
   const inPeriod = o.sold.filter((s) => { const t = Date.parse(s.soldAt); return t >= o.period.start && t < o.period.end; });
@@ -59,7 +60,16 @@ export function buildTaxCsv(o: { period: PeriodRange & { label: string }; ledger
     profit: dollars(L.netCents + otherC - cogsC),
     itemsSold: inPeriod.length,
     itemsMissingCost: inPeriod.length - withCost.length,
+    ...(o.expenses ? {
+      miles: o.expenses.miles,
+      mileageDeduction: o.expenses.mileageDeduction,
+      supplies: o.expenses.supplies,
+      otherExpenses: o.expenses.other,
+      profitAfterExpenses: dollars(L.netCents + otherC - cogsC) - o.expenses.mileageDeduction - o.expenses.supplies - o.expenses.other,
+    } : {}),
+    ...(o.stock ? { stockCount: o.stock.count, stockAskingValue: o.stock.askingValue, stockCostValue: o.stock.costValue, stockMissingCost: o.stock.missingCost, stockUnlisted: o.stock.unlisted } : {}),
   };
+  if (typeof summary.profitAfterExpenses === "number") summary.profitAfterExpenses = Math.round(summary.profitAfterExpenses * 100) / 100;
   const out: string[] = [];
   out.push(row(`Listflow tax prep export — ${o.period.label}`));
   out.push(row("Prep material for your accountant, not tax advice. Money lines come from eBay Finances (exact)."));
@@ -78,6 +88,24 @@ export function buildTaxCsv(o: { period: PeriodRange & { label: string }; ledger
   out.push(row(otherC ? "Profit (net from eBay plus other-site sales, minus COGS)" : "Profit (net from eBay minus COGS)", money(L.netCents + otherC - cogsC)));
   out.push(row("Items sold (tracked by Listflow)", String(inPeriod.length)));
   out.push(row("…of which missing a cost", String(summary.itemsMissingCost)));
+  if (o.expenses) {
+    const e = o.expenses;
+    out.push(row(`Business miles (${e.miles} miles at the IRS standard rate${e.rateGuess ? "; newest known rate used, check with your accountant" : ""})`, (-e.mileageDeduction).toFixed(2)));
+    out.push(row("Supplies (logged in Listflow)", (-e.supplies).toFixed(2)));
+    out.push(row("Other business expenses (logged in Listflow)", (-e.other).toFixed(2)));
+    out.push(row("Profit after these expenses", (summary.profitAfterExpenses ?? 0).toFixed(2)));
+  }
+  if (o.stock) {
+    const s = o.stock;
+    out.push("");
+    out.push(row(`Unsold stock on hand on ${s.day}`));
+    out.push(row("Listed items not sold", String(s.count)));
+    out.push(row("…their asking prices added up", s.askingValue.toFixed(2)));
+    out.push(row(`…cost of the ${s.withCost} with a cost entered`, s.costValue.toFixed(2)));
+    out.push(row("…without a cost entered", String(s.missingCost)));
+    out.push(row("Drafts never listed (also on hand)", String(s.unlisted)));
+    out.push(row("Ending inventory is usually counted at what you paid (cost), not the asking price. Items deleted from Listflow aren't counted."));
+  }
   out.push("");
   out.push(row("eBay money lines"));
   out.push(row("Date", "Type", "Fee type", "Order", "Amount", "eBay fee", "Memo"));
@@ -89,6 +117,12 @@ export function buildTaxCsv(o: { period: PeriodRange & { label: string }; ledger
   out.push(row("Sold on", "eBay item", "Title", "Cost", "Where it sold", "Sale price (other site)"));
   for (const s of [...inPeriod].sort((a, b) => a.soldAt.localeCompare(b.soldAt))) {
     out.push(row(s.soldAt.slice(0, 10), s.listingId, s.title, typeof s.cost === "number" ? s.cost.toFixed(2) : "missing", s.elsewherePlace ? s.elsewherePlace : "eBay", s.elsewherePlace && typeof s.elsewherePrice === "number" ? s.elsewherePrice.toFixed(2) : ""));
+  }
+  if (o.expenses && o.expenses.rows.length) {
+    out.push("");
+    out.push(row("Miles and expenses log"));
+    out.push(row("Date", "Kind", "Miles", "Amount", "Deduction", "Note"));
+    for (const r of o.expenses.rows) out.push(row(r.spentOn, r.kind, r.miles ?? "", r.amount != null ? r.amount.toFixed(2) : "", r.deduction.toFixed(2), r.note ?? ""));
   }
   return { csv: out.join("\r\n") + "\r\n", summary };
 }

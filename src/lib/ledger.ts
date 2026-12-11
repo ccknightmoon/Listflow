@@ -42,6 +42,8 @@ export interface RawLedgerTx {
   bookingEntry?: string;
   amount?: { value?: string };
   totalFeeAmount?: { value?: string };
+  /** e.g. ad fees point at their order/item here: [{referenceId, referenceType: "ORDER_ID" | "ITEM_ID"}] */
+  references?: Array<{ referenceId?: string; referenceType?: string }>;
 }
 
 export interface LedgerTx {
@@ -57,11 +59,16 @@ export interface LedgerTx {
   amountCents: Cents;
   /** SALE only: eBay's total selling fees on the order (positive). */
   feeCents: Cents;
+  /** The listing a charge is about (from references, e.g. promoted-listing ad fees). */
+  itemId?: string | null;
+  /** The order a charge is about, from references (kept apart from orderId so existing matching is unchanged). */
+  refOrderId?: string | null;
 }
 
 export function parseLedgerTx(r: RawLedgerTx, idx = 0): LedgerTx {
   const abs = Math.abs(toCents(r.amount?.value));
   const debit = (r.bookingEntry ?? "").toUpperCase() === "DEBIT";
+  const ref = (type: string) => (r.references ?? []).find((x) => (x.referenceType ?? "").toUpperCase() === type)?.referenceId?.trim() || null;
   return {
     id: r.transactionId || `tx-${idx}`,
     type: (r.transactionType ?? "").toUpperCase(),
@@ -73,6 +80,8 @@ export function parseLedgerTx(r: RawLedgerTx, idx = 0): LedgerTx {
     memo: r.transactionMemo ?? null,
     amountCents: debit ? -abs : abs,
     feeCents: Math.abs(toCents(r.totalFeeAmount?.value)),
+    itemId: ref("ITEM_ID"),
+    refOrderId: ref("ORDER_ID"),
   };
 }
 

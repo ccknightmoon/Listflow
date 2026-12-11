@@ -29,6 +29,7 @@ export default function TaxPanel({ thisYear }: { thisYear: number }) {
     ["grossSales", "Gross sales"], ["refunds", "Refunds"], ["ebayFees", "eBay fees"], ["adFees", "Ad fees"],
     ["shippingLabels", "Shipping labels"], ["otherCharges", "Other eBay charges"], ["netFromEbay", "Net from eBay"], ["otherPlatformSales", "Sales on other sites"],
     ["cogs", "Cost of goods sold"], ["profit", "Profit"],
+    ["mileageDeduction", "Business miles"], ["supplies", "Supplies"], ["otherExpenses", "Other expenses"], ["profitAfterExpenses", "Profit after expenses"],
   ];
   return (
     <section className="card p-3 flex flex-col gap-3 text-sm" data-testid="tax-panel">
@@ -47,8 +48,9 @@ export default function TaxPanel({ thisYear }: { thisYear: number }) {
       {summary && (
         <table className="text-xs w-full max-w-sm">
           <tbody>
-            {rows.filter(([k]) => k !== "otherPlatformSales" || summary[k]).map(([k, label]) => <tr key={k}><td className="py-0.5">{label}</td><td className="text-right">{formatMoney(summary[k] ?? 0)}</td></tr>)}
+            {rows.filter(([k]) => (k !== "otherPlatformSales" || summary[k]) && k in summary).map(([k, label]) => <tr key={k}><td className="py-0.5">{label}</td><td className="text-right">{formatMoney(summary[k] ?? 0)}</td></tr>)}
             <tr><td className="pt-1" colSpan={2} style={{ color: "var(--text-tertiary)" }}>{summary.itemsSold} items sold tracked; {summary.itemsMissingCost} without a cost (add costs in Hauls or the item editor).</td></tr>
+            {typeof summary.stockCount === "number" && <tr><td className="pt-1" colSpan={2} style={{ color: "var(--text-tertiary)" }}>Unsold stock at the end of the period: {summary.stockCount} listed items (asking {formatMoney(summary.stockAskingValue ?? 0)}; cost {formatMoney(summary.stockCostValue ?? 0)} for the ones with a cost) and {summary.stockUnlisted ?? 0} drafts not listed. It&apos;s in the download.</td></tr>}
           </tbody>
         </table>
       )}

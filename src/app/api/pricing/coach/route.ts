@@ -3,7 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { loadOwnSales } from "@/lib/own-sales-server";
 import { selectAllRows } from "@/lib/db-pages";
-import { coachFlags, type CoachItem } from "@/lib/pricing-coach";
+import { coachFlags, underpricedFlags, type CoachItem } from "@/lib/pricing-coach";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -25,5 +25,5 @@ export async function GET() {
     brand: (d.brand as string) ?? null, itemType: (d.item_type as string) ?? null, size: (d.size as string) ?? null,
     floor: num(d.best_offer_floor), cost: num(d.cost_basis), listedAt: (d.ebay_listed_at as string) ?? null,
   }));
-  return NextResponse.json({ flags: coachFlags(items, own.sales), checked: items.length, sales: own.sales.length, ...(own.error ? { warning: own.error } : {}) }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ flags: coachFlags(items, own.sales), under: underpricedFlags(items, own.sales), checked: items.length, sales: own.sales.length, ...(own.error ? { warning: own.error } : {}) }, { headers: { "Cache-Control": "no-store" } });
 }
