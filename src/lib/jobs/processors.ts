@@ -1,6 +1,7 @@
 // What each background job actually does. Server only. Every external
 // dependency is injectable so the whole pipeline can be tested end to end
 // with mocked AI / eBay / database.
+import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
 import { isPrivatePhotoRef } from "@/lib/private-photos";
 import { externalPhotoUrls, OPENAI_URL_TTL_S, resolveImagesForOpenAI } from "@/lib/private-photos-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -100,7 +101,7 @@ const priceConnections = new Map<string, EbayConnectionContext>();
 const priceBatcher = createPriceBatcher({ run: (key, fn) => ebayContext.run(priceConnections.get(key)!, fn) });
 
 const errMsg = (e: unknown) => (typeof e === "string" ? e : (e as Error)?.message) || "Unexpected error";
-const isRate = (e: unknown) => !!(e as { isRateLimit?: boolean })?.isRateLimit || /rate limit|\b429\b|too many requests|call usage|usage limit|(?:error|code)\s*:?\s*518\b/i.test(errMsg(e));
+const isRate = (e: unknown) => !looksOutOfCredit(errMsg(e)) && (!!(e as { isRateLimit?: boolean })?.isRateLimit || /rate limit|\b429\b|too many requests|call usage|usage limit|(?:error|code)\s*:?\s*518\b/i.test(errMsg(e)));
 
 export function photoUrlsOf(input: Record<string, unknown>): string[] {
   const raw = Array.isArray(input.photoUrls) ? input.photoUrls : [];
@@ -146,6 +147,8 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       r.timings = timings;
       await deps.logTiming?.(userId, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, route: "queue" }).catch(() => {});
     } catch (e) {
+      // Out of AI credit: stop now with a plain message; Retry after adding credit.
+      if ((e as { outOfCredit?: boolean })?.outOfCredit || looksOutOfCredit(errMsg(e))) return { type: "dead", error: OUT_OF_CREDIT_MESSAGE };
       return { type: "retry", error: errMsg(e), rateLimited: isRate(e) };
     }
     // Checkpoint: a retry after this point never pays for the AI again.
@@ -286,6 +289,7 @@ export async function processGroup(job: Job, ctx: ProcessorContext, deps: Proces
     } catch (e) {
       // Keep what's done; the retry resumes from this chunk.
       await ctx.checkpoint({ grouping: state });
+      if ((e as { outOfCredit?: boolean })?.outOfCredit || looksOutOfCredit(errMsg(e))) return { type: "dead", error: OUT_OF_CREDIT_MESSAGE };
       return { type: "retry", error: errMsg(e), rateLimited: isRate(e) };
     }
     state = applyChunk(state, chunk, answer, urls.length);

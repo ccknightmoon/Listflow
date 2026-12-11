@@ -1,0 +1,17 @@
+// OpenAI says "no credits remaining" (429 insufficient_quota). That is not a
+// rate limit: waiting and retrying can't fix it, only adding credit can.
+// Dec 11, 2026: a batch sat spinning for 9 items because of this.
+
+export const OUT_OF_CREDIT_MESSAGE =
+  "The AI account (OpenAI) is out of credit. Add credit in OpenAI billing, then tap Retry. Your photos are saved.";
+
+export function isOutOfCredit(status: number | undefined, code: unknown, message: string): boolean {
+  if (code === "insufficient_quota" || code === "billing_hard_limit_reached") return true;
+  if (status !== 429 && status !== 402 && status !== 403) return false;
+  return /no credits remaining|insufficient[_ ]quota|exceeded your current quota|billing hard limit|add credits/i.test(message);
+}
+
+/** Any error text (server or client) that means "out of credit". */
+export function looksOutOfCredit(text: string | null | undefined): boolean {
+  return !!text && (text.includes("out of credit") || /no credits remaining|insufficient_quota|exceeded your current quota/i.test(text));
+}
