@@ -20,7 +20,8 @@ export async function GET(req: NextRequest) {
   const { count } = await auth.supabase
     .from("drafts")
     .select("id", { count: "exact", head: true })
-    .is("ebay_listing_id", null);
+    .is("ebay_listing_id", null)
+    .is("lot_parent_id", null);
   const drafts = count ?? null;
   // Who this is (for Home's greeting and to tie the device's saved copy to the right account).
   const who = { userId: auth.user.id, displayName: auth.user.name ?? auth.user.email?.split("@")[0] ?? null };

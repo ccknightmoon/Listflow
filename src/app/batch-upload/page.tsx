@@ -80,7 +80,7 @@ import { reportSession, reportTiming } from "@/lib/timing-report";
 import { correctedFields, newSession, recordInteraction, recordItemDone, reviewSnapshot, summarizeSession, type ItemSnapshot, type ReviewField, type SessionState } from "@/lib/session-metrics";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
 import { fillFromPreset, packageOverrideFor, presetFor } from "@/lib/shipping-presets";
-import { pickCover, withCoverFirst } from "@/lib/photo-enhance";
+import { aiCoverIndex, pickCover, withCoverFirst } from "@/lib/photo-enhance";
 import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
 import { DECODE_CONCURRENCY, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
@@ -92,6 +92,8 @@ import { AUTO_LIST_DELAY_MS } from "@/lib/speed-settings";
 import { parseMoneyText } from "@/lib/offer-floor";
 import { trackServerPublish, type ServerPublishState } from "@/lib/server-publish-track";
 import { rememberParkedBatch } from "@/lib/parked-batch";
+import LotIdeasCard, { isLotIdeaDismissed, type LotIdeaView } from "@/components/LotIdeasCard";
+import { suggestLots } from "@/lib/lots";
 
 interface SlotImage {
   /**
@@ -505,6 +507,10 @@ export default function BatchUploadPage() {
   // Item -> when it lists by itself (ms). Undo removes it for this batch.
   const [autoListAt, setAutoListAt] = useState<Record<number, number>>({});
   const autoUndone = useRef<Set<number>>(new Set());
+  // "List it or lot it": items made into a lot (index -> the lot draft), and
+  // items held back from auto-list while their lot idea is still open (ask first).
+  const [lotOf, setLotOf] = useState<Record<number, { id: string; title: string }>>({});
+  const [lotDismissTick, setLotDismissTick] = useState(0);
   // Item -> server batch holding its waiting auto-list job (when the server queue is on).
   const autoListServer = useRef<Record<number, string>>({});
   // Dec 4 hardening: edits per item (an eBay check that started before an
@@ -1014,11 +1020,12 @@ export default function BatchUploadPage() {
     setCosts({});
     setCustomSkus({});
     setHeavyItems({});
-    setStoreCategoryChoice({});
+    setStoreCategoryChoice({}); coverChosen.current = new Set();
     setStoreCategoryPickerOpen(null);
     setSelected({});
     setRetrying({});
     setRetryingPricing({});
+    setLotOf({});
     autoSavedForIndex.current = new Set();
     autoSavingForIndex.current = new Set();
     draftIdRef.current = {};
@@ -2058,18 +2065,20 @@ export default function BatchUploadPage() {
     }
     const out: { url?: string; data?: string; mediaType?: string }[] = [];
     let inline = 0;
+    const sent: number[] = [];
     for (let k = 0; k < idxs.length; k++) {
       const idx = idxs[k];
-      if (urls[k]) out.push({ url: urls[k] });
+      if (urls[k]) { out.push({ url: urls[k] }); sent.push(idx); }
       else if (inline < MAX_PHOTOS_PER_ITEM && photoList[idx]) {
         const data = await photoBase64(photoList[idx]);
         if (data) {
           out.push({ data, mediaType: photoList[idx].mediaType });
+          sent.push(idx);
           inline++;
         }
       }
     }
-    return out;
+    return Object.assign(out, { sent });
   }
 
   // One analyze-batch call for one item, retried after a pause when
@@ -2095,7 +2104,12 @@ export default function BatchUploadPage() {
         await delay(retryDelayMs(attempt, { isRateLimit: true }));
         continue;
       }
-      if (r && !r.error) recordItemServer(timingsRef.current, r.timings);
+      if (r && !r.error) {
+        recordItemServer(timingsRef.current, r.timings);
+        // AI cover pick (biggest graphic side first) -> the photo's id in this batch.
+        const k = aiCoverIndex(r.coverPhoto, images.length, r.tapePhotos);
+        if (k > 0 && images.sent[k] !== undefined) r.coverPhotoId = images.sent[k];
+      }
       bumpTimings();
       return data;
     }
@@ -2310,7 +2324,17 @@ export default function BatchUploadPage() {
   // match, then AI if on) and price lookup, right away (speed plan P1-2).
   // Pricing is still at most PRICING_CONCURRENCY at once (eBay Browse limits).
   const pricingLimiter = useRef(createLimiter(PRICING_CONCURRENCY));
+  /** Items whose first photo was already set (by the AI pick or by the seller). */
+  const coverChosen = useRef<Set<number>>(new Set());
   function finishItem(result: AiResult, i: number) {
+    // AI's first-photo pick (Sel, Dec 10): move it to the front once, unless
+    // the seller already chose a cover for this item.
+    const cover = result.coverPhotoId;
+    if (typeof cover === "number" && !coverChosen.current.has(i)) {
+      coverChosen.current.add(i);
+      setGroups((prev) => prev.map((g, gi) => (gi === i && g.includes(cover) && g[0] !== cover ? [cover, ...g.filter((x) => x !== cover)] : g)));
+      queueEditSync(i); // a draft saved before this pick gets the new order too
+    }
     // Optional default cost for this item type (Settings; blank = none). Never overwrites a typed cost.
     const dc = defaultCostFor(speed, result.itemType);
     if (dc !== null) setCosts((prev) => (prev[i] ? prev : { ...prev, [i]: String(dc) }));
@@ -2472,7 +2496,7 @@ export default function BatchUploadPage() {
     // very same items keeps their draft rows so nothing is duplicated.
     if (!sameGroups(analyzedGroups.current, groups)) resetPerItemState();
     else {
-      setStoreCategoryChoice({});
+      setStoreCategoryChoice({}); coverChosen.current = new Set();
       setListStatus({});
       setListErrors({}); setDupMatches({}); setDupDismissed({}); dupChecked.current = {};
       setListFieldErrors({});
@@ -3303,11 +3327,42 @@ export default function BatchUploadPage() {
     const k = Object.keys(draftIdRef.current).find((key) => draftIdRef.current[Number(key)] === draftId);
     return k === undefined ? -1 : Number(k);
   }
+  // Lot ideas from this batch's saved, unlisted items (same rules as Drafts).
+  function batchLotIdeas(): LotIdeaView[] {
+    if (step !== "results" || speed.lotUnder <= 0) return [];
+    const items = results.flatMap((r, i) => {
+      const draftId = draftIds[i] ?? draftIdRef.current[i];
+      if (!draftId || !r || r.error || r.pending || lotOf[i] || removedRef.current[i] || listStatus[i] === "listed" || listStatus[i] === "listing") return [];
+      const g = groups[i] ?? [];
+      return [{
+        id: draftId, index: i, title: r.suggestedTitle || `Item ${i + 1}`, price: parseMoneyText(priceTextFor(i)),
+        itemType: r.itemType ?? null, size: r.size ?? null, sku: customSkus[i] || null,
+        thumbnail: g.map((idx) => photos[idx]?.thumbUrl ?? photos[idx]?.previewUrl).find(Boolean) ?? null,
+      }];
+    });
+    return suggestLots(items, speed.lotUnder).map((grp) => ({
+      key: grp.map((x) => x.id).join(","),
+      label: `${grp.length} ${grp[0].itemType ?? "items"}, size ${grp[0].size}`,
+      items: grp.map(({ id, title, price, thumbnail, sku }) => ({ id, title, price, thumbnail, sku })),
+    }));
+  }
+  // Items in a lot idea the seller hasn't answered yet: auto-list waits for them.
+  function lotHeldNow(): Set<number> {
+    const ids = new Set(batchLotIdeas().filter((x) => !isLotIdeaDismissed(x.key)).flatMap((x) => x.items.map((it) => it.id)));
+    return new Set(results.map((_, i) => i).filter((i) => ids.has(draftIds[i] ?? draftIdRef.current[i] ?? "")));
+  }
+  function onLotMade(lot: { id: string; title: string }, pieceIds: string[]) {
+    const idx = results.map((_, i) => i).filter((i) => pieceIds.includes(draftIds[i] ?? draftIdRef.current[i] ?? ""));
+    for (const i of idx) { removedRef.current[i] = true; autoUndone.current.add(i); }
+    setLotOf((prev) => ({ ...prev, ...Object.fromEntries(idx.map((i) => [i, lot])) }));
+    setAutoListAt((prev) => { const n = { ...prev }; for (const i of idx) delete n[i]; return n; });
+  }
+
   function reviewItemsNow(): ReviewItem[] {
     const out: ReviewItem[] = [];
     results.forEach((r, i) => {
       const draftId = draftIds[i] ?? draftIdRef.current[i];
-      if (!draftId || r.error || r.pending || listStatus[i] === "listed" || listStatus[i] === "listing" || removedRef.current[i]) return;
+      if (!draftId || r.error || r.pending || listStatus[i] === "listed" || listStatus[i] === "listing" || removedRef.current[i] || lotOf[i]) return;
       const group = groups[i] ?? [];
       const g = gateFor(i);
       out.push({
@@ -3369,9 +3424,11 @@ export default function BatchUploadPage() {
     if (!autoListOn || step !== "results") return;
     // eBay's check runs at most 2 at a time (it's a real eBay call).
     let checking = Object.values(checkStatus).filter((c) => c?.state === "checking").length;
+    const held = lotHeldNow();
     const due: number[] = [];
     results.forEach((r, i) => {
       if (!r || r.pending || r.error || !r.pricing || i in autoListAt) return;
+      if (lotOf[i] || held.has(i)) return; // in a lot / lot idea still open
       const g = gateFor(i)?.gate;
       if (!g) return;
       if (g.needsEbayCheck && checking < 2) { checking++; void handleCheckWithEbay(i); }
@@ -3395,7 +3452,7 @@ export default function BatchUploadPage() {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- gateFor reads this render's state
-  }, [autoListOn, step, results, checkStatus, dupMatches, customSkus, customPrices, customFloors, listStatus, autoListAt]);
+  }, [autoListOn, step, results, checkStatus, dupMatches, customSkus, customPrices, customFloors, listStatus, autoListAt, lotOf, lotDismissTick]);
 
   // Wake once when the next waiting item is due (Dec 2026: was a 1-second
   // tick that redrew this whole page; each countdown now ticks on its own).
@@ -4340,20 +4397,28 @@ export default function BatchUploadPage() {
             // this only counts ones whose background save hasn't landed.
             const unsaved = results.filter((r, i) => !r.error && !r.pending && saveStatus[i] !== "saved" && saveStatus[i] !== "auto").length;
             const allSaved = results.every((r, i) => r.error || saveStatus[i] === "saved");
-            const unlistedCount = results.filter((r, i) => !r.error && !r.pending && listStatus[i] !== "listed").length;
+            const unlistedCount = results.filter((r, i) => !r.error && !r.pending && listStatus[i] !== "listed" && !lotOf[i]).length;
             const allListed = results.filter((r) => !r.error).length > 0 && results.every((r, i) => r.error || listStatus[i] === "listed");
             const failedCount = results.filter((r) => r.error).length;
             const failedListingCount = results.filter((r, i) => !r.error && listStatus[i] === "error").length;
             const anyRetrying = Object.values(retrying).some(Boolean);
             const readyCount = results.filter((r, i) => !r.error && !r.pending && listStatus[i] !== "listed" && listStatus[i] !== "listing" && isReadyItem(i)).length;
             // One line instead of per-card save buttons: drafts save by themselves.
-            const live = results.map((r, i) => i).filter((i) => !results[i].error && !results[i].pending && listStatus[i] !== "listed");
+            const live = results.map((r, i) => i).filter((i) => !results[i].error && !results[i].pending && listStatus[i] !== "listed" && !lotOf[i]);
+            const lotsMade = [...new Map(Object.values(lotOf).map((l) => [l.id, l])).values()];
             const savingN = live.filter((i) => saveStatus[i] === "saving").length;
             const saveFailN = live.filter((i) => saveStatus[i] === "error").length;
             const savedN = live.filter((i) => !!draftIds[i] && saveStatus[i] !== "saving" && saveStatus[i] !== "error").length;
             const waitingDrafts = savedN;
             return (
               <div className="flex flex-col gap-2">
+                <LotIdeasCard compact ideas={batchLotIdeas()} under={speed.lotUnder} onMade={onLotMade} onDismiss={() => setLotDismissTick((t) => t + 1)} />
+                {lotsMade.map((l) => (
+                  <p key={l.id} className="text-xs flex items-center gap-1.5" role="status" data-testid="lot-made-line">
+                    <Check className="w-3.5 h-3.5" style={{ color: "var(--success)" }} /> Lot made: {l.title}.{" "}
+                    <Link href={`/drafts/${l.id}?lot=new`} className="underline font-medium">Review &amp; list the lot</Link>
+                  </p>
+                ))}
                 {live.length > 0 && (
                   <p className="text-xs flex items-center gap-1.5" data-testid="saved-line" role="status"
                     style={{ color: saveFailN ? "var(--danger)" : "var(--text-secondary)" }}>
@@ -4574,6 +4639,21 @@ export default function BatchUploadPage() {
 
             // Listed: the card closes to one line. It's no longer a draft and
             // can't be edited or saved from here (edit it from Inventory → Live).
+            if (lotOf[i]) {
+              return (
+                <div key={i} id={`result-item-${i}`} className="card p-3 flex items-center gap-3" data-in-lot="true">
+                  {groupPhotos[0] && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={groupPhotos[0]} alt="" loading="lazy" decoding="async" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold">In a lot</p>
+                    <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>{result.suggestedTitle || `Item ${i + 1}`}{customSkus[i] ? ` · SKU ${customSkus[i]}` : ""}</p>
+                  </div>
+                  <Link href={`/drafts/${lotOf[i].id}`} className="text-xs underline font-medium whitespace-nowrap">Open lot</Link>
+                </div>
+              );
+            }
             if (listStatus[i] === "listed") {
               return (
                 <div key={i} id={`result-item-${i}`} className="card p-3" data-listed="true">
@@ -5256,6 +5336,7 @@ export default function BatchUploadPage() {
           onSetCover={(draftId, k) => {
             const i = queueIndexOf(draftId);
             if (i < 0 || groups[i]?.[k] === undefined) return;
+            coverChosen.current.add(i);
             setGroups((prev) => prev.map((g, gi) => (gi === i ? [g[k], ...g.filter((_, x) => x !== k)] : g)));
             markEdited(i);
           }}

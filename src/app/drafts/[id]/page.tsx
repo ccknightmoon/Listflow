@@ -39,6 +39,7 @@ import { AiResult, storedSpecificsFrom } from "@/lib/ai-result";
 import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
 import { matchStoreCategoryByKeyword, StoreCategoryLite } from "@/lib/store-category-match";
 import AIDisclaimer from "@/components/AIDisclaimer";
+import LotPanel from "@/components/LotPanel";
 import FinishOnEbaySheet from "@/components/FinishOnEbaySheet";
 import { FINISH_SCHEDULE_DAYS, FEE_NOTE, hasSeenFinishExplainer, markFinishExplainerSeen } from "@/lib/finish-on-ebay";
 import { getListingReadiness } from "@/lib/listing-readiness";
@@ -102,6 +103,9 @@ interface Draft {
   shipping_mode: ShippingMode | null;
   package_override?: PackageFields | null;
   updated_at: string;
+  /** "List it or lot it": set on a piece of a lot / on a lot draft. */
+  lot_parent_id?: string | null;
+  lot_items?: unknown[] | null;
 }
 
 export default function DraftDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -1597,6 +1601,14 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         </div>
       )}
 
+      {draft && (
+        <LotPanel
+          draftId={draft.id}
+          lotCount={Array.isArray(draft.lot_items) ? draft.lot_items.length : 0}
+          lotParentId={draft.lot_parent_id ?? null}
+          listed={!!draft.ebay_listing_id}
+        />
+      )}
       <AIDisclaimer className="mb-3" />
 
       <div className="flex flex-col gap-3 mb-4">

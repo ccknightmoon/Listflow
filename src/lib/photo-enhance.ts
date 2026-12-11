@@ -212,6 +212,18 @@ export function pickCover(scores: Array<number | null>, notFront: ReadonlySet<nu
   return 0;
 }
 
+/**
+ * The AI's cover pick (vision field "coverPhoto": the side with the biggest
+ * graphic, Sel Dec 10). Returns the index to move to the front, or 0 when
+ * missing, out of range, or it's a tape-measure photo.
+ */
+export function aiCoverIndex(raw: unknown, photoCount: number, tapePhotos: unknown = []): number {
+  const n = typeof raw === "string" && /^\d+$/.test(raw.trim()) ? Number(raw) : raw;
+  if (typeof n !== "number" || !Number.isInteger(n) || n <= 0 || n >= photoCount) return 0;
+  if (Array.isArray(tapePhotos) && tapePhotos.includes(n)) return 0;
+  return n;
+}
+
 /** Moves index `to Front` to position 0, keeping the rest in order. */
 export function withCoverFirst<T>(items: T[], front: number): T[] {
   if (front <= 0 || front >= items.length) return items.slice();

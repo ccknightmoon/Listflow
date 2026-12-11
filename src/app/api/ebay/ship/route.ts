@@ -4,7 +4,8 @@ import { requireUser } from "@/lib/auth";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { fetchUnshippedOrders, type UnshippedOrder } from "@/lib/ebay-ship-orders";
-import { locationFor, storageFromRow, STORAGE_DEFAULTS } from "@/lib/storage-locations";
+import { locationFor, storageFromRow, STORAGE_DEFAULTS, compareSku } from "@/lib/storage-locations";
+import { lotPieces } from "@/lib/lots-server";
 
 export const runtime = "nodejs";
 // Always ask eBay: an order must drop off the moment it ships.
@@ -169,6 +170,19 @@ export async function GET(req: Request) {
         it.crosslistedOn = Array.isArray(r.crosslisted_on) ? (r.crosslisted_on as string[]) : [];
       }
       it.location = locationFor({ sku: it.sku, location: (r?.bin_location as string | null | undefined) ?? null }, storage);
+    }
+    // A sold lot: every piece's SKU + where it is, so nothing is missed when packing.
+    const draftIds = picked.map((i) => i.draftId).filter((x): x is string => !!x);
+    if (draftIds.length) {
+      const pieces = await lotPieces(supabase as never, auth.user.id, draftIds);
+      for (const it of picked) {
+        const list = it.draftId ? pieces[it.draftId] : undefined;
+        if (list?.length) {
+          (it as typeof it & { lotPieces?: unknown }).lotPieces = list
+            .map((p) => ({ sku: p.sku, title: p.title, location: locationFor({ sku: p.sku, location: p.bin }, storage) }))
+            .sort((a, b) => compareSku(a.sku, b.sku));
+        }
+      }
     }
   }
 

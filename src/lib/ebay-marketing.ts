@@ -135,3 +135,8 @@ export async function createVolumeDiscount(body: ReturnType<typeof buildVolumeDi
   const { status, data } = await inventoryRequest("POST", "/sell/marketing/v1/item_promotion", body, MARKET);
   return status < 300 ? { ok: true } : { ok: false, error: errorOf(data, status) };
 }
+
+export async function createCodedCoupon(body: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
+  const { status, data } = await inventoryRequest("POST", "/sell/marketing/v1/item_promotion", body, MARKET);
+  return status < 300 ? { ok: true } : { ok: false, error: errorOf(data, status) };
+}

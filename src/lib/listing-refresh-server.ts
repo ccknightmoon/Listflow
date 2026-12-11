@@ -24,6 +24,8 @@ import { markSynced } from "@/lib/ebay-item-import";
 import { buildItemForDraft, keepCustomSpecifics, tradingItemCall, type DraftRow } from "@/lib/trading-publish";
 import { describeTradingErrors, isBestOfferError, isCategoryError, isPackageError, type TradingResult } from "@/lib/trading-listing";
 import { getSafeFallbackCategory } from "@/lib/ebay-inventory";
+import { fetchAspectDefs } from "@/lib/ebay-aspects";
+import { effectiveMode, isSizeAspect, mapSizeForDef } from "@/lib/size-mapping";
 import { chooseCategory } from "@/lib/ebay-category";
 import { refillForCategory } from "@/lib/listing-enrich";
 import { classifyGarment, categoryFits, measurementKeysFor } from "@/lib/garment";
@@ -38,7 +40,7 @@ import { createTtlDedupeCache } from "@/lib/ttl-cache";
 import { invalidateListingsAround } from "@/lib/ebay-listings";
 import type { EbayConnectionContext } from "@/lib/ebay-request-context";
 import {
-  OFF_BY_DEFAULT, REFRESH_READ_PROMPT, checkChanges, composeDraft, draftPatch, fillMeasurements, isEbayRateLimit, isImported,
+  OFF_BY_DEFAULT, REFRESH_READ_PROMPT, REFRESH_TAG_PROMPT, checkChanges, fixNeeds, parseTagRead, composeDraft, draftPatch, fillMeasurements, isEbayRateLimit, isImported,
   looksPrinted, measurementText, nothingToSend, packageText, parsePrintRead, refreshListing, refreshReadImages, reviseFields,
   sameHtml, specificsDiff, type ChangeKey, type PlanChange, type PrintRead, type RefreshChanges, type RefreshPlan,
 } from "@/lib/listing-refresh";
@@ -67,22 +69,23 @@ async function readLive(draft: Row): Promise<{ live: LiveItem } | { error: strin
 // ------------------------------------------------------------------ AI read --
 
 /** One cheap vision call: the print (title/summary) and, when missing, tape measurements. */
-export async function refreshRead(ctx: Pick<RefreshCtx, "userId" | "apiKey">, photos: string[], want: { print: boolean; measurements: boolean }): Promise<{ raw: Record<string, unknown> | null; used: boolean; note?: string }> {
-  if (!want.print && !want.measurements) return { raw: null, used: false };
-  if (!ctx.apiKey) return { raw: null, used: false, note: "AI isn't set up, so the print wasn't re-read." };
-  const imgs = refreshReadImages(photos, want.measurements);
+export async function refreshRead(ctx: Pick<RefreshCtx, "userId" | "apiKey">, photos: string[], want: { print: boolean; measurements: boolean; tag?: boolean }): Promise<{ raw: Record<string, unknown> | null; used: boolean; note?: string }> {
+  if (!want.print && !want.measurements && !want.tag) return { raw: null, used: false };
+  if (!ctx.apiKey) return { raw: null, used: false, note: "AI isn't set up, so the photos weren't re-read." };
+  // The tag is usually a close-up near the end: read the later photos sharper too.
+  const imgs = refreshReadImages(photos, want.measurements || !!want.tag);
   if (!imgs.length) return { raw: null, used: false };
   const usage = await checkAndConsumeAiUsage(ctx.userId, 1);
   if (!usage.allowed) return { raw: null, used: false, note: usage.message };
   try {
     const resolved = await resolveImagesForOpenAI(imgs, ctx.userId);
     const content = [
-      { type: "text", text: REFRESH_READ_PROMPT },
+      { type: "text", text: want.tag ? REFRESH_READ_PROMPT + REFRESH_TAG_PROMPT : REFRESH_READ_PROMPT },
       ...resolved.filter((i) => i.url).flatMap((i, n) => [{ type: "text", text: `Photo ${n}:` }, { type: "image_url", image_url: { url: i.url, detail: i.detail } }]),
     ];
     const res = (await openAIPost(ctx.apiKey, {
       model: visionModel(),
-      max_tokens: 600,
+      max_tokens: 700,
       response_format: { type: "json_object" },
       messages: [{ role: "user", content }],
     })) as { choices?: { message?: { content?: string } }[] };
@@ -128,11 +131,29 @@ export async function planRefresh(ctx: RefreshCtx, draft: Row): Promise<RefreshP
   const photos = (Array.isArray(draft.photo_urls) ? draft.photo_urls : []) as string[];
 
   // 1. Photo read (print + missing measurements).
-  const read = await refreshRead(ctx, photos, { print: looksPrinted(draft), measurements: allowed.size > 0 && measNow.length === 0 });
+  const needs = fixNeeds(draft);
+  const read = await refreshRead(ctx, photos, { print: looksPrinted(draft), measurements: allowed.size > 0 && measNow.length === 0, tag: needs.brand || needs.size });
   if (read.used) aiUsed++;
   if (read.note) notes.push(read.note);
   const print: PrintRead | null = read.raw ? parsePrintRead(read.raw) : null;
   const tape = read.raw ? readTapeMeasurements(read.raw, allowed) : null;
+
+  // 1b. Brand / size from the tag (only what's missing; a size must fit eBay's list).
+  const tagRead = read.raw ? parseTagRead(read.raw) : {};
+  let brandSize: RefreshChanges["brandSize"];
+  {
+    const bs: { brand?: string; size?: string } = {};
+    if (needs.brand && tagRead.brand) bs.brand = tagRead.brand;
+    if (needs.size && tagRead.size) {
+      const defs = await fetchAspectDefs(categoryIdFor(draft, live)).catch(() => []);
+      const def = defs.find((d) => isSizeAspect(d.name));
+      const strict = !!def && effectiveMode(def) === "SELECTION_ONLY";
+      if (!strict || mapSizeForDef(tagRead.size, def!, { brand: bs.brand ?? (draft.brand as string | null) })) bs.size = tagRead.size;
+      else notes.push(`The tag says size “${tagRead.size}”, which doesn't match eBay's size list for this category, so size was left for you to pick.`);
+    }
+    if (bs.brand || bs.size) brandSize = bs;
+    else if ((needs.brand || needs.size) && read.used) notes.push(`No readable ${needs.brand && needs.size ? "brand or size" : needs.brand ? "brand" : "size"} tag in the photos. Add a tag photo, or set it in the editor (Unbranded is fine when there's no brand).`);
+  }
 
   // 2. Title + description text (current rules).
   const text = refreshListing(draft, print);
@@ -199,6 +220,7 @@ export async function planRefresh(ctx: RefreshCtx, draft: Row): Promise<RefreshP
   // 9. Build what eBay would get with every default-ticked change.
   const proposal: RefreshChanges = {
     title: text.title,
+    ...(brandSize ? { brandSize } : {}),
     description: text.description,
     specifics,
     ...(measAfter.length > measNow.length ? { measurements: measAfter } : {}),
@@ -216,6 +238,13 @@ export async function planRefresh(ctx: RefreshCtx, draft: Row): Promise<RefreshP
   const add = (c: Omit<PlanChange, "defaultOn">) => changes.push({ ...c, defaultOn: !OFF_BY_DEFAULT.has(c.key) });
 
   if (built.item.title !== live.title) add({ key: "title", label: "Title", short: "title", before: live.title, after: built.item.title });
+  if (brandSize) {
+    const parts: string[] = [];
+    if (brandSize.brand) parts.push(`Brand: ${brandSize.brand}`);
+    if (brandSize.size) parts.push(`Size: ${built.item.aspects?.["Size"]?.[0] ?? brandSize.size}${built.item.aspects?.["Size"]?.[0] && built.item.aspects["Size"][0] !== brandSize.size ? ` (tag says ${brandSize.size})` : ""}`);
+    const before = [brandSize.brand ? `Brand: ${(draft.brand as string) || "blank"}` : "", brandSize.size ? `Size: ${(draft.size as string) || "blank"}` : ""].filter(Boolean).join(" · ");
+    add({ key: "brandSize", label: "Brand & size (read from the tag)", short: brandSize.brand && brandSize.size ? "brand + size" : brandSize.brand ? "brand" : "size", before, after: parts.join(" · "), note: "Buyers filter by brand and size, so this helps the item show up. Check it against the tag photo." });
+  }
   if (!sameHtml(built.item.descriptionHtml, live.descriptionHtml)) add({
     key: "description", label: "Description", short: "description", before: "Current eBay description",
     after: isImported({ imported_from_ebay_at: (draft.imported_from_ebay_at as string | null) ?? null }) ? "Your eBay description, with the store intro on top (added once)" : "Concise: store intro on top, one factual summary, no repeated title, no SKU",
