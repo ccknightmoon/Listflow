@@ -1,6 +1,7 @@
 import type { Condition } from "@/lib/pricing";
 import { assessConfidence } from "@/lib/confidence";
 import { titleIssues } from "@/lib/seo-title";
+import { fitsLikeLine } from "@/lib/fits-like";
 
 // Shape of a single item's AI vision analysis, as returned by
 // /api/analyze-item and /api/analyze-batch (see src/lib/vision-prompt.ts for
@@ -84,6 +85,12 @@ export function storedSpecificsFrom(r: Pick<AiResult, "categoryId" | "categoryPa
 }
 
 export function formatMeasurements(r: AiResult): string {
+  const line = formatMeasurementsOnly(r);
+  const fits = line ? fitsLikeLine(r) : null;
+  return fits ? `${line} ${fits}` : line;
+}
+
+function formatMeasurementsOnly(r: AiResult): string {
   if (r.measurementLines && r.measurementLines.length) return `Measurements: ${r.measurementLines.join(", ")}.`;
   const parts: string[] = [];
   if (r.pitToPit) parts.push(`Pit to pit: ${r.pitToPit}`);

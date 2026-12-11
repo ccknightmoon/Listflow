@@ -5,6 +5,7 @@ import { getServiceClient } from "@/lib/supabase-service";
 import { approveItems, skipItems } from "@/lib/approvals-server";
 import { executeApproved } from "@/lib/approvals-exec";
 import { invalidateListingsAround } from "@/lib/ebay-listings";
+import { kickWorkerAfterResponse } from "@/lib/jobs/server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -31,5 +32,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   invalidateListingsAround(userId);
   const r = await approveItems(db, userId, id, ids, connection, executeApproved);
   if (r.error) return NextResponse.json({ error: r.error }, { status: 409 });
+  // "List drafts" approvals hand work to the background queue: start it now.
+  if (r.done.length) kickWorkerAfterResponse(req.nextUrl.origin);
   return NextResponse.json({ ok: true, done: r.done.length, failed: r.failed.length, stale: r.stale.length, reason: r.reason ?? null, failures: r.failed.slice(0, 10) });
 }

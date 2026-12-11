@@ -8,6 +8,7 @@ import { goBack } from "@/lib/back-nav";
 import { apiFetch } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
 import type { OpenReturn } from "@/lib/ebay-returns";
+import type { ReturnLesson } from "@/lib/return-lessons";
 
 const ACTION_LABEL: Record<string, string> = {
   SELLER_APPROVE_REQUEST: "Accept or answer the return request",
@@ -32,6 +33,7 @@ export default function ReturnsPage() {
   const [rows, setRows] = useState<OpenReturn[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [lessons, setLessons] = useState<{ total: number; rows: ReturnLesson[] } | null>(null);
 
   async function load(initial = false) {
     if (!initial) {
@@ -48,7 +50,13 @@ export default function ReturnsPage() {
       setLoading(false);
     }
   }
-  useEffect(() => { void load(true); }, []);
+  useEffect(() => {
+    void load(true);
+    // Returns lessons (advisor #9): the last 12 months, read-only.
+    apiFetch<{ returns?: OpenReturn[]; lessons?: ReturnLesson[]; error?: string }>("/api/ebay/returns?history=1")
+      .then((d) => { if (!d.error) setLessons({ total: d.returns?.length ?? 0, rows: d.lessons ?? [] }); })
+      .catch(() => {});
+  }, []);
 
   const waiting = (rows ?? []).filter((r) => r.sellerAction);
   return (
@@ -90,6 +98,21 @@ export default function ReturnsPage() {
           <RotateCcw className="w-8 h-8 mx-auto mb-3 text-[var(--text-tertiary)]" />
           <p className="text-sm font-medium">No open returns</p>
         </div>
+      )}
+
+      {lessons && lessons.total > 0 && (
+        <section className="card p-3 mb-3" data-testid="return-lessons">
+          <p className="text-sm font-semibold">What returns are telling you</p>
+          <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>{lessons.total} return{lessons.total === 1 ? "" : "s"} in the last 12 months, grouped by reason.</p>
+          <div className="flex flex-col gap-2">
+            {lessons.rows.map((l) => (
+              <div key={l.kind}>
+                <p className="text-sm font-medium">{l.label} · {l.count}{l.refunds > 0 ? ` · ${formatMoney(l.refunds)} refunded` : ""}</p>
+                <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{l.fix}</p>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       <div className="flex flex-col gap-2 lg:grid lg:grid-cols-2 lg:gap-3">
