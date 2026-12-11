@@ -92,6 +92,24 @@ export async function addAds(campaignId: string, listingIds: string[], adRate: n
   return { added: responses.filter((r) => (r.statusCode ?? 0) < 300).length };
 }
 
+/** Takes listings out of the ad campaign (Undo for Promoted listings). Ids eBay says aren't in it count as removed. */
+export async function removeAds(campaignId: string, listingIds: string[]): Promise<{ removed: string[]; failed: Array<{ listingId: string; error: string }>; error?: string }> {
+  if (!/^[\w-]{1,64}$/.test(campaignId)) return { removed: [], failed: [], error: "bad campaign id" };
+  const ids = listingIds.filter((x) => /^\d{9,19}$/.test(x)).slice(0, 500);
+  if (!ids.length) return { removed: [], failed: [] };
+  const { status, data } = await inventoryRequest("POST", `/sell/marketing/v1/ad_campaign/${campaignId}/bulk_delete_ads_by_listing_id`, { requests: ids.map((listingId) => ({ listingId })) }, MARKET);
+  if (status >= 300 && status !== 207) return { removed: [], failed: [], error: errorOf(data, status) };
+  const removed: string[] = [];
+  const failed: Array<{ listingId: string; error: string }> = [];
+  for (const r of (data as { responses?: Array<{ listingId?: string; statusCode?: number; errors?: Array<{ message?: string; errorId?: number }> }> }).responses ?? []) {
+    const id = String(r.listingId ?? "");
+    const msg = r.errors?.[0]?.message ?? "";
+    if ((r.statusCode ?? 0) < 300 || /not found|does not exist|no ad/i.test(msg)) removed.push(id);
+    else failed.push({ listingId: id, error: msg || `eBay error ${r.statusCode}` });
+  }
+  return { removed, failed };
+}
+
 // ---- Volume pricing (review item 21) --------------------------------------
 // eBay's own "Buy 2, save X%" multi-buy discount, store-wide
 // (item_promotion, VOLUME_DISCOUNT, INVENTORY_ANY). Replaces messaging past

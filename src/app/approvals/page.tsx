@@ -29,7 +29,7 @@ const IRREVERSIBLE: Partial<Record<ProposalKind, string>> = {
   watcher_offers: "Offers go to buyers right away. This can't be undone.",
   buyer_feedback: "Feedback can't be changed once it's left. This can't be undone.",
   smart_relist: "The old listings end; the new ones get new item numbers. This can't be undone.",
-  last_chance: "The fixed-price listings end and become 7-day auctions with new item numbers. Once someone bids, an auction can't be ended early without cancelling bids. This can't be undone.",
+  last_chance: "The fixed-price listings end and become 7-day auctions with new item numbers. Until someone bids, you can turn one back to fixed price (Undo under What Listflow did). After a bid, it can't be undone.",
   list_drafts: "These go live on eBay. eBay checks each one first; anything it refuses stays in Drafts.",
 };
 
@@ -97,7 +97,8 @@ export default function ApprovalsPage() {
         if (r.stale) parts.push(`${r.stale} changed on eBay since, left alone`);
         if (r.failed) parts.push(`${r.failed} didn't go through`);
         const text = parts.join(" · ") + (r.reason ? `. ${r.reason}` : "");
-        if (p.kind === "price_drops" && (r.done ?? 0) > 0) setUndoBar({ id: p.id, text: `Lowered ${r.done} price${r.done === 1 ? "" : "s"}.${parts.length > 1 ? ` ${parts.slice(1).join(" · ")}.` : ""}` });
+        const verb: Partial<Record<ProposalKind, string>> = { price_drops: "Lowered", promoted: "Promoted", last_chance: "Started auctions for", list_drafts: "Listing" };
+        if (verb[p.kind] && (r.done ?? 0) > 0) setUndoBar({ id: p.id, text: `${verb[p.kind]} ${r.done} item${r.done === 1 ? "" : "s"}.${parts.length > 1 ? ` ${parts.slice(1).join(" · ")}.` : ""}` });
         else setToast(text);
         // Approved a different amount: offer to use it from now on (never changes Settings by itself).
         const next = (r.done ?? 0) > 0 ? fromNowOnOffer(p.kind, ed, { ladder: data?.settings?.ladder ?? null, offerPercent: data?.settings?.offerPercent ?? null }) : null;

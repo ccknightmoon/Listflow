@@ -8,13 +8,21 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-context";
 import { fetchAllOfListType, invalidateListings, isListTypeError, toListing } from "@/lib/ebay-listings";
 import { keepAutoAcceptShare, reviseListingPrice } from "@/lib/ebay-price";
+import { removeAds } from "@/lib/ebay-marketing";
+import { endItemByListingId, relistItemByListingId } from "@/lib/ebay-inventory";
+import { getLiveItem } from "@/lib/ebay-item";
+import { saveListingLink } from "@/lib/listing-link";
 import type { ProposalKind } from "@/lib/approvals";
-import { planUndoItems, undoCandidates, undoSummary, undoable, type UndoItemRow, type UndoSkip } from "@/lib/approvals-undo";
+import { auctionUndoSkip, planUndoItems, takeDownSkip, undoCandidates, undoSummary, undoable, type UndoItemRow, type UndoSkip } from "@/lib/approvals-undo";
 
 export interface UndoDeps {
   active: () => Promise<Array<{ listingId: string; price: number | null }> | null>;
   revise: (listingId: string, price: number, sku: string | null) => Promise<{ ok: boolean; error?: string }>;
   afterRaise?: (listingId: string, oldPrice: number, newPrice: number) => Promise<unknown>;
+  removeAds?: (campaignId: string, listingIds: string[]) => Promise<{ removed: string[]; failed: Array<{ listingId: string; error: string }>; error?: string }>;
+  getItem?: (id: string) => Promise<{ status: string; quantitySold: number; bidCount?: number } | null>;
+  endItem?: (id: string) => Promise<{ success: boolean; error?: string }>;
+  relist?: (id: string) => Promise<{ success: boolean; newItemId?: string; error?: string }>;
 }
 
 const realDeps: UndoDeps = {
@@ -25,7 +33,13 @@ const realDeps: UndoDeps = {
   },
   revise: (id, price, sku) => reviseListingPrice(id, price, sku),
   afterRaise: (id, oldP, newP) => keepAutoAcceptShare(id, oldP, newP),
+  removeAds: (c, ids) => removeAds(c, ids),
+  async getItem(id) { const r = await getLiveItem(id).catch(() => null); return !r || "error" in r ? null : r; },
+  endItem: (id) => endItemByListingId(id),
+  relist: (id) => relistItemByListingId(id),
 };
+// "Already ended" answers from EndItem mean it's off eBay: fine for a take-down.
+const goneAlready = (e?: string) => !e || /invalid item|already ended|cannot be ended|not found|does not exist/i.test(e);
 
 export interface UndoResult { error?: string; total: number; done: number; failed: number; skipped: Array<{ id: string; reason: UndoSkip }>; message: string }
 
@@ -43,8 +57,69 @@ export async function undoProposal(db: SupabaseClient, userId: string, proposalI
   let q = db.from("automation_proposal_items").select("id, ebay_listing_id, draft_id, title, action, exec_status, executed_at").eq("proposal_id", proposalId).eq("user_id", userId);
   if (itemIds !== "all") q = q.in("id", itemIds.slice(0, 500));
   const { data: rows } = await q.limit(2000);
-  const cands = undoCandidates((rows ?? []) as UndoItemRow[], now);
-  if (!cands.length) return fail("Nothing left to put back (already undone, or more than 7 days ago).");
+  const kind = p.kind as ProposalKind;
+  const cands = undoCandidates((rows ?? []) as UndoItemRow[], now, kind);
+  if (!cands.length) return fail("Nothing left to undo here (already undone, or more than 7 days ago).");
+  const at = new Date(now).toISOString();
+  const mark = (it: UndoItemRow, extra: Record<string, unknown>) => db.from("automation_proposal_items").update({ action: { ...it.action, ...extra } }).eq("id", it.id).eq("user_id", userId);
+
+  if (kind === "promoted") {
+    return ebayContext.run(connection, async () => {
+      const { data: st } = await db.from("app_settings").select("promoted_campaign_id").eq("user_id", userId).maybeSingle();
+      const camp = (st as { promoted_campaign_id?: string | null } | null)?.promoted_campaign_id;
+      if (!camp || !deps.removeAds) return fail("Couldn't find your Listflow ad campaign. Nothing changed.");
+      const r = await deps.removeAds(camp, cands.map((c) => String(c.ebay_listing_id)));
+      if (r.error) return fail(`eBay didn't take them out: ${r.error}. Nothing changed; try again.`);
+      const ok = new Set(r.removed);
+      for (const c of cands) if (ok.has(String(c.ebay_listing_id))) await mark(c, { undoneAt: at });
+      const failed = cands.length - cands.filter((c) => ok.has(String(c.ebay_listing_id))).length;
+      return { total: cands.length, done: cands.length - failed, failed, skipped: [], message: undoSummary(cands.length, cands.length - failed, [], failed, "Stopped promoting") };
+    });
+  }
+
+  if (kind === "last_chance" || kind === "list_drafts") {
+    return ebayContext.run(connection, async () => {
+      if (!deps.getItem || !deps.endItem) return fail("Not available right now.");
+      let done = 0, failed = 0;
+      const skipped: Array<{ id: string; reason: UndoSkip }> = [];
+      const ids = cands.map((c) => c.draft_id).filter((x): x is string => !!x);
+      const { data: drafts } = ids.length ? await db.from("drafts").select("id, ebay_listing_id").eq("user_id", userId).in("id", ids) : { data: [] };
+      const linkOf = new Map((drafts ?? []).map((d) => [String(d.id), (d.ebay_listing_id as string | null) ?? null]));
+      for (const it of cands) {
+        if (kind === "last_chance") {
+          const auction = String(it.action.auctionItemId);
+          const why = auctionUndoSkip(await deps.getItem(auction));
+          if (why) { skipped.push({ id: it.id, reason: why }); if (why === "sold_or_ended") await mark(it, { undoneAt: at, undoSkipped: why }); continue; }
+          const ended = await deps.endItem(auction);
+          if (!ended.success && !goneAlready(ended.error)) { failed++; await mark(it, { undoError: (ended.error ?? "eBay didn't end the auction.").slice(0, 300) }); continue; }
+          const back = deps.relist ? await deps.relist(String(it.action.oldListingId)) : { success: false, error: "relist unavailable" };
+          if (!back.success || !back.newItemId) {
+            failed++;
+            await mark(it, { undoneAt: at, undoError: `The auction ended, but putting the fixed-price listing back failed: relist it from Inventory → Ended. (${back.error ?? ""})`.slice(0, 300), settled: "undone" });
+            if (it.draft_id) await db.from("drafts").update({ ebay_listing_id: null, ebay_listed_at: null, suggested_price: Number(it.action.price) || null }).eq("id", it.draft_id).eq("user_id", userId).eq("ebay_listing_id", auction);
+            continue;
+          }
+          if (it.draft_id) {
+            await saveListingLink(db, userId, it.draft_id, back.newItemId).catch(() => null);
+            await db.from("drafts").update({ suggested_price: Number(it.action.price) || null }).eq("id", it.draft_id).eq("user_id", userId);
+          }
+          await mark(it, { undoneAt: at, settled: "undone", restoredItemId: back.newItemId });
+          done++;
+        } else {
+          const listing = it.draft_id ? linkOf.get(it.draft_id) ?? null : null;
+          const why = takeDownSkip(listing, listing ? await deps.getItem(listing) : null);
+          if (why) { skipped.push({ id: it.id, reason: why }); if (why === "sold_or_ended") await mark(it, { undoneAt: at, undoSkipped: why }); continue; }
+          const ended = await deps.endItem(listing!);
+          if (!ended.success && !goneAlready(ended.error)) { failed++; await mark(it, { undoError: (ended.error ?? "eBay didn't end the listing.").slice(0, 300) }); continue; }
+          await db.from("drafts").update({ ebay_listing_id: null, ebay_listed_at: null }).eq("id", it.draft_id!).eq("user_id", userId).eq("ebay_listing_id", listing!);
+          await mark(it, { undoneAt: at, takenDown: listing });
+          done++;
+        }
+      }
+      if (done) invalidateListings(userId);
+      return { total: cands.length, done, failed, skipped, message: undoSummary(cands.length, done, skipped, failed, kind === "last_chance" ? "Back to fixed price:" : "Took down") };
+    });
+  }
 
   return ebayContext.run(connection, async () => {
     const active = await deps.active();
@@ -60,7 +135,6 @@ export async function undoProposal(db: SupabaseClient, userId: string, proposalI
       for (const d of data ?? []) if (d.custom_sku) skus.set(String(d.id), String(d.custom_sku));
     }
     let done = 0, failed = 0;
-    const at = new Date(now).toISOString();
     for (const it of plan.restore) {
       const r = await deps.revise(String(it.ebay_listing_id), it.from, it.draft_id ? skus.get(it.draft_id) ?? null : null).catch((e: Error) => ({ ok: false, error: e.message }));
       if (r.ok) {

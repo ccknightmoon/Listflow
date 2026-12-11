@@ -33,12 +33,12 @@ export async function GET(req: Request) {
     const kind = r.kind as ProposalKind;
     if (!undoable(kind)) return { ...r, undoNote: UNDO_NOTES[kind] ?? null };
     const its = ((doneItems ?? []) as Array<UndoItemRow & { proposal_id: string }>).filter((i) => i.proposal_id === r.id);
-    const cands = undoCandidates(its, now);
+    const cands = undoCandidates(its, now, kind);
     const undone = its.filter((i) => i.action?.undoneAt && !i.action?.undoSkipped).length;
     const lastAt = its.map((i) => i.executed_at).filter((x): x is string => !!x).sort().pop() ?? null;
     return {
       ...r,
-      undo: cands.length ? { count: cands.length, daysLeft: undoDaysLeft(cands.map((c) => c.executed_at).filter((x): x is string => !!x).sort()[0] ?? lastAt, now), items: cands.map((c) => ({ id: c.id, title: c.title, from: Number(c.action.from), to: sentPrice(c.action) })) } : null,
+      undo: cands.length ? { count: cands.length, daysLeft: undoDaysLeft(cands.map((c) => c.executed_at).filter((x): x is string => !!x).sort()[0] ?? lastAt, now), items: cands.map((c) => ({ id: c.id, title: c.title, from: kind === "price_drops" ? Number(c.action.from) : null, to: kind === "price_drops" ? sentPrice(c.action) : null })) } : null,
       undone,
       undoneAt: undone ? its.map((i) => (typeof i.action?.undoneAt === "string" ? i.action.undoneAt : "")).filter(Boolean).sort().pop() : null,
     };

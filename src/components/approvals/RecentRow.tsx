@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Loader2, Undo2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { APPROVAL_LABELS, type ProposalKind } from "@/lib/approvals";
+import { UNDO_TEXT } from "@/lib/approvals-undo";
 
 export interface RecentRowData {
   id: string;
@@ -15,7 +16,7 @@ export interface RecentRowData {
   status: string;
   summary: { headline?: string } | null;
   created_at: string;
-  undo?: { count: number; daysLeft: number; items: Array<{ id: string; title: string; from: number; to: number | null }> } | null;
+  undo?: { count: number; daysLeft: number; items: Array<{ id: string; title: string; from: number | null; to: number | null }> } | null;
   undone?: number;
   undoneAt?: string | null;
   undoNote?: string | null;
@@ -34,6 +35,7 @@ export default function RecentRow({ r, onDone, openNow = false }: { r: RecentRow
   const [err, setErr] = useState<string | null>(null);
   const n = picked.size;
   const all = r.undo && n === r.undo.items.length;
+  const words = UNDO_TEXT[r.kind] ?? UNDO_TEXT.price_drops!;
 
   async function run() {
     if (!r.undo || !n) return;
@@ -56,7 +58,7 @@ export default function RecentRow({ r, onDone, openNow = false }: { r: RecentRow
       <div className="flex items-start gap-2">
         <p className="flex-1">
           {when(r.created_at)}: {r.summary?.headline ?? APPROVAL_LABELS[r.kind]?.title}{r.status === "auto_done" ? " (on its own)" : " (you approved)"}
-          {r.undone ? <span style={{ color: "var(--text-tertiary)" }}> · {r.undone} put back{r.undoneAt ? ` ${when(r.undoneAt)}` : ""}</span> : null}
+          {r.undone ? <span style={{ color: "var(--text-tertiary)" }}> · {r.undone} undone{r.undoneAt ? ` ${when(r.undoneAt)}` : ""}</span> : null}
         </p>
         {r.undo && !open && (
           <button type="button" className="underline shrink-0 min-h-[32px] flex items-center gap-1" data-testid="undo-open" onClick={() => setOpen(true)}>
@@ -67,19 +69,16 @@ export default function RecentRow({ r, onDone, openNow = false }: { r: RecentRow
       {!r.undo && r.undoNote && <p className="mt-0.5" style={{ color: "var(--text-tertiary)" }}>{r.undoNote}</p>}
       {r.undo && open && (
         <div className="mt-2 rounded-[12px] p-3" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} data-testid="undo-panel">
-          <p className="text-sm font-semibold">Put back {n} price{n === 1 ? "" : "s"}?</p>
-          <p className="mt-1" style={{ color: "var(--text-secondary)" }}>
-            Each goes back to its price from before {when(r.created_at)}. Items that sold, ended or you re-priced since are left alone.
-            People watching already got eBay&apos;s price-drop notice; that can&apos;t be taken back.
-          </p>
+          <p className="text-sm font-semibold">{words.title(n)}</p>
+          <p className="mt-1" style={{ color: "var(--text-secondary)" }}>{words.body}</p>
           <details className="mt-2">
             <summary className="cursor-pointer">Choose items ({n} of {r.undo.items.length})</summary>
             <ul className="mt-1 flex flex-col gap-1 max-h-60 overflow-auto">
               {r.undo.items.map((i) => (
                 <li key={i.id} className="flex items-center gap-2">
-                  <input type="checkbox" className="w-5 h-5" aria-label={`Put back ${i.title}`} checked={picked.has(i.id)} onChange={() => setPicked((s) => { const x = new Set(s); if (x.has(i.id)) x.delete(i.id); else x.add(i.id); return x; })} />
+                  <input type="checkbox" className="w-5 h-5" aria-label={`Undo ${i.title}`} checked={picked.has(i.id)} onChange={() => setPicked((s) => { const x = new Set(s); if (x.has(i.id)) x.delete(i.id); else x.add(i.id); return x; })} />
                   <span className="flex-1 truncate">{i.title}</span>
-                  <span className="shrink-0">{i.to != null ? `${money(i.to)} → ${money(i.from)}` : money(i.from)}</span>
+                  {i.from != null && <span className="shrink-0">{i.to != null ? `${money(i.to)} → ${money(i.from)}` : money(i.from)}</span>}
                 </li>
               ))}
             </ul>
@@ -87,9 +86,9 @@ export default function RecentRow({ r, onDone, openNow = false }: { r: RecentRow
           {err && <p className="mt-2" style={{ color: "var(--danger)" }}>{err}</p>}
           <div className="flex flex-wrap gap-2 mt-3">
             <button type="button" className="btn btn-primary text-sm min-h-[44px] px-4" disabled={busy || !n} onClick={() => void run()} data-testid="undo-confirm">
-              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />} Put prices back
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Undo2 className="w-4 h-4" />} {words.confirm}
             </button>
-            <button type="button" className="btn text-sm min-h-[44px] px-4" disabled={busy} onClick={() => setOpen(false)}>Keep new prices</button>
+            <button type="button" className="btn text-sm min-h-[44px] px-4" disabled={busy} onClick={() => setOpen(false)}>{words.keep}</button>
           </div>
         </div>
       )}

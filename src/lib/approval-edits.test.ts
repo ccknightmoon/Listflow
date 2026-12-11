@@ -182,6 +182,66 @@ describe("Undo", () => {
     const r = await undoProposal(dbx, "u", P, "all", {} as never, { active: async () => [], revise: vi.fn() }, NOW);
     expect(r.error).toMatch(/Already/);
   });
+  it("Promoted: takes the items out of the campaign", async () => {
+    const P = "11111111-1111-1111-1111-111111111113";
+    const exec = new Date(NOW - 3_600_000).toISOString();
+    const { db, tables } = memoryDb({
+      automation_proposals: [{ id: P, user_id: "u", kind: "promoted", status: "done" }],
+      automation_proposal_items: [{ id: "p1", proposal_id: P, user_id: "u", ebay_listing_id: "111111", draft_id: "d1", title: "Tee", exec_status: "done", executed_at: exec, action: { adRate: 3 } }],
+      app_settings: [{ user_id: "u", promoted_campaign_id: "C1" }],
+    });
+    const dbx = Object.assign(Object.create(Object.getPrototypeOf(db)), db, { rpc: async () => ({ data: true, error: null }) });
+    const removeAds = vi.fn(async () => ({ removed: ["111111"], failed: [] }));
+    const r = await undoProposal(dbx, "u", P, "all", {} as never, { active: async () => [], revise: vi.fn(), removeAds }, NOW);
+    expect(removeAds).toHaveBeenCalledWith("C1", ["111111"]);
+    expect(r.message).toBe("Stopped promoting 1 of 1.");
+    expect((tables.automation_proposal_items[0].action as Record<string, unknown>).undoneAt).toBeTruthy();
+  });
+  it("auctions: only with no bids; ends the auction and brings the fixed-price listing back", async () => {
+    const P = "11111111-1111-1111-1111-111111111114";
+    const exec = new Date(NOW - 3_600_000).toISOString();
+    const { db, tables } = memoryDb({
+      automation_proposals: [{ id: P, user_id: "u", kind: "last_chance", status: "done" }],
+      automation_proposal_items: [
+        { id: "a1", proposal_id: P, user_id: "u", ebay_listing_id: "100", draft_id: "d1", title: "No bids", exec_status: "done", executed_at: exec, action: { price: 30, auctionItemId: "200", oldListingId: "100" } },
+        { id: "a2", proposal_id: P, user_id: "u", ebay_listing_id: "101", draft_id: "d2", title: "Has a bid", exec_status: "done", executed_at: exec, action: { price: 20, auctionItemId: "201", oldListingId: "101" } },
+      ],
+      drafts: [{ id: "d1", user_id: "u", ebay_listing_id: "200" }, { id: "d2", user_id: "u", ebay_listing_id: "201" }],
+    });
+    const dbx = Object.assign(Object.create(Object.getPrototypeOf(db)), db, { rpc: async () => ({ data: true, error: null }) });
+    const getItem = vi.fn(async (id: string) => ({ status: "Active", quantitySold: 0, bidCount: id === "201" ? 1 : 0 }));
+    const endItem = vi.fn(async () => ({ success: true }));
+    const relist = vi.fn(async () => ({ success: true, newItemId: "300" }));
+    const r = await undoProposal(dbx, "u", P, "all", {} as never, { active: async () => [], revise: vi.fn(), getItem, endItem, relist }, NOW);
+    expect(endItem).toHaveBeenCalledTimes(1);
+    expect(endItem).toHaveBeenCalledWith("200");
+    expect(relist).toHaveBeenCalledWith("100");
+    expect(r.message).toBe("Back to fixed price: 1 of 2. 1 left alone: 1 already have a bid.");
+    expect(tables.drafts.find((d) => d.id === "d1")?.suggested_price).toBe(30);
+    expect((tables.automation_proposal_items.find((i) => i.id === "a2")!.action as Record<string, unknown>).undoneAt).toBeUndefined();
+  });
+  it("listed drafts: ends the listing and puts the item back in Drafts; sold ones are left", async () => {
+    const P = "11111111-1111-1111-1111-111111111115";
+    const exec = new Date(NOW - 3_600_000).toISOString();
+    const { db, tables } = memoryDb({
+      automation_proposals: [{ id: P, user_id: "u", kind: "list_drafts", status: "done" }],
+      automation_proposal_items: [
+        { id: "l1", proposal_id: P, user_id: "u", ebay_listing_id: null, draft_id: "d1", title: "Live", exec_status: "done", executed_at: exec, action: {} },
+        { id: "l2", proposal_id: P, user_id: "u", ebay_listing_id: null, draft_id: "d2", title: "Sold", exec_status: "done", executed_at: exec, action: {} },
+        { id: "l3", proposal_id: P, user_id: "u", ebay_listing_id: null, draft_id: "d3", title: "Not up yet", exec_status: "done", executed_at: exec, action: {} },
+      ],
+      drafts: [{ id: "d1", user_id: "u", ebay_listing_id: "500" }, { id: "d2", user_id: "u", ebay_listing_id: "501" }, { id: "d3", user_id: "u", ebay_listing_id: null }],
+    });
+    const dbx = Object.assign(Object.create(Object.getPrototypeOf(db)), db, { rpc: async () => ({ data: true, error: null }) });
+    const getItem = vi.fn(async (id: string) => ({ status: "Active", quantitySold: id === "501" ? 1 : 0 }));
+    const endItem = vi.fn(async () => ({ success: true }));
+    const r = await undoProposal(dbx, "u", P, "all", {} as never, { active: async () => [], revise: vi.fn(), getItem, endItem }, NOW);
+    expect(endItem).toHaveBeenCalledWith("500");
+    expect(endItem).toHaveBeenCalledTimes(1);
+    expect(tables.drafts.find((d) => d.id === "d1")?.ebay_listing_id).toBeNull();
+    expect(tables.drafts.find((d) => d.id === "d2")?.ebay_listing_id).toBe("501");
+    expect(r.message).toMatch(/^Took down 1 of 3\. 2 left alone/);
+  });
   it("offers and other one-way changes say so instead of offering Undo", () => {
     const route = readFileSync("src/app/api/automation/proposals/route.ts", "utf8");
     expect(route).toContain("undoNote");
