@@ -68,11 +68,22 @@ describe("enrichListing", () => {
     expect(r.itemSpecifics.Brand).toEqual(["Carhartt"]);
   });
 
-  it("flags required aspects nobody could fill (never invents them)", async () => {
+  it("no tag: Brand becomes Unbranded and Size comes from the tape, both said on the card (never a dead end)", async () => {
     ai.mockResolvedValue({ choices: [{ message: { content: "{}" } }] });
-    const r = await enrichListing("k", { ...CARHARTT, size: "", brand: "" });
-    expect(r.missingRequired).toEqual(["Brand", "Size"]);
-    expect(r.itemSpecifics.Brand).toBeUndefined();
+    const r = await enrichListing("k", { ...CARHARTT, size: "", brand: "", tagText: "" });
+    expect(r.missingRequired).toEqual([]);
+    expect(r.itemSpecifics.Brand).toEqual(["Unbranded"]);
+    expect(r.itemSpecifics.Size).toEqual(["XL"]);
+    expect(r.issues.some((i) => /No brand tag/.test(i))).toBe(true);
+    expect(r.issues.some((i) => /No size tag seen, so Size XL/.test(i))).toBe(true);
+  });
+
+  it("no tag and no measurements: Size stays for the seller to pick (with a note), Brand still Unbranded", async () => {
+    ai.mockResolvedValue({ choices: [{ message: { content: "{}" } }] });
+    const r = await enrichListing("k", { ...CARHARTT, size: "", brand: "", tagText: "", measurements: {} });
+    expect(r.missingRequired).toEqual(["Size"]);
+    expect(r.itemSpecifics.Brand).toEqual(["Unbranded"]);
+    expect(r.issues.some((i) => /pick the size on the card/.test(i))).toBe(true);
   });
 
   it("survives a failing text model", async () => {

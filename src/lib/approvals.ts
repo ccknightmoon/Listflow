@@ -160,3 +160,36 @@ export function stillMatches(action: { from?: number | null; to?: number | null 
   if (!fresh || action.to == null || action.from == null) return false;
   return cents(action.from) === cents(fresh.from) && cents(action.to) === cents(fresh.to);
 }
+
+// ---- Round 5: approvals that wait (Dec 11, 2026) ----
+
+export interface PrevPending { listingId: string | null; draftId: string | null; firstAskedAt: string | null; proposalCreatedAt: string }
+
+/** Keeps the day an item was FIRST asked about when a new plan replaces an unanswered one. Returns ISO time per new item (null = new today). */
+export function carryFirstAsked(prev: PrevPending[], next: Array<{ listingId: string | null; draftId: string | null }>): Array<string | null> {
+  const first = new Map<string, string>();
+  for (const p of prev) {
+    const at = p.firstAskedAt && Number.isFinite(Date.parse(p.firstAskedAt)) ? p.firstAskedAt : p.proposalCreatedAt;
+    for (const key of [p.listingId ? `l:${p.listingId}` : null, p.draftId ? `d:${p.draftId}` : null]) {
+      if (!key) continue;
+      const had = first.get(key);
+      if (!had || Date.parse(at) < Date.parse(had)) first.set(key, at);
+    }
+  }
+  return next.map((n) => (n.listingId && first.get(`l:${n.listingId}`)) || (n.draftId && first.get(`d:${n.draftId}`)) || null);
+}
+
+/** "Waiting 3 days" once an item has been asked about for a full day or more. */
+export function waitingLabel(firstAskedAt: unknown, now = Date.now()): string | null {
+  if (typeof firstAskedAt !== "string") return null;
+  const t = Date.parse(firstAskedAt);
+  if (!Number.isFinite(t)) return null;
+  const days = Math.floor((now - t) / 86_400_000);
+  return days >= 1 ? `Waiting ${days} day${days === 1 ? "" : "s"}` : null;
+}
+
+/** Drops small enough to go through without asking (the seller's own "small changes" setting). */
+export function smallDropIds(items: Array<{ id: string; from: number; to: number; limitedBy?: unknown }>, maxDollars: number): string[] {
+  if (!(maxDollars > 0)) return [];
+  return items.filter((i) => Number.isFinite(i.from) && Number.isFinite(i.to) && i.to > 0 && i.from < ALWAYS_ASK_OVER && i.from - i.to > 0 && i.from - i.to <= maxDollars + 1e-9).map((i) => i.id);
+}

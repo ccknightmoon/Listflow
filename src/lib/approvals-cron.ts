@@ -9,9 +9,16 @@ import { runAutoOffers } from "@/lib/auto-offers-server";
 import { runSmartRelist, smartRelistLive } from "@/lib/smart-relist-server";
 import { autoOffersLive } from "@/lib/auto-offers";
 import { ageDays, isSaleStep, type PlannedDrop } from "@/lib/aging";
-import { ALWAYS_ASK_OVER, dropBenefitLines, offerBenefitLines, promotedBenefitLines, relistBenefitLines, type ApprovalModes } from "@/lib/approvals";
-import { createProposal, dropTrackRecord, readApprovalModes, skippedRecently, type ProposalItemInput } from "@/lib/approvals-server";
+import { ALWAYS_ASK_OVER, smallDropIds, dropBenefitLines, offerBenefitLines, promotedBenefitLines, relistBenefitLines, type ApprovalModes } from "@/lib/approvals";
+import { approveItems, createProposal, dropTrackRecord, notifyProposal, readApprovalModes, skippedRecently, type ProposalItemInput } from "@/lib/approvals-server";
+import { executeApproved } from "@/lib/approvals-exec";
+import { parseSpeedSettings, type SpeedSettings } from "@/lib/speed-settings";
 import { proposeListDrafts, proposeCoverPhotos, proposeLastChance, returnUnsoldAuctions } from "@/lib/advisor-round4-server";
+
+async function readSpeed(db: SupabaseClient, userId: string): Promise<SpeedSettings> {
+  const { data } = await db.from("app_settings").select("speed_settings").eq("user_id", userId).maybeSingle();
+  return parseSpeedSettings((data as { speed_settings?: unknown } | null)?.speed_settings ?? null);
+}
 
 const money = (n: number) => `$${(Math.round(n * 100) / 100).toFixed(2)}`;
 
@@ -30,13 +37,30 @@ function dropItems(run: AgingRun, drops: PlannedDrop[], now: number): ProposalIt
   });
 }
 
-async function proposeDrops(db: SupabaseClient, userId: string, run: AgingRun, drops: PlannedDrop[], now: number) {
+async function proposeDrops(db: SupabaseClient, userId: string, run: AgingRun, drops: PlannedDrop[], now: number, opts: { notify?: boolean } = {}) {
   const skipped = await skippedRecently(db, userId, "price_drops", now);
   const items = dropItems(run, drops.filter((d) => !skipped.has(d.listingId)), now);
   const record = await dropTrackRecord(db, userId, now).catch(() => null);
   const lines = dropBenefitLines(items.map((i) => ({ from: Number(i.action.from), to: Number(i.action.to), ageDays: i.action.ageDays as number | null, watchCount: i.action.watchCount as number | null, sale: !!i.action.sale })), undefined, record);
   const give = items.reduce((a, i) => a + Number(i.action.from) - Number(i.action.to), 0);
-  return createProposal(db, userId, "price_drops", items, { headline: `Lower ${items.length} price${items.length === 1 ? "" : "s"} on items that haven't sold (${money(give)} off in total).`, lines, count: items.length }, now);
+  return createProposal(db, userId, "price_drops", items, { headline: `Lower ${items.length} price${items.length === 1 ? "" : "s"} on items that haven't sold (${money(give)} off in total).`, lines, count: items.length }, now, { notify: opts.notify });
+}
+
+/**
+ * Round 5 "small changes" lane (seller's own setting, off by default): drops
+ * of $N or less on items under $150 go through right away via the normal
+ * approve path; everything else stays waiting. Then one alert for what's left.
+ */
+async function runSmallDrops(db: SupabaseClient, userId: string, connection: EbayConnectionContext, proposalId: string, maxDollars: number): Promise<{ auto: number; left: number }> {
+  const { data } = await db.from("automation_proposal_items").select("id, action").eq("proposal_id", proposalId).eq("user_id", userId).eq("decision", "pending").limit(2000);
+  const rows = (data ?? []).map((r) => ({ id: String(r.id), from: Number((r.action as { from?: unknown }).from), to: Number((r.action as { to?: unknown }).to) }));
+  const ids = smallDropIds(rows, maxDollars);
+  let auto = 0;
+  if (ids.length) {
+    const r = await approveItems(db, userId, proposalId, ids, connection, executeApproved);
+    auto = r.done.length;
+  }
+  return { auto, left: rows.length - ids.length };
 }
 
 /** Morning part: price drops, Promoted listings, smart relist. */
@@ -64,7 +88,16 @@ export async function runMorningAutomations(db: SupabaseClient, userId: string, 
     if (dropsAsk || promoAsk) {
       const p = await runAging({ db, connection }, userId, { send: false, parts: { drops: false, promo: !promoAsk } });
       if (p.reason) out.agingPlan = p.reason;
-      if (dropsAsk && p.plan) out.dropsProposal = await proposeDrops(db, userId, p, p.plan.drops, now);
+      if (dropsAsk && p.plan) {
+        const small = (await readSpeed(db, userId)).smallDropAuto;
+        const id = await proposeDrops(db, userId, p, p.plan.drops, now, { notify: !(small > 0) });
+        out.dropsProposal = id;
+        if (id && small > 0) {
+          const r = await runSmallDrops(db, userId, connection, id, small).catch(() => ({ auto: 0, left: -1 }));
+          out.smallDrops = r;
+          if (r.left !== 0) await notifyProposal(db, userId, "price_drops", r.auto ? `Lowered ${r.auto} small price${r.auto === 1 ? "" : "s"} by itself; ${Math.max(r.left, 0) || "some"} bigger one${r.left === 1 ? "" : "s"} wait for your OK.` : "Price drops are waiting for your OK.", Math.max(r.left, 0));
+        }
+      }
       if (promoAsk && p.promoCandidates && p.promo?.enabled) {
         const skipped = await skippedRecently(db, userId, "promoted", now);
         const c = p.promoCandidates.filter((x) => !skipped.has(x.listingId)).slice(0, 200);

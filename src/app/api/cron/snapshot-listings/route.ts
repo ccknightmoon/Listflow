@@ -16,6 +16,7 @@ import { runMorningAutomations, runOffersAutomation } from "@/lib/approvals-cron
 import { endVacations, pausedAutomationUsers } from "@/lib/speed-settings-server";
 import { maybeSendWeekly } from "@/lib/weekly-summary-server";
 import { runDailyDigest } from "@/lib/daily-digest-server";
+import { maybePaceReminder } from "@/lib/listing-pace-server";
 import { runVolumeDiscountRequests } from "@/lib/volume-discount-server";
 import { runSelfCheck } from "@/lib/self-check";
 import { logAppEvent, purgeOldEvents } from "@/lib/app-events";
@@ -265,6 +266,8 @@ export async function GET(req: NextRequest) {
   // whose price dropped in the last day wait.
   const autoOffers: Array<{ userId: string; sent?: number; failed?: number; reason?: string }> = [];
   for (const row of rowsFor("offers")) {
+    // Round 5: one phone reminder after 3+ days with nothing listed (never blocks the offers part).
+    await maybePaceReminder(supabase, row.user_id).catch(() => null);
     if (!autoOffersLive()) { markDone(row.user_id, "offers"); continue; }
     if (pausedUsers.has(row.user_id)) { autoOffers.push({ userId: row.user_id, reason: "paused" }); markDone(row.user_id, "offers"); continue; }
     try {

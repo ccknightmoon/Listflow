@@ -7,6 +7,7 @@
 //     category's exact aspect names/values — facts only, blanks allowed,
 //  5. fit the title and flag required aspects that are still empty.
 // Runs inside an eBay request context (taxonomy calls use the seller's token).
+import { noTagFill } from "@/lib/no-tag";
 import { openAIPost } from "@/lib/openai-request";
 import { historyHintText, type HistoryLookup } from "@/lib/seller-history";
 import { textModel } from "@/lib/ai-models";
@@ -21,7 +22,7 @@ import { classifyGarment, consistencyIssues, dedupeAspects, defsForKind, measure
 import { fetchAspectDefs, defsForClient } from "@/lib/ebay-aspects";
 import {
   aspectsFromDraft, aspectsToAsk, composeTitle, fitTitle, measurementAspects, measurementLines, measurementsFrom,
-  mergeAspects, parseAiAspects, type AspectDef, type Aspects, type Measurement,
+  mergeAspects, missingRequiredAspects, parseAiAspects, type AspectDef, type Aspects, type Measurement,
 } from "@/lib/item-specifics";
 
 export interface EnrichedListing {
@@ -326,11 +327,16 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
   // Photo-read facts win over the text model's mapping. Every value is
   // validated against eBay's list for this category (server = source of truth).
   const merged0 = mergeAspects([ai, base], defs, only);
-  const merged = { ...merged0, aspects: dedupeAspects(merged0.aspects, defs.map((d) => d.name)) };
+  const deduped = dedupeAspects(merged0.aspects, defs.map((d) => d.name));
+  // Items with no tag: Brand "Unbranded" / Size from the tape (said on the card), never a dead end.
+  const tagEv = tagEvidence(v);
+  const noTag = noTagFill(deduped, defs, { brandFromTag: tagEv.brandFromTag, sizeFromTag: tagEv.sizeFromTag, kind, title: titleForCategory, itemType: facts.item_type, measurements: ms });
+  const merged = { ...merged0, aspects: noTag.aspects, missingRequired: missingRequiredAspects(noTag.aspects, defs) };
   const rejected = [...baseMerge.dropped, ...merged0.dropped]
     .filter((d) => defs.some((x) => x.name === d.name && x.mode === "SELECTION_ONLY"))
     .map((d) => `${d.name}: "${d.value}" isn't one of eBay's values — pick one from the list.`);
   const issues = [...measurementFlagIssues(tape), ...consistencyIssues({ title: titleForCategory, kind, categoryPath: cat?.categoryPath ?? null, aspects: merged.aspects, measurementKeys: ms.map((m) => m.key) }), ...new Set(rejected)];
+  issues.push(...noTag.notes);
   if (cat?.needsReview) issues.unshift("Couldn't find an eBay category that clearly fits this item — please choose one.");
   // Possible reprint/bootleg (plan item 16): a warning to check before listing as original/vintage.
   if (str(v.reprintSigns)) issues.push(`Check it's not a reprint: ${str(v.reprintSigns).slice(0, 140)}`);

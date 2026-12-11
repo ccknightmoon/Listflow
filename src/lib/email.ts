@@ -22,6 +22,8 @@ export interface DigestCounts {
   offersCount: number;
   questionsCount: number;
   staleCount: number;
+  /** Round 5: plan items waiting for the seller's OK on the Approvals page. */
+  approvalsCount?: number;
 }
 
 function pluralize(n: number, singular: string, plural: string): string {
@@ -30,6 +32,10 @@ function pluralize(n: number, singular: string, plural: string): string {
 
 function buildDigestText(counts: DigestCounts, appUrl: string): string {
   const lines: string[] = [];
+  if ((counts.approvalsCount ?? 0) > 0) {
+    const n = counts.approvalsCount!;
+    lines.push(`- ${n} ${pluralize(n, "change", "changes")} waiting for your OK (open Approvals: ${appUrl}/approvals)`);
+  }
   if (counts.shipCount > 0) {
     lines.push(`- ${counts.shipCount} ${pluralize(counts.shipCount, "order", "orders")} to ship`);
   }
@@ -54,7 +60,7 @@ export async function sendDigestEmail(
   const resend = getClient();
   if (!resend) return { success: false, error: "RESEND_API_KEY is not configured." };
 
-  const total = args.shipCount + args.offersCount + args.questionsCount + args.staleCount;
+  const total = args.shipCount + args.offersCount + args.questionsCount + args.staleCount + (args.approvalsCount ?? 0);
   if (total === 0) return { success: true };
 
   try {

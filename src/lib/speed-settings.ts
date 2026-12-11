@@ -34,6 +34,10 @@ export interface SpeedSettings {
   lotUnder: number;
   /** eBay Store plan for the listing-fee guard; null = read it from eBay. */
   storePlan: StorePlan | null;
+  /** Round 5: price drops of this many dollars or less (never below the floor, never on $150+ items) go through without asking. 0 = ask for every drop (default). */
+  smallDropAuto: number;
+  /** Round 5: listing goal per week for the Home pace card (0 = off). */
+  listGoal: number;
 }
 
 export type CostTracking = "off" | "per_haul" | "per_item";
@@ -47,6 +51,10 @@ export interface ItemTemplate {
   /** Item specifics that are always the same for this type, e.g. Department: Men. Only fill empty ones. */
   specifics?: Record<string, string>;
 }
+
+export const SMALL_DROP_MAX = 10;
+export const LIST_GOAL_DEFAULT = 20;
+export const LIST_GOAL_MAX = 500;
 
 export const SPEED_DEFAULTS: SpeedSettings = {
   skuCardMode: "auto",
@@ -63,7 +71,23 @@ export const SPEED_DEFAULTS: SpeedSettings = {
   costTracking: "per_item",
   lotUnder: LOT_UNDER_DEFAULT,
   storePlan: null,
+  smallDropAuto: 0,
+  listGoal: LIST_GOAL_DEFAULT,
 };
+
+
+function parseSmallDrop(v: unknown): number {
+  const n = typeof v === "string" ? Number(v) : v;
+  if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(SMALL_DROP_MAX, Math.round(n * 100) / 100);
+}
+
+function parseListGoal(v: unknown): number {
+  if (v === undefined) return LIST_GOAL_DEFAULT;
+  const n = typeof v === "string" ? Number(v) : v;
+  if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(LIST_GOAL_MAX, Math.round(n));
+}
 
 /** Longest vacation Listflow will hold automations for. */
 export const VACATION_MAX_DAYS = 60;
@@ -120,6 +144,8 @@ export function parseSpeedSettings(raw: unknown): SpeedSettings {
     costTracking: o.costTracking === "off" || o.costTracking === "per_haul" ? o.costTracking : "per_item",
     lotUnder: o.lotUnder === undefined ? LOT_UNDER_DEFAULT : parseLotUnder(o.lotUnder),
     storePlan: isStorePlan(o.storePlan) ? o.storePlan : null,
+    smallDropAuto: parseSmallDrop(o.smallDropAuto),
+    listGoal: parseListGoal(o.listGoal),
   };
 }
 
@@ -183,6 +209,16 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
   if ("storePlan" in b) {
     if (b.storePlan !== null && !isStorePlan(b.storePlan)) return { error: "Pick your eBay Store plan." };
     values.storePlan = b.storePlan as StorePlan | null;
+  }
+  if ("smallDropAuto" in b) {
+    const n = typeof b.smallDropAuto === "number" ? b.smallDropAuto : Number(b.smallDropAuto);
+    if (!Number.isFinite(n) || n < 0 || n > SMALL_DROP_MAX) return { error: `Small drops: type a dollar amount from 0 to ${SMALL_DROP_MAX} (0 = always ask).` };
+    values.smallDropAuto = parseSmallDrop(n);
+  }
+  if ("listGoal" in b) {
+    const n = typeof b.listGoal === "number" ? b.listGoal : Number(b.listGoal);
+    if (!Number.isFinite(n) || n < 0 || n > LIST_GOAL_MAX) return { error: `Weekly goal: type a number from 0 to ${LIST_GOAL_MAX} (0 turns it off).` };
+    values.listGoal = Math.round(n);
   }
   if ("templates" in b) {
     if (!b.templates || typeof b.templates !== "object" || Array.isArray(b.templates)) return { error: "Templates must be a list of item type → template." };

@@ -3,45 +3,29 @@
 // Settings → "Sold!" alerts on this phone/computer (web push). Off until
 // tapped; the browser asks for permission. Needs VAPID keys on the server.
 import { useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api";
 import Switch from "@/components/Switch";
-
-function urlB64ToUint8Array(base64: string) {
-  const pad = "=".repeat((4 - (base64.length % 4)) % 4);
-  const raw = atob((base64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
-}
+import { deviceSubscribed, loadPushConfig, pushSupported, subscribeDevice, unsubscribeDevice, type PushConfig } from "@/lib/push-client";
 
 export default function SaleAlertsSettings() {
-  const [cfg, setCfg] = useState<{ configured: boolean; publicKey: string | null; available: boolean } | null>(null);
+  const [cfg, setCfg] = useState<PushConfig | null>(null);
   const [on, setOn] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const supported = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const supported = pushSupported();
 
   useEffect(() => {
-    apiFetch<{ configured: boolean; publicKey: string | null; available: boolean }>("/api/push").then(setCfg, () => setCfg(null));
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((s) => setOn(!!s)).catch(() => {});
-    }
+    loadPushConfig().then(setCfg, () => setCfg(null));
+    void deviceSubscribed().then(setOn);
   }, []);
 
   async function toggle(v: boolean) {
     setMsg(null);
     try {
-      const reg = await navigator.serviceWorker.ready;
       if (v) {
-        if (!cfg?.publicKey) throw new Error("Not set up on the server yet.");
-        if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications are blocked for Listflow in this browser.");
-        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(cfg.publicKey) });
-        await apiFetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subscription: sub.toJSON() }) });
+        await subscribeDevice(cfg);
         setOn(true);
-        setMsg("On for this device ✓ (arrives when the background sync sees the sale)");
+        setMsg("On for this device ✓ (sales and things waiting for your OK)");
       } else {
-        const sub = await reg.pushManager.getSubscription();
-        if (sub) {
-          await apiFetch("/api/push", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => null);
-          await sub.unsubscribe();
-        }
+        await unsubscribeDevice();
         setOn(false);
         setMsg("Off for this device");
       }
@@ -53,8 +37,8 @@ export default function SaleAlertsSettings() {
   return (
     <div className="card p-3 flex items-center gap-3" data-testid="sale-alerts">
       <div className="flex-1">
-        <p className="text-sm font-medium">&ldquo;Sold!&rdquo; alerts on this device</p>
-        <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>A phone notification when something sells, so you can ship the same day.</p>
+        <p className="text-sm font-medium">Phone alerts on this device</p>
+        <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>A notification when something sells, and when Listflow has changes waiting for your OK.</p>
         {cfg && !cfg.configured && <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>Not switched on for the app yet, so no notifications are sent.</p>}
         {cfg && cfg.configured && !cfg.available && <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>Not available yet.</p>}
         {!supported && <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>This browser can&apos;t show alerts. On iPhone, add Listflow to the Home Screen first.</p>}
