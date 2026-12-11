@@ -14,7 +14,7 @@ import { gzipSync } from "node:zlib";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const BACKUP_BUCKET = "backups";
-export const BACKUP_TABLES = ["drafts", "app_settings", "ebay_connections", "sale_costs", "active_listing_snapshots", "ai_usage_counters"] as const;
+export const BACKUP_TABLES = ["drafts", "app_settings", "ebay_connections", "sale_costs", "active_listing_snapshots", "ai_usage_counters", "business_expenses"] as const;
 const KEEP = 8;
 const MIN_GAP_MS = 6.5 * 86_400_000;
 const PAGE = 1000;

@@ -5,6 +5,7 @@ import { ebayContext } from "@/lib/ebay-request-context";
 import { fetchFinanceTransactions } from "@/lib/ebay-finances";
 import { buildTaxCsv, periodFor } from "@/lib/tax-export";
 import { loadSoldItems } from "@/lib/tax-inputs-server";
+import { loadTaxPack } from "@/lib/tax-pack-server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -27,10 +28,13 @@ export async function GET(req: Request) {
   if (!fin) return NextResponse.json({ error: "Couldn't read eBay Finances (reconnect eBay if this keeps happening)." }, { status: 502 });
 
   // Sold items + cost (Listflow items, eBay-app imports and feed-only sales).
-  const sold = await loadSoldItems(auth.supabase, auth.user.id, connection, period);
+  const [sold, pack] = await Promise.all([
+    loadSoldItems(auth.supabase, auth.user.id, connection, period),
+    loadTaxPack(auth.supabase, auth.user.id, period),
+  ]);
 
-  const { csv, summary } = buildTaxCsv({ period, ledger: fin.ledger, sold, truncated: fin.truncated });
-  if (sp.get("format") === "json") return NextResponse.json({ period: period.label, summary, truncated: fin.truncated });
+  const { csv, summary } = buildTaxCsv({ period, ledger: fin.ledger, sold, truncated: fin.truncated, expenses: pack.expenses, stock: pack.stock });
+  if (sp.get("format") === "json") return NextResponse.json({ period: period.label, summary, stockDay: pack.stock.day, rateGuess: pack.expenses.rateGuess, truncated: fin.truncated });
   return new Response(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

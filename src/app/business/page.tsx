@@ -12,6 +12,7 @@ import StoreProfitPanel from "@/components/business/StoreProfitPanel";
 import SourcingTipsPanel from "@/components/business/SourcingTipsPanel";
 import FunnelPanel from "@/components/business/FunnelPanel";
 import PromotedRoiPanel from "@/components/business/PromotedRoiPanel";
+import ExpensesLog from "@/components/business/ExpensesLog";
 
 // Business: the money side of reselling. Hauls + profit (Phase 1); aging
 // stock with views and the price-drop ladder preview (Phase 2).
@@ -59,7 +60,7 @@ export default function BusinessPage() {
       {tab === "week" && <WeeklyPanel />}
       {tab === "hauls" && <HaulsPanel />}
       {tab === "aging" && <div className="flex flex-col gap-6"><AgingPanel /><section><h2 className="text-sm font-semibold mb-2">Pricing coach</h2><PricingCoachPanel /></section></div>}
-      {tab === "profit" && <div className="flex flex-col gap-6"><StoreProfitPanel thisYear={thisYear} /><section><h2 className="text-sm font-semibold mb-2">Are ads paying?</h2><PromotedRoiPanel /></section><section><h2 className="text-sm font-semibold mb-2">Taxes</h2><TaxPanel thisYear={thisYear} /></section></div>}
+      {tab === "profit" && <div className="flex flex-col gap-6"><StoreProfitPanel thisYear={thisYear} /><section><h2 className="text-sm font-semibold mb-2">Are ads paying?</h2><PromotedRoiPanel /></section><section><h2 className="text-sm font-semibold mb-2">Taxes</h2><TaxPanel thisYear={thisYear} /></section><section><h2 className="text-sm font-semibold mb-2">Miles &amp; supplies</h2><ExpensesLog thisYear={thisYear} /></section></div>}
       {tab === "sourcing" && <div className="flex flex-col gap-6"><FunnelPanel /><section><h2 className="text-sm font-semibold mb-2">What to buy now</h2><SourcingTipsPanel /></section></div>}
     </main>
   );
