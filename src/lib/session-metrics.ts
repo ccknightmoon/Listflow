@@ -48,6 +48,9 @@ export interface SessionState {
   batchActiveMs: number;
   items: Record<number, ItemMetrics>;
   photos: number;
+  /** Grouping: spots the split self-check flagged, and moves/splits/merges Sel made on the group screen. */
+  groupFlags?: number;
+  groupFixes?: number;
 }
 
 export function newSession(now = Date.now(), id = randomId()): SessionState {
@@ -123,6 +126,9 @@ export interface SessionSummary {
   tapsPerItem: number | null;
   itemsCorrected: number;
   corrected: Partial<Record<ReviewField, number>>;
+  /** Grouping accuracy log: flagged spots and Sel's own group fixes. */
+  groupFlags?: number;
+  groupFixes?: number;
 }
 
 /** Pure: the numbers App health shows ("Last session: X s/item, Y taps/item"). */
@@ -145,6 +151,8 @@ export function summarizeSession(s: SessionState, now = Date.now()): SessionSumm
     tapsPerItem: n ? Math.round((s.taps / n) * 10) / 10 : null,
     itemsCorrected: done.filter((m) => (m.fields ?? []).length > 0).length,
     corrected,
+    ...(s.groupFlags ? { groupFlags: s.groupFlags } : {}),
+    ...(s.groupFixes ? { groupFixes: s.groupFixes } : {}),
   };
 }
 
@@ -179,6 +187,8 @@ export function parseSessionSummary(body: unknown): SessionSummary | null {
     tapsPerItem: items ? Math.round((taps / items) * 10) / 10 : null,
     itemsCorrected: Math.round(num(o.itemsCorrected, 2000) ?? 0),
     corrected,
+    ...(num(o.groupFlags, 2000) ? { groupFlags: Math.round(num(o.groupFlags, 2000)!) } : {}),
+    ...(num(o.groupFixes, 5000) ? { groupFixes: Math.round(num(o.groupFixes, 5000)!) } : {}),
   };
 }
 

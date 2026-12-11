@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { parseSpeedSettings, speedPatch } from "@/lib/speed-settings";
 import { recordCardPosition, type CardPosition } from "@/lib/sku-markers";
+import { recordGroupFeedback } from "@/lib/split-check";
 
 export const runtime = "nodejs";
 
@@ -9,6 +10,7 @@ export const runtime = "nodejs";
 //   GET                          -> { available, settings } (defaults when the column/row is missing)
 //   PATCH {skuCardMode, autoStart, floorPercent, autoListReady, defaultCosts}
 //   POST  {cardPosition: "first"|"last"} -> one more batch for the learned SKU-card habit
+//   POST  {groupFeedback: {kind, outcome: "fine"|"fixed"}} -> one answer on a flagged grouping spot
 async function readRaw(auth: { supabase: import("@supabase/supabase-js").SupabaseClient; user: { id: string } }) {
   const { data, error } = await auth.supabase.from("app_settings").select("speed_settings").eq("user_id", auth.user.id).maybeSingle();
   return { error, raw: (data as { speed_settings?: unknown } | null)?.speed_settings ?? null };
@@ -51,7 +53,15 @@ export async function PATCH(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
-  const b = (await req.json().catch(() => null)) as { cardPosition?: unknown } | null;
+  const b = (await req.json().catch(() => null)) as { cardPosition?: unknown; groupFeedback?: { kind?: unknown; outcome?: unknown } } | null;
+  if (b?.groupFeedback && typeof b.groupFeedback === "object") {
+    const { error: gErr, raw: gRaw } = await readRaw(auth as never);
+    if (gErr) return NextResponse.json({ ok: false });
+    const extra = gRaw && typeof gRaw === "object" && !Array.isArray(gRaw) ? (gRaw as Record<string, unknown>) : {};
+    const groupLearn = recordGroupFeedback(extra.groupLearn, b.groupFeedback.kind, b.groupFeedback.outcome);
+    const { error } = await auth.supabase.from("app_settings").upsert({ user_id: auth.user.id, speed_settings: { ...extra, ...parseSpeedSettings(gRaw), groupLearn } }, { onConflict: "user_id" });
+    return NextResponse.json({ ok: !error, groupLearn });
+  }
   const pos = b?.cardPosition;
   if (pos !== "first" && pos !== "last") return NextResponse.json({ error: "cardPosition must be first or last" }, { status: 400 });
   const { error: rErr, raw } = await readRaw(auth as never);

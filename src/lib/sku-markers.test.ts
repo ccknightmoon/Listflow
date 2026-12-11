@@ -29,11 +29,13 @@ describe("SKU card split (speed plan P1-1)", () => {
     expect(g.skuByGroupIndex).toEqual({ 0: "1001" });
     expect(isCleanSplit(g)).toBe(false);
   });
-  it("too many photos in one item = a missed card warning; repeated SKU isn't clean", () => {
+  it("too many photos in one item isn't started by itself (16 is fine now); repeated SKU isn't clean", () => {
     const total = MISSING_MARKER_PHOTOS + 3;
     const g = buildSkuGroups([m(total - 1, "7")], total, "last");
     expect(g.tooBig).toEqual([0]);
-    expect(skuSplitNotice(g, { position: "last", reason: "structure" })).toContain("SKU card may be missing");
+    expect(isCleanSplit(g)).toBe(false);
+    expect(skuSplitNotice(g, { position: "last", reason: "structure" })).not.toContain("missing");
+    expect(buildSkuGroups([m(16, "7")], 17, "last").tooBig).toEqual([]);
     expect(isCleanSplit(buildSkuGroups([m(2, "5"), m(5, "5")], 6, "last"))).toBe(false);
   });
   it("position: setting > structure > timing > learned habit > last", () => {
