@@ -21,6 +21,7 @@ export async function withBackoff<T>(fn: () => Promise<T>, attempts = 3, sleep =
       return await fn();
     } catch (e) {
       last = e;
+      if ((e as { outOfCredit?: boolean })?.outOfCredit) break; // only adding credit fixes it
       if (a < attempts) await sleep(retryDelayMs(a, e as { isRateLimit?: boolean; retryAfterMs?: number }));
     }
   }

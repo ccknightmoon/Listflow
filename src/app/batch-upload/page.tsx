@@ -25,6 +25,7 @@ import { retryDelayMs } from "@/lib/backoff";
 import { newTimings, recordItemServer, recordSpan, timed, type BatchTimings, type ItemServerTiming } from "@/lib/batch-timings";
 import BatchTimingsPanel, { type PublishSpan } from "@/components/BatchTimingsPanel";
 import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqueueGroup, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
+import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
 import { doneKeysOf, fromServerSnapshot, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
 import { closeSession, createSessionSync, fetchLatestSession, type SessionPayload } from "@/lib/batch-session-client";
 import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
@@ -635,6 +636,8 @@ export default function BatchUploadPage() {
   const serverBatchId = useRef<string | null>(null);
   const handoffOnHide = useRef<(() => void) | null>(null);
   const [serverHandoff, setServerHandoff] = useState<{ batchId: string; count: number } | null>(null);
+  // What the server did with each handed-off item (followed while the page is open).
+  const [handoffDone, setHandoffDone] = useState<Record<number, { draftId: string; title?: string }>>({});
   // Review & list Approve/Skip choices (kept in the batch snapshot too).
   const [queueDecisions, setQueueDecisions] = useState<Decisions>({});
   useEffect(() => { resultsRef.current = results; }, [results]);
@@ -647,6 +650,7 @@ export default function BatchUploadPage() {
     serverBatchId.current = null;
     handedOff.current = new Set();
     setServerHandoff(null);
+    setHandoffDone({});
     setMissingPhotosNote(null);
     const old = summarizeSession(sessionRef.current);
     if (old.items > 0) reportSession(old, true);
@@ -1397,7 +1401,7 @@ export default function BatchUploadPage() {
         if (preAnalyzed.current.has(key)) continue;
         const p = queueEarly(key, () => analyzeItem(g));
         // A failed early answer is dropped, so Analyze asks again.
-        void p.then((d) => { if (!d.results?.[0] || d.results[0].error) preAnalyzed.current.delete(key); }, () => preAnalyzed.current.delete(key));
+        void p.then((d) => { if (!d?.results?.[0] || d.results[0].error) preAnalyzed.current.delete(key); }, () => preAnalyzed.current.delete(key));
       }
     }, REVIEW_PREANALYZE_DELAY_MS);
     return () => window.clearTimeout(t);
@@ -2231,11 +2235,12 @@ export default function BatchUploadPage() {
       const start = Date.now();
       let data: { results?: AiResult[]; error?: string };
       try {
-        data = await apiFetch<{ results?: AiResult[]; error?: string }>("/api/analyze-batch", {
+        // A reply cut off (app sent to the background mid-answer) parses as null.
+        data = (await apiFetch<{ results?: AiResult[]; error?: string } | null>("/api/analyze-batch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ groups: [{ images }] }),
-        });
+        })) ?? { error: "No answer from the server. Tap Retry." };
       } catch (error) {
         data = { error: error instanceof Error ? error.message : "Analysis failed" };
       }
@@ -3736,6 +3741,47 @@ export default function BatchUploadPage() {
     if (why) setListErrors((prev) => ({ ...prev, [idx]: `Not auto-listed: ${why}` }));
   }
 
+  // Items the server took over (app went to the background): follow them
+  // while this page is open. Done = saved to Drafts (shown on the card);
+  // failed = the card gets the reason and a Retry that runs here again.
+  // Dec 11, 2026: these used to spin forever even after the server gave up.
+  useEffect(() => {
+    if (!serverHandoff) return;
+    let stop = false;
+    const tick = async () => {
+      if (document.visibilityState !== "visible") return;
+      const d = await fetchBatches(serverHandoff.batchId).catch(() => null);
+      if (stop || !d?.jobs) return;
+      const failed: Array<{ i: number; error: string }> = [];
+      const done: Record<number, { draftId: string; title?: string }> = {};
+      for (const j of d.jobs) {
+        if (j.kind !== "analyze" || !/^\d{4}$/.test(j.item_key)) continue;
+        const i = Number(j.item_key);
+        if (!handedOff.current.has(i)) continue;
+        if (j.status === "done" && j.draft_id) done[i] = { draftId: j.draft_id, ...(j.result?.title ? { title: j.result.title } : {}) };
+        else if (j.status === "dead" || j.status === "canceled") failed.push({ i, error: looksOutOfCredit(j.error) ? OUT_OF_CREDIT_MESSAGE : (j.error || "The server couldn't finish this item.") });
+      }
+      if (Object.keys(done).length) {
+        setHandoffDone((prev) => (Object.keys(done).every((k) => prev[Number(k)]?.draftId === done[Number(k)].draftId) ? prev : { ...prev, ...done }));
+      }
+      if (failed.length) {
+        for (const f of failed) handedOff.current.delete(f.i);
+        setResults((prev) => {
+          const next = [...prev];
+          for (const f of failed) next[f.i] = { itemType: "", brand: "", color: "", size: "", condition: "Good - minor flaws", flaws: "", suggestedTitle: "", error: f.error };
+          return next;
+        });
+        setServerHandoff((prev) => (prev && handedOff.current.size ? { ...prev, count: handedOff.current.size } : null));
+        if (failed.some((f) => f.error === OUT_OF_CREDIT_MESSAGE)) setError(OUT_OF_CREDIT_MESSAGE);
+      }
+    };
+    const t = window.setInterval(() => void tick(), 5000);
+    const onVis = () => { if (document.visibilityState === "visible") void tick(); };
+    document.addEventListener("visibilitychange", onVis);
+    void tick();
+    return () => { stop = true; window.clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+  }, [serverHandoff]);
+
   // Speed plan P2: server-side publishing status, polled while the page is open.
   const [serverPublish, setServerPublish] = useState<ServerPublishState | null>(null);
   useEffect(() => {
@@ -4870,7 +4916,11 @@ export default function BatchUploadPage() {
                       ))}
                     </div>
                   )}
-                  {handedOff.current.has(i) && serverHandoff ? (
+                  {handedOff.current.has(i) && handoffDone[i] ? (
+                    <div className="px-4 pb-4 text-sm text-[var(--text-secondary)]" data-testid="handed-off-done">
+                      Done on the server and saved to Drafts{handoffDone[i].title ? `: ${handoffDone[i].title}` : ""}. <Link href={`/drafts/${handoffDone[i].draftId}`} className="underline">Open it</Link>
+                    </div>
+                  ) : handedOff.current.has(i) && serverHandoff ? (
                     <div className="px-4 pb-4 text-sm text-[var(--text-secondary)]" data-testid="handed-off">
                       Finishing on the server (the app was in the background). <Link href={`/batches?batch=${serverHandoff.batchId}`} className="underline">See it in Batches</Link>
                     </div>
