@@ -9,6 +9,7 @@ import type { HistoryLookup } from "@/lib/seller-history";
 import { loadLearnedRules, loadTitleFixes } from "@/lib/learned-fixes-server";
 import { titleFixesPromptText } from "@/lib/learned-fixes";
 import { loadSellerHistory } from "@/lib/seller-history-server";
+import { loadSellingWordsPrompt } from "@/lib/selling-words-server";
 
 export const CONTEXT_TTL_MS = 60_000;
 const MAX_ENTRIES = 200;
@@ -22,7 +23,7 @@ export function loadAnalyzeContext(
   db: SupabaseClient,
   userId: string,
   now = Date.now(),
-  loaders: { rules: typeof loadLearnedRules; history: typeof loadSellerHistory; titleFixes?: typeof loadTitleFixes } = { rules: loadLearnedRules, history: loadSellerHistory, titleFixes: loadTitleFixes },
+  loaders: { rules: typeof loadLearnedRules; history: typeof loadSellerHistory; titleFixes?: typeof loadTitleFixes; sellingWords?: typeof loadSellingWordsPrompt } = { rules: loadLearnedRules, history: loadSellerHistory, titleFixes: loadTitleFixes, sellingWords: loadSellingWordsPrompt },
 ): Promise<AnalyzeContext> {
   const hit = cache.get(userId);
   if (hit && now - hit.at < CONTEXT_TTL_MS) return hit.value;
@@ -30,7 +31,8 @@ export function loadAnalyzeContext(
     loaders.rules(db as never, userId).catch(() => [] as Correction[]),
     loaders.history(db, userId).catch(() => null),
     (loaders.titleFixes ? loaders.titleFixes(db, userId) : Promise.resolve([])).catch(() => []),
-  ]).then(([rules, history, fixes]) => ({ rules, history, titleHints: titleFixesPromptText(fixes) }));
+    (loaders.sellingWords ? loaders.sellingWords(db, userId) : Promise.resolve("")).catch(() => ""),
+  ]).then(([rules, history, fixes, words]) => ({ rules, history, titleHints: titleFixesPromptText(fixes) + words }));
   if (cache.size >= MAX_ENTRIES) cache.delete(cache.keys().next().value as string);
   cache.set(userId, { at: now, value });
   return value;

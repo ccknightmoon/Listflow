@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, CalendarClock, Check, ChevronLeft, Loader2, Pencil, Send, X } from "lucide-react";
 import { formatScheduled, parseScheduleAt, scheduleQuickPicks, toLocalInputValue } from "@/lib/schedule-time";
+import { bestListTime, bestTimePick, bestTimeWhy, type BestTime } from "@/lib/best-list-time";
 import { Z } from "@/lib/z-layers";
 import { formatMoney } from "@/lib/format";
 import PriceFloorFields from "@/components/PriceFloorFields";
@@ -360,6 +361,22 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
   );
 }
 
+// Round 5 #8: best time to list from the seller's own sales (once per page load).
+let bestTimeCache: Promise<BestTime | null> | null = null;
+function useBestTime(): BestTime | null {
+  const [best, setBest] = useState<BestTime | null>(null);
+  useEffect(() => {
+    let live = true;
+    bestTimeCache ??= fetch("/api/sales/sold-times")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { soldAts?: string[] } | null) => (d?.soldAts ? bestListTime(d.soldAts) : null))
+      .catch(() => null);
+    bestTimeCache.then((b) => { if (live) setBest(b); });
+    return () => { live = false; };
+  }, []);
+  return best;
+}
+
 function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, onBack, onConfirm }: {
   count: number;
   pickedAt: Date | null;
@@ -371,7 +388,10 @@ function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, o
   onConfirm: (iso: string) => void;
 }) {
   const now = new Date();
-  const picks = scheduleQuickPicks(now);
+  const best = useBestTime();
+  const base = scheduleQuickPicks(now);
+  const bestPick = best ? bestTimePick(best, now) : null;
+  const picks = bestPick && !base.some((p) => p.at.getTime() === bestPick.at.getTime()) ? [bestPick, ...base] : base;
   const check = pickedAt ? parseScheduleAt(pickedAt.toISOString(), now.getTime()) : null;
   const max = new Date(now.getTime() + 21 * 86_400_000);
   return (
@@ -389,6 +409,7 @@ function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, o
           );
         })}
       </div>
+      {best && <p className="text-[11px] mt-2" style={{ color: "var(--text-secondary)" }} data-testid="best-time-why">{bestTimeWhy(best)}</p>}
       <label className="block text-xs mt-3" style={{ color: "var(--text-secondary)" }}>
         Or pick a time
         <input type="datetime-local" className="input w-full mt-1 min-h-[44px]" value={customTime}

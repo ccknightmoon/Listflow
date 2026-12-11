@@ -41,6 +41,7 @@ import type { Processor, ProcessorContext } from "./worker";
 import { processPrice, type PriceJobDeps } from "./price-job";
 import { createPriceBatcher, keepAutoAcceptShare, reviseListingFloor } from "@/lib/ebay-price";
 import { invalidateListings } from "@/lib/ebay-listings";
+import { loadSellingWordsPrompt } from "@/lib/selling-words-server";
 import { backstopDecision, BACKSTOP_RECHECK_MS, type SessionStatus } from "@/lib/batch-session";
 
 export interface DraftWriter {
@@ -411,7 +412,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     },
     learnedRules: (userId) => loadLearnedRules(db, userId),
     sellerHistory: (userId) => loadSellerHistory(db, userId),
-    titleHints: async (userId) => titleFixesPromptText(await loadTitleFixes(db, userId)),
+    titleHints: async (userId) => titleFixesPromptText(await loadTitleFixes(db, userId)) + (await loadSellingWordsPrompt(db, userId)),
     logTiming: (userId, step, ms, detail) => logStepTiming(db, userId, step, ms, detail, "server"),
     speedSettings: async (userId) => {
       const { data, error } = await db.from("app_settings").select("speed_settings").eq("user_id", userId).maybeSingle();
