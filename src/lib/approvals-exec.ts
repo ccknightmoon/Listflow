@@ -10,6 +10,7 @@ import type { Executor, ExecResult } from "@/lib/approvals-server";
 import { executeRound4 } from "@/lib/advisor-round4-server";
 
 const n = (v: unknown) => (typeof v === "number" ? v : Number(v));
+const opt = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 
 export const executeApproved: Executor = async (kind, items, { db, userId, connection, deadline }) => {
   // Advisor round 4: always-ask kinds have their own steps.
@@ -20,7 +21,7 @@ export const executeApproved: Executor = async (kind, items, { db, userId, conne
   const mapFailed = (f: Array<{ listingId: string; error: string }> | undefined) => { for (const x of f ?? []) { const id = byListing.get(x.listingId); if (id) out.failed.push({ id, error: x.error }); } };
 
   if (kind === "price_drops") {
-    const only = new Map(items.filter((i) => i.ebay_listing_id).map((i) => [String(i.ebay_listing_id), { from: n(i.action.from), to: n(i.action.to) }]));
+    const only = new Map(items.filter((i) => i.ebay_listing_id).map((i) => [String(i.ebay_listing_id), { from: n(i.action.from), to: n(i.action.to), send: opt(i.action.sendTo) }]));
     const r = await runAging({ db, logDb: db, connection }, userId, { send: true, parts: { drops: true, promo: false }, only, deadline });
     map(r.doneIds, out.done); mapFailed(r.failedIds); map(r.staleIds, out.stale);
     out.reason = r.reason;
@@ -33,7 +34,7 @@ export const executeApproved: Executor = async (kind, items, { db, userId, conne
     return out;
   }
   if (kind === "watcher_offers") {
-    const only = new Map(items.filter((i) => i.ebay_listing_id).map((i) => [String(i.ebay_listing_id), { price: n(i.action.price), offerPrice: n(i.action.offerPrice) }]));
+    const only = new Map(items.filter((i) => i.ebay_listing_id).map((i) => [String(i.ebay_listing_id), { price: n(i.action.price), offerPrice: n(i.action.offerPrice), sendPercent: opt(i.action.sendPercent) }]));
     const r = await runAutoOffers({ db, logDb: db, connection }, userId, { send: true, only, deadline });
     map(r.sentIds, out.done); mapFailed(r.failedIds); map(r.staleIds, out.stale);
     out.reason = r.reason;

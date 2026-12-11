@@ -15,6 +15,7 @@ import { DEFAULT_SCHEDULE, RECOMMENDED_HOURS, hourLabel, type AutomationPart, ty
 export { default as Switch } from "@/components/Switch";
 import { confirmAction } from "@/lib/confirm";
 import { AUTO_ACCEPT_RECOMMENDED_PCT } from "@/lib/offer-auto-accept";
+import LadderEditor from "@/components/approvals/LadderEditor";
 
 interface AgingS { enabled: boolean; mode: "price" | "sale" | "mixed"; steps: Array<{ days: number; percent: number }> }
 interface AutomationResponse {
@@ -200,6 +201,7 @@ export default function AutomationSettings() {
             <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "price"} onChange={() => void save({ aging: { mode: "price" } }, { ...data, aging: { ...data.aging!, mode: "price" } })} /> Lower the price quietly</label>
             <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "mixed"} onChange={() => void save({ aging: { mode: "mixed" } }, { ...data, aging: { ...data.aging!, mode: "mixed" } })} /> Both (Recommended): quiet drops until 90 days, then an eBay sale buyers see as a crossed-out &ldquo;was&rdquo; price (needs the extra eBay permission; otherwise quiet drops)</label>
             <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "sale"} onChange={() => void save({ aging: { mode: "sale" } }, { ...data, aging: { ...data.aging!, mode: "sale" } })} /> Run an eBay sale instead (buyers see the strikethrough “was” price; 14 days, then at least 30 days at full price before the next sale, so the “was” price is always real; needs the extra eBay permission)</label>
+            <LadderEditor steps={data.aging.steps} onSave={(steps) => save({ aging: { steps } }, { ...data, aging: { ...data.aging!, steps } })} />
             <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>See exactly what would change under Business → Aging stock.</p>
             {data.live && !(data.aging.mode === "price" ? data.live.drops : data.aging.mode === "sale" ? data.live.sales : data.live.drops || data.live.sales) && (
               <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{data.aging.mode === "price" ? "Price drops are" : "eBay sales are"} switched off for the whole app right now, so no prices change.</p>

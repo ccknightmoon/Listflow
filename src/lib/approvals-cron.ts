@@ -31,7 +31,7 @@ function dropItems(run: AgingRun, drops: PlannedDrop[], now: number): ProposalIt
     const sale = isSaleStep(mode, p.stepDays);
     return {
       listingId: p.listingId, draftId: p.draftId, title: p.title,
-      action: { from: p.from, to: p.to, stepDays: p.stepDays, percent: p.percent, sale, ageDays: age, watchCount: it?.watchCount ?? null, limitedBy: p.limitedBy },
+      action: { from: p.from, to: p.to, stepDays: p.stepDays, percent: p.percent, basePrice: p.basePrice, lowest: p.lowest ?? null, sale, ageDays: age, watchCount: it?.watchCount ?? null, limitedBy: p.limitedBy },
       reason: `${age ?? "?"} days without a sale: step ${p.stepDays} days, ${p.percent}% off${p.limitedBy ? ` (stopped at your ${p.limitedBy})` : ""}${sale ? ", as an eBay sale" : ""}.`,
     };
   });
@@ -151,6 +151,6 @@ export async function runOffersAutomation(db: SupabaseClient, userId: string, co
   if (!r.settings?.enabled || !r.plan) return { reason: r.reason ?? "Turned off in Settings." };
   const skipped = await skippedRecently(db, userId, "watcher_offers", now);
   const list = r.plan.send.filter((o) => !skipped.has(o.listingId));
-  const proposal = await createProposal(db, userId, "watcher_offers", list.map((o) => ({ listingId: o.listingId, draftId: o.draftId, title: o.title, action: { price: o.price, offerPrice: o.offerPrice, discountPercent: o.discountPercent }, reason: `${o.discountPercent}% off: ${money(o.price)} → ${money(o.offerPrice)}${o.limitedBy ? ` (stopped at your ${o.limitedBy})` : ""}.` })), { headline: `Send ${list.length} offer${list.length === 1 ? "" : "s"} to people watching your items.`, lines: offerBenefitLines(list.map((o) => ({ price: o.price, offerPrice: o.offerPrice }))), count: list.length }, now);
+  const proposal = await createProposal(db, userId, "watcher_offers", list.map((o) => ({ listingId: o.listingId, draftId: o.draftId, title: o.title, action: { price: o.price, offerPrice: o.offerPrice, discountPercent: o.discountPercent, minAllowed: o.minAllowed }, reason: `${o.discountPercent}% off: ${money(o.price)} → ${money(o.offerPrice)}${o.limitedBy ? ` (stopped at your ${o.limitedBy})` : ""}.` })), { headline: `Send ${list.length} offer${list.length === 1 ? "" : "s"} to people watching your items.`, lines: offerBenefitLines(list.map((o) => ({ price: o.price, offerPrice: o.offerPrice }))), count: list.length }, now);
   return { reason: r.reason, proposal };
 }

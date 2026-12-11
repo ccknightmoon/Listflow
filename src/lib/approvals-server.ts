@@ -10,6 +10,7 @@ import { parseSpeedSettings } from "@/lib/speed-settings";
 import { notify, loadAlertContext } from "@/lib/notify-server";
 import { approvalExpiryHours } from "@/lib/notifications";
 import { localClock } from "@/lib/automation-schedule";
+import { applyEdits, type ApproveEdits } from "@/lib/approval-edits";
 import { APPROVAL_LABELS, carryFirstAsked, expiresAt, parseApprovalModes, recentlySkipped, type ApprovalModes, type ProposalKind, type DropTrackRecord } from "@/lib/approvals";
 
 export interface ProposalItemInput {
@@ -168,7 +169,7 @@ export async function skipItems(db: SupabaseClient, userId: string, proposalId: 
 /** The kind-specific "do it" step, injected so tests can run without eBay. */
 export type Executor = (kind: ProposalKind, items: ClaimedItem[], ctx: { db: SupabaseClient; userId: string; connection: EbayConnectionContext; deadline: number }) => Promise<ExecResult>;
 
-export async function approveItems(db: SupabaseClient, userId: string, proposalId: string, itemIds: string[] | "all", connection: EbayConnectionContext, execute: Executor, now = Date.now()): Promise<ExecResult & { error?: string }> {
+export async function approveItems(db: SupabaseClient, userId: string, proposalId: string, itemIds: string[] | "all", connection: EbayConnectionContext, execute: Executor, now = Date.now(), edits: ApproveEdits = {}): Promise<ExecResult & { error?: string; unchanged?: number }> {
   const p = await loadOpenProposal(db, userId, proposalId, now);
   if (!p) return { done: [], failed: [], stale: [], error: "This request isn't there anymore." };
   if (p.status !== "open") return { done: [], failed: [], stale: [], error: "This request was already handled or replaced by a newer one." };
@@ -181,8 +182,36 @@ export async function approveItems(db: SupabaseClient, userId: string, proposalI
   if (parseSpeedSettings((ss as { speed_settings?: unknown } | null)?.speed_settings ?? null).automationsPaused) {
     return { done: [], failed: [], stale: [], error: "Automations are paused (Settings → Quick switches). Turn the pause off, then approve." };
   }
-  const claimed = await claimItems(db, userId, proposalId, itemIds);
+  const hasEdits = !!(edits.choice && edits.choice !== "planned") || !!(edits.prices && Object.keys(edits.prices).length) || edits.offerPercent != null;
+  if (hasEdits) {
+    // Check typed prices BEFORE anything is claimed, so a bad one changes nothing.
+    let q = db.from("automation_proposal_items").select("id, action").eq("user_id", userId).eq("proposal_id", proposalId).eq("decision", "pending");
+    if (itemIds !== "all") q = q.in("id", itemIds.slice(0, 500));
+    const { data: rows } = await q;
+    for (const r of (rows ?? []) as Array<{ id: string; action: Record<string, unknown> }>) {
+      const x = applyEdits(p.kind, String(r.id), r.action ?? {}, edits);
+      if ("error" in x) return { done: [], failed: [], stale: [], error: x.error };
+    }
+  }
+  let claimed = await claimItems(db, userId, proposalId, itemIds);
   if (!claimed.length) return { done: [], failed: [], stale: [], error: "Nothing left to approve here." };
+  let unchanged = 0;
+  if (hasEdits) {
+    const keep: ClaimedItem[] = [];
+    for (const c of claimed) {
+      const x = applyEdits(p.kind, c.id, c.action ?? {}, edits);
+      if ("skip" in x) {
+        unchanged++;
+        await db.from("automation_proposal_items").update({ decision: "skipped", exec_status: null, error: x.skip }).eq("id", c.id).eq("user_id", userId);
+        continue;
+      }
+      if ("error" in x) { keep.push(c); continue; } // checked above; can't happen
+      if (x.action !== c.action) await db.from("automation_proposal_items").update({ action: x.action }).eq("id", c.id).eq("user_id", userId);
+      keep.push({ ...c, action: x.action });
+    }
+    claimed = keep;
+    if (!claimed.length) { await closeIfDecided(db, userId, proposalId); return { done: [], failed: [], stale: [], unchanged }; }
+  }
   let r: ExecResult;
   try {
     r = await ebayContext.run(connection, () => execute(p.kind, claimed, { db, userId, connection, deadline: Date.now() + 45_000 }));
@@ -199,5 +228,5 @@ export async function approveItems(db: SupabaseClient, userId: string, proposalI
     await db.from("automation_proposal_items").update({ ...u, executed_at: at }).eq("id", c.id).eq("user_id", userId);
   }
   await closeIfDecided(db, userId, proposalId);
-  return r;
+  return { ...r, unchanged };
 }

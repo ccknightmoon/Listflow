@@ -11,7 +11,7 @@ import { fetchAllOfListType, isListTypeError, toListing } from "@/lib/ebay-listi
 import { fetchEligibleListingIds, sendOfferToInterestedBuyers } from "@/lib/watcher-offers";
 import { defaultFloorFor } from "@/lib/aging";
 import { readDefaultFloor } from "@/lib/aging-server";
-import { autoOffersLive, planAutoOffers, OFFER_AFTER_DROP_HOURS, settingsFromRow, type AutoOfferSettings, type OfferCandidate, type OfferPlan } from "@/lib/auto-offers";
+import { autoOffersLive, offerPriceFor, planAutoOffers, safeDiscount, OFFER_AFTER_DROP_HOURS, settingsFromRow, type AutoOfferSettings, type OfferCandidate, type OfferPlan } from "@/lib/auto-offers";
 import { isMissingRelation } from "@/lib/db-errors";
 
 export const AUTO_OFFER_MESSAGE = "Thanks for watching — here's a special price, just for you.";
@@ -65,7 +65,7 @@ const realEbay: NonNullable<AutoOfferDeps["ebay"]> = {
   send: (id, pct, msg) => sendOfferToInterestedBuyers(id, pct, msg),
 };
 
-export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: { send: boolean; settingsOverride?: Partial<AutoOfferSettings>; deadline?: number; only?: Map<string, { price: number; offerPrice: number }> }): Promise<AutoOfferRun> {
+export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: { send: boolean; settingsOverride?: Partial<AutoOfferSettings>; deadline?: number; only?: Map<string, { price: number; offerPrice: number; sendPercent?: number | null }> }): Promise<AutoOfferRun> {
   const live = autoOffersLive();
   const now = deps.now ?? Date.now();
   const ebay = deps.ebay ?? realEbay;
@@ -159,7 +159,15 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
       const c = (n: number) => Math.round(n * 100);
       const kept = plan.send.filter((o) => { const w = opts.only!.get(o.listingId); return !!w && c(w.price) === c(o.price) && c(w.offerPrice) === c(o.offerPrice); });
       for (const id of opts.only.keys()) if (!kept.some((o) => o.listingId === id)) staleIds.push(id);
-      plan.send = kept;
+      // A % the seller picked on the card: re-checked against today's floor/cost.
+      plan.send = [];
+      for (const o of kept) {
+        const pct = opts.only.get(o.listingId)?.sendPercent;
+        if (pct == null) { plan.send.push(o); continue; }
+        const d = safeDiscount(o.price, pct, o.minAllowed);
+        if (d == null) { staleIds.push(o.listingId); continue; }
+        plan.send.push({ ...o, discountPercent: d, offerPrice: offerPriceFor(o.price, d) });
+      }
     }
     const sentIds: string[] = [];
     const failedIds: Array<{ listingId: string; error: string }> = [];

@@ -15,17 +15,21 @@ import { APPROVAL_LABELS, allAuto, waitingLabel, type ApprovalModes, type Propos
 import AlertsPrompt from "@/components/AlertsPrompt";
 import ResultsReport from "@/components/approvals/ResultsReport";
 import { describeAction } from "@/lib/approvals-view";
+import { DropAmountEditor, OfferAmountEditor } from "@/components/approvals/AmountEditors";
+import RecentRow, { type RecentRowData } from "@/components/approvals/RecentRow";
+import { bigDrop, checkTypedPrice, dropEditable, fromNowOnOffer, readDropAction, type ApproveEdits } from "@/lib/approval-edits";
+import type { LadderStep } from "@/lib/aging";
+import { Z } from "@/lib/z-layers";
 
 interface Item { id: string; ebay_listing_id: string | null; title: string; action: Record<string, unknown>; reason: string | null; decision: string; exec_status: string | null; error: string | null }
 interface Proposal { id: string; kind: ProposalKind; summary: { headline?: string; lines?: string[]; count?: number; waitingSince?: string } | null; created_at: string; expires_at: string | null; items: Item[] }
-interface Recent { id: string; kind: ProposalKind; status: string; summary: { headline?: string } | null; created_at: string }
-interface Resp { available: boolean; waiting: number; modes?: ApprovalModes; open: Proposal[]; recent: Recent[] }
+interface Resp { available: boolean; waiting: number; modes?: ApprovalModes; settings?: { ladder: LadderStep[] | null; offerPercent: number | null }; open: Proposal[]; recent: RecentRowData[] }
 
 const IRREVERSIBLE: Partial<Record<ProposalKind, string>> = {
-  watcher_offers: "Offers go to buyers right away and can't be taken back.",
-  buyer_feedback: "Feedback can't be changed once it's left.",
-  smart_relist: "The old listings end; the new ones get new item numbers.",
-  last_chance: "The fixed-price listings end and become 7-day auctions with new item numbers. Once someone bids, an auction can't be ended early without cancelling bids.",
+  watcher_offers: "Offers go to buyers right away. This can't be undone.",
+  buyer_feedback: "Feedback can't be changed once it's left. This can't be undone.",
+  smart_relist: "The old listings end; the new ones get new item numbers. This can't be undone.",
+  last_chance: "The fixed-price listings end and become 7-day auctions with new item numbers. Once someone bids, an auction can't be ended early without cancelling bids. This can't be undone.",
   list_drafts: "These go live on eBay. eBay checks each one first; anything it refuses stays in Drafts.",
 };
 
@@ -41,6 +45,16 @@ export default function ApprovalsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [picked, setPicked] = useState<Record<string, Set<string>>>({});
   const [toast, setToast] = useState<string | null>(null);
+  const [edits, setEdits] = useState<Record<string, ApproveEdits>>({});
+  const [editing, setEditing] = useState<string | null>(null); // item id with its price box open
+  const [typedText, setTypedText] = useState("");
+  const [undoBar, setUndoBar] = useState<{ id: string; text: string } | null>(null);
+  const [openUndo, setOpenUndo] = useState<string | null>(null);
+  useEffect(() => {
+    if (!undoBar) return;
+    const t = setTimeout(() => setUndoBar(null), 10_000);
+    return () => clearTimeout(t);
+  }, [undoBar]);
 
   const load = useCallback(async () => {
     try { setData(await apiFetch<Resp>("/api/automation/proposals")); setFailed(false); }
@@ -58,22 +72,41 @@ export default function ApprovalsPage() {
     });
   }
 
+  function setTyped(p: Proposal, itemId: string, price: number | null) {
+    setEdits((e) => {
+      const cur = e[p.id] ?? {};
+      const prices = { ...(cur.prices ?? {}) };
+      if (price == null) delete prices[itemId]; else prices[itemId] = price;
+      return { ...e, [p.id]: { ...cur, prices } };
+    });
+  }
+
   async function act(p: Proposal, action: "approve" | "skip", ids: string[] | null) {
     const n = ids ? ids.length : p.items.filter((i) => i.decision === "pending").length;
+    const ed = action === "approve" ? edits[p.id] ?? {} : {};
     if (action === "approve" && IRREVERSIBLE[p.kind] && !(await confirmAction({ title: `Approve ${n} change${n === 1 ? "" : "s"}?`, message: IRREVERSIBLE[p.kind], confirmLabel: "Approve" }))) return;
     setBusy(p.id);
     try {
-      const r = await apiFetch<{ done?: number; failed?: number; stale?: number; skipped?: number; reason?: string | null }>(`/api/automation/proposals/${p.id}`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...(ids ? { itemIds: ids } : {}) }),
+      const r = await apiFetch<{ done?: number; failed?: number; stale?: number; skipped?: number; unchanged?: number; reason?: string | null }>(`/api/automation/proposals/${p.id}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...(ids ? { itemIds: ids } : {}), ...(action === "approve" ? { edits: ed } : {}) }),
       });
       if (action === "skip") setToast(`Skipped ${r.skipped ?? n}. Listflow won't suggest ${n === 1 ? "it" : "them"} again for 2 weeks.`);
       else {
         const parts = [`Done: ${r.done ?? 0}`];
+        if (r.unchanged) parts.push(`${r.unchanged} left as they were`);
         if (r.stale) parts.push(`${r.stale} changed on eBay since, left alone`);
         if (r.failed) parts.push(`${r.failed} didn't go through`);
-        setToast(parts.join(" · ") + (r.reason ? `. ${r.reason}` : ""));
+        const text = parts.join(" · ") + (r.reason ? `. ${r.reason}` : "");
+        if (p.kind === "price_drops" && (r.done ?? 0) > 0) setUndoBar({ id: p.id, text: `Lowered ${r.done} price${r.done === 1 ? "" : "s"}.${parts.length > 1 ? ` ${parts.slice(1).join(" · ")}.` : ""}` });
+        else setToast(text);
+        // Approved a different amount: offer to use it from now on (never changes Settings by itself).
+        const next = (r.done ?? 0) > 0 ? fromNowOnOffer(p.kind, ed, { ladder: data?.settings?.ladder ?? null, offerPercent: data?.settings?.offerPercent ?? null }) : null;
+        if (next && (await confirmAction({ title: next.label, message: "Changes what Listflow suggests next time (and what it does on its own, if you let it). You can change it any time in Settings → Automation.", confirmLabel: "Yes, from now on", cancelLabel: "Just this time" }))) {
+          await apiFetch("/api/settings/automation", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next.patch) }).then(() => setToast("Saved for next time ✓"), (e: Error) => setToast(e.message));
+        }
       }
       setPicked((s) => ({ ...s, [p.id]: new Set() }));
+      setEdits((e) => { const x = { ...e }; delete x[p.id]; return x; });
       await load();
     } catch (e) {
       setToast((e as Error).message);
@@ -130,6 +163,8 @@ export default function ApprovalsPage() {
                   {p.summary.lines.map((l) => <li key={l}>{l}</li>)}
                 </ul>
               )}
+              {pending.length > 0 && p.kind === "price_drops" && <DropAmountEditor items={pending} edits={edits[p.id] ?? {}} onChange={(e) => setEdits((x) => ({ ...x, [p.id]: e }))} />}
+              {pending.length > 0 && p.kind === "watcher_offers" && <OfferAmountEditor items={pending} edits={edits[p.id] ?? {}} onChange={(e) => setEdits((x) => ({ ...x, [p.id]: e }))} />}
               {pending.length > 0 && (
                 <div className="flex flex-wrap gap-2 mt-3">
                   <button type="button" className="btn btn-primary text-sm min-h-[44px] px-4" disabled={busy === p.id} onClick={() => void act(p, "approve", null)}>
@@ -157,6 +192,35 @@ export default function ApprovalsPage() {
                         <div className="flex-1 min-w-0">
                           <p className="font-medium truncate">{i.title}</p>
                           <p>{describeAction(p.kind, i.action)}</p>
+                          {isPending && p.kind === "price_drops" && (() => {
+                            const d = readDropAction(i.action);
+                            if (!dropEditable(d)) return null;
+                            const typed = edits[p.id]?.prices?.[i.id];
+                            if (editing !== i.id) {
+                              return (
+                                <p className="mt-0.5">
+                                  {typed != null && <span className="font-medium">Your price: ${typed.toFixed(2)} <span style={{ color: "var(--text-tertiary)" }}>(edited)</span> </span>}
+                                  <button type="button" className="underline min-h-[32px]" data-testid="edit-price" onClick={() => { setEditing(i.id); setTypedText(typed != null ? typed.toFixed(2) : d.to.toFixed(2)); }}>{typed != null ? "Change" : "Change price"}</button>
+                                  {typed != null && <button type="button" className="underline ml-2 min-h-[32px]" onClick={() => setTyped(p, i.id, null)}>Undo edit</button>}
+                                </p>
+                              );
+                            }
+                            const check = checkTypedPrice(d, typedText);
+                            return (
+                              <div className="mt-1 flex flex-wrap items-center gap-2" data-testid="price-box">
+                                <span>$</span>
+                                <input className="input py-1 w-24 text-base" inputMode="decimal" aria-label={`New price for ${i.title}`} value={typedText} onChange={(e) => setTypedText(e.target.value)} autoFocus />
+                                <button type="button" className="btn text-xs min-h-[36px] px-3" disabled={"error" in check} onClick={async () => {
+                                  if ("error" in check) return;
+                                  if (bigDrop(d.from, check.price) && !(await confirmAction({ title: "That's a big drop. Are you sure?", message: `$${d.from.toFixed(2)} → $${check.price.toFixed(2)} is more than 30% off today's price.`, confirmLabel: "Yes, use it" }))) return;
+                                  setTyped(p, i.id, Math.round(check.price * 100) === Math.round(d.to * 100) ? null : check.price);
+                                  setEditing(null);
+                                }}>Save</button>
+                                <button type="button" className="underline text-xs" onClick={() => setEditing(null)}>Cancel</button>
+                                <span className="w-full" style={{ color: "error" in check ? "var(--danger)" : "var(--text-tertiary)" }}>{"error" in check ? check.error : `Lowest allowed: $${d.lowest.toFixed(2)}${i.action.limitedBy ? ` (your ${String(i.action.limitedBy)})` : ""}. Today: $${d.from.toFixed(2)}.`}</span>
+                              </div>
+                            );
+                          })()}
                           {i.reason && <p style={{ color: "var(--text-tertiary)" }}>{i.reason}</p>}
                           {isPending && waitingLabel(i.action?.firstAskedAt) && <p className="font-medium" style={{ color: "var(--warning, #b45309)" }}>{waitingLabel(i.action?.firstAskedAt)}</p>}
                           {status && <p style={{ color: "var(--text-tertiary)" }}>{status}</p>}
@@ -175,9 +239,9 @@ export default function ApprovalsPage() {
       {!!data?.recent.length && (
         <section className="mt-6">
           <h2 className="text-sm font-semibold mb-2">What Listflow did (last 7 days)</h2>
-          <ul className="card p-3 flex flex-col gap-1 text-xs">
+          <ul className="card p-3 flex flex-col divide-y text-xs" style={{ borderColor: "var(--glass-line)" }} data-testid="recent-list">
             {data.recent.map((r) => (
-              <li key={r.id}>{when(r.created_at)}: {r.summary?.headline ?? APPROVAL_LABELS[r.kind]?.title}{r.status === "auto_done" ? " (on its own)" : " (you approved)"}</li>
+              <RecentRow key={`${r.id}:${openUndo === r.id ? "open" : ""}`} r={r} openNow={openUndo === r.id} onDone={(m) => { setOpenUndo(null); setToast(m); void load(); }} />
             ))}
           </ul>
         </section>
@@ -186,6 +250,12 @@ export default function ApprovalsPage() {
       <p className="text-[11px] mt-6" style={{ color: "var(--text-tertiary)" }}>
         Want Listflow to do these by itself? <Link href="/settings?s=automation" className="underline">Settings → Automation</Link> → &ldquo;Let Listflow act on its own&rdquo;.
       </p>
+      {undoBar && (
+        <div style={{ zIndex: Z.toast }} className="fixed left-1/2 -translate-x-1/2 bottom-6 w-[calc(100%-2.5rem)] max-w-md card p-3 flex items-center gap-3 text-sm" role="status" data-testid="undo-bar">
+          <span className="flex-1">{undoBar.text}</span>
+          <button type="button" className="underline font-medium min-h-[40px]" onClick={() => { setOpenUndo(undoBar.id); setUndoBar(null); setTimeout(() => document.querySelector("[data-testid=undo-panel]")?.scrollIntoView({ behavior: "smooth", block: "center" }), 300); }}>Undo</button>
+        </div>
+      )}
       {toast && <Toast message={toast} onClose={() => setToast(null)} />}
     </main>
   );
