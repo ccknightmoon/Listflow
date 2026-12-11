@@ -7,7 +7,7 @@
 // the same item twice; waits when eBay says slow down). Items imported from
 // the eBay app are only included when asked for and never pre-selected.
 import { useRef, useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, Loader2, MinusCircle, RotateCw, Sparkles, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, Loader2, MinusCircle, RotateCw, Sparkles, Tag, XCircle } from "lucide-react";
 import Sheet from "@/components/Sheet";
 import RefreshChangeRows from "@/components/RefreshChangeRows";
 import { enhancePhoto } from "@/lib/photo-enhance-client";
@@ -19,13 +19,24 @@ import {
 } from "@/lib/listing-refresh-client";
 
 const PLAN_CONCURRENCY = 2;
+/** Fix list: preview this many at a time (each preview reads the photos with AI). */
+const FIX_PAGE = 20;
+
+type FixInfo = { missing: Array<"brand" | "size">; price: number | null };
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function fmt(iso: string) {
   return new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-export default function RefreshListingsBulk() {
+/**
+ * mode "fix" (Inventory -> Live -> "Fix brand & size"): live items missing a
+ * brand or size, most valuable first then oldest. The preview reads the tag
+ * photo; only "Brand & size" is ticked. 20 previews at a time.
+ */
+export default function RefreshListingsBulk({ mode = "refresh" }: { mode?: "refresh" | "fix" }) {
+  const fix = mode === "fix";
+  const [fixInfo, setFixInfo] = useState<Record<string, FixInfo>>({});
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<BulkItem[]>([]);
   const [date, setDate] = useState(""); // "" = default cutoff
@@ -51,9 +62,9 @@ export default function RefreshListingsBulk() {
     try {
       const r = await fetchRefreshPlan(id).catch((e: Error) => ({ error: e.message, plan: undefined }));
       if (!r.plan) { patch(id, { status: "plan-error", message: r.error ?? "Couldn't prepare it." }); return; }
-      const ph = imported || specificsOnlyRef.current ? null : await proposePhotos(r.plan.photoUrls, (u) => enhancePhoto(u, { fix: true })).catch(() => null);
+      const ph = imported || specificsOnlyRef.current || fix ? null : await proposePhotos(r.plan.photoUrls, (u) => enhancePhoto(u, { fix: true })).catch(() => null);
       const plan = ph ? { ...r.plan, changes: [...r.plan.changes, photoChange(ph)] } : r.plan;
-      patch(id, { plan, photos: ph, ticks: [...defaultTicks(plan.changes)].filter((k) => !specificsOnlyRef.current || k === "specifics"), title2: plan.proposal.title, status: plan.changes.length ? "ready" : "nothing", message: plan.changes.length ? undefined : "Already up to date." });
+      patch(id, { plan, photos: ph, ticks: [...defaultTicks(plan.changes)].filter((k) => (fix ? k === "brandSize" : !specificsOnlyRef.current || k === "specifics")), title2: plan.proposal.title, status: plan.changes.length ? "ready" : "nothing", message: plan.changes.length ? (fix && !plan.changes.some((c) => c.key === "brandSize") ? plan.notes.find((n) => /tag/i.test(n)) ?? "No brand or size found on the tag." : undefined) : "Already up to date." });
     } finally {
       planning.current.delete(id);
     }
@@ -75,11 +86,13 @@ export default function RefreshListingsBulk() {
     cancelled.current = false;
     try {
       const before = nextDate ? new Date(`${nextDate}T23:59:59.999`).toISOString() : TITLE_QUALITY_LIVE_AT;
-      const res = await fetch(`/api/listings/refresh/candidates?before=${encodeURIComponent(before)}${nextImports ? "&imported=1" : ""}`);
-      const j = (await res.json().catch(() => ({}))) as { items?: Candidate[]; error?: string };
+      const url = fix ? "/api/listings/refresh/candidates?fix=1" : `/api/listings/refresh/candidates?before=${encodeURIComponent(before)}${nextImports ? "&imported=1" : ""}`;
+      const res = await fetch(url);
+      const j = (await res.json().catch(() => ({}))) as { items?: Array<Candidate & Partial<FixInfo>>; error?: string };
       if (!res.ok || !j.items) throw new Error(j.error ?? "Couldn't load your listings.");
-      const list: BulkItem[] = j.items.map((c) => ({
-        id: c.id, title: c.title, sku: c.sku, imported: c.imported, selected: c.selectedByDefault, ticks: [],
+      if (fix) setFixInfo(Object.fromEntries(j.items.map((c) => [c.id, { missing: c.missing ?? [], price: c.price ?? null }])));
+      const list: BulkItem[] = j.items.map((c, i) => ({
+        id: c.id, title: c.title, sku: c.sku, imported: c.imported, selected: fix ? i < FIX_PAGE && !sent.current.has(c.id) : c.selectedByDefault, ticks: [],
         status: sent.current.has(c.id) ? "done" : "queued",
       }));
       setItems(list);
@@ -106,6 +119,14 @@ export default function RefreshListingsBulk() {
   function selectAll(on: boolean) {
     setItems((all) => all.map((x) => ({ ...x, selected: on && (x.status === "ready" || x.status === "queued" || x.status === "planning" || x.status === "error" || x.status === "conflict") })));
     if (on) void planMany(items.filter((x) => !x.plan && x.status !== "planning" && !sent.current.has(x.id)).map((x) => ({ id: x.id, imported: x.imported })));
+  }
+
+  function previewNext() {
+    const next = items.filter((x) => !x.plan && !x.selected && x.status === "queued" && !sent.current.has(x.id)).slice(0, FIX_PAGE);
+    if (!next.length) return;
+    const ids = new Set(next.map((x) => x.id));
+    setItems((all) => all.map((x) => (ids.has(x.id) ? { ...x, selected: true } : x)));
+    void planMany(next.map((x) => ({ id: x.id, imported: x.imported })));
   }
 
   async function runSend(target: BulkItem[]) {
@@ -144,14 +165,14 @@ export default function RefreshListingsBulk() {
 
   return (
     <>
-      <button type="button" className="btn text-sm inline-flex items-center gap-1.5" onClick={start} disabled={running}>
-        <Sparkles className="w-4 h-4" /> Refresh listings
+      <button type="button" className="btn text-sm inline-flex items-center gap-1.5" onClick={start} disabled={running} data-testid={fix ? "fix-brand-size" : undefined}>
+        {fix ? <><Tag className="w-4 h-4" /> Fix brand &amp; size</> : <><Sparkles className="w-4 h-4" /> Refresh listings</>}
       </button>
       <Sheet
         open={open}
         wide
         onClose={() => { cancelled.current = true; setOpen(false); }}
-        title="Refresh listings"
+        title={fix ? "Fix missing brand & size" : "Refresh listings"}
         footer={items.length > 0 ? (
           <div className="flex flex-col gap-1">
             {(running || doneCount > 0) && <p className="text-xs" role="status">{doneCount} updated{working ? " · updating…" : ""}{running ? " — keep this open" : ""}</p>}
@@ -161,9 +182,16 @@ export default function RefreshListingsBulk() {
           </div>
         ) : undefined}
       >
+        {fix ? (
+          <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>
+            Buyers filter clothing by brand and size, so items without them can drop out of their searches. These {items.length} live items are missing one or both (&ldquo;Unbranded&rdquo; counts as missing), most valuable first. Listflow reads the tag photo and shows what it found; only Brand &amp; size is ticked. Nothing is sent until you tap Update. Same item numbers, watchers and sales. The first {FIX_PAGE} are checked now; tap &ldquo;Check next {FIX_PAGE}&rdquo; for more.
+          </p>
+        ) : (
         <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>
           Each item is re-checked with today&apos;s rules (title, description, specifics, measurements, weight, condition text, store shelf, photos). Nothing is sent until you tap Update. Price and category changes stay unticked unless you tick them. Same item numbers, watchers and sales.
         </p>
+        )}
+        {!fix && (
         <div className="flex flex-wrap items-center gap-2 mb-2 text-xs">
           <label className="flex items-center gap-1">
             Listed through
@@ -179,12 +207,15 @@ export default function RefreshListingsBulk() {
             Only update item specifics (fills missing ones like Vintage and Decade, so buyers&apos; filters find them; you see every change first)
           </label>
         </div>
+        )}
         {loading && <p className="text-sm flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</p>}
         {error && <p className="text-sm" role="alert" style={{ color: "var(--danger)" }}>{error}</p>}
-        {!loading && !error && items.length === 0 && <p className="text-sm">No live items listed before that date.</p>}
+        {!loading && !error && items.length === 0 && <p className="text-sm">{fix ? "Every live item has a brand and size." : "No live items listed before that date."}</p>}
         {items.length > 0 && (
           <div className="flex gap-3 text-xs mb-2">
-            <button type="button" className="underline" disabled={running} onClick={() => selectAll(true)}>Select all</button>
+            {fix
+              ? <button type="button" className="underline" disabled={running || !items.some((x) => !x.plan && !x.selected && x.status === "queued")} onClick={previewNext}>Check next {FIX_PAGE}</button>
+              : <button type="button" className="underline" disabled={running} onClick={() => selectAll(true)}>Select all</button>}
             <button type="button" className="underline" disabled={running} onClick={() => selectAll(false)}>Select none</button>
           </div>
         )}
@@ -201,8 +232,13 @@ export default function RefreshListingsBulk() {
                       {it.plan ? (isOpen ? <ChevronDown className="w-3 h-3 inline" /> : <ChevronRight className="w-3 h-3 inline" />) : null}
                       {it.sku ? <span style={{ color: "var(--text-tertiary)" }}>SKU {it.sku} · </span> : null}
                       {it.title}
-                      {it.imported ? <span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}> · from the eBay app</span> : null}
+                      {it.imported && !fix ? <span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}> · from the eBay app</span> : null}
                     </p>
+                    {fix && fixInfo[it.id] && (
+                      <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+                        {fixInfo[it.id].price ? `$${fixInfo[it.id].price!.toFixed(2)} · ` : ""}Missing {fixInfo[it.id].missing.join(" and ")}
+                      </p>
+                    )}
                     {it.plan && it.ticks.includes("title") && it.title2 && it.title2 !== it.title && (
                       <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>→ {it.title2}</p>
                     )}

@@ -330,3 +330,8 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Lot draft: title "Lot of N [Vintage] [Brand] [Men's] [Theme] Kind Size X" (≤80), price = 80% of the pieces' prices ending .99, floor 80% of that, weakest condition, shared item specifics (Brand "Assorted"/Color "Multicolor" when mixed), up to 24 photos with every piece's cover first, package weight = pieces + 2 oz.
 - SKU: pieces' SKUs joined with "+" in eBay's private Custom label (max 50: numeric runs "101-112", else "+N more"); never in title or description. Description gets a "What's included" list (title, size, measurements, flaws) from `lot_items`. `/ship` and packing slips list every piece's SKU + bin.
 - Not done: eBay `LotSize` field (not sent; category-dependent), cross-size lots (eBay allows one Size per listing).
+
+### Dec 11, 2026: brand & size fix list (round-3 upgrade 2)
+- Inventory → Live → "Fix brand & size" (`RefreshListingsBulk mode="fix"`, `/api/listings/refresh/candidates?fix=1`): live items missing a brand (blank/Unbranded/Unknown) or size, from the item's own columns or saved specifics (`fixNeeds`), most valuable first then oldest (`fixCandidates`). Imports included. Previews 20 at a time ("Check next 20"; each preview uses AI).
+- The Refresh preview reads the tag when brand/size is missing (`REFRESH_TAG_PROMPT`, `parseTagRead`; later photos sharper). New change key `brandSize` (default on): saves the item's own brand/size and drops stale saved Brand/Size specifics; a tag size that doesn't fit eBay's strict Size list is left for the seller with a note. In fix mode only Brand & size is ticked.
+- Brand/size alone sends eBay's current specifics with only Brand/Size replaced (`reviseFields`); nothing else on the listing changes.

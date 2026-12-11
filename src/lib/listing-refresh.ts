@@ -211,6 +211,79 @@ export function refreshReadImages(photoUrls: string[], wantMeasurements: boolean
   return wantMeasurements ? [...head, ...ok.slice(2, 8).map((url) => ({ url, detail: "high" as const }))] : head;
 }
 
+// ------------------------------------------------------- brand / size fix list --
+
+/** Brand values that mean "nobody filled it in" (eBay accepts Unbranded, but it hides a real brand). */
+const NO_BRAND = new Set(["", "unbranded", "unknown", "none", "n/a", "na", "no brand", "generic", "does not apply"]);
+const clean = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
+
+export function isMissingBrand(brand: string | null | undefined): boolean {
+  return NO_BRAND.has(clean(brand).toLowerCase());
+}
+export function isMissingSize(size: string | null | undefined): boolean {
+  const s = clean(size).toLowerCase();
+  return !s || s === "unknown" || s === "n/a" || s === "na" || s === "does not apply";
+}
+
+/** What the fix list looks for on one item (draft columns, then its saved eBay specifics). */
+export function fixNeeds(d: { brand?: string | null; size?: string | null; item_specifics?: unknown }): { brand: boolean; size: boolean } {
+  const a = (d.item_specifics && typeof d.item_specifics === "object" ? (d.item_specifics as { aspects?: Record<string, unknown> }).aspects : null) ?? {};
+  const first = (k: string) => (Array.isArray(a[k]) ? clean((a[k] as unknown[])[0]) : "");
+  return {
+    brand: isMissingBrand(d.brand) && isMissingBrand(first("Brand")),
+    size: isMissingSize(d.size) && isMissingSize(first("Size")),
+  };
+}
+
+export const REFRESH_TAG_PROMPT = `
+Also add these keys, read ONLY from the brand/size tag or label sewn into the item (usually a close-up photo near the end):
+  "tagBrand": "the brand name exactly as printed on the tag, e.g. 'Carhartt', 'Levi's'. Empty if no tag is shown or it isn't readable. Never guess from the style or the print.",
+  "tagSize": "the size exactly as printed on the tag, e.g. 'L', 'XL', '32x30', '10'. Empty if not shown or not readable. Never guess from the look of the item."`;
+
+/** The tag read, cleaned: only real values (never "Unbranded"/"Unknown"), eBay's 65-character limit. */
+export function parseTagRead(raw: Record<string, unknown> | null | undefined): { brand?: string; size?: string } {
+  if (!raw) return {};
+  const brand = clean(raw.tagBrand).slice(0, 65);
+  const size = clean(raw.tagSize).slice(0, 30);
+  return {
+    ...(brand && !isMissingBrand(brand) && /[a-z]/i.test(brand) ? { brand } : {}),
+    ...(size && !isMissingSize(size) ? { size } : {}),
+  };
+}
+
+export interface FixRow extends CandidateRow {
+  brand: string | null;
+  size: string | null;
+  item_specifics: unknown;
+  suggested_price: number | string | null;
+}
+
+/** Fix list: live items missing a brand or size, most valuable first, then the oldest. All pre-checked. */
+export function fixCandidates(rows: FixRow[]): Array<Candidate & { missing: Array<"brand" | "size">; price: number | null }> {
+  return rows
+    .filter((r) => !!r.ebay_listing_id && !r.sold_at)
+    .map((r) => {
+      const n = fixNeeds(r);
+      const missing = [...(n.brand ? ["brand" as const] : []), ...(n.size ? ["size" as const] : [])];
+      const p = Number(r.suggested_price);
+      return { r, missing, price: Number.isFinite(p) && p > 0 ? p : null };
+    })
+    .filter((x) => x.missing.length > 0)
+    .sort((a, b) => (b.price ?? 0) - (a.price ?? 0) || (Date.parse(a.r.ebay_listed_at ?? "") || 0) - (Date.parse(b.r.ebay_listed_at ?? "") || 0))
+    .map(({ r, missing, price }) => ({
+      id: r.id,
+      sku: r.custom_sku,
+      title: r.title ?? "",
+      thumbnail: r.thumbnail_url,
+      listingId: String(r.ebay_listing_id),
+      listedAt: r.ebay_listed_at,
+      imported: isImported(r),
+      selectedByDefault: true,
+      missing,
+      price,
+    }));
+}
+
 // --------------------------------------------------------------- bulk helpers --
 
 export interface CandidateRow {
@@ -273,10 +346,10 @@ export function isEbayRateLimit(errors: Array<{ code?: string; short?: string; l
 // ------------------------------------------------------------------- the plan --
 
 
-export type ChangeKey = "title" | "description" | "specifics" | "measurements" | "package" | "condition" | "storeCategory" | "category" | "price" | "photos";
+export type ChangeKey = "title" | "brandSize" | "description" | "specifics" | "measurements" | "package" | "condition" | "storeCategory" | "category" | "price" | "photos";
 
 /** Order the preview shows them in (and the bulk summary uses). */
-export const CHANGE_ORDER: ChangeKey[] = ["title", "description", "specifics", "measurements", "package", "condition", "storeCategory", "photos", "category", "price"];
+export const CHANGE_ORDER: ChangeKey[] = ["title", "brandSize", "description", "specifics", "measurements", "package", "condition", "storeCategory", "photos", "category", "price"];
 
 /** Ticked by default unless listed here: price and category need a deliberate tick. */
 export const OFF_BY_DEFAULT: ReadonlySet<ChangeKey> = new Set(["price", "category"]);
@@ -298,6 +371,8 @@ export interface PlanChange {
 /** What the seller may tick; each key's value is what gets applied. */
 export interface RefreshChanges {
   title?: string;
+  /** Brand and/or size read from the tag photo (fix list). Saved on the item's own brand/size. */
+  brandSize?: { brand?: string; size?: string };
   description?: string;
   specifics?: Aspects;
   measurements?: Measurement[];
@@ -409,6 +484,13 @@ export function checkChanges(
     if (n > EBAY_TITLE_MAX) return { ok: false, error: `Title is ${n} characters — eBay allows ${EBAY_TITLE_MAX}.` };
     out.title = r.title.replace(/\s+/g, " ").trim();
   }
+  if (r.brandSize !== undefined) {
+    const b = r.brandSize as Record<string, unknown> | null;
+    if (!b || typeof b !== "object" || Array.isArray(b)) return { ok: false, error: "Brand/size is malformed." };
+    const v = parseTagRead({ tagBrand: b.brand, tagSize: b.size });
+    if (!v.brand && !v.size) return { ok: false, error: "Brand/size is empty." };
+    out.brandSize = v;
+  }
   if (r.description !== undefined) {
     if (typeof r.description !== "string" || r.description.length > 20_000) return { ok: false, error: "Description is too long." };
     out.description = r.description;
@@ -489,6 +571,18 @@ export function composeDraft<T extends Record<string, unknown>>(draft: T, c: Ref
       ...(c.category ? { categoryId: c.category.id, categoryPath: c.category.path, categoryNeedsReview: false } : {}),
     };
   }
+  if (c.brandSize) {
+    if (c.brandSize.brand) next.brand = c.brandSize.brand;
+    if (c.brandSize.size) next.size = c.brandSize.size;
+    // The item's own brand/size drive eBay's Brand/Size: drop stale saved ones ("Unbranded").
+    const stored = (next.item_specifics && typeof next.item_specifics === "object" ? next.item_specifics : null) as Record<string, unknown> | null;
+    const aspects = stored && stored.aspects && typeof stored.aspects === "object" ? { ...(stored.aspects as Record<string, unknown>) } : null;
+    if (stored && aspects) {
+      if (c.brandSize.brand) delete aspects["Brand"];
+      if (c.brandSize.size) delete aspects["Size"];
+      next.item_specifics = { ...stored, aspects };
+    }
+  }
   if (c.package) next.package_override = c.package;
   if (c.storeCategory) { next.store_category_id = c.storeCategory.id; next.store_category_name = c.storeCategory.name; }
   if (c.price !== undefined) next.suggested_price = c.price;
@@ -505,7 +599,9 @@ export function draftPatch(composed: Record<string, unknown>, c: RefreshChanges)
   const p: Record<string, unknown> = {};
   if (c.title !== undefined) p.title = composed.title;
   if (c.description !== undefined) p.description = composed.description;
-  if (c.specifics || c.measurements || c.category) p.item_specifics = composed.item_specifics;
+  if (c.specifics || c.measurements || c.category || c.brandSize) p.item_specifics = composed.item_specifics;
+  if (c.brandSize?.brand) p.brand = composed.brand;
+  if (c.brandSize?.size) p.size = composed.size;
   if (c.package) p.package_override = composed.package_override;
   if (c.storeCategory) { p.store_category_id = composed.store_category_id; p.store_category_name = composed.store_category_name; }
   if (c.price !== undefined) p.suggested_price = composed.suggested_price;
@@ -534,7 +630,7 @@ export interface BuiltParts {
  * policies are never sent; price (and the offer floor that must stay under
  * it) only when the price was ticked.
  */
-export function reviseFields(c: RefreshChanges, built: BuiltParts, live: { conditionId: number | null }): {
+export function reviseFields(c: RefreshChanges, built: BuiltParts, live: { conditionId: number | null; specifics?: Record<string, string[]> }): {
   title: string; descriptionHtml: string; aspects?: Record<string, string[]>; conditionId?: number; conditionDescription?: string;
   package?: BuiltParts["package"]; storeCategoryId?: string; categoryId?: string; pictureUrls?: string[]; price?: number; bestOffer?: BuiltParts["bestOffer"];
 } {
@@ -543,6 +639,13 @@ export function reviseFields(c: RefreshChanges, built: BuiltParts, live: { condi
   // Measurements and specifics show in the description too.
   if (c.description !== undefined || c.measurements) out.descriptionHtml = built.descriptionHtml;
   if (c.specifics || c.category) out.aspects = built.aspects;
+  else if (c.brandSize) {
+    // Brand/size alone: eBay's current specifics with only Brand/Size replaced.
+    const a: Record<string, string[]> = { ...(live.specifics ?? {}) };
+    if (c.brandSize.brand && built.aspects["Brand"]?.length) a["Brand"] = built.aspects["Brand"];
+    if (c.brandSize.size && built.aspects["Size"]?.length) a["Size"] = built.aspects["Size"];
+    out.aspects = a;
+  }
   if (c.condition && live.conditionId && live.conditionId >= 2000 && built.conditionDescription) {
     out.conditionId = live.conditionId;
     out.conditionDescription = built.conditionDescription;
