@@ -712,6 +712,7 @@ export default function ListingsView() {
 
       {!loading && !error && tab === "active" && (
         <div className="flex justify-end gap-2 mb-2">
+          <RefreshListingsBulk mode="measure" />
           <RefreshListingsBulk mode="fix" />
           <RefreshListingsBulk />
         </div>

@@ -5,11 +5,12 @@ import { goBack } from "@/lib/back-nav";
 import CurrencyInput from "@/components/CurrencyInput";
 import { formatMoney } from "@/lib/format";
 import { counterPresets } from "@/lib/counter-presets";
+import { suggestOfferAnswer, suggestionLabel, type OfferAction, type OfferSuggestion } from "@/lib/offer-suggest";
 import { ListSkeleton } from "@/components/ui";
 import { confirmAction } from "@/lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Loader2, RefreshCw, Shirt, Tag, Check, X, PencilLine } from "lucide-react";
+import { ArrowLeft, Loader2, RefreshCw, Shirt, Tag, Check, X, PencilLine, Sparkles } from "lucide-react";
 import Toast from "@/components/Toast";
 import LoadFailed from "@/components/LoadFailed";
 import { apiFetch } from "@/lib/api";
@@ -72,6 +73,9 @@ export default function OffersPage() {
   const [responding, setResponding] = useState<Set<string>>(new Set());
   const [counterOpenKey, setCounterOpenKey] = useState<string | null>(null);
   const [counterPrices, setCounterPrices] = useState<Record<string, string>>({});
+  // Round 5: own floor + listing date per item, for the suggested answer.
+  const [hints, setHints] = useState<Record<string, { floor: number | null; listedAt: string | null }>>({});
+  const [answeringAll, setAnsweringAll] = useState(false);
 
   // Guards against out-of-order responses: the silent load fired on mount
   // and a manual refresh-button click can now overlap (e.g. tapping
@@ -85,6 +89,41 @@ export default function OffersPage() {
   useEffect(() => {
     load({ silent: getPageCache<PendingOffer[]>(OFFERS_CACHE_KEY) !== undefined });
   }, []);
+
+  useEffect(() => {
+    const ids = [...new Set(offers.map((o) => o.itemId))].filter((id) => !(id in hints));
+    if (!ids.length) return;
+    apiFetch<{ hints?: Record<string, { floor: number | null; listedAt: string | null }> }>("/api/ebay/offers/hints", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ itemIds: ids }),
+    }).then((r) => setHints((h) => ({ ...h, ...Object.fromEntries(ids.map((id) => [id, r.hints?.[id] ?? { floor: null, listedAt: null }])) })), () => {});
+  }, [offers, hints]);
+
+  function suggestionFor(o: PendingOffer): OfferSuggestion | null {
+    const h = hints[o.itemId];
+    const age = h?.listedAt ? (Date.now() - Date.parse(h.listedAt)) / 86_400_000 : null;
+    return suggestOfferAnswer({ asking: o.askingPrice, offer: o.offerPrice, floor: h?.floor ?? null, ageDays: age != null && Number.isFinite(age) ? age : null });
+  }
+
+  async function doSuggestion(o: PendingOffer, sug: OfferSuggestion) {
+    if (sug.action === "accept") return handleAccept(o);
+    if (sug.action === "decline") return handleDecline(o);
+    if (!(await confirmAction({ title: `Counter at $${(sug.counterPrice ?? 0).toFixed(2)}?`, message: `Sent to ${o.buyerUserId ?? "the buyer"} for "${o.title}".`, confirmLabel: "Send counter" }))) return;
+    return respond(o, "counter", sug.counterPrice);
+  }
+
+  async function answerAll() {
+    const list = offers.map((o) => ({ o, sug: suggestionFor(o) })).filter((x): x is { o: PendingOffer; sug: OfferSuggestion } => !!x.sug);
+    if (!list.length || answeringAll) return;
+    const n = (a: OfferAction) => list.filter((x) => x.sug.action === a).length;
+    const parts = [n("accept") ? `accept ${n("accept")}` : "", n("counter") ? `counter ${n("counter")}` : "", n("decline") ? `decline ${n("decline")}` : ""].filter(Boolean).join(", ");
+    if (!(await confirmAction({ title: `Answer ${list.length} offer${list.length === 1 ? "" : "s"}?`, message: `Sends the suggested answer for each: ${parts}. Buyers see it right away; this can't be undone.`, confirmLabel: "Send all" }))) return;
+    setAnsweringAll(true);
+    try {
+      for (const { o, sug } of list) await respond(o, sug.action, sug.counterPrice);
+    } finally {
+      setAnsweringAll(false);
+    }
+  }
 
   // Mirror the merged list back into the cache so the next visit
   // (within this tab, before it backgrounds) can paint instantly.
@@ -283,6 +322,16 @@ export default function OffersPage() {
         </div>
       )}
 
+      {!loading && offers.length > 1 && offers.some((o) => suggestionFor(o)) && (
+        <div className="card p-3 mb-3 flex items-center gap-3" data-testid="offers-answer-all">
+          <Sparkles className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+          <p className="flex-1 text-xs" style={{ color: "var(--text-secondary)" }}>Each offer below has a suggested answer from your own prices, floors and how long items have been up. Offers expire in about 48 hours.</p>
+          <button type="button" className="btn btn-primary text-sm min-h-[44px]" disabled={answeringAll} onClick={() => void answerAll()}>
+            {answeringAll ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Answer all
+          </button>
+        </div>
+      )}
+
       {!loading && offers.length > 0 && (
         <div className="flex flex-col gap-2 lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:gap-3 lg:items-start">
           {offers.map((offer, i) => {
@@ -336,6 +385,20 @@ export default function OffersPage() {
                     )}
                   </div>
                 </div>
+
+                {(() => {
+                  const sug = suggestionFor(offer);
+                  if (!sug) return null;
+                  return (
+                    <div className="mt-2 rounded-xl px-3 py-2 flex items-center gap-2 text-xs" style={{ background: "var(--accent-tint)" }} data-testid="offer-suggestion">
+                      <div className="flex-1 min-w-0">
+                        <p className="font-semibold">Suggested: {suggestionLabel(sug)}</p>
+                        <p style={{ color: "var(--text-secondary)" }}>{sug.reason}</p>
+                      </div>
+                      <button type="button" className="btn text-sm min-h-[40px] shrink-0" disabled={isResponding || answeringAll} onClick={() => void doSuggestion(offer, sug)}>Do it</button>
+                    </div>
+                  );
+                })()}
 
                 <div className="flex items-center gap-3 mt-3">
                   <button

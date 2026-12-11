@@ -684,6 +684,8 @@ export interface StoredSpecificsShape {
   categoryNeedsReview?: boolean;
   aspects: Aspects;
   measurements: Measurement[];
+  /** The seller said the item has no tag (round 5): kept so the brand & size list stops asking. */
+  noTag?: boolean;
 }
 
 /** Validate drafts.item_specifics input from the browser (bounded, typed). Null if unusable. */
@@ -705,7 +707,7 @@ export function sanitizeStoredSpecifics(raw: unknown): StoredSpecificsShape | nu
         .slice(0, 12)
     : [];
   const categoryPath = typeof r.categoryPath === "string" ? r.categoryPath.slice(0, 300) : null;
-  return { categoryId, categoryPath, categoryNeedsReview: r.categoryNeedsReview === true, aspects, measurements };
+  return { categoryId, categoryPath, categoryNeedsReview: r.categoryNeedsReview === true, aspects, measurements, ...(r.noTag === true ? { noTag: true } : {}) };
 }
 
 /** Supabase/PostgREST error for a column that doesn't exist yet (migration not applied). */
