@@ -7,7 +7,7 @@ import { buildWeeklySummary, summaryText, weeklyDue, type LiveLine, type SoldLin
 import { normalize } from "@/lib/v3-settings";
 import { sendWeeklyEmail } from "@/lib/email";
 import { logAppEvent } from "@/lib/app-events";
-import { sendPush } from "@/lib/push";
+import { notify } from "@/lib/notify-server";
 import { elsewhereHaulSale, haulFromRow, haulSummary, type HaulDraft, type HaulSale } from "@/lib/hauls";
 import { estimateEbayFee, EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 
@@ -87,7 +87,11 @@ export async function maybeSendWeekly(db: SupabaseClient, userId: string, appUrl
     const { data: u } = await db.auth.admin.getUserById(userId);
     out.email = u?.user?.email ? (await sendWeeklyEmail({ to: u.user.email, subject: t.subject, text: t.text })).success : false;
   }
-  if (s.push) out.push = await sendPush(db, userId, t.push).catch(() => 0);
+  if (s.push) {
+    const r = await notify(db, userId, "weekly", t.push).catch(() => null);
+    // Queued for the roundup (or turned off in Notifications) counts as handled.
+    out.push = r ? (r.route === "now" ? r.sent ?? 0 : 1) : 0;
+  }
   // Only mark it sent when something really went out (review item 16);
   // otherwise log it and try again next hour/day.
   const delivered = out.email === true || (out.push ?? 0) > 0;

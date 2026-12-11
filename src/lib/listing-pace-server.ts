@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseSpeedSettings } from "@/lib/speed-settings";
 import { listingPace, reminderText, shouldRemind, type Pace } from "@/lib/listing-pace";
 import { logAppEvent } from "@/lib/app-events";
-import { sendPush } from "@/lib/push";
+import { notify } from "@/lib/notify-server";
 
 export async function loadPace(db: SupabaseClient, userId: string, now = Date.now()): Promise<Pace> {
   const since = new Date(now - 14 * 86_400_000).toISOString();
@@ -28,7 +28,8 @@ export async function maybePaceReminder(db: SupabaseClient, userId: string, now 
   const { data: lastRem } = await db.from("app_events").select("created_at").eq("user_id", userId).eq("code", "pace.reminder").order("created_at", { ascending: false }).limit(1);
   if (!shouldRemind(pace, ((lastRem ?? [])[0]?.created_at as string | null) ?? null, now)) return { sent: false, reason: "not due" };
   const msg = reminderText(pace);
-  const n = await sendPush(db, userId, msg).catch(() => 0);
+  const r = await notify(db, userId, "pace", msg).catch(() => null);
+  const n = r?.sent ?? 0;
   await logAppEvent(db, userId, { source: "cron", level: "info", code: "pace.reminder", message: `${msg.title}. ${msg.body}`, detail: { pushed: n, daysSinceLast: pace.daysSinceLast } }).catch(() => false);
-  return { sent: n > 0 };
+  return { sent: n > 0 || r?.route === "queue" };
 }

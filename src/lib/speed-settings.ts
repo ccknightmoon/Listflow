@@ -1,4 +1,5 @@
 // Speed plan settings (migration 054: app_settings.speed_settings jsonb).
+import { parseNotificationsPatch, resolveNotifications, storeNotifications, type StoredNotifications } from "@/lib/notifications";
 // One JSON column so later phases add keys without another migration.
 // Missing column / row / key = the defaults below. Pure: parse + merge.
 import { parseLotUnder, LOT_UNDER_DEFAULT } from "@/lib/lots";
@@ -38,6 +39,8 @@ export interface SpeedSettings {
   smallDropAuto: number;
   /** Round 5: listing goal per week for the Home pace card (0 = off). */
   listGoal: number;
+  /** Notifications (roundup setup): only what differs from the chosen style; see notifications.ts. */
+  notifications: StoredNotifications;
 }
 
 export type CostTracking = "off" | "per_haul" | "per_item";
@@ -73,6 +76,7 @@ export const SPEED_DEFAULTS: SpeedSettings = {
   storePlan: null,
   smallDropAuto: 0,
   listGoal: LIST_GOAL_DEFAULT,
+  notifications: { preset: "recommended" },
 };
 
 
@@ -146,6 +150,7 @@ export function parseSpeedSettings(raw: unknown): SpeedSettings {
     storePlan: isStorePlan(o.storePlan) ? o.storePlan : null,
     smallDropAuto: parseSmallDrop(o.smallDropAuto),
     listGoal: parseListGoal(o.listGoal),
+    notifications: storeNotifications(resolveNotifications(o.notifications)),
   };
 }
 
@@ -219,6 +224,11 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
     const n = typeof b.listGoal === "number" ? b.listGoal : Number(b.listGoal);
     if (!Number.isFinite(n) || n < 0 || n > LIST_GOAL_MAX) return { error: `Weekly goal: type a number from 0 to ${LIST_GOAL_MAX} (0 turns it off).` };
     values.listGoal = Math.round(n);
+  }
+  if ("notifications" in b) {
+    const n = parseNotificationsPatch(b.notifications);
+    if (!n.ok) return { error: n.error };
+    values.notifications = n.value;
   }
   if ("templates" in b) {
     if (!b.templates || typeof b.templates !== "object" || Array.isArray(b.templates)) return { error: "Templates must be a list of item type → template." };

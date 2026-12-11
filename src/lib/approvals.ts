@@ -66,8 +66,9 @@ export function approvalPatch(current: ApprovalModes, body: unknown): { values: 
 export const allAuto = (m: ApprovalModes) => APPROVAL_KINDS.every((k) => m[k] === "auto");
 
 /** When a proposal stops being valid: just before the next run of the same kind replaces it (~23 h), so a seller who wakes late still has all day. Approving re-checks every item with eBay first. Feedback: 7 days. */
-export function expiresAt(kind: ProposalKind, now: number): string {
-  const h = kind === "buyer_feedback" ? 7 * 24 : 23;
+/** minHours: Notifications roundup can stretch it so a request is always seen in a roundup first. */
+export function expiresAt(kind: ProposalKind, now: number, minHours = 23): string {
+  const h = kind === "buyer_feedback" ? 7 * 24 : Math.max(23, minHours);
   return new Date(now + h * 3_600_000).toISOString();
 }
 

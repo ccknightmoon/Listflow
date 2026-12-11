@@ -3,7 +3,8 @@
 //  1. drafts.sold_at stamped the first time (migration 047) -> tax export COGS.
 //  2. Phone alert to the seller's devices (web push; migration 046 + VAPID keys).
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { sendSaleAlerts } from "@/lib/push";
+import { saleAlertPayload } from "@/lib/push";
+import { notify } from "@/lib/notify-server";
 import { delistReminder, type Platform } from "@/lib/crosslist";
 
 export async function recordSales(db: SupabaseClient, userId: string, listingIds: string[], nowIso: string): Promise<{ stamped: number; pushed: number }> {
@@ -33,7 +34,7 @@ export async function recordSales(db: SupabaseClient, userId: string, listingIds
       const note = delistReminder(elsewhere.get(r.ebay_listing_id));
       return { listingId: r.ebay_listing_id, title: `${r.title ?? "An item"}${note ? ` — ${note}` : ""}` };
     });
-    if (items.length) pushed = await sendSaleAlerts(db, userId, items);
+    if (items.length) { const r = await notify(db, userId, "sale", saleAlertPayload(items)); pushed = r.sent ?? 0; }
   } catch { /* push is optional */ }
   return { stamped, pushed };
 }
