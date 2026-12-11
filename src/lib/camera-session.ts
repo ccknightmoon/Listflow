@@ -5,9 +5,13 @@
 import { buildGroupsFromDividers } from "@/lib/manual-dividers";
 
 /** What to shoot next for the current item (photo count so far). */
-export const SHOT_GUIDE = ["Front", "Back", "Tag (brand + size)", "Flaws / details", "Tape: pit to pit", "Tape: length"] as const;
+// Round 5 (Sel, Dec 11): many used items have no tag. The tag step is only a
+// hint ("if it has one"); nothing ever waits for it. With no tag, the tape
+// shots are what the size is taken from.
+export const SHOT_GUIDE = ["Front", "Back", "Tag (if it has one)", "Flaws / details", "Tape: pit to pit / waist", "Tape: length"] as const;
 
 export function nextShotHint(photosInItem: number): string {
+  if (photosInItem === 2) return "Tag, if it has one. No tag? Skip it: the size comes from the tape shots.";
   return photosInItem < SHOT_GUIDE.length ? SHOT_GUIDE[photosInItem] : "Anything else (optional)";
 }
 
