@@ -11,11 +11,13 @@ import { apiFetch } from "@/lib/api";
 import { goBack } from "@/lib/back-nav";
 import { confirmAction } from "@/lib/confirm";
 import Toast from "@/components/Toast";
-import { APPROVAL_LABELS, allAuto, type ApprovalModes, type ProposalKind } from "@/lib/approvals";
+import { APPROVAL_LABELS, allAuto, waitingLabel, type ApprovalModes, type ProposalKind } from "@/lib/approvals";
+import AlertsPrompt from "@/components/AlertsPrompt";
+import ResultsReport from "@/components/approvals/ResultsReport";
 import { describeAction } from "@/lib/approvals-view";
 
 interface Item { id: string; ebay_listing_id: string | null; title: string; action: Record<string, unknown>; reason: string | null; decision: string; exec_status: string | null; error: string | null }
-interface Proposal { id: string; kind: ProposalKind; summary: { headline?: string; lines?: string[]; count?: number } | null; created_at: string; expires_at: string | null; items: Item[] }
+interface Proposal { id: string; kind: ProposalKind; summary: { headline?: string; lines?: string[]; count?: number; waitingSince?: string } | null; created_at: string; expires_at: string | null; items: Item[] }
 interface Recent { id: string; kind: ProposalKind; status: string; summary: { headline?: string } | null; created_at: string }
 interface Resp { available: boolean; waiting: number; modes?: ApprovalModes; open: Proposal[]; recent: Recent[] }
 
@@ -95,6 +97,9 @@ export default function ApprovalsPage() {
         </button>
       </div>
 
+      <AlertsPrompt where="approvals" />
+      <ResultsReport />
+
       {!data && !failed && <p className="text-xs flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Loading…</p>}
       {failed && <p className="card p-3 text-sm">Couldn&apos;t load. <button type="button" className="underline" onClick={() => void load()}>Try again</button></p>}
 
@@ -117,6 +122,9 @@ export default function ApprovalsPage() {
             <section key={p.id} className="card p-3" data-testid={`proposal-${p.kind}`}>
               <p className="text-[11px] uppercase tracking-wide" style={{ color: "var(--text-tertiary)" }}>{APPROVAL_LABELS[p.kind]?.title ?? p.kind}{p.expires_at ? ` · good until ${when(p.expires_at)}` : ""}</p>
               <h2 className="text-sm font-semibold mt-0.5">{p.summary?.headline ?? `${pending.length} changes`}</h2>
+              {waitingLabel(p.summary?.waitingSince) && (
+                <p className="text-xs mt-1 font-medium" style={{ color: "var(--warning, #b45309)" }}>{waitingLabel(p.summary?.waitingSince)}: some of these were first suggested earlier and are still open.</p>
+              )}
               {!!p.summary?.lines?.length && (
                 <ul className="mt-2 text-xs flex flex-col gap-1 list-disc pl-4" style={{ color: "var(--text-secondary)" }}>
                   {p.summary.lines.map((l) => <li key={l}>{l}</li>)}
@@ -150,6 +158,7 @@ export default function ApprovalsPage() {
                           <p className="font-medium truncate">{i.title}</p>
                           <p>{describeAction(p.kind, i.action)}</p>
                           {i.reason && <p style={{ color: "var(--text-tertiary)" }}>{i.reason}</p>}
+                          {isPending && waitingLabel(i.action?.firstAskedAt) && <p className="font-medium" style={{ color: "var(--warning, #b45309)" }}>{waitingLabel(i.action?.firstAskedAt)}</p>}
                           {status && <p style={{ color: "var(--text-tertiary)" }}>{status}</p>}
                         </div>
                         {i.ebay_listing_id && <a href={`https://www.ebay.com/itm/${i.ebay_listing_id}`} target="_blank" rel="noreferrer" className="underline shrink-0">eBay</a>}

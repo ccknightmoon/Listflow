@@ -10,6 +10,7 @@ import { fetchUnshippedOrders } from "@/lib/ebay-ship-orders";
 import { fetchPendingOffers } from "@/lib/ebay-offers";
 import { fetchUnansweredQuestions } from "@/lib/ebay-messages";
 import { sendDigestEmail } from "@/lib/email";
+import { waitingApprovals } from "@/lib/approvals-server";
 
 // Vercel Cron (see vercel.json) fires this once every hour, not once a
 // day -- Sel asked for the send time to be customizable per account
@@ -131,7 +132,8 @@ export async function runDailyDigest(supabase: SupabaseClient) {
       }
 
       const counts = await ebayContext.run(candidate.connection, () => countsForUser());
-      const total = counts.shipCount + counts.offersCount + counts.questionsCount + counts.staleCount;
+      const approvalsCount = await waitingApprovals(supabase, candidate.userId).catch(() => 0);
+      const total = counts.shipCount + counts.offersCount + counts.questionsCount + counts.staleCount + approvalsCount;
 
       if (total === 0) {
         results.push({ userId: candidate.userId, sent: false, total: 0, warnings: counts.warnings });
@@ -150,6 +152,7 @@ export async function runDailyDigest(supabase: SupabaseClient) {
         offersCount: counts.offersCount,
         questionsCount: counts.questionsCount,
         staleCount: counts.staleCount,
+        approvalsCount,
       });
 
       if (!sendResult.success) {

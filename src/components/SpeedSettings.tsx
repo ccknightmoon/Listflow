@@ -58,6 +58,7 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
   const learned = learnedPosition(s.skuCardStats);
   const [floor, setFloor] = useState(String(s.floorPercent));
   const [lotLine, setLotLine] = useState(String(s.lotUnder));
+  const [goalLine, setGoalLine] = useState(String(s.listGoal));
   const [newType, setNewType] = useState("");
   const [newCost, setNewCost] = useState("");
   const costs = Object.entries(s.defaultCosts).sort((a, b) => a[0].localeCompare(b[0]));
@@ -115,6 +116,16 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
       </div>
 
 
+
+      <div className="flex flex-col gap-1" data-testid="list-goal">
+        <label className="font-medium" htmlFor="list-goal">Weekly listing goal</label>
+        <p className="text-xs" style={sec}>Home shows how many you listed this week against this, and your phone gets one reminder after 3 days with nothing new. 0 turns it off.</p>
+        <div className="flex items-center gap-2">
+          <input id="list-goal" className="input w-20" inputMode="numeric" value={goalLine} onChange={(e) => setGoalLine(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))} />
+          <span>per week</span>
+          <button type="button" className="btn text-xs py-1 px-2" disabled={saving || goalLine === String(s.listGoal) || goalLine === ""} onClick={() => void onSave({ listGoal: Number(goalLine) })}>Save</button>
+        </div>
+      </div>
 
       <div className="flex flex-col gap-1.5" data-testid="cost-tracking">
         <p className="font-medium">Item costs</p>

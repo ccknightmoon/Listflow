@@ -30,6 +30,7 @@ import { onEbayChanged } from "@/lib/ebay-sync-client";
 import { ebayItemUrl, ebayReviseUrl, signedInAsNote } from "@/lib/ebay-links";
 import { useEbayUsername } from "@/lib/use-ebay-username";
 import RefreshListingsBulk from "@/components/RefreshListingsBulk";
+import LiveLotIdeas from "@/components/inventory/LiveLotIdeas";
 
 // See src/lib/page-cache.ts — shows the last merged Supabase+eBay listing
 // set instantly on revisit while both phases below quietly refresh it.
@@ -712,10 +713,12 @@ export default function ListingsView() {
 
       {!loading && !error && tab === "active" && (
         <div className="flex justify-end gap-2 mb-2">
+          <RefreshListingsBulk mode="measure" />
           <RefreshListingsBulk mode="fix" />
           <RefreshListingsBulk />
         </div>
       )}
+      {!loading && !error && tab === "active" && <LiveLotIdeas />}
 
       {/* One slim line instead of two big cards above every list (Home and
           More cover these too). */}

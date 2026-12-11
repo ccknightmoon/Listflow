@@ -401,3 +401,22 @@ export function buildLotDraft(pieces: LotPiece[], weightOzOf?: (p: LotPiece) => 
     quantity: 1,
   };
 }
+
+/** Round 5 #9: live items this old with no sale are worth offering as a lot. */
+export const LIVE_LOT_MIN_DAYS = 90;
+
+/**
+ * Lot ideas for items already on eBay: cheap (under the seller's lot price),
+ * live LIVE_LOT_MIN_DAYS+ days, same kind + size. Ask-first: nothing ends
+ * until the seller taps (each piece's listing is ended, then the lot draft
+ * is made for them to review and list).
+ */
+export function liveLotIdeas<T extends { id: string; price: unknown; itemType?: string | null; size?: string | null; listedAt?: string | null }>(
+  items: T[], under: number, now = Date.now(),
+): T[][] {
+  const old = items.filter((it) => {
+    const t = it.listedAt ? Date.parse(it.listedAt) : NaN;
+    return Number.isFinite(t) && now - t >= LIVE_LOT_MIN_DAYS * 86_400_000;
+  });
+  return suggestLots(old, under);
+}

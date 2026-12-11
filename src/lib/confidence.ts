@@ -27,12 +27,18 @@ export function assessConfidence(i: ConfidenceInput): Confidence {
   for (const x of i.issues ?? []) {
     if (/^Category looks wrong/.test(x)) add("Category", x, 40, true);
     else if (/isn't one of eBay's values/.test(x)) add(x.split(":")[0], x, 15, true);
+    // Untagged items (Brand "Unbranded" / Size from the tape): shown, but scored once below, not twice.
+    else if (/^No (brand|size) tag seen/.test(x)) add(/^No brand/.test(x) ? "Brand" : "Size", x, 0);
     else add("Specifics", x, 10);
   }
   for (const m of i.missingRequired ?? []) add(m, `${m} is required by eBay — fill it in`, 20, true);
   for (const t of i.titleIssues ?? []) add("Title", t, 15, true);
   if (!i.brandFromTag && !i.brandUnbranded) add("Brand", "Brand wasn't read from a tag — check it", 15);
-  if (!i.sizeFromTag) add("Size", "Size wasn't read from a tag — check it", 15);
+  if (!i.sizeFromTag) {
+    // No tag is normal for used clothing: a size taken from the tape costs less than a guess.
+    if (i.hasMeasurements) add("Size", "No size tag: check the size against the measurements", 10);
+    else add("Size", "Size wasn't read from a tag — check it", 15);
+  }
   if (i.photoCount != null && i.photoCount < 2) add("Photos", "Only one photo", 10);
   const score = Math.max(0, 100 - reasons.reduce((s, r) => s + r.points, 0));
   const ready = score >= READY_SCORE && !reasons.some((r) => r.blocking);

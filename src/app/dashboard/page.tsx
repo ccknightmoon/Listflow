@@ -7,6 +7,8 @@ import { SyncIndicator, UnlinkedAlert } from "@/components/SyncStatus";
 import HealthAlert from "@/components/HealthAlert";
 import ContinueBatchCard from "@/components/ContinueBatchCard";
 import ApprovalsHomeCard from "@/components/approvals/ApprovalsHomeCard";
+import AlertsPrompt from "@/components/AlertsPrompt";
+import ListingPaceCard from "@/components/ListingPaceCard";
 import SpeedStatsCard from "@/components/SpeedStatsCard";
 import SellerLevelCard from "@/components/SellerLevelCard";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
@@ -473,7 +475,9 @@ export default function DashboardPage() {
         </div>
 
         <div className="col-span-2 lg:col-start-9 lg:col-span-4 lg:row-start-1 lg:row-span-3 lg:self-start">
+        <AlertsPrompt where="home" />
         <ApprovalsHomeCard />
+        <ListingPaceCard />
         <OnboardingChecklist />
         <UnlinkedAlert />
         <HealthAlert />

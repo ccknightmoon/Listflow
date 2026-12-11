@@ -8,6 +8,7 @@ import { Loader2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import Switch from "@/components/Switch";
 import { confirmAction } from "@/lib/confirm";
+import { SMALL_DROP_MAX } from "@/lib/speed-settings";
 import { APPROVAL_KINDS, APPROVAL_LABELS, ALWAYS_ASK_OVER, allAuto, type ApprovalKind, type ApprovalModes } from "@/lib/approvals";
 
 export default function ApprovalModesCard() {
@@ -71,7 +72,39 @@ export default function ApprovalModesCard() {
           </ul>
         </details>
       )}
+      {modes && modes.price_drops === "ask" && <SmallDropsSetting />}
       {msg && <p className="text-[11px] mt-1" role="status">{msg}</p>}
+    </div>
+  );
+}
+
+/** Round 5: let small price drops through without asking (off = 0, the default). */
+function SmallDropsSetting() {
+  const [val, setVal] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    fetch("/api/settings/speed").then((r) => (r.ok ? r.json() : null)).then((j) => setVal(String(j?.settings?.smallDropAuto ?? 0))).catch(() => setVal("0"));
+  }, []);
+  async function save() {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0 || n > SMALL_DROP_MAX) { setNote(`Type 0 to ${SMALL_DROP_MAX}.`); return; }
+    const r = await fetch("/api/settings/speed", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ smallDropAuto: n }) }).catch(() => null);
+    const j = r ? await r.json().catch(() => null) : null;
+    setNote(r?.ok ? (n > 0 ? `Saved ✓ Drops of $${n} or less go through by themselves.` : "Saved ✓ Every drop asks first.") : (j?.error ?? "Couldn't save."));
+  }
+  if (val == null) return null;
+  return (
+    <div className="mt-3 pt-3 border-t text-xs" style={{ borderColor: "var(--glass-line)" }} data-testid="small-drops">
+      <p className="font-medium">Small price drops without asking</p>
+      <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+        Drops of this many dollars or less (never below your offer floor, never on ${ALWAYS_ASK_OVER}+ items) go through by themselves; bigger ones still ask. 0 = always ask (default).
+      </p>
+      <div className="flex items-center gap-2 mt-1">
+        <span>$</span>
+        <input className="input w-20 text-base" inputMode="decimal" value={val} onChange={(e) => setVal(e.target.value)} aria-label="Small drop dollars" />
+        <button type="button" className="btn text-sm min-h-[40px]" onClick={() => void save()}>Save</button>
+      </div>
+      {note && <p className="text-[11px] mt-1" role="status">{note}</p>}
     </div>
   );
 }

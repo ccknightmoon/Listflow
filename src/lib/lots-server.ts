@@ -1,7 +1,7 @@
 // Server side of "List it or lot it" (see src/lib/lots.ts). Nothing here
 // talks to eBay: making or splitting a lot only changes drafts.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { buildLotDraft, lotProblems, suggestLots, parseLotItems, LOT_MAX_ITEMS, type LotPiece } from "@/lib/lots";
+import { buildLotDraft, lotProblems, suggestLots, liveLotIdeas, parseLotItems, LOT_MAX_ITEMS, type LotPiece } from "@/lib/lots";
 import { buildPackageWeightAndSize } from "@/lib/shipping";
 import { parseSpeedSettings } from "@/lib/speed-settings";
 import { selectAllRows } from "@/lib/db-pages";
@@ -128,6 +128,34 @@ export async function lotIdeas(db: SupabaseClient, userId: string, under: number
       sku: (r.custom_sku as string | null) ?? null,
     }));
   return suggestLots(items, under).map((g) => ({
+    key: g.map((x) => x.id).join(","),
+    label: `${g.length} ${g[0].itemType ?? "items"}, size ${g[0].size}`,
+    items: g.map(({ id, title, price, thumbnail, sku }) => ({ id, title, price, thumbnail, sku })),
+  }));
+}
+
+/** Round 5 #9: lot ideas for old cheap items still live on eBay (Inventory → Live). */
+export async function liveLotIdeasFor(db: SupabaseClient, userId: string, under: number, now = Date.now()): Promise<LotIdea[]> {
+  if (under <= 0) return [];
+  const { data, error } = await selectAllRows<Record<string, unknown>>(() =>
+    db.from("drafts").select("id, title, item_type, size, suggested_price, thumbnail_url, photo_urls, custom_sku, lot_items, ebay_listed_at")
+      .eq("user_id", userId).not("ebay_listing_id", "is", null).is("sold_at", null).is("lot_parent_id", null)
+      .gt("suggested_price", 0).lt("suggested_price", under).order("ebay_listed_at", { ascending: true }),
+  );
+  if (error) return [];
+  const items = (data ?? [])
+    .filter((r) => parseLotItems(r.lot_items).length === 0)
+    .map((r) => ({
+      id: String(r.id),
+      title: (r.title as string | null) ?? null,
+      price: r.suggested_price == null ? null : Number(r.suggested_price),
+      itemType: (r.item_type as string | null) ?? null,
+      size: (r.size as string | null) ?? null,
+      listedAt: (r.ebay_listed_at as string | null) ?? null,
+      thumbnail: (r.thumbnail_url as string | null) ?? (Array.isArray(r.photo_urls) ? ((r.photo_urls[0] as string | undefined) ?? null) : null),
+      sku: (r.custom_sku as string | null) ?? null,
+    }));
+  return liveLotIdeas(items, under, now).map((g) => ({
     key: g.map((x) => x.id).join(","),
     label: `${g.length} ${g[0].itemType ?? "items"}, size ${g[0].size}`,
     items: g.map(({ id, title, price, thumbnail, sku }) => ({ id, title, price, thumbnail, sku })),

@@ -8,7 +8,7 @@ import { sendPush } from "@/lib/push";
 import type { EbayConnectionContext } from "@/lib/ebay-request-context";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { parseSpeedSettings } from "@/lib/speed-settings";
-import { APPROVAL_LABELS, expiresAt, parseApprovalModes, recentlySkipped, type ApprovalModes, type ProposalKind, type DropTrackRecord } from "@/lib/approvals";
+import { APPROVAL_LABELS, carryFirstAsked, expiresAt, parseApprovalModes, recentlySkipped, type ApprovalModes, type ProposalKind, type DropTrackRecord } from "@/lib/approvals";
 
 export interface ProposalItemInput {
   listingId: string | null;
@@ -68,27 +68,58 @@ export async function dropTrackRecord(db: SupabaseClient, userId: string, now = 
  */
 export async function createProposal(db: SupabaseClient, userId: string, kind: ProposalKind, items: ProposalItemInput[], summary: ProposalSummary, now = Date.now(), opts: { notify?: boolean; status?: "open" | "auto_done" } = {}): Promise<string | null> {
   const status = opts.status ?? "open";
+  let firstAsked: Array<string | null> = items.map(() => null);
   if (status === "open") {
+    // Items the seller never answered carry their "first asked" day into the new plan (shown as "Waiting N days").
+    firstAsked = await previousFirstAsked(db, userId, kind, items).catch(() => firstAsked);
     await db.from("automation_proposals").update({ status: "superseded", decided_at: new Date(now).toISOString() }).eq("user_id", userId).eq("kind", kind).eq("status", "open");
   }
   if (!items.length) return null;
+  const waiting = firstAsked.filter((x): x is string => !!x).sort()[0];
+  if (waiting) summary = { ...summary, waitingSince: waiting };
   const { data, error } = await db.from("automation_proposals").insert({
     user_id: userId, kind, status, summary, created_at: new Date(now).toISOString(), expires_at: status === "open" ? expiresAt(kind, now) : null,
   }).select("id").single();
   if (error || !data) return null;
   const id = String((data as { id: unknown }).id);
-  const rows = items.map((it) => ({
+  const rows = items.map((it, i) => ({
     proposal_id: id, user_id: userId, ebay_listing_id: it.listingId, draft_id: it.draftId, title: it.title.slice(0, 200),
-    action: it.action, reason: it.reason ?? null,
+    action: firstAsked[i] ? { ...it.action, firstAskedAt: firstAsked[i] } : it.action, reason: it.reason ?? null,
     ...(status === "auto_done" ? { decision: "approved", exec_status: "done", decided_at: new Date(now).toISOString(), executed_at: new Date(now).toISOString() } : {}),
   }));
   for (let i = 0; i < rows.length; i += 200) await db.from("automation_proposal_items").insert(rows.slice(i, i + 200));
-  if (status === "open" && opts.notify !== false) {
-    const label = APPROVAL_LABELS[kind].title;
-    await logAppEvent(db, userId, { source: "cron", level: "info", code: "automation.proposal", message: `${label}: ${summary.headline} Waiting for your OK in Approvals.`, detail: { kind, count: items.length } }).catch(() => false);
-    await sendPush(db, userId, { title: `${label}: your OK needed`, body: summary.headline, url: "/approvals" }).catch(() => 0);
-  }
+  if (status === "open" && opts.notify !== false) await notifyProposal(db, userId, kind, summary.headline, items.length);
   return id;
+}
+
+/** App health line + phone alert for a plan waiting for the seller's OK. */
+export async function notifyProposal(db: SupabaseClient, userId: string, kind: ProposalKind, headline: string, count: number): Promise<void> {
+  const label = APPROVAL_LABELS[kind].title;
+  await logAppEvent(db, userId, { source: "cron", level: "info", code: "automation.proposal", message: `${label}: ${headline} Waiting for your OK in Approvals.`, detail: { kind, count } }).catch(() => false);
+  await sendPush(db, userId, { title: `${label}: your OK needed`, body: headline, url: "/approvals" }).catch(() => 0);
+}
+
+async function previousFirstAsked(db: SupabaseClient, userId: string, kind: ProposalKind, items: ProposalItemInput[]): Promise<Array<string | null>> {
+  const { data: open } = await db.from("automation_proposals").select("id, created_at").eq("user_id", userId).eq("kind", kind).eq("status", "open").limit(5);
+  if (!open?.length) return items.map(() => null);
+  const created = new Map(open.map((p) => [String(p.id), String(p.created_at)]));
+  const { data } = await db.from("automation_proposal_items").select("proposal_id, ebay_listing_id, draft_id, action").eq("user_id", userId).in("proposal_id", [...created.keys()]).eq("decision", "pending").limit(5000);
+  const prev = (data ?? []).map((r) => ({
+    listingId: (r.ebay_listing_id as string | null) ?? null,
+    draftId: (r.draft_id as string | null) ?? null,
+    firstAskedAt: typeof (r.action as { firstAskedAt?: unknown } | null)?.firstAskedAt === "string" ? String((r.action as { firstAskedAt: string }).firstAskedAt) : null,
+    proposalCreatedAt: created.get(String(r.proposal_id)) ?? new Date().toISOString(),
+  }));
+  return carryFirstAsked(prev, items);
+}
+
+/** Open plan items waiting for the seller's OK (for the email digest and Home). */
+export async function waitingApprovals(db: SupabaseClient, userId: string, now = Date.now()): Promise<number> {
+  const { data: open } = await db.from("automation_proposals").select("id, expires_at").eq("user_id", userId).eq("status", "open").limit(20);
+  const ids = (open ?? []).filter((p) => !p.expires_at || Date.parse(String(p.expires_at)) > now).map((p) => String(p.id));
+  if (!ids.length) return 0;
+  const { count } = await db.from("automation_proposal_items").select("id", { count: "exact", head: true }).eq("user_id", userId).in("proposal_id", ids).eq("decision", "pending");
+  return count ?? 0;
 }
 
 export interface ExecResult { done: string[]; failed: Array<{ id: string; error: string }>; stale: string[]; reason?: string }

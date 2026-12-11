@@ -261,7 +261,7 @@ export interface FixRow extends CandidateRow {
 /** Fix list: live items missing a brand or size, most valuable first, then the oldest. All pre-checked. */
 export function fixCandidates(rows: FixRow[]): Array<Candidate & { missing: Array<"brand" | "size">; price: number | null }> {
   return rows
-    .filter((r) => !!r.ebay_listing_id && !r.sold_at)
+    .filter((r) => !!r.ebay_listing_id && !r.sold_at && !markedNoTag(r.item_specifics))
     .map((r) => {
       const n = fixNeeds(r);
       const missing = [...(n.brand ? ["brand" as const] : []), ...(n.size ? ["size" as const] : [])];
@@ -665,4 +665,38 @@ export function nothingToSend(fields: ReturnType<typeof reviseFields>, live: { t
   const titleSame = !fields.title || fields.title === live.title;
   const descSame = !fields.descriptionHtml || sameHtml(fields.descriptionHtml, live.descriptionHtml);
   return titleSame && descSame;
+}
+
+// ---- Round 5: "Add measurements" fix list (Dec 11, 2026) ----
+
+export interface MeasureRow extends FixRow {
+  item_type: string | null;
+  description: string | null;
+}
+
+const MEASURE_WORDS = /\b(pit|armpit|p2p|chest|length|waist|inseam|rise|shoulders?)\b[^0-9<]{0,20}\d{1,2}(\.\d+)?/i;
+
+/** Does the item already show measurements (saved, or written in its description, plain or HTML)? */
+export function hasMeasurements(r: { item_specifics?: unknown; description?: string | null }): boolean {
+  const st = r.item_specifics && typeof r.item_specifics === "object" ? (r.item_specifics as { measurements?: unknown }).measurements : null;
+  if (Array.isArray(st) && st.length) return true;
+  const text = (r.description ?? "").replace(/<[^>]+>/g, " ").replace(/&[a-z]+;/gi, " ");
+  return MEASURE_WORDS.test(text);
+}
+
+/** Live clothing (tops, dresses, bottoms) with no measurements anywhere, most valuable first then oldest. Items marked "no tag"/skipped stay in; nothing is pre-filtered by tags. */
+export function measureCandidates(rows: MeasureRow[], allowed: (itemType: string | null, title: string | null) => boolean): Array<Candidate & { missing: Array<"measurements">; price: number | null }> {
+  return rows
+    .filter((r) => !!r.ebay_listing_id && !r.sold_at && allowed(r.item_type, r.title) && !hasMeasurements(r))
+    .map((r) => { const p = Number(r.suggested_price); return { r, price: Number.isFinite(p) && p > 0 ? p : null }; })
+    .sort((a, b) => (b.price ?? 0) - (a.price ?? 0) || (Date.parse(a.r.ebay_listed_at ?? "") || 0) - (Date.parse(b.r.ebay_listed_at ?? "") || 0))
+    .map(({ r, price }) => ({
+      id: r.id, sku: r.custom_sku, title: r.title ?? "", thumbnail: r.thumbnail_url, listingId: String(r.ebay_listing_id),
+      listedAt: r.ebay_listed_at, imported: isImported(r), selectedByDefault: true, missing: ["measurements" as const], price,
+    }));
+}
+
+/** The seller said this item has no tag: leave it out of the brand & size fix list. */
+export function markedNoTag(itemSpecifics: unknown): boolean {
+  return !!itemSpecifics && typeof itemSpecifics === "object" && (itemSpecifics as { noTag?: unknown }).noTag === true;
 }

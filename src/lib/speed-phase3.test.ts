@@ -9,7 +9,8 @@ import TemplatesEditor, { parseSpecificsLines, templateSummary } from "@/compone
 describe("camera mode (speed plan Phase 3)", () => {
   it("shot guide and checklist per item", () => {
     expect(nextShotHint(0)).toBe("Front");
-    expect(nextShotHint(2)).toBe("Tag (brand + size)");
+    expect(nextShotHint(2)).toBe("Tag, if it has one. No tag? Skip it: the size comes from the tape shots.");
+    expect(shotChecklist(0).map((c) => c.label)).toContain("Tag (if it has one)");
     expect(nextShotHint(9)).toBe("Anything else (optional)");
     expect(shotChecklist(2).map((c) => c.done)).toEqual([true, true, false, false, false]);
   });
