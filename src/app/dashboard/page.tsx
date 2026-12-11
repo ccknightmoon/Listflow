@@ -8,6 +8,7 @@ import HealthAlert from "@/components/HealthAlert";
 import ContinueBatchCard from "@/components/ContinueBatchCard";
 import ApprovalsHomeCard from "@/components/approvals/ApprovalsHomeCard";
 import SpeedStatsCard from "@/components/SpeedStatsCard";
+import SellerLevelCard from "@/components/SellerLevelCard";
 import EbayPermissionsCard from "@/components/EbayPermissionsCard";
 import { getPublishQueue, type PublishItem } from "@/lib/publish-queue";
 import Link from "next/link";
@@ -489,6 +490,7 @@ export default function DashboardPage() {
           }}
           aging={staleListingsCount}
         />
+        <SellerLevelCard />
         <SpeedStatsCard />
         </div>
       </div>
