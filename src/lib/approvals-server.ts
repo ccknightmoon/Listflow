@@ -4,10 +4,12 @@
 // the automatic run uses, after re-checking they still match eBay.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logAppEvent } from "@/lib/app-events";
-import { sendPush } from "@/lib/push";
 import type { EbayConnectionContext } from "@/lib/ebay-request-context";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { parseSpeedSettings } from "@/lib/speed-settings";
+import { notify, loadAlertContext } from "@/lib/notify-server";
+import { approvalExpiryHours } from "@/lib/notifications";
+import { localClock } from "@/lib/automation-schedule";
 import { APPROVAL_LABELS, carryFirstAsked, expiresAt, parseApprovalModes, recentlySkipped, type ApprovalModes, type ProposalKind, type DropTrackRecord } from "@/lib/approvals";
 
 export interface ProposalItemInput {
@@ -75,10 +77,16 @@ export async function createProposal(db: SupabaseClient, userId: string, kind: P
     await db.from("automation_proposals").update({ status: "superseded", decided_at: new Date(now).toISOString() }).eq("user_id", userId).eq("kind", kind).eq("status", "open");
   }
   if (!items.length) return null;
+  // Requests sent in the daily roundup stay open until the roundup after next + 3 h (min 23 h).
+  let minHours = 23;
+  if (status === "open") {
+    const ctx = await loadAlertContext(db, userId).catch(() => null);
+    if (ctx) minHours = approvalExpiryHours(ctx.prefs, localClock(now, ctx.timeZone).hour);
+  }
   const waiting = firstAsked.filter((x): x is string => !!x).sort()[0];
   if (waiting) summary = { ...summary, waitingSince: waiting };
   const { data, error } = await db.from("automation_proposals").insert({
-    user_id: userId, kind, status, summary, created_at: new Date(now).toISOString(), expires_at: status === "open" ? expiresAt(kind, now) : null,
+    user_id: userId, kind, status, summary, created_at: new Date(now).toISOString(), expires_at: status === "open" ? expiresAt(kind, now, minHours) : null,
   }).select("id").single();
   if (error || !data) return null;
   const id = String((data as { id: unknown }).id);
@@ -89,6 +97,7 @@ export async function createProposal(db: SupabaseClient, userId: string, kind: P
   }));
   for (let i = 0; i < rows.length; i += 200) await db.from("automation_proposal_items").insert(rows.slice(i, i + 200));
   if (status === "open" && opts.notify !== false) await notifyProposal(db, userId, kind, summary.headline, items.length);
+  if (status === "auto_done") await notify(db, userId, "didIt", { title: `Listflow did: ${APPROVAL_LABELS[kind].title}`, body: summary.headline, url: "/approvals" }).catch(() => null);
   return id;
 }
 
@@ -96,7 +105,7 @@ export async function createProposal(db: SupabaseClient, userId: string, kind: P
 export async function notifyProposal(db: SupabaseClient, userId: string, kind: ProposalKind, headline: string, count: number): Promise<void> {
   const label = APPROVAL_LABELS[kind].title;
   await logAppEvent(db, userId, { source: "cron", level: "info", code: "automation.proposal", message: `${label}: ${headline} Waiting for your OK in Approvals.`, detail: { kind, count } }).catch(() => false);
-  await sendPush(db, userId, { title: `${label}: your OK needed`, body: headline, url: "/approvals" }).catch(() => 0);
+  await notify(db, userId, "approvals", { title: `${label}: your OK needed`, body: headline, url: "/approvals" }).catch(() => null);
 }
 
 async function previousFirstAsked(db: SupabaseClient, userId: string, kind: ProposalKind, items: ProposalItemInput[]): Promise<Array<string | null>> {

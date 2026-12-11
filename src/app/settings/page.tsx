@@ -50,7 +50,7 @@ import { AutoGrowTextarea, EbayDescriptionMock, SaveRow } from "@/components/Set
 import { getStoredTheme, setStoredTheme, type Theme } from "@/lib/theme";
 import { ACCENT_PRESETS, getStoredAccent, setStoredAccent, type AccentColor } from "@/lib/accent";
 import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
-import SaleAlertsSettings from "@/components/SaleAlertsSettings";
+import NotificationsSettings from "@/components/NotificationsSettings";
 import VolumeDiscountCard from "@/components/VolumeDiscountCard";
 import CombinedShippingCard from "@/components/CombinedShippingCard";
 import ShortcutCard from "@/components/ShortcutCard";
@@ -1189,8 +1189,8 @@ export default function SettingsPage() {
         <WeeklySummarySettings />
       </SettingsSection>
 
-      <SettingsSection delay="d8" group="alerts" title="Sold! alerts" description="Phone notifications." icon={Activity}>
-        <SaleAlertsSettings />
+      <SettingsSection delay="d8" group="alerts" title="Phone alerts" description="Pick what alerts you, and when. Your daily roundup sends the rest as one alert." icon={Activity}>
+        <NotificationsSettings />
       </SettingsSection>
 
       <SettingsSection delay="d8" group="listing" title="AI" description="How the AI fills new items." icon={Sparkles}>
@@ -1259,7 +1259,7 @@ const GROUPS: { id: GroupId; title: string; summary: string; icon: React.Element
   { id: "photos", title: "Photos", summary: "Auto-fix, editing layout, storage", icon: Images },
   { id: "shipping", title: "Shipping & storage", summary: "Weight presets, pick list", icon: Truck },
   { id: "automation", title: "Automation", summary: "Offers, price drops, relisting, multi-buy", icon: Sparkles },
-  { id: "alerts", title: "Notifications", summary: "Sold! alerts, weekly summary, email", icon: Mail },
+  { id: "alerts", title: "Notifications", summary: "Phone alerts, daily roundup, weekly summary", icon: Mail },
   { id: "appearance", title: "Appearance", summary: "Accent color, light or dark", icon: Palette },
   { id: "health", title: "App health & advanced", summary: "Problems, speed, accuracy test, backup fee estimate", icon: Activity },
   { id: "account", title: "Account", summary: "", icon: UserCircle },

@@ -17,6 +17,7 @@ import { endVacations, pausedAutomationUsers } from "@/lib/speed-settings-server
 import { maybeSendWeekly } from "@/lib/weekly-summary-server";
 import { runDailyDigest } from "@/lib/daily-digest-server";
 import { maybePaceReminder } from "@/lib/listing-pace-server";
+import { flushNotifications } from "@/lib/notify-server";
 import { runVolumeDiscountRequests } from "@/lib/volume-discount-server";
 import { runSelfCheck } from "@/lib/self-check";
 import { logAppEvent, purgeOldEvents } from "@/lib/app-events";
@@ -315,5 +316,7 @@ export async function GET(req: NextRequest) {
   }
 
   const dueSummary = [...due].map(([userId, d]) => ({ userId, parts: d.map((x) => x.claim) }));
-  return NextResponse.json({ date: today, due: dueSummary, results, selfCheck, autoOffers, aging, relists, weekly, backup, digest, volume, ms: Date.now() - started });
+  // Notifications: send each seller's roundup / held alerts that are due this hour (one combined alert each).
+  const notified = await flushNotifications(supabase).catch(() => null);
+  return NextResponse.json({ date: today, due: dueSummary, results, selfCheck, autoOffers, aging, relists, weekly, backup, digest, volume, notified, ms: Date.now() - started });
 }

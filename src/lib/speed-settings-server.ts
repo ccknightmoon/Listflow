@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseSpeedSettings, vacationOver } from "@/lib/speed-settings";
 import { localClock, parseSchedule } from "@/lib/automation-schedule";
 import { logAppEvent } from "@/lib/app-events";
-import { sendPush } from "@/lib/push";
+import { notify } from "@/lib/notify-server";
 
 /**
  * Sellers who tapped "Pause all automations". Used before automations that
@@ -51,7 +51,7 @@ export async function endVacations(db: SupabaseClient, now = Date.now()): Promis
     ended.push(r.user_id);
     const what = stayPaused ? "automations stay paused, as you had them before the trip" : "automations are on again";
     await logAppEvent(db, r.user_id, { source: "cron", level: "info", code: "vacation.ended", message: `Welcome back: vacation mode ended and ${what}. Turn off Time Away in eBay if it's still on.` });
-    await sendPush(db, r.user_id, { title: "Welcome back", body: `Vacation mode ended: ${what}. Turn off Time Away in eBay if it's still on.`, url: "/settings" }).catch(() => 0);
+    await notify(db, r.user_id, "vacation", { title: "Welcome back", body: `Vacation mode ended: ${what}. Turn off Time Away in eBay if it's still on.`, url: "/settings" }).catch(() => null);
   }
   return ended;
 }

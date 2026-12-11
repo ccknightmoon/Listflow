@@ -370,3 +370,11 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Title words from own sales (`selling-words.ts`): words in SOLD titles more than in 30+ day unsold ones, per item_type (4+ sales), added to the vision prompt via titleHints; follows Learn my fixes. Own data only.
 - Best time to list (`best-list-time.ts`, `/api/sales/sold-times`): busiest weekday + 3-hour block of own sales (10+), list 1 h before; shown as a "Best:" quick pick in the schedule sheet.
 - Lot ideas for live items (`liveLotIdeas`, `/api/lots/ideas?live=1`, `LiveLotIdeas` in Inventory → Live): under lotUnder, 90+ days, same kind+size. Tap = confirm, end each listing (delist), make the lot draft. Nothing by itself.
+
+### Dec 11, 2026: Notifications with a daily roundup (Sel chose the advisor's setup)
+- Settings → Notifications (`?s=alerts`, `NotificationsSettings`): this phone on/off + Send a test (`/api/push/test`), style (Recommended / Only what needs me / Once a day / Custom; changing one alert makes it Custom), 1-2 roundup hours, each alert Right away / In my roundup / Off, quiet hours (default 9 PM-7 AM), daily limit (default 8).
+- Stored in `speed_settings.notifications` as only the changes from the style (`storeNotifications` / `resolveNotifications`, src/lib/notifications.ts).
+- `notify()` (src/lib/notify-server.ts) is the ONE way to alert: logs every alert in `notification_queue` (migration 073), sends now or queues; `flushNotifications` runs at the end of the hourly snapshot cron and sends one combined alert ("Your 8 AM to-do: 2 sales · 1 OK waiting") opening `/todo`. Never call sendPush directly for seller alerts.
+- Safety nets: an offer expiring before the next roundup comes right away; approvals stay open until the next roundup + 3 h (min 23 h, `approvalExpiryHours`); turning approval alerts off needs a confirm.
+- Ship alert: Right away = 3 PM; In my roundup = queued the hour before each roundup (eBay sync is at :30, flush at :00).
+- New alerts from the hourly eBay sync (`maybeBuyerAlerts`): Best Offers, buyer questions, returns; dedup per id, several in one run = one alert.
