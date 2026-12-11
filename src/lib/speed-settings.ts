@@ -2,6 +2,7 @@
 // One JSON column so later phases add keys without another migration.
 // Missing column / row / key = the defaults below. Pure: parse + merge.
 import { parseLotUnder, LOT_UNDER_DEFAULT } from "@/lib/lots";
+import { isStorePlan, type StorePlan } from "@/lib/listing-fees";
 import { parseCardStats, parseSkuCardMode, type CardStats, type SkuCardMode } from "@/lib/sku-markers";
 
 export interface SpeedSettings {
@@ -31,6 +32,8 @@ export interface SpeedSettings {
   costTracking: CostTracking;
   /** "List it or lot it": items priced under this $ get a "Lot it?" tag (0 = off). Default $10. */
   lotUnder: number;
+  /** eBay Store plan for the listing-fee guard; null = read it from eBay. */
+  storePlan: StorePlan | null;
 }
 
 export type CostTracking = "off" | "per_haul" | "per_item";
@@ -59,6 +62,7 @@ export const SPEED_DEFAULTS: SpeedSettings = {
   templates: {},
   costTracking: "per_item",
   lotUnder: LOT_UNDER_DEFAULT,
+  storePlan: null,
 };
 
 /** Longest vacation Listflow will hold automations for. */
@@ -115,6 +119,7 @@ export function parseSpeedSettings(raw: unknown): SpeedSettings {
     templates: parseTemplates(o.templates),
     costTracking: o.costTracking === "off" || o.costTracking === "per_haul" ? o.costTracking : "per_item",
     lotUnder: o.lotUnder === undefined ? LOT_UNDER_DEFAULT : parseLotUnder(o.lotUnder),
+    storePlan: isStorePlan(o.storePlan) ? o.storePlan : null,
   };
 }
 
@@ -174,6 +179,10 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
     const n = typeof b.lotUnder === "number" ? b.lotUnder : Number(b.lotUnder);
     if (!Number.isFinite(n) || n < 0 || n > 100) return { error: "Lot line: type a dollar amount from 0 to 100 (0 turns lot ideas off)." };
     values.lotUnder = parseLotUnder(n);
+  }
+  if ("storePlan" in b) {
+    if (b.storePlan !== null && !isStorePlan(b.storePlan)) return { error: "Pick your eBay Store plan." };
+    values.storePlan = b.storePlan as StorePlan | null;
   }
   if ("templates" in b) {
     if (!b.templates || typeof b.templates !== "object" || Array.isArray(b.templates)) return { error: "Templates must be a list of item type → template." };
