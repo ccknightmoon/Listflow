@@ -8,7 +8,7 @@ import { sendPush } from "@/lib/push";
 import type { EbayConnectionContext } from "@/lib/ebay-request-context";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { parseSpeedSettings } from "@/lib/speed-settings";
-import { APPROVAL_LABELS, expiresAt, parseApprovalModes, recentlySkipped, type ApprovalKind, type ApprovalModes, type DropTrackRecord } from "@/lib/approvals";
+import { APPROVAL_LABELS, expiresAt, parseApprovalModes, recentlySkipped, type ApprovalModes, type ProposalKind, type DropTrackRecord } from "@/lib/approvals";
 
 export interface ProposalItemInput {
   listingId: string | null;
@@ -34,7 +34,7 @@ export async function readApprovalModes(db: SupabaseClient, userId: string): Pro
 }
 
 /** Listing ids the seller skipped for this kind in the last 14 days. */
-export async function skippedRecently(db: SupabaseClient, userId: string, kind: ApprovalKind, now = Date.now()): Promise<Set<string>> {
+export async function skippedRecently(db: SupabaseClient, userId: string, kind: ProposalKind, now = Date.now()): Promise<Set<string>> {
   const since = new Date(now - 14 * 86_400_000).toISOString();
   const { data: props } = await db.from("automation_proposals").select("id").eq("user_id", userId).eq("kind", kind).gte("created_at", since).limit(200);
   const ids = (props ?? []).map((p) => String(p.id));
@@ -66,7 +66,7 @@ export async function dropTrackRecord(db: SupabaseClient, userId: string, now = 
  * Replaces the open proposal of this kind with a new one (or just closes the
  * old one when there's nothing to ask). Notifies the seller. Returns the id.
  */
-export async function createProposal(db: SupabaseClient, userId: string, kind: ApprovalKind, items: ProposalItemInput[], summary: ProposalSummary, now = Date.now(), opts: { notify?: boolean; status?: "open" | "auto_done" } = {}): Promise<string | null> {
+export async function createProposal(db: SupabaseClient, userId: string, kind: ProposalKind, items: ProposalItemInput[], summary: ProposalSummary, now = Date.now(), opts: { notify?: boolean; status?: "open" | "auto_done" } = {}): Promise<string | null> {
   const status = opts.status ?? "open";
   if (status === "open") {
     await db.from("automation_proposals").update({ status: "superseded", decided_at: new Date(now).toISOString() }).eq("user_id", userId).eq("kind", kind).eq("status", "open");
@@ -104,11 +104,11 @@ async function claimItems(db: SupabaseClient, userId: string, proposalId: string
   return (data ?? []) as ClaimedItem[];
 }
 
-export async function loadOpenProposal(db: SupabaseClient, userId: string, proposalId: string, now = Date.now()): Promise<{ id: string; kind: ApprovalKind; status: string; expired: boolean } | null> {
+export async function loadOpenProposal(db: SupabaseClient, userId: string, proposalId: string, now = Date.now()): Promise<{ id: string; kind: ProposalKind; status: string; expired: boolean } | null> {
   const { data } = await db.from("automation_proposals").select("id, kind, status, expires_at").eq("id", proposalId).eq("user_id", userId).maybeSingle();
   if (!data) return null;
   const exp = data.expires_at ? Date.parse(String(data.expires_at)) : Infinity;
-  return { id: String(data.id), kind: data.kind as ApprovalKind, status: String(data.status), expired: now > exp };
+  return { id: String(data.id), kind: data.kind as ProposalKind, status: String(data.status), expired: now > exp };
 }
 
 /** Closes the proposal when nothing is left to decide. */
@@ -126,7 +126,7 @@ export async function skipItems(db: SupabaseClient, userId: string, proposalId: 
 }
 
 /** The kind-specific "do it" step, injected so tests can run without eBay. */
-export type Executor = (kind: ApprovalKind, items: ClaimedItem[], ctx: { db: SupabaseClient; userId: string; connection: EbayConnectionContext; deadline: number }) => Promise<ExecResult>;
+export type Executor = (kind: ProposalKind, items: ClaimedItem[], ctx: { db: SupabaseClient; userId: string; connection: EbayConnectionContext; deadline: number }) => Promise<ExecResult>;
 
 export async function approveItems(db: SupabaseClient, userId: string, proposalId: string, itemIds: string[] | "all", connection: EbayConnectionContext, execute: Executor, now = Date.now()): Promise<ExecResult & { error?: string }> {
   const p = await loadOpenProposal(db, userId, proposalId, now);

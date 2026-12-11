@@ -55,11 +55,17 @@ export function parseReturns(data: unknown): OpenReturn[] {
     .sort((a, b) => Number(!!b.sellerAction) - Number(!!a.sellerAction) || (Date.parse(a.respondBy ?? "") || Infinity) - (Date.parse(b.respondBy ?? "") || Infinity));
 }
 
-export async function fetchOpenReturns(): Promise<{ returns: OpenReturn[]; error?: string; unavailable?: boolean }> {
+/** Every return filed in the last `days` (max ~540: eBay's 18-month limit), open or closed. */
+export function returnHistoryPath(days: number, now = new Date()): string {
+  const from = new Date(now.getTime() - Math.min(540, Math.max(1, days)) * 86_400_000).toISOString();
+  return `/post-order/v2/return/search?role=SELLER&limit=200&sort=-FILING_DATE&creation_date_range_from=${encodeURIComponent(from)}&creation_date_range_to=${encodeURIComponent(now.toISOString())}`;
+}
+
+export async function fetchOpenReturns(path = RETURNS_PATH): Promise<{ returns: OpenReturn[]; error?: string; unavailable?: boolean }> {
   const token = await getAccessToken();
   const { status, raw } = await new Promise<{ status: number; raw: string }>((resolve, reject) => {
     const req = https.request(
-      { hostname: "api.ebay.com", path: RETURNS_PATH, method: "GET", headers: { Authorization: `IAF ${token}`, Accept: "application/json", "Content-Type": "application/json", "X-EBAY-C-MARKETPLACE-ID": "EBAY_US" } },
+      { hostname: "api.ebay.com", path, method: "GET", headers: { Authorization: `IAF ${token}`, Accept: "application/json", "Content-Type": "application/json", "X-EBAY-C-MARKETPLACE-ID": "EBAY_US" } },
       (res) => { let b = ""; res.on("data", (c: Buffer) => { b += c.toString(); }); res.on("end", () => resolve({ status: res.statusCode ?? 0, raw: b })); },
     );
     req.on("error", reject);

@@ -53,6 +53,8 @@ import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 import SaleAlertsSettings from "@/components/SaleAlertsSettings";
 import VolumeDiscountCard from "@/components/VolumeDiscountCard";
 import CombinedShippingCard from "@/components/CombinedShippingCard";
+import ShortcutCard from "@/components/ShortcutCard";
+import { TopRatedPlusCard, OverseasBuyersCard } from "@/components/PolicyCheckCards";
 import StorePlanCard from "@/components/StorePlanCard";
 import RepeatCouponCard from "@/components/RepeatCouponCard";
 
@@ -791,6 +793,10 @@ export default function SettingsPage() {
         <PhotoCleanupSettings />
       </SettingsSection>
 
+      <SettingsSection delay="d2b" group="photos" title="iPhone shortcut" description="Take photos with the normal Camera app, tap one shortcut, and drafts build by themselves." icon={Images}>
+        <ShortcutCard />
+      </SettingsSection>
+
       <SettingsSection
         delay="d3"
         group="listing" title="Listing speed"
@@ -1152,6 +1158,14 @@ export default function SettingsPage() {
 
       <SettingsSection delay="d8" group="shipping" title="Combined shipping" description="Buy 2 / Buy 3 only works if a buyer of 2+ items pays shipping once. This checks your eBay setting." icon={Package}>
         <CombinedShippingCard />
+      </SettingsSection>
+
+      <SettingsSection delay="d8" group="shipping" title="Top Rated Plus check" description="Listings with 1-day handling and 30-day free returns get a badge in search and 10% off fees. This checks your eBay policies." icon={Package}>
+        <TopRatedPlusCard />
+      </SettingsSection>
+
+      <SettingsSection delay="d8" group="shipping" title="Overseas buyers" description="Sell to buyers in other countries through eBay International Shipping. Buyers always pay the shipping." icon={Package}>
+        <OverseasBuyersCard />
       </SettingsSection>
 
       <SettingsSection delay="d8" group="shipping" title="Storage & pick list" description="Where your items live, so To-ship can tell you where to grab each one. Off by default." icon={Package}>

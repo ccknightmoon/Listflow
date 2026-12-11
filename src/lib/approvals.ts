@@ -13,7 +13,16 @@ export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 export type ApprovalMode = "ask" | "auto";
 export type ApprovalModes = Record<ApprovalKind, ApprovalMode>;
 
-export const APPROVAL_LABELS: Record<ApprovalKind, { title: string; what: string }> = {
+/** Advisor round 4 (Dec 11, 2026): these always ask; there's no automatic mode for them. */
+export const ASK_ONLY_KINDS = ["list_drafts", "cover_photos", "last_chance"] as const;
+export type AskOnlyKind = (typeof ASK_ONLY_KINDS)[number];
+/** Every kind of request the Approvals screen can show. */
+export type ProposalKind = ApprovalKind | AskOnlyKind;
+
+export const APPROVAL_LABELS: Record<ProposalKind, { title: string; what: string }> = {
+  list_drafts: { title: "List drafts", what: "List ready drafts on eBay, a few each day" },
+  cover_photos: { title: "Better first photo", what: "Move the best photo to the front on older listings" },
+  last_chance: { title: "Last-chance auction", what: "Turn year-old items with no watchers into a 7-day auction" },
   price_drops: { title: "Price drops", what: "Lower prices on items that haven't sold (quiet drops and eBay sales)" },
   promoted: { title: "Promoted listings", what: "Add new items to your Promoted listings campaign" },
   watcher_offers: { title: "Offers to watchers", what: "Send a discount to people watching an item" },
@@ -57,7 +66,7 @@ export function approvalPatch(current: ApprovalModes, body: unknown): { values: 
 export const allAuto = (m: ApprovalModes) => APPROVAL_KINDS.every((k) => m[k] === "auto");
 
 /** When a proposal stops being valid: just before the next run of the same kind replaces it (~23 h), so a seller who wakes late still has all day. Approving re-checks every item with eBay first. Feedback: 7 days. */
-export function expiresAt(kind: ApprovalKind, now: number): string {
+export function expiresAt(kind: ProposalKind, now: number): string {
   const h = kind === "buyer_feedback" ? 7 * 24 : 23;
   return new Date(now + h * 3_600_000).toISOString();
 }

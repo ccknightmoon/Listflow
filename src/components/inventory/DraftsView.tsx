@@ -1,5 +1,6 @@
 "use client";
 
+import { draftFixes } from "@/lib/draft-fixes";
 import { Z } from "@/lib/z-layers";
 import { ListSkeleton } from "@/components/ui";
 import { confirmAction } from "@/lib/confirm";
@@ -67,17 +68,6 @@ interface Draft {
   size?: string | null;
   /** Set on a lot draft: one entry per piece (src/lib/lots.ts). */
   lot_items?: unknown[] | null;
-}
-
-/** What a draft still needs before it can list (same rules as listing). */
-function draftFixes(d: Draft): string[] {
-  const r = getListingReadiness({
-    photoCount: d.photo_urls?.length || (d.thumbnail_url ? 1 : 0),
-    title: d.title, price: d.suggested_price == null ? null : Number(d.suggested_price), condition: d.condition, shippingMode: "calculated",
-    brand: d.brand ?? null, description: d.description ?? null, authenticityChecked: d.authenticity_checked === true,
-  });
-  const word = (b: string) => /80 characters/.test(b) ? "shorter title" : /24 photos/.test(b) ? "fewer photos" : /photo/i.test(b) ? "photo" : /genuine/i.test(b) ? "genuine check" : /brand names/i.test(b) ? "brand names" : /price/i.test(b) ? "price" : /title/i.test(b) ? "title" : /condition/i.test(b) ? "condition" : "details";
-  return [...new Set(r.blockers.map(word))];
 }
 
 type ListStatus = "idle" | "listing" | "done";

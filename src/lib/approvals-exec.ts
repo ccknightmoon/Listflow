@@ -7,10 +7,13 @@ import { runSmartRelist } from "@/lib/smart-relist-server";
 import { leaveFeedbackForAwaiting } from "@/lib/feedback-server";
 import { parseSpeedSettings } from "@/lib/speed-settings";
 import type { Executor, ExecResult } from "@/lib/approvals-server";
+import { executeRound4 } from "@/lib/advisor-round4-server";
 
 const n = (v: unknown) => (typeof v === "number" ? v : Number(v));
 
 export const executeApproved: Executor = async (kind, items, { db, userId, connection, deadline }) => {
+  // Advisor round 4: always-ask kinds have their own steps.
+  if (kind === "list_drafts" || kind === "cover_photos" || kind === "last_chance") return executeRound4(kind, items, { db, userId, connection, deadline });
   const byListing = new Map(items.filter((i) => i.ebay_listing_id).map((i) => [String(i.ebay_listing_id), i.id]));
   const out: ExecResult = { done: [], failed: [], stale: [] };
   const map = (ids: string[] | undefined, into: string[]) => { for (const l of ids ?? []) { const id = byListing.get(l); if (id) into.push(id); } };

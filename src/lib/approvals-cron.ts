@@ -11,6 +11,7 @@ import { autoOffersLive } from "@/lib/auto-offers";
 import { ageDays, isSaleStep, type PlannedDrop } from "@/lib/aging";
 import { ALWAYS_ASK_OVER, dropBenefitLines, offerBenefitLines, promotedBenefitLines, relistBenefitLines, type ApprovalModes } from "@/lib/approvals";
 import { createProposal, dropTrackRecord, readApprovalModes, skippedRecently, type ProposalItemInput } from "@/lib/approvals-server";
+import { proposeListDrafts, proposeCoverPhotos, proposeLastChance, returnUnsoldAuctions } from "@/lib/advisor-round4-server";
 
 const money = (n: number) => `$${(Math.round(n * 100) / 100).toFixed(2)}`;
 
@@ -88,6 +89,18 @@ export async function runMorningAutomations(db: SupabaseClient, userId: string, 
       }
     }
   }
+  // Advisor round 4 (Dec 11, 2026): always ask first. Each part on its own,
+  // so one failing never stops the others.
+  const round4: Record<string, unknown> = {};
+  const step = async (name: string, fn: () => Promise<unknown>) => {
+    if (Date.now() > deadline - 5_000) { round4[name] = "skipped: out of time"; return; }
+    try { round4[name] = await fn(); } catch (e) { round4[name] = `error: ${(e as Error).message}`; }
+  };
+  await step("auctionsBack", () => returnUnsoldAuctions(db, userId, connection, now));
+  await step("listDrafts", () => proposeListDrafts(db, userId, connection, now));
+  await step("lastChance", () => proposeLastChance(db, userId, connection, now));
+  await step("coverPhotos", () => proposeCoverPhotos(db, userId, deadline, now));
+  out.round4 = round4;
   return out;
 }
 

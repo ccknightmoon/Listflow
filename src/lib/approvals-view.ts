@@ -1,10 +1,10 @@
 // Plain-words line for one item on the Approvals screen.
-import type { ApprovalKind } from "@/lib/approvals";
+import type { ProposalKind } from "@/lib/approvals";
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const money = (n: number) => `$${n.toFixed(2)}`;
 
-export function describeAction(kind: ApprovalKind, a: Record<string, unknown>): string {
+export function describeAction(kind: ProposalKind, a: Record<string, unknown>): string {
   switch (kind) {
     case "price_drops": {
       const from = num(a.from), to = num(a.to);
@@ -24,6 +24,18 @@ export function describeAction(kind: ApprovalKind, a: Record<string, unknown>): 
     case "promoted": {
       const r = num(a.adRate), p = num(a.price);
       return `Promote at ${r ?? "?"}%${p != null && r != null ? ` (about ${money((p * r) / 100)} if it sells through the ad)` : ""}`;
+    }
+    case "list_drafts": {
+      const p = num(a.price);
+      return `List on eBay${p != null ? ` at ${money(p)}` : ""}`;
+    }
+    case "cover_photos": {
+      const to = num(a.to);
+      return to != null ? `Move photo ${to} to the front` : "Move a better photo to the front";
+    }
+    case "last_chance": {
+      const p = num(a.price), s = num(a.startPrice);
+      return p != null && s != null ? `7-day auction starting at ${money(s)} (now ${money(p)} fixed price)` : "7-day auction";
     }
     case "buyer_feedback":
       return typeof a.text === "string" && a.text ? `Leave feedback: "${a.text}"` : "Leave positive feedback";

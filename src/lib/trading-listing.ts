@@ -70,6 +70,8 @@ export interface TradingItemInput {
   scheduleTime?: string;
   /** Add only (revise keeps the listing's own). */
   forAdd?: boolean;
+  /** Add only: an auction (eBay "Chinese" listing) running this many days instead of fixed price GTC. Use with AddItem/VerifyAddItem. */
+  auctionDays?: 1 | 3 | 5 | 7 | 10;
   /**
    * Best Offer. enabled + autoDecline = offers below it are declined
    * automatically; autoAccept (optional) = offers at/above it are accepted.
@@ -139,7 +141,9 @@ export function buildTradingItemXml(i: TradingItemInput): string {
   }
   if (i.storeCategoryId) parts.push(`<Storefront>${tag("StoreCategoryID", i.storeCategoryId)}</Storefront>`);
   if (i.forAdd) {
-    parts.push("<Country>US</Country><Currency>USD</Currency><ListingDuration>GTC</ListingDuration><ListingType>FixedPriceItem</ListingType>");
+    parts.push(i.auctionDays
+      ? `<Country>US</Country><Currency>USD</Currency><ListingDuration>Days_${i.auctionDays}</ListingDuration><ListingType>Chinese</ListingType>`
+      : "<Country>US</Country><Currency>USD</Currency><ListingDuration>GTC</ListingDuration><ListingType>FixedPriceItem</ListingType>");
     if (i.postalCode) parts.push(tag("PostalCode", i.postalCode));
     if (i.uuid) parts.push(tag("UUID", i.uuid));
     if (i.scheduleTime) parts.push(tag("ScheduleTime", i.scheduleTime));
@@ -156,7 +160,7 @@ export function buildTradingItemXml(i: TradingItemInput): string {
   return `<Item>${parts.join("")}</Item>`;
 }
 
-export function tradingRequestXml(call: "AddFixedPriceItem" | "VerifyAddFixedPriceItem" | "ReviseFixedPriceItem", itemXml: string): string {
+export function tradingRequestXml(call: "AddFixedPriceItem" | "VerifyAddFixedPriceItem" | "ReviseFixedPriceItem" | "AddItem" | "VerifyAddItem", itemXml: string): string {
   return `<?xml version="1.0" encoding="utf-8"?><${call}Request xmlns="urn:ebay:apis:eBLBaseComponents"><ErrorLanguage>en_US</ErrorLanguage><WarningLevel>High</WarningLevel>${itemXml}</${call}Request>`;
 }
 

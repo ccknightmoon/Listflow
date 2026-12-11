@@ -49,7 +49,9 @@ const PUBLIC_PATHS = ["/", "/login", "/privacy", "/terms", "/forgot-password", "
 // "/api/ebay/account-deletion": eBay's Marketplace Account Deletion
 // notifications (signed by eBay, verified in the route itself).
 // "/api/billing/webhook": Stripe events (Stripe-Signature verified in the route).
-const PUBLIC_PREFIXES = ["/_next", "/favicon", "/api/ebay/callback", "/api/auth/lockout", "/api/cron", "/api/jobs/worker", "/api/ebay/account-deletion", "/api/billing/webhook"];
+// "/api/shortcut/upload" + "/finish": iPhone Shortcuts send no session cookie;
+// each request carries the seller's private upload key, checked in the route.
+const PUBLIC_PREFIXES = ["/_next", "/favicon", "/api/ebay/callback", "/api/auth/lockout", "/api/cron", "/api/jobs/worker", "/api/ebay/account-deletion", "/api/billing/webhook", "/api/shortcut/upload", "/api/shortcut/finish"];
 
 // Self-service account deletion (src/lib/account-deletion.ts): a signed-in
 // user with a pending deletion request is locked to /account/pending-deletion

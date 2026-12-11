@@ -11,18 +11,20 @@ import { apiFetch } from "@/lib/api";
 import { goBack } from "@/lib/back-nav";
 import { confirmAction } from "@/lib/confirm";
 import Toast from "@/components/Toast";
-import { APPROVAL_LABELS, allAuto, type ApprovalKind, type ApprovalModes } from "@/lib/approvals";
+import { APPROVAL_LABELS, allAuto, type ApprovalModes, type ProposalKind } from "@/lib/approvals";
 import { describeAction } from "@/lib/approvals-view";
 
 interface Item { id: string; ebay_listing_id: string | null; title: string; action: Record<string, unknown>; reason: string | null; decision: string; exec_status: string | null; error: string | null }
-interface Proposal { id: string; kind: ApprovalKind; summary: { headline?: string; lines?: string[]; count?: number } | null; created_at: string; expires_at: string | null; items: Item[] }
-interface Recent { id: string; kind: ApprovalKind; status: string; summary: { headline?: string } | null; created_at: string }
+interface Proposal { id: string; kind: ProposalKind; summary: { headline?: string; lines?: string[]; count?: number } | null; created_at: string; expires_at: string | null; items: Item[] }
+interface Recent { id: string; kind: ProposalKind; status: string; summary: { headline?: string } | null; created_at: string }
 interface Resp { available: boolean; waiting: number; modes?: ApprovalModes; open: Proposal[]; recent: Recent[] }
 
-const IRREVERSIBLE: Partial<Record<ApprovalKind, string>> = {
+const IRREVERSIBLE: Partial<Record<ProposalKind, string>> = {
   watcher_offers: "Offers go to buyers right away and can't be taken back.",
   buyer_feedback: "Feedback can't be changed once it's left.",
   smart_relist: "The old listings end; the new ones get new item numbers.",
+  last_chance: "The fixed-price listings end and become 7-day auctions with new item numbers. Once someone bids, an auction can't be ended early without cancelling bids.",
+  list_drafts: "These go live on eBay. eBay checks each one first; anything it refuses stays in Drafts.",
 };
 
 function when(iso: string): string {
