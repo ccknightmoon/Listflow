@@ -5,6 +5,7 @@ import { PRIVATE_BUCKET, privatePhotoRef, privatePhotosEnabled } from "@/lib/pri
 import { hashUploadKey, keyFromHeader, pendingShortcutFiles, SHORTCUT_FILE_PREFIX } from "@/lib/shortcut-upload";
 import { jobStore, kickWorkerAfterResponse, queueAvailable } from "@/lib/jobs/server";
 import { logAppEvent } from "@/lib/app-events";
+import { parseSpeedSettings } from "@/lib/speed-settings";
 
 export const runtime = "nodejs";
 
@@ -27,8 +28,13 @@ export async function POST(req: NextRequest) {
   if (!names.length) return NextResponse.json({ ok: true, photos: 0, message: "No new photos to send." });
   const urls = names.map((n) => usePrivate ? privatePhotoRef(`${userId}/${n}`) : db.storage.from("photos").getPublicUrl(`${userId}/${n}`).data.publicUrl);
   const batchId = randomUUID();
+  // SKU cards on (Settings → Photos, the default): the server reads them
+  // with the same rules as the Batch Upload screen (Dec 12).
+  const { data: st } = await db.from("app_settings").select("speed_settings, auto_detect_item_dividers").eq("user_id", userId).maybeSingle();
+  const cards = parseSpeedSettings((st as { speed_settings?: unknown } | null)?.speed_settings ?? null).skuCardMode !== "off"
+    || (st as { auto_detect_item_dividers?: unknown } | null)?.auto_detect_item_dividers === true;
   try {
-    await jobStore().enqueue([{ user_id: userId, batch_id: batchId, item_key: "batch", kind: "group", input: { photoUrls: urls, source: "shortcut" } }]);
+    await jobStore().enqueue([{ user_id: userId, batch_id: batchId, item_key: "batch", kind: "group", input: { photoUrls: urls, source: "shortcut", ...(cards ? { cards: true } : {}) } }]);
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }

@@ -248,4 +248,73 @@ describe("background pipeline (mocked AI + eBay)", () => {
     await drain();
     expect(store.jobs[0]).toMatchObject({ status: "dead", attempts: 1 });
   });
+
+  describe("SKU cards on the server (shortcut / Finish without me)", () => {
+    type Fp = { shot: string; type: string; colors: string[]; print: boolean; fabric: string };
+    const tee: Fp = { shot: "front", type: "tee", colors: ["black"], print: true, fabric: "knit" };
+    const jeans: Fp = { shot: "front", type: "jeans", colors: ["blue"], print: false, fabric: "denim" };
+    const card: Fp = { shot: "card", type: "other", colors: [], print: false, fabric: "unknown" };
+    // 20 photos, a card closing each item (photos 4, 9, 14, 19 -> SKUs 1001..1004).
+    function cardsDeps(deps: ProcessorDeps, opts: { look?: (n: number) => Fp; failChunkWith?: number } = {}) {
+      const calls = { n: 0 };
+      deps.detectCards = async (_k, urls) => {
+        calls.n++;
+        const nums = urls.map((u) => Number(u.match(/p(\d+)\.jpg/)![1]));
+        if (opts.failChunkWith !== undefined && nums.includes(opts.failChunkWith)) throw new Error("Could not read the card-finding answer.");
+        const markers = nums.map((n, i) => ({ n, i })).filter(({ n }) => n % 5 === 4).map(({ n, i }) => ({ index: i, code: String(1001 + (n - 4) / 5) }));
+        return { markers, fingerprints: nums.map((n) => (n % 5 === 4 ? card : (opts.look?.(n) ?? tee))) as never };
+      };
+      return calls;
+    }
+
+    it("splits by the cards, gives each item its SKU, never asks the look-alike grouping", async () => {
+      const { store, drafts, deps, drain } = setup();
+      const calls = cardsDeps(deps);
+      await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "batch", kind: "group", input: { photoUrls: Array.from({ length: 20 }, (_, i) => photo(i)), cards: true } }]);
+      await drain();
+      expect(calls.n).toBe(2); // 15 + 5
+      expect(groupCalls).toBe(0);
+      const analyze = store.jobs.filter((j) => j.kind === "analyze");
+      expect(analyze.map((j) => j.input.sku)).toEqual(["1001", "1002", "1003", "1004"]);
+      expect(analyze.map((j) => (j.input.photoUrls as string[]).length)).toEqual([4, 4, 4, 4]);
+      expect(analyze.every((j) => !j.input.checkPhotos)).toBe(true);
+      expect([...drafts.rows.values()].map((r) => r.custom_sku)).toEqual(["1001", "1002", "1003", "1004"]);
+    });
+
+    it("an item that looks like two different things is held for a look (nothing moved)", async () => {
+      const { store, drafts, deps, drain } = setup();
+      // Item 2 (photos 5-8): two tee fronts, then two jeans fronts.
+      cardsDeps(deps, { look: (n) => (n === 7 || n === 8 ? jeans : tee) });
+      await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "batch", kind: "group", input: { photoUrls: Array.from({ length: 20 }, (_, i) => photo(i)), cards: true } }]);
+      await drain();
+      const analyze = store.jobs.filter((j) => j.kind === "analyze");
+      expect(analyze.map((j) => (j.input.photoUrls as string[]).length)).toEqual([4, 4, 4, 4]);
+      expect(analyze[1].input.checkPhotos).toMatch(/Item 2/);
+      expect(analyze.filter((j) => j.input.checkPhotos)).toHaveLength(1);
+      const held = drafts.rows.get(analyze[1].draft_id!)!;
+      expect((held.item_specifics as { mixedPhotos?: boolean }).mixedPhotos).toBe(true);
+      expect((analyze[1].result as { ready?: boolean; reasons?: string[] }).reasons?.[0]).toMatch(/Item 2/);
+      expect((drafts.rows.get(analyze[0].draft_id!)!.item_specifics as { mixedPhotos?: boolean } | null)?.mixedPhotos).toBeFalsy();
+    });
+
+    it("photos the card search couldn't read hold their item; no cards at all falls back to the look-alike grouping", async () => {
+      const a = setup();
+      cardsDeps(a.deps, { failChunkWith: 16 }); // second chunk (15-19) fails
+      await a.store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "batch", kind: "group", input: { photoUrls: Array.from({ length: 20 }, (_, i) => photo(i)), cards: true } }]);
+      await a.drain();
+      const items = a.store.jobs.filter((j) => j.kind === "analyze");
+      expect(items.length).toBeGreaterThan(0);
+      expect(items[items.length - 1].input.checkPhotos).toBeTruthy();
+      // Every photo still goes somewhere: none lost.
+      const sent = items.flatMap((j) => j.input.photoUrls as string[]);
+      for (const i of [0, 1, 2, 3, 15, 16, 17, 18, 19]) expect(sent).toContain(photo(i));
+
+      const b = setup();
+      b.deps.detectCards = async (_k, urls) => ({ markers: [], fingerprints: urls.map(() => tee) as never });
+      await b.store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "batch", kind: "group", input: { photoUrls: Array.from({ length: 30 }, (_, i) => photo(i)), cards: true } }]);
+      await b.drain();
+      expect(groupCalls).toBeGreaterThanOrEqual(2);
+      expect(b.store.jobs.filter((j) => j.kind === "analyze")).toHaveLength(10);
+    });
+  });
 });
