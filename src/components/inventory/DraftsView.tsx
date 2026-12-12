@@ -16,6 +16,7 @@ import DataTable from "@/components/DataTable";
 import type { RowAction } from "@/components/RowMenu";
 import { useIsDesktop } from "@/lib/use-is-desktop";
 import { publishInBackground, sentToServer } from "@/lib/publish-durable";
+import { inSkuOrder } from "@/lib/sku-order";
 import ListAllReady from "@/components/ListAllReady";
 import type { BulkEdit } from "@/lib/bulk-edit";
 import Toast from "@/components/Toast";
@@ -493,7 +494,9 @@ export default function DraftsView() {
     setListStatus("listing");
     setListProgress(0);
     let n = 0;
-    for (const d of ok) {
+    // Lowest SKU first, one after another (Dec 12): eBay shows them in shelf order.
+    const okSorted = inSkuOrder(ok.map((_, i) => i), (i) => ok[i].custom_sku).map((i) => ok[i]);
+    for (const d of okSorted) {
       await publishInBackground({ draftId: d.id, title: d.title ?? "Untitled", thumbnail: d.thumbnail_url });
       setListProgress(++n);
     }

@@ -134,7 +134,7 @@ describe("Batches + hand-off", () => {
     expect(page).toContain("handoffOnHide.current?.()");
     expect(page).toContain("beaconEnqueue(batchId");
     expect(page).toContain("let viaServer = bgAvailable === true;");
-    expect(page).toContain("await handToServer(idx, draftId);"); // each item as soon as it's prepared
+    expect(page).toContain("await handToServer(idx, draftId, when);"); // each item as soon as it's prepared
     expect(page).toContain("void cancelServerBatch(sb)");
     expect(readFileSync("src/app/api/jobs/action/route.ts", "utf8")).toContain('body.action === "undo"');
     expect(readFileSync("src/app/api/jobs/worker/route.ts", "utf8")).toContain("keepAliveMs: KEEP_ALIVE_MS");

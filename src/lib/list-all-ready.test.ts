@@ -42,4 +42,16 @@ describe("List all ready", () => {
     const rows = await runListAllReady(initialRows([d("a")], () => false), { check: async () => { throw new Error("Load failed"); }, enqueue: vi.fn(), inQueue: () => false, onUpdate: () => {} });
     expect(rows[0]).toMatchObject({ status: "rejected", message: "Load failed" });
   });
+  it("hands drafts to the queue lowest SKU first, even when eBay answers out of order", async () => {
+    const order: string[] = [];
+    const delay: Record<string, number> = { a: 30, b: 1, c: 10 };
+    await runListAllReady(initialRows([d("c", { custom_sku: "1757" }), d("a", { custom_sku: "1755" }), d("b", { custom_sku: "1756" })], () => false), {
+      check: async (id) => { await new Promise((r) => setTimeout(r, delay[id])); return { success: true }; },
+      enqueue: (x) => order.push(x.draftId),
+      inQueue: () => false,
+      onUpdate: () => {},
+      concurrency: 3,
+    });
+    expect(order).toEqual(["a", "b", "c"]);
+  });
 });

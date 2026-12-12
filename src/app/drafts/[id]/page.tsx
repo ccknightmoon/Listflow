@@ -47,7 +47,7 @@ import { afterListedOnEbay } from "@/lib/listed-local";
 import TitleCounter from "@/components/TitleCounter";
 import RefreshListingSheet from "@/components/RefreshListingSheet";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
-import { fillFromPreset, presetFor, type PackageFields } from "@/lib/shipping-presets";
+import { fillFromPreset, presetFor, weightLooksOff, type PackageFields } from "@/lib/shipping-presets";
 import { ebayItemUrl, ebayReviseUrl, signedInAsNote } from "@/lib/ebay-links";
 import { useEbayUsername } from "@/lib/use-ebay-username";
 
@@ -1626,7 +1626,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       <div className="flex flex-col gap-3 mb-4">
         <div>
           <label htmlFor="draft-title" className="text-xs text-[var(--text-secondary)] mb-1 block">Title</label>
-          <input id="draft-title" className="input w-full" maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)} />
+          <textarea id="draft-title" rows={3} className="input w-full text-[16px] leading-snug resize-none" maxLength={80} value={title} onChange={(e) => setTitle(e.target.value.replace(/\s*\n\s*/g, " "))} data-testid="draft-title-box" />
           <TitleCounter title={title} />
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -1822,7 +1822,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
             return (
               <div>
                 <label className="text-xs text-[var(--text-secondary)] mb-1 block">Package (calculated shipping)</label>
-                <PackageFieldsRow idPrefix="draft" fields={filled.fields} presetLabel={filled.filled.length ? preset?.label : null} onChange={(f) => { setPkg(f); setPkgTouched(true); }} />
+                <PackageFieldsRow idPrefix="draft" fields={filled.fields} presetLabel={filled.filled.length ? preset?.label : null} warning={weightLooksOff(filled.fields.weightOz, preset)} onChange={(f) => { setPkg(f); setPkgTouched(true); }} />
               </div>
             );
           })()}

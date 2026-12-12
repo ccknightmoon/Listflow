@@ -85,7 +85,7 @@ import TitleCounter from "@/components/TitleCounter";
 import { reportSession, reportTiming } from "@/lib/timing-report";
 import { correctedFields, newSession, recordInteraction, recordItemDone, reviewSnapshot, summarizeSession, type ItemSnapshot, type ReviewField, type SessionState } from "@/lib/session-metrics";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
-import { fillFromPreset, packageOverrideFor, presetFor } from "@/lib/shipping-presets";
+import { fillFromPreset, packageOverrideFor, presetFor, weightLooksOff } from "@/lib/shipping-presets";
 import { aiCoverIndex, pickCover, withCoverFirst } from "@/lib/photo-enhance";
 import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
 import { DECODE_CONCURRENCY, photoKey } from "@/lib/photo-pipeline";
@@ -95,6 +95,7 @@ import { settleGroups } from "@/lib/group-consistency";
 import { clearlyOneItem, type Fingerprint } from "@/lib/photo-fingerprint";
 import { suspectText, type Suspect } from "@/lib/split-check";
 import { solveSkuRun, shiftFrom } from "@/lib/sku-run";
+import { inSkuOrder, staggeredTimes } from "@/lib/sku-order";
 import { applyTemplateSpecifics, defaultCostFor, floorPercentFor, parseSpeedSettings, SPEED_DEFAULTS, templateFor, type SpeedSettings } from "@/lib/speed-settings";
 import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
 import { attentionFields, autoListGate, countdown } from "@/lib/auto-list";
@@ -603,6 +604,14 @@ export default function BatchUploadPage() {
   // needs a look takes space; "Everything" shows every card in full.
   const [reviewView, setReviewView] = useState<"attention" | "all">("attention");
   const [expandedReady, setExpandedReady] = useState<Set<number>>(new Set());
+  // Review list: fixing a title in place (Dec 12, advisor layout).
+  const [titleEdit, setTitleEdit] = useState<{ i: number; value: string } | null>(null);
+  // Items the seller closed after editing: back to a short row (Sel, Dec 12).
+  const [closedCards, setClosedCards] = useState<Set<number>>(new Set());
+  const openCard = (i: number) => {
+    setExpandedReady((prev) => new Set(prev).add(i));
+    setClosedCards((prev) => { const next = new Set(prev); next.delete(i); return next; });
+  };
   // Speed plan P2-4: one optional "what the bag cost" box, split by price.
   const [haulCost, setHaulCost] = useState("");
   const [haulMsg, setHaulMsg] = useState<string | null>(null);
@@ -3738,9 +3747,16 @@ export default function BatchUploadPage() {
   // Ready = high confidence, nothing required missing, category fits, title
   // agrees with the specifics (src/lib/confidence.ts), re-checked on the
   // item as it is now (after any edits).
+  // A ship weight far off its type (a tee at 5 lb 12 oz, Dec 12) holds the item for a look.
+  const weightOffFor = (i: number): string | null => {
+    const r = results[i];
+    if (!r) return null;
+    const preset = presetFor(r.itemType, r.suggestedTitle, shippingPresets);
+    return weightLooksOff(fillFromPreset(r.packageOverride, preset).fields.weightOz, preset);
+  };
   const isReadyItem = (i: number) => {
     const r = results[i];
-    return !!r && !r.error && !r.pending && currentConfidence(r, groups[i]?.length).ready && priceCheckFor(i).ok && !!gateFor(i)?.readiness.ready;
+    return !!r && !r.error && !r.pending && currentConfidence(r, groups[i]?.length).ready && priceCheckFor(i).ok && !!gateFor(i)?.readiness.ready && !weightOffFor(i);
   };
 
   // One finish screen (Dec 7): the same swipe review as background batches,
@@ -3940,11 +3956,16 @@ export default function BatchUploadPage() {
   }
 
   async function handleListAllOnEbay(onlyReady = false, only?: number[], scheduleAt?: string) {
-    const indices = results
+    // SKU order (Sel, Dec 12): the batch goes on eBay lowest SKU first, so the
+    // store and the shelf stay in step. Saves still run 3 at a time; hand-off
+    // to the publish queue waits its turn (see flush below).
+    const indices = inSkuOrder(results
       .map((_, i) => i)
       .filter((i) => !results[i].error && !results[i].pending && listStatus[i] !== "listed" && listStatus[i] !== "listing")
       .filter((i) => !onlyReady || isReadyItem(i))
-      .filter((i) => !only || only.includes(i));
+      .filter((i) => !only || only.includes(i)), (i) => customSkus[i]);
+    // A scheduled batch starts one minute apart, in the same order.
+    const startAt = scheduleAt ? staggeredTimes(scheduleAt, indices.length) : [];
 
     if (indices.length === 0) return;
     if (!only && !(await confirmAction({
@@ -3974,13 +3995,13 @@ export default function BatchUploadPage() {
     const publishBatchId = crypto.randomUUID();
     let announced = false;
     // Tray thumbnail: the uploaded copy outlives this page (blob previews are freed on leave).
-    const inAppQueue = (idx: number, draftId: string) =>
+    const inAppQueue = (idx: number, draftId: string, when?: string) =>
       queue.enqueue({ draftId, title: results[idx].suggestedTitle ?? "Untitled",
-        thumbnail: (groups[idx]?.[0] !== undefined ? uploadedPhotoUrls.current[groups[idx][0]] ?? photos[groups[idx][0]]?.previewUrl : null) ?? null, ...(scheduleAt ? { scheduleAt } : {}) });
-    async function handToServer(idx: number, draftId: string) {
+        thumbnail: (groups[idx]?.[0] !== undefined ? uploadedPhotoUrls.current[groups[idx][0]] ?? photos[groups[idx][0]]?.previewUrl : null) ?? null, ...(when ? { scheduleAt: when } : {}) });
+    async function handToServer(idx: number, draftId: string, when?: string) {
       if (viaServer) {
         try {
-          const r = await publishReady(publishBatchId, [draftId], scheduleAt ? { scheduleAt } : {});
+          const r = await publishReady(publishBatchId, [draftId], when ? { scheduleAt: when } : {});
           if (r?.available === false) throw new Error("unavailable");
           setServerPublish((prev) => trackServerPublish(prev, publishBatchId, draftId, idx));
           if (!announced) { announced = true; window.dispatchEvent(new Event("listflow:jobs-started")); }
@@ -3989,8 +4010,32 @@ export default function BatchUploadPage() {
           viaServer = false; // server queue didn't take it: publish from the app instead
         }
       }
-      inAppQueue(idx, draftId);
+      inAppQueue(idx, draftId, when);
     }
+
+    // Ordered hand-off: saves finish in any order, but item k is handed to the
+    // queue only after items 0..k-1 were handed over (or turned out not ready).
+    const prepared: Array<string | null | undefined> = new Array(indices.length).fill(undefined);
+    let next = 0;
+    let slot = 0;
+    let flushing: Promise<void> = Promise.resolve();
+    const flush = () => {
+      flushing = flushing.then(async () => {
+        while (next < indices.length && prepared[next] !== undefined) {
+          const pos = next++;
+          const idx = indices[pos];
+          const draftId = prepared[pos];
+          if (draftId) {
+            const when = scheduleAt ? startAt[slot++] : undefined;
+            await handToServer(idx, draftId, when);
+            setListStatus((prev) => ({ ...prev, [idx]: "listing" }));
+            if (when) setScheduledFor((prev) => ({ ...prev, [idx]: when }));
+            queued++;
+          }
+        }
+      });
+      return flushing;
+    };
 
     async function worker() {
       while (cursor < indices.length) {
@@ -4001,22 +4046,21 @@ export default function BatchUploadPage() {
         // never stopped and -- with the server queue -- nothing was handed
         // to the server at all (items stuck on "Listing…").
         if (cursor >= indices.length) return;
-        const idx = indices[cursor++];
+        const pos = cursor++;
+        const idx = indices[pos];
         const draftId = await handleListOnEbay(idx, undefined, true);
-        if (draftId) {
-          await handToServer(idx, draftId);
-          setListStatus((prev) => ({ ...prev, [idx]: "listing" }));
-          if (scheduleAt) setScheduledFor((prev) => ({ ...prev, [idx]: scheduleAt }));
-          queued++;
-        } else {
-          notReady++;
-        }
+        prepared[pos] = draftId || null;
+        if (!draftId) notReady++;
+        await flush();
         done++;
         setListingAllProgress({ done, total: indices.length });
       }
     }
 
     await Promise.all(Array.from({ length: Math.min(SAVE_CONCURRENCY, indices.length) }, () => worker()));
+    // Cancelled halfway: items saved after a gap still go up, in order.
+    for (let k = next; k < indices.length; k++) if (prepared[k] === undefined) prepared[k] = null;
+    await flush();
 
     setListingAll(false);
     setBatchPaused(false);
@@ -5310,46 +5354,91 @@ export default function BatchUploadPage() {
             const storeIssue = storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[i]);
             const itemConfidence = withPriceCheck(currentConfidence(result, group.length), priceCheck);
             const waitMs = autoListAt[i] !== undefined ? autoListAt[i] : null; // due time (ms); the countdown ticks itself
-            const itemReady = itemConfidence.ready && readiness.ready && priceCheck.ok;
+            const weightOff = weightOffFor(i);
+            const itemReady = itemConfidence.ready && readiness.ready && priceCheck.ok && !weightOff;
             // Simpler cards (Dec 7): a Ready item shows photo, title and price;
             // everything else opens with "Edit details". Items that need a look
             // open fully so the fields to fix are in view.
             const showDetails = expandedCards[i] ?? !itemReady;
 
             // Speed plan P1-7: Ready items fold to one line on the review screen.
-            if (reviewView === "attention" && itemReady && !expandedReady.has(i) && listStatus[i] !== "error") {
+            if (((reviewView === "attention" && itemReady && !expandedReady.has(i)) || closedCards.has(i)) && listStatus[i] !== "error") {
+              const rowNeeds = itemReady ? [] : attentionFields(itemConfidence, readiness.blockers, [...((suggestion as AutopilotPrice).priceWarning ? ["Price"] : []), ...(weightOff ? ["Weight"] : [])]);
+              const title = result.suggestedTitle || `Item ${i + 1}`;
+              const tLen = (result.suggestedTitle ?? "").length;
+              const editing = titleEdit?.i === i;
+              const busy = listStatus[i] === "listing" || listStatus[i] === "saving";
+              const saveTitle = () => {
+                const v = (titleEdit?.value ?? "").trim();
+                if (v) { markEdited(i); setResults((prev) => prev.map((r, j) => (j === i ? { ...r, suggestedTitle: v } : r))); }
+                setTitleEdit(null);
+              };
               return (
                 <div key={i} id={`result-item-${i}`} className="card p-3" data-ready-compact="true">
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2">
                     {groupPhotos[0] && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={groupPhotos[0]} onError={fallbackToServerCopy(groupServer[0])} alt="" loading="lazy" decoding="async" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
+                      <img src={groupPhotos[0]} onError={fallbackToServerCopy(groupServer[0])} alt="" loading="lazy" decoding="async" className="w-10 h-10 rounded-md object-cover flex-shrink-0" />
                     )}
-                    <div className="min-w-0 flex-1">
+                    {itemReady ? (
                       <p className="text-xs font-semibold flex items-center gap-1" style={{ color: "var(--success)" }}>
                         <Check className="w-3 h-3" /> Ready{customSkus[i] ? ` · SKU ${customSkus[i]}` : ""}
                       </p>
-                      <p className="text-sm truncate">{result.suggestedTitle || `Item ${i + 1}`}</p>
-                      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                        ${priceTextFor(i, suggestion) || "—"}{floorTextFor(i, suggestion) ? ` · floor $${floorTextFor(i, suggestion)}` : ""}{(suggestion as AutopilotPrice).priceSourceLabel ? ` · ${(suggestion as AutopilotPrice).priceSourceLabel}` : ""}
+                    ) : (
+                      <p className="text-xs font-semibold" style={{ color: "var(--warning-text)" }} data-testid="row-needs">
+                        Needs a look{rowNeeds.length ? `: ${rowNeeds.slice(0, 3).join(", ")}` : ""}{customSkus[i] ? ` · SKU ${customSkus[i]}` : ""}
                       </p>
-                      {skuNotes[i] && !customSkus[i] && (
-                        <p className="text-xs" style={{ color: "var(--warning-text, var(--danger))" }} data-testid="sku-note">SKU {skuNotes[i].match(/SKU (\S+)/)?.[1]} was already used, so this was saved without one. Tap Open to type it.</p>
-                      )}
-                      {waitMs !== null && (
-                        <p className="text-xs font-medium" data-testid="auto-list-wait">Listing by itself in <AutoListCountdown at={waitMs} /></p>
-                      )}
+                    )}
+                  </div>
+                  {/* The whole title, as buyers will see it (Sel, Dec 12): never cut off. Tap to fix it here. */}
+                  {editing ? (
+                    <div className="mt-2" data-testid="title-edit">
+                      <textarea
+                        className="input w-full text-[16px] leading-snug"
+                        rows={3}
+                        maxLength={80}
+                        autoFocus
+                        value={titleEdit.value}
+                        onChange={(e) => setTitleEdit({ i, value: e.target.value.replace(/\n/g, " ") })}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveTitle(); } }}
+                      />
+                      <div className="flex items-center gap-2 mt-1">
+                        <span className="text-xs flex-1" style={{ color: titleEdit.value.length >= 78 ? "var(--warning-text)" : "var(--text-tertiary)" }}>{titleEdit.value.length}/80</span>
+                        <button type="button" className="btn text-xs min-h-[36px] px-3" onClick={() => setTitleEdit(null)}>Cancel</button>
+                        <button type="button" className="btn btn-primary text-xs min-h-[36px] px-3" data-testid="title-save" onClick={saveTitle}>Save</button>
+                      </div>
                     </div>
-                    <div className="flex flex-col gap-1 items-end">
-                      {waitMs !== null ? (
-                        <button type="button" className="btn text-xs py-1 px-2" onClick={() => undoAutoList(i)}>Undo</button>
-                      ) : (
-                        <button type="button" className="btn btn-primary text-xs py-1 px-2" disabled={listStatus[i] === "listing" || listStatus[i] === "saving"} onClick={() => void handleListOnEbay(i)}>
-                          {listStatus[i] === "listing" || listStatus[i] === "saving" ? <Loader2 className="w-3 h-3 animate-spin" /> : "List"}
-                        </button>
-                      )}
-                      <button type="button" className="text-xs underline" onClick={() => setExpandedReady((prev) => new Set(prev).add(i))}>Open</button>
-                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="tap mt-2 w-full text-left text-[15px] font-medium leading-snug break-words"
+                      style={{ color: "var(--text-primary)" }}
+                      onClick={() => setTitleEdit({ i, value: result.suggestedTitle ?? "" })}
+                      data-testid="full-title"
+                      aria-label={`Title: ${title}. Tap to change it.`}
+                    >
+                      {title}{" "}
+                      <span className="text-xs font-normal whitespace-nowrap" style={{ color: tLen >= 78 || tLen < 40 ? "var(--warning-text)" : "var(--text-tertiary)" }}>{tLen}/80</span>
+                    </button>
+                  )}
+                  {skuNotes[i] && !customSkus[i] && (
+                    <p className="text-xs mt-1" style={{ color: "var(--warning-text, var(--danger))" }} data-testid="sku-note">SKU {skuNotes[i].match(/SKU (\S+)/)?.[1]} was already used, so this was saved without one. Tap Open to type it.</p>
+                  )}
+                  {waitMs !== null && (
+                    <p className="text-xs font-medium mt-1" data-testid="auto-list-wait">Listing by itself in <AutoListCountdown at={waitMs} /></p>
+                  )}
+                  <div className="flex items-center gap-3 mt-2">
+                    <p className="text-sm flex-1 min-w-0" style={{ color: "var(--text-secondary)" }}>
+                      ${priceTextFor(i, suggestion) || "—"}{floorTextFor(i, suggestion) ? ` · floor $${floorTextFor(i, suggestion)}` : ""}
+                    </p>
+                    <button type="button" className="text-xs underline" onClick={() => openCard(i)}>Open</button>
+                    {waitMs !== null ? (
+                      <button type="button" className="btn min-h-[44px] w-24 text-sm" onClick={() => undoAutoList(i)}>Undo</button>
+                    ) : (
+                      <button type="button" className="btn btn-primary min-h-[44px] w-24 text-sm" disabled={busy || editing || !itemReady} onClick={() => void handleListOnEbay(i)}>
+                        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : "List"}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -5358,7 +5447,24 @@ export default function BatchUploadPage() {
 
             return (
               <div key={i} id={`result-item-${i}`} className="card overflow-hidden">
-                <ConfidenceBadge confidence={itemConfidence} />
+                <div className="flex items-start">
+                  <div className="flex-1 min-w-0"><ConfidenceBadge confidence={itemConfidence} /></div>
+                  {/* Done editing: back to a short row in the list (Sel, Dec 12). */}
+                  <button
+                    type="button"
+                    className="tap flex items-center gap-1 text-sm font-medium px-3 min-h-[44px]"
+                    style={{ color: "var(--text-secondary)" }}
+                    data-testid="close-card"
+                    onClick={() => {
+                      setTitleEdit(null);
+                      setExpandedReady((prev) => { const next = new Set(prev); next.delete(i); return next; });
+                      setClosedCards((prev) => new Set(prev).add(i));
+                      window.setTimeout(() => document.getElementById(`result-item-${i}`)?.scrollIntoView({ block: "nearest" }), 30);
+                    }}
+                  >
+                    <X className="w-4 h-4" /> Close
+                  </button>
+                </div>
                 {needs.length > 0 && (
                   <p className="text-xs px-4 pt-2 font-medium" style={{ color: "var(--warning-text)" }} data-testid="needs-look">
                     Needs a look: {needs.slice(0, 5).join(", ")}
@@ -5481,13 +5587,15 @@ export default function BatchUploadPage() {
                     </div>
                   )}
                   <div className="mb-3 mt-2">
-                    <input
-                      className="input w-full text-sm font-medium mb-1"
+                    <textarea
+                      className="input w-full text-[16px] font-medium mb-1 leading-snug resize-none"
+                      rows={3}
                       value={result.suggestedTitle}
                       maxLength={80}
                       disabled={locked}
+                      data-testid="title-box"
                       onChange={(e) => {
-                        const val = e.target.value;
+                        const val = e.target.value.replace(/\n/g, " ");
                         markEdited(i); setResults((prev) => prev.map((r, j) => j === i ? { ...r, suggestedTitle: val } : r));
                       }}
                     />
@@ -5556,6 +5664,7 @@ export default function BatchUploadPage() {
                             idPrefix={`batch-${i}`}
                             fields={pkg.fields}
                             presetLabel={pkg.filled.length ? preset?.label : null}
+                            warning={weightLooksOff(pkg.fields.weightOz, preset)}
                             disabled={locked}
                             onChange={(f) => { markEdited(i); setResults((prev) => prev.map((r, j) => (j === i ? { ...r, packageOverride: f } : r))); }}
                           />
@@ -5965,7 +6074,7 @@ export default function BatchUploadPage() {
             setQueueOpen(false);
             setBackToReview(true);
             setExpandedCards((prev) => ({ ...prev, [i]: true }));
-            setExpandedReady((prev) => new Set(prev).add(i));
+            openCard(i);
             window.setTimeout(() => document.getElementById(`result-item-${i}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
           }}
           onClose={() => setQueueOpen(false)}
