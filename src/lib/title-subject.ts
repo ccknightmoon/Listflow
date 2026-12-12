@@ -18,6 +18,17 @@ const BLANK_BRANDS = [
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9&+ ]/g, " ").replace(/\s+/g, " ").trim();
 const BLANK_SET = new Set(BLANK_BRANDS.map(norm));
 
+/**
+ * A "brand" that is really a size label read off the tag ("XXX", "XL",
+ * "2X", "3XL", "Size L", "38", "OSFA"). Dec 12: Sel's 3XL tee got Brand
+ * "XXX" and a false "title doesn't mention the brand" warning.
+ */
+export function isSizeLikeBrand(brand: string | null | undefined): boolean {
+  const b = (brand ?? "").trim().toUpperCase().replace(/[.\s]+/g, " ");
+  if (!b) return false;
+  return /^(SIZE )?(X{1,6}|X{0,6}[SL]|[2-9]?X{1,2}L?|[2-9]X|S|M|L|XS|SM|MD|LG|MED|SMALL|MEDIUM|LARGE|EXTRA LARGE|OSFA|OS|ONE SIZE|\d{1,3}([X\/ ]\d{1,3})?)( (TALL|T|BIG|REG|REGULAR|PETITE|P))?$/.test(b);
+}
+
 export function isBlankBrand(brand: string | null | undefined): boolean {
   const b = norm(brand ?? "");
   if (!b) return false;

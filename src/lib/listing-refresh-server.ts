@@ -16,7 +16,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { openAIPost } from "@/lib/openai-request";
 import { visionModel } from "@/lib/ai-models";
 import { checkAndConsumeAiUsage } from "@/lib/ai-usage";
-import { resolveImagesForOpenAI, externalPhotoUrls, EBAY_URL_TTL_S } from "@/lib/private-photos-server";
+import { resolveImagesForOpenAI, ebayPhotoUrls } from "@/lib/private-photos-server";
 import { parsePrivatePhotoRef } from "@/lib/private-photos";
 import { loadDescriptionSettings } from "@/lib/description-settings-server";
 import { getLiveItem, isEndedStatus, liveItemHash, type LiveItem } from "@/lib/ebay-item";
@@ -326,7 +326,7 @@ export async function applyRefresh(
     const { storeFooter, descPrefs } = await loadDescriptionSettings(ctx.supabase, ctx.userId);
     const composed = composeDraft(draft, c) as Row;
     // eBay needs readable photo links (private photos → signed URLs, in memory only).
-    const forBuild = c.photos ? { ...composed, photo_urls: await externalPhotoUrls(c.photos.urls, EBAY_URL_TTL_S, ctx.userId) } : composed;
+    const forBuild = c.photos ? { ...composed, photo_urls: await ebayPhotoUrls(c.photos.urls, ctx.userId) } : composed;
     const categoryId = c.category?.id ?? categoryIdFor(draft, live);
     const built = await buildItemForDraft(forBuild as Row, { categoryId, sku: String(draft.custom_sku ?? ""), storeFooter, descPrefs });
     const newStored = sanitizeStoredSpecifics(composed.item_specifics)?.aspects;

@@ -13,7 +13,7 @@ import { historyHintText, type HistoryLookup } from "@/lib/seller-history";
 import { textModel } from "@/lib/ai-models";
 import { buildAspectSchema, parseSchemaAnswer } from "@/lib/aspect-schema";
 import { ensureSubjectInTitle, seoTitle, titleIssues } from "@/lib/seo-title";
-import { isBlankBrand, titleSubject } from "@/lib/title-subject";
+import { isBlankBrand, isSizeLikeBrand, titleSubject } from "@/lib/title-subject";
 import { tightenSummary } from "@/lib/description-tighten";
 import { readTapeMeasurements, measurementFlagIssues, type MeasurementFlag, type TapeResult } from "@/lib/tape-measurements";
 import { assessConfidence, type Confidence } from "@/lib/confidence";
@@ -91,10 +91,16 @@ export function fiberToMaterial(fiber: string): string {
   return parts.slice(0, 2).map((p) => p.name).join("/");
 }
 
+/** A brand read by the AI, minus size labels mistaken for one ("XXX", "XL"). */
+function brandStr(x: unknown): string {
+  const b = str(x);
+  return isSizeLikeBrand(b) ? "" : b;
+}
+
 /** Pass A tag facts (OCR) — these win over anything inferred from the look. */
 export function tagEvidence(v: Vision): TagEvidence & { brand: string; size: string; material: string; country: string } {
   const t = tagOf(v);
-  const brand = str(t.brand), size = str(t.size), fiber = str(t.fiber), country = str(t.madeIn);
+  const brand = brandStr(t.brand), size = str(t.size), fiber = str(t.fiber), country = str(t.madeIn);
   return {
     brand, size, material: fiber ? fiberToMaterial(fiber) : "", country,
     brandFromTag: !!brand, sizeFromTag: !!size, materialFromTag: !!fiber, countryFromTag: !!country,
@@ -107,7 +113,7 @@ export function tagEvidence(v: Vision): TagEvidence & { brand: string; size: str
 export function visionFacts(v: Vision) {
   const t = tagEvidence(v);
   return {
-    title: str(v.suggestedTitle), brand: t.brand || str(v.brand), color: str(v.color), size: t.size || str(v.size), department: str(v.department),
+    title: str(v.suggestedTitle), brand: t.brand || brandStr(v.brand), color: str(v.color), size: t.size || str(v.size), department: str(v.department),
     item_type: str(v.itemType), style: str(v.style), material: t.material || str(v.material), theme: str(v.theme), sleeve_length: str(v.sleeveLength),
     neckline: str(v.neckline), fit: str(v.fit), pattern: str(v.pattern), vintage: str(v.vintage), character: str(v.character),
     character_family: str(v.characterFamily), year_manufactured: str(v.yearManufactured), season: str(v.season),
@@ -121,7 +127,7 @@ function visionSpecifics(v: Vision): Aspects {
   if (madeIn) s["Country/Region of Manufacture"] = madeIn;
   const out: Aspects = {};
   for (const [k, val] of Object.entries(s)) {
-    const t = str(val);
+    const t = k.toLowerCase() === "brand" ? brandStr(val) : str(val);
     if (t) out[k] = k === "Features" || k === "Accents" ? t.split(/\s*,\s*/).filter(Boolean) : [t];
   }
   return out;
@@ -139,7 +145,7 @@ export function brandFirst(title: string, brand: string | null | undefined): str
 
 /** Title: the AI's own if it's sensible, else composed from the facts in eBay order. */
 export function chooseTitle(v: Vision, aspects: Aspects): string {
-  const brand = aspects["Brand"]?.[0] ?? str(v.brand);
+  const brand = aspects["Brand"]?.[0] ?? brandStr(v.brand);
   const subject = titleSubject({ subject: str(v.subject), printedText: str(v.printedText), aspects });
   const own = ensureSubjectInTitle(brandFirst(fitTitle(str(v.suggestedTitle)), brand), subject, brand);
   if (own.length >= 25) return own;
@@ -158,7 +164,7 @@ export function chooseTitle(v: Vision, aspects: Aspects): string {
 
 /** The AI's own title (no eBay connection): same subject check. */
 export function visionOnlyTitle(v: Vision): string {
-  const brand = str(tagOf(v).brand) || str(v.brand);
+  const brand = brandStr(tagOf(v).brand) || brandStr(v.brand);
   const subject = titleSubject({ subject: str(v.subject), printedText: str(v.printedText) });
   return ensureSubjectInTitle(brandFirst(fitTitle(str(v.suggestedTitle)), brand), subject, brand) || str(v.suggestedTitle);
 }

@@ -11,6 +11,7 @@
 //              picks it (one tap on the size chip).
 // Nothing here ever blocks a photo, an item or a listing. Pure, tested.
 import type { AspectDef, Aspects, Measurement } from "@/lib/item-specifics";
+import { fixSizeTypeForSize } from "@/lib/item-specifics";
 import { mapSizeForDef } from "@/lib/size-mapping";
 
 export interface NoTagCtx {
@@ -109,6 +110,8 @@ export function noTagFill(aspects: Aspects, defs: AspectDef[], ctx: NoTagCtx): {
   if (sizeTypeDef?.required && !first(out, sizeTypeDef.name)) {
     const v = acceptsValue(sizeTypeDef, "Regular");
     if (v) out[sizeTypeDef.name] = [v];
+    // 3XL and up need Big & Tall (men) / Plus (women), never Regular.
+    fixSizeTypeForSize(out, sizeTypeDef);
   }
 
   // Any other required pick-list field still empty (Style, Type, ...): use an
