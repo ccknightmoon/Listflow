@@ -495,7 +495,6 @@ export default function BatchUploadPage() {
   useEffect(() => {
     if (error !== OUT_OF_CREDIT_MESSAGE) return;
     if (results.some((r) => r?.error === OUT_OF_CREDIT_MESSAGE)) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- clears a stale banner once
     setError(null);
   }, [error, results]);
   const [groupingProgress, setGroupingProgress] = useState<string>("");
