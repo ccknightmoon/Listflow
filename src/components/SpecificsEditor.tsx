@@ -216,12 +216,17 @@ export default function SpecificsEditor({
   const shownPath = categoryPath ?? fetched?.categoryPath ?? null;
   const needsReview = categoryNeedsReview ?? fetched?.categoryNeedsReview ?? false;
 
+  function departmentOf(a: Aspects): string {
+    const v = (a as Record<string, unknown>)?.Department;
+    return Array.isArray(v) ? String(v[0] ?? "") : typeof v === "string" ? v : "";
+  }
+
   async function searchCategories(q: string) {
     setPickError(null);
     setBusy(true);
     try {
       const r = await apiFetch<{ categories?: Array<{ id: string; path: string; fits: boolean }> }>(
-        `/api/ebay/categories?q=${encodeURIComponent(q)}&itemType=${encodeURIComponent(itemType ?? "")}&title=${encodeURIComponent(title ?? "")}`,
+        `/api/ebay/categories?q=${encodeURIComponent(q)}&itemType=${encodeURIComponent(itemType ?? "")}&title=${encodeURIComponent(title ?? "")}&department=${encodeURIComponent(departmentOf(aspects))}`,
       );
       setOptions(r.categories ?? []);
     } catch (e) {
@@ -262,7 +267,7 @@ export default function SpecificsEditor({
           {needsReview && <p className="text-[11px] mt-0.5" style={{ color: "var(--danger)" }}>Please confirm — no suggested category clearly fit this item.</p>}
         </div>
         {!disabled && onCategoryChange && (
-          <button type="button" className="btn text-xs px-2.5 py-1.5 flex-none" onClick={() => { setPicking((v) => !v); if (!query) setQuery([title].filter(Boolean).join(" ").slice(0, 60)); }}>
+          <button type="button" className="btn text-xs px-2.5 py-1.5 flex-none" onClick={() => { const next = !picking; setPicking(next); if (next && !options) void searchCategories(""); }}>
             Change category
           </button>
         )}
@@ -270,7 +275,7 @@ export default function SpecificsEditor({
       {picking && (
         <div className="mt-2">
           <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void searchCategories(query); }}>
-            <input className="input text-sm flex-1" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. Dallas Cowboys football jersey" aria-label="Search eBay categories" />
+            <input className="input text-sm flex-1" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Or type other words, e.g. golf sweatshirt" aria-label="Search eBay categories" />
             <button type="submit" className="btn text-xs px-3" disabled={busy || query.trim().length < 2} aria-label="Search">
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
             </button>
@@ -278,6 +283,7 @@ export default function SpecificsEditor({
           {pickError && <p className="text-xs mt-1" style={{ color: "var(--danger)" }}>{pickError}</p>}
           {options && (
             <div className="mt-2 flex flex-col gap-1 max-h-60 overflow-y-auto">
+              {options.length > 0 && !query.trim() && <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Best matches for this item. Tap one to use it.</p>}
               {options.length === 0 && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>No categories found — try other words.</p>}
               {options.map((o) => (
                 <button key={o.id} type="button" disabled={busy} onClick={() => void chooseCategory(o)}
