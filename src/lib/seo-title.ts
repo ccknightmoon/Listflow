@@ -5,7 +5,7 @@
 //   type (buyer term) · notable features · Size · Color
 // ≤ 80 chars, no ALL CAPS, no filler/repeats, nothing unverified.
 import { fitTitle, TITLE_MAX, type Aspects } from "@/lib/item-specifics";
-import { isBlankBrand, subjectKey, titleHasSubject } from "@/lib/title-subject";
+import { isBlankBrand, isSizeLikeBrand, subjectKey, titleHasSubject } from "@/lib/title-subject";
 
 // Buyer search terms for common types.
 const BUYER_TERMS: Array<[RegExp, (graphic: boolean) => string]> = [
@@ -194,7 +194,7 @@ export function titleIssues(title: string, a: Aspects, opts: { subject?: string 
   if (title.length > TITLE_MAX) out.push(`Title is over ${TITLE_MAX} characters.`);
   const brand = first(a, "Brand");
   // A blank-tee brand (Gildan, Fruit of the Loom...) may be dropped for space; a real brand may not.
-  if (brand && !/^unbranded$/i.test(brand) && !isBlankBrand(brand) && !t.includes(brand.toLowerCase())) out.push(`Title doesn't mention the brand (${brand}).`);
+  if (brand && !/^unbranded$/i.test(brand) && !isBlankBrand(brand) && !isSizeLikeBrand(brand) && !t.includes(brand.toLowerCase())) out.push(`Title doesn't mention the brand (${brand}).`);
   if (opts.subject && !titleHasSubject(title, opts.subject)) out.push(`Title tip: buyers search for “${subjectKey(opts.subject)}” (printed on the item) — put it first in the title.`);
   const size = first(a, "Size");
   const sizeWord = size ? LETTER_SIZE_WORD[size.replace(/^size\s*/i, "").trim().toUpperCase()] : undefined;

@@ -6,6 +6,7 @@ import { lotIncludedLines, parseLotItems } from "@/lib/lots";
 // Everything here is pure (no network) so it is unit-tested and shared by
 // the analyze routes, the review screens and publishing.
 import { mapSizeForDef, strictDefs, effectiveMode } from "@/lib/size-mapping";
+import { isSizeLikeBrand } from "@/lib/title-subject";
 
 // ------------------------------------------------------------- aspects --
 
@@ -311,6 +312,10 @@ export function mergeAspects(sources: Aspects[], defsIn: AspectDef[], opts: { on
     const final = def.multi ? out.slice(0, 30) : out.slice(0, 1);
     if (final.length) aspects[def.name] = final;
   }
+  fixSizeTypeForSize(aspects, byLower.get("size type"));
+  // A size label read as the brand ("XXX", Dec 12) is never sent as the brand.
+  const brandKey = byLower.get("brand")?.name ?? "Brand";
+  if (isSizeLikeBrand(aspects[brandKey]?.[0])) aspects[brandKey] = ["Unbranded"];
   return { aspects, missingRequired: missingRequiredAspects(aspects, defs), dropped, ...(sizeNote ? { sizeNote } : {}) };
 }
 
@@ -344,6 +349,31 @@ export interface DraftFacts {
 
 const ok = (v: string | null | undefined): v is string => typeof v === "string" && v.trim() !== "" && v.trim().toLowerCase() !== "null" && v.trim().toLowerCase() !== "unknown";
 
+/** 3XL and up (XXXL, 4XL, 5XL…): eBay doesn't take these with Size Type "Regular" (error 21920468). */
+export function isExtendedSize(size: string | null | undefined): boolean {
+  const s = (size || "").trim().toUpperCase().replace(/\s+/g, "");
+  return /^(X{3,6}L|[3-9]XL|[3-9]X)(T|B|BIG|TALL)?$/.test(s);
+}
+
+/**
+ * Size Type that goes with an extended size (Dec 12: Sel's 3XL tee was
+ * refused with "Regular"): women's = Plus, everything else = Big & Tall.
+ * Changes only a "Regular" (or empty) Size Type, and only to a value the
+ * category offers.
+ */
+export function fixSizeTypeForSize(aspects: Aspects, sizeTypeDef: AspectDef | undefined): void {
+  const size = aspects["Size"]?.[0];
+  if (!isExtendedSize(size)) return;
+  const key = sizeTypeDef?.name ?? "Size Type";
+  const cur = aspects[key]?.[0];
+  if (cur && cur.toLowerCase() !== "regular") return;
+  const women = /^wom[ae]n/i.test(aspects["Department"]?.[0] ?? "");
+  const want = women ? ["Plus"] : ["Big & Tall", "Big and Tall", "Big"];
+  const offered = sizeTypeDef?.values ?? [];
+  const pick = offered.length ? want.map((w) => offered.find((v) => v.toLowerCase() === w.toLowerCase())).find(Boolean) : want[0];
+  if (pick) aspects[key] = [pick];
+}
+
 /** eBay "Size Type" from the tag notation / title (Plus, Petite, Big & Tall…). */
 export function detectSizeType(size: string | null | undefined, title: string | null | undefined): string {
   const s = (size || "").trim().toUpperCase();
@@ -353,6 +383,7 @@ export function detectSizeType(size: string | null | undefined, title: string | 
   if (/\bbig\s*&?\s*tall\b/.test(t) || /^\d*XLT$/.test(s)) return "Big & Tall";
   if (/\bjuniors?\b/.test(t)) return "Juniors";
   if (/\btall\b/.test(t)) return "Tall";
+  if (isExtendedSize(s)) return /\b(women'?s?|ladies)\b/.test(t) ? "Plus" : "Big & Tall";
   return "Regular";
 }
 

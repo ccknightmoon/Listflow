@@ -25,7 +25,7 @@ vi.mock("@/lib/trading-publish", async (orig) => {
 vi.mock("@/lib/description-settings-server", () => ({ loadDescriptionSettings: async () => ({ storeFooter: null, descPrefs: { storeIntro: "Welcome", measurementsSeePhotos: false } }) }));
 vi.mock("@/lib/ebay-item-import", () => ({ markSynced: vi.fn(async () => {}) }));
 vi.mock("@/lib/ebay-listings", () => ({ invalidateListingsAround: vi.fn() }));
-vi.mock("@/lib/private-photos-server", () => ({ resolveImagesForOpenAI: async (x: unknown) => x, externalPhotoUrls: async (u: string[]) => u.map((x) => `https://signed${x}`), EBAY_URL_TTL_S: 1 }));
+vi.mock("@/lib/private-photos-server", () => ({ resolveImagesForOpenAI: async (x: unknown) => x, ebayPhotoUrls: async (u: string[]) => u.map((x) => `https://signed${x}`), externalPhotoUrls: async (u: string[]) => u.map((x) => `https://signed${x}`), EBAY_URL_TTL_S: 1 }));
 vi.mock("@/lib/ai-usage", () => ({ checkAndConsumeAiUsage: async () => ({ allowed: true, remaining: 10, message: "" }) }));
 vi.mock("@/lib/openai-request", () => ({ openAIPost: m.ai }));
 vi.mock("@/lib/ebay-category", () => ({ chooseCategory: async () => ({ categoryId: "15687", categoryPath: "Clothing > Men > T-Shirts" }) }));

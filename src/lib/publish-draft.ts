@@ -11,7 +11,7 @@ import { logStepTiming } from "@/lib/step-timing";
 import { packageOverrideFor, presetsFromRow } from "@/lib/shipping-presets";
 import { storedFloorError } from "@/lib/offer-floor";
 import { isPrivatePhotoRef } from "@/lib/private-photos";
-import { externalPhotoUrls, EBAY_URL_TTL_S } from "@/lib/private-photos-server";
+import { ebayPhotoUrls } from "@/lib/private-photos-server";
 import { invalidateListingsAround } from "@/lib/ebay-listings";
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -207,9 +207,11 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
     // swap them for signed URLs here (eBay copies the pictures at publish).
     // Only this in-memory copy changes; the draft row keeps its own links.
     if ([...(draft.photo_urls ?? []), draft.thumbnail_url].some((u) => isPrivatePhotoRef(u))) {
-      draft.photo_urls = await externalPhotoUrls(draft.photo_urls ?? [], EBAY_URL_TTL_S, userId);
+      // Short links (Dec 12): signed storage URLs are ~400 characters and
+      // 9+ of them broke eBay's picture-link limit (error 20002).
+      draft.photo_urls = await ebayPhotoUrls(draft.photo_urls ?? [], userId);
       if (isPrivatePhotoRef(draft.thumbnail_url)) {
-        draft.thumbnail_url = (await externalPhotoUrls([draft.thumbnail_url], EBAY_URL_TTL_S, userId))[0] ?? null;
+        draft.thumbnail_url = (await ebayPhotoUrls([draft.thumbnail_url], userId))[0] ?? null;
       }
     }
 
