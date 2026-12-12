@@ -26,6 +26,7 @@ import { newTimings, recordItemServer, recordSpan, timed, type BatchTimings, typ
 import BatchTimingsPanel, { type PublishSpan } from "@/components/BatchTimingsPanel";
 import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqueueGroup, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
 import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
+import { fallbackToServerCopy, repairDeadPhotos } from "@/lib/photo-blob-check";
 import { doneKeysOf, fromServerSnapshot, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
 import { closeSession, createSessionSync, fetchLatestSession, type SessionPayload } from "@/lib/batch-session-client";
 import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
@@ -489,6 +490,13 @@ export default function BatchUploadPage() {
   const [listingAllProgress, setListingAllProgress] = useState<{ done: number; total: number } | null>(null);
   const [analyzingProgress, setAnalyzingProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The "out of AI credit" banner goes away once no item still has that error
+  // (Dec 12, 2026: it stayed up after credit was added and items retried).
+  useEffect(() => {
+    if (error !== OUT_OF_CREDIT_MESSAGE) return;
+    if (results.some((r) => r?.error === OUT_OF_CREDIT_MESSAGE)) return;
+    setError(null);
+  }, [error, results]);
   const [groupingProgress, setGroupingProgress] = useState<string>("");
   // Photo indices the seller tapped as "this is my SKU/number photo" on
   // the upload screen (Scissors button on each thumbnail) -- excluded from
@@ -837,6 +845,13 @@ export default function BatchUploadPage() {
         });
         setPhotos(restoredPhotos);
         photoCountRef.current = restoredPhotos.length;
+        // iPhone can hand back dead photo Blobs after a reload (broken "?"
+        // pictures, Dec 12, 2026): switch those to their server copy.
+        void repairDeadPhotos(restoredPhotos).then(({ fixes, lost }) => {
+          if (cancelled) return;
+          if (fixes.size) setPhotos((prev) => prev.map((p) => fixes.get(p) ?? p));
+          if (lost > 0) setMissingPhotosNote(`${lost} photo${lost === 1 ? "" : "s"} couldn't be read back on this phone and ${lost === 1 ? "wasn't" : "weren't"} uploaded yet. Add ${lost === 1 ? "it" : "them"} again if needed.`);
+        });
         restoredPhotos.forEach((p, i) => {
           if (p.url) uploadedPhotoUrls.current[i] = p.url;
         });
@@ -4198,6 +4213,7 @@ export default function BatchUploadPage() {
                       <img
                         src={p.thumbUrl ?? p.previewUrl}
                         alt={`Photo ${i + 1}`}
+                        onError={fallbackToServerCopy(p.url ?? uploadedPhotoUrls.current[i])}
                         loading="lazy"
                         decoding="async"
                         className="aspect-square object-cover rounded-md cursor-zoom-in"
@@ -4409,6 +4425,7 @@ export default function BatchUploadPage() {
                           <img
                             src={photos[photoIdx].thumbUrl ?? photos[photoIdx].previewUrl}
                             alt={`Photo ${photoIdx + 1}`}
+                            onError={fallbackToServerCopy(photos[photoIdx].url ?? uploadedPhotoUrls.current[photoIdx])}
                             loading="lazy"
                             decoding="async"
                             className="w-[100px] h-[100px] object-cover rounded-md cursor-zoom-in"
@@ -4847,6 +4864,8 @@ export default function BatchUploadPage() {
             // Small copies for the grid; the viewer opens the full photos.
             const groupThumbs = group.map((idx) => photos[idx]?.thumbUrl ?? photos[idx]?.previewUrl).filter(Boolean) as string[];
             const status = saveStatus[i] ?? "idle";
+            // Server copies, same order: a picture that won't load falls back to it.
+            const groupServer = group.filter((idx) => photos[idx]?.previewUrl).map((idx) => photos[idx]?.url ?? uploadedPhotoUrls.current[idx]);
 
             // Listed: the card closes to one line. It's no longer a draft and
             // can't be edited or saved from here (edit it from Inventory → Live).
@@ -4908,6 +4927,7 @@ export default function BatchUploadPage() {
                           key={pi}
                           src={url}
                           alt={`Photo ${pi + 1}`}
+                          onError={fallbackToServerCopy(groupServer[pi])}
                           loading="lazy"
                           decoding="async"
                           className="h-36 w-36 object-cover rounded-lg flex-shrink-0 snap-start opacity-60 cursor-zoom-in"
@@ -5080,6 +5100,7 @@ export default function BatchUploadPage() {
                         <img
                           src={groupThumbs[pi] ?? url}
                           alt={`Photo ${pi + 1}`}
+                          onError={fallbackToServerCopy(groupServer[pi])}
                           loading="lazy"
                           decoding="async"
                           className="w-full h-full object-cover rounded-lg cursor-zoom-in"
