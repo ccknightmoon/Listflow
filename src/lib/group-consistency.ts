@@ -166,7 +166,10 @@ export function settleGroups(input: {
       const ks = Array.from({ length: two.firstB - two.lastA }, (_, n) => two.lastA + 1 + n);
       const gaps = ks.map((k) => { const x = t(groups[g][k]), y = t(groups[g][k - 1]); return typeof x === "number" && typeof y === "number" ? x - y : null; });
       if (gaps.some((d) => d === null)) continue;
-      at = ks[gaps.indexOf(Math.max(...(gaps as number[])))];
+      // Only a clear winner: at least 5 s and twice the next-biggest gap. A tie = ask.
+      const sorted = [...(gaps as number[])].sort((x, y) => y - x);
+      if (sorted[0] < 5_000 || sorted[0] < 2 * (sorted[1] ?? 0)) continue;
+      at = ks[(gaps as number[]).indexOf(sorted[0])];
     }
     const a = groups[g].slice(0, at), b = groups[g].slice(at);
     if (!a.length || !b.length) continue;

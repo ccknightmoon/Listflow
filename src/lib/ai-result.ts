@@ -67,6 +67,8 @@ export interface AiResult {
   /** AI: the photos show more than one item (a grouping mistake). */
   mixedItems?: boolean | string;
   otherItemPhotos?: number[];
+  /** The seller said the photos are all one item (batch card), despite mixedItems. */
+  mixedOk?: boolean;
   /** Client only: the batch photo id the AI picked as cover. */
   coverPhotoId?: number;
   /** Package typed on the review card (Shipping presets fill only what's empty). */

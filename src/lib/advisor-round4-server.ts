@@ -47,7 +47,7 @@ async function skippedDrafts(db: SupabaseClient, userId: string, now: number): P
 
 export async function proposeListDrafts(db: SupabaseClient, userId: string, connection: EbayConnectionContext, now = Date.now()): Promise<string | null> {
   const { data } = await selectAllRows<Record<string, unknown>>(() => db.from("drafts")
-    .select("id, title, suggested_price, condition, thumbnail_url, photo_urls, brand, description, authenticity_checked, created_at, updated_at")
+    .select("id, title, suggested_price, condition, thumbnail_url, photo_urls, brand, description, authenticity_checked, created_at, updated_at, item_specifics")
     .eq("user_id", userId).is("ebay_listing_id", null).is("lot_parent_id", null).is("sold_at", null).is("ebay_scheduled_for", null), { maxRows: 5000 });
   // Drafts already on their way to eBay (queued/running publish) are left alone.
   const { data: busy } = await db.from("listing_jobs").select("input").eq("user_id", userId).eq("kind", "publish").in("status", ["queued", "running"]).limit(1000);

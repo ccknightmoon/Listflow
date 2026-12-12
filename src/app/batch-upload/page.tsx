@@ -420,11 +420,11 @@ export default function BatchUploadPage() {
   const [dupDismissed, setDupDismissed] = useState<Record<number, boolean>>({});
   // The AI saw more than one item in a card's photos: listing waits until the
   // photos are fixed (Redo) or the seller says they're all one item.
-  // Kept per AI answer: a Redo asks again, a delete/reorder keeps the answer with its item.
-  const [mixedOk, setMixedOk] = useState<Set<object>>(new Set());
+  // "They're all one item" is kept ON the result (mixedOk): card edits copy
+  // it along, a Redo replaces the result and asks again.
   const mixedFor = (i: number) => {
     const r = results[i];
-    return isMixedResult(r) && !mixedOk.has(r!);
+    return isMixedResult(r) && !r!.mixedOk;
   };
   // Changes grouping made by itself (Dec 12 rules), with one-tap Undo.
   const [autoFixes, setAutoFixes] = useState<{ texts: string[]; after: number[][]; undo: () => void } | null>(null);
@@ -1060,7 +1060,7 @@ export default function BatchUploadPage() {
     setPhotoUploadWarnings({});
     setDraftIds({});
     setListStatus({});
-    setListErrors({}); setDupMatches({}); setDupDismissed({}); setMixedOk(new Set()); dupChecked.current = {};
+    setListErrors({}); setDupMatches({}); setDupDismissed({}); dupChecked.current = {};
     setListMissingAspects({});
     setListStoreCategoryWarnings({});
     setListFieldErrors({});
@@ -2854,7 +2854,7 @@ export default function BatchUploadPage() {
     else {
       setStoreCategoryChoice({}); coverChosen.current = new Set();
       setListStatus({});
-      setListErrors({}); setDupMatches({}); setDupDismissed({}); setMixedOk(new Set()); dupChecked.current = {};
+      setListErrors({}); setDupMatches({}); setDupDismissed({}); dupChecked.current = {};
       setListFieldErrors({});
       setCheckStatus({});
       setSaveStatus({});
@@ -3348,7 +3348,7 @@ export default function BatchUploadPage() {
         characterFamily: result.characterFamily ?? null,
         yearManufactured: result.yearManufactured ?? null,
         season: result.season ?? null,
-        ...(storedSpecificsFrom(result, { mixedOk: mixedOk.has(result) }) ? { itemSpecifics: storedSpecificsFrom(result, { mixedOk: mixedOk.has(result) }) } : {}),
+        ...(storedSpecificsFrom(result, { mixedOk: !!result.mixedOk }) ? { itemSpecifics: storedSpecificsFrom(result, { mixedOk: !!result.mixedOk }) } : {}),
         storeCategoryId: storeCategoryChoice[index]?.id ?? null,
         storeCategoryName: storeCategoryChoice[index]?.path ?? null,
         isHeavy: false,
@@ -5463,7 +5463,7 @@ export default function BatchUploadPage() {
                         <strong>Check the photos:</strong> they look like more than one item{Array.isArray(result.otherItemPhotos) && result.otherItemPhotos.length ? ` (photo ${result.otherItemPhotos.filter((n) => Number.isInteger(n)).map((n) => n + 1).join(", ")} looks different)` : ""}. {!mixedFor(i) ? "You said they're all one item." : "It won't be listed until this is fixed: remove the other item's photo, then Redo with AI."}
                         {mixedFor(i) && (
                           <span className="flex gap-2 mt-1.5">
-                            <button type="button" className="btn text-xs min-h-[36px] px-3" data-testid="mixed-ok" onClick={() => { setMixedOk((m) => new Set(m).add(result)); markEdited(i); }}>They&apos;re all one item</button>
+                            <button type="button" className="btn text-xs min-h-[36px] px-3" data-testid="mixed-ok" onClick={() => { setResults((prev) => prev.map((x, j) => (j === i ? { ...x, mixedOk: true } : x))); markEdited(i); }}>They&apos;re all one item</button>
                           </span>
                         )}
                       </p>

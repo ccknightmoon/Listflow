@@ -383,7 +383,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     title, brand, color, size, condition, flaws, price, floor, cost, customSku,
     itemType, style, material, theme, sleeveLength, neckline, fit, pattern,
     description, vintage, character, characterFamily, yearManufactured, season,
-    storeCategoryId, storeCategoryName, shippingMode, isHeavy, shippingCost, pkg,
+    storeCategoryId, storeCategoryName, shippingMode, isHeavy, shippingCost, pkg, mixedPhotos: specifics?.mixedPhotos === true,
   });
 
   // The last form state the server confirmed (no backup needed for it).

@@ -171,3 +171,13 @@ describe("hugeLimit", () => {
     expect(hugeLimit([5, 19])).toBe(30);
   });
 });
+
+describe("settleGroups: tie on where the second item starts", () => {
+  it("asks instead of guessing when two gaps are about equal", () => {
+    const fps = [blackHoodie(), blackHoodie("back"), tag(), redTee(), redTee("back"), tag(), jeans(), jeans("back"), tag()];
+    const times = [0, 3_000, 6_000, 40_000, 43_000, 46_000, 49_000, 52_000, 55_000];
+    const r = settleGroups({ groups: [[0, 1, 2], [3, 4, 5, 6, 7, 8]], codes: ["1", "3"], fps, times, position: "last" });
+    expect(r.corrections).toEqual([]);
+    expect(r.suspects.some((s) => s.kind === "two_items" || s.kind === "skipped_number")).toBe(true);
+  });
+});
