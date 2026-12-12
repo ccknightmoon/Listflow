@@ -27,6 +27,7 @@ import BatchTimingsPanel, { type PublishSpan } from "@/components/BatchTimingsPa
 import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqueueGroup, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
 import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
 import { fallbackToServerCopy, repairDeadPhotos } from "@/lib/photo-blob-check";
+import { withTimeout, isNetworkFailure } from "@/lib/with-timeout";
 import { completeRequired } from "@/lib/complete-required";
 import { doneKeysOf, fromServerSnapshot, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
 import { closeSession, createSessionSync, fetchLatestSession, type SessionPayload } from "@/lib/batch-session-client";
@@ -257,6 +258,11 @@ const SAVE_RETRY_LIMIT = 5;
 /** Price lookups at once (eBay Browse API limits). */
 const PRICING_CONCURRENCY = 3;
 const ANALYSIS_RATE_LIMIT_RETRIES = 2;
+// One item's AI answer takes ~25 s for 14 photos; past this the phone gives
+// up on that try (weak signal drops replies) and tries again by itself.
+const ANALYZE_TIMEOUT_MS = 75_000;
+const ANALYZE_NETWORK_RETRIES = 2;
+const STALE_NET_ERROR = /^(No connection|No answer from the server|The answer took too long)/i;
 const GROUPING_CHUNK_SIZE = 15;
 // Past this many photos, AI grouping alone needs 5+ sequential chunks
 // (see DELAY_BETWEEN_CHUNKS_MS below) even before analysis starts -- long
@@ -397,6 +403,7 @@ export default function BatchUploadPage() {
   const [photoUploadWarnings, setPhotoUploadWarnings] = useState<Record<number, string>>({});
   // SKU already on another item (a misread SKU card): saved without it, said on the card.
   const [skuNotes, setSkuNotes] = useState<Record<number, string>>({});
+  const [redoNotes, setRedoNotes] = useState<Record<number, string>>({});
   const [savingAll, setSavingAll] = useState(false);
   const [draftIds, setDraftIds] = useState<Record<number, string>>({});
   const [listStatus, setListStatus] = useState<Record<number, "idle" | "saving" | "listing" | "listed" | "error">>({});
@@ -2236,7 +2243,8 @@ export default function BatchUploadPage() {
       const idx = idxs[k];
       if (urls[k]) { out.push({ url: urls[k] }); sent.push(idx); }
       else if (inline < MAX_PHOTOS_PER_ITEM && photoList[idx]) {
-        const data = await photoBase64(photoList[idx]);
+        // A dead photo blob (iPhone, after a reload) can hang the read: skip it after 8 s.
+        const data = await withTimeout(photoBase64(photoList[idx]), 8000, () => null);
         if (data) {
           out.push({ data, mediaType: photoList[idx].mediaType });
           sent.push(idx);
@@ -2251,18 +2259,33 @@ export default function BatchUploadPage() {
   // OpenAI rate-limited it (the server already backed off once inside).
   async function analyzeItem(group: number[], photoList?: SlotImage[]): Promise<{ results?: AiResult[]; error?: string }> {
     const images = await groupImagesForRequest(group, photoList);
+    let netTries = 0;
     for (let attempt = 1; ; attempt++) {
       const start = Date.now();
       let data: { results?: AiResult[]; error?: string };
+      // Never wait forever: a reply lost on weak signal used to leave the
+      // card on "Retrying…" for good. Abort, then try again by itself.
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), ANALYZE_TIMEOUT_MS);
       try {
         // A reply cut off (app sent to the background mid-answer) parses as null.
         data = (await apiFetch<{ results?: AiResult[]; error?: string } | null>("/api/analyze-batch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ groups: [{ images }] }),
+          signal: ctrl.signal,
         })) ?? { error: "No answer from the server. Tap Retry." };
       } catch (error) {
-        data = { error: error instanceof Error ? error.message : "Analysis failed" };
+        if ((isNetworkFailure(error) || ctrl.signal.aborted) && netTries < ANALYZE_NETWORK_RETRIES) {
+          netTries++;
+          clearTimeout(timer);
+          recordSpan(timingsRef.current, "analysis", start, Date.now());
+          await delay(2000 * netTries);
+          continue;
+        }
+        data = { error: ctrl.signal.aborted ? "The answer took too long (weak signal?). Tap Redo with AI." : error instanceof Error ? error.message : "Analysis failed" };
+      } finally {
+        clearTimeout(timer);
       }
       recordSpan(timingsRef.current, "analysis", start, Date.now());
       const r = data.results?.[0];
@@ -2890,6 +2913,7 @@ export default function BatchUploadPage() {
 
   async function handleRetry(index: number) {
     setRetrying((prev) => ({ ...prev, [index]: true }));
+    setRedoNotes((n) => { if (!(index in n)) return n; const c = { ...n }; delete c[index]; return c; });
 
     try {
       const group = groups[index] ?? [];
@@ -2950,7 +2974,13 @@ export default function BatchUploadPage() {
     } catch (err) {
       setResults((prev) => {
         const next = [...prev];
-        next[index] = { ...next[index], error: (err as Error).message };
+        const cur = next[index];
+        // A Redo that fails keeps the good answer the card already had.
+        if (cur && !cur.error && !cur.pending && cur.suggestedTitle) {
+          setRedoNotes((n) => ({ ...n, [index]: "Redo didn't get through, so the card kept its answer. Try again on a better signal." }));
+          return prev;
+        }
+        next[index] = { ...cur, error: (err as Error).message };
         return next;
       });
     } finally {
@@ -3238,6 +3268,14 @@ export default function BatchUploadPage() {
     const fixes: Record<number, AiResult> = {};
     results.forEach((r, i) => {
       if (!r || listedRef.current[i] || removedRef.current[i]) return;
+      // A lost reply on a Redo left "No connection" on top of a good answer:
+      // the answer stands, so drop the stale error.
+      if (r.error && r.suggestedTitle && r.aspectDefs?.length && STALE_NET_ERROR.test(r.error)) {
+        const { error: _gone, ...rest } = r;
+        void _gone;
+        fixes[i] = completeRequired(rest as AiResult) ?? (rest as AiResult);
+        return;
+      }
       const done = completeRequired(r);
       if (done) fixes[i] = done;
     });
@@ -5119,6 +5157,7 @@ export default function BatchUploadPage() {
                     {retrying[i] ? "Redoing…" : "Redo with AI"}
                   </button>
                 </div>
+                {redoNotes[i] && <p className="text-xs px-4 pt-1 text-right" style={{ color: "var(--text-secondary)" }} data-testid="redo-note">{redoNotes[i]}</p>}
                 {saveStatus[i] !== "saved" && (
                   <div className="flex items-center gap-2 px-4 pt-3">
                     <button

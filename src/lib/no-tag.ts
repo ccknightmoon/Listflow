@@ -21,6 +21,8 @@ export interface NoTagCtx {
   title?: string | null;
   itemType?: string | null;
   measurements: Measurement[];
+  /** What the AI read for the fabric (care tag), if anything. */
+  material?: string | null;
 }
 
 const TOPS = new Set(["top", "sports-jersey", "outerwear"]);
@@ -111,16 +113,44 @@ export function noTagFill(aspects: Aspects, defs: AspectDef[], ctx: NoTagCtx): {
 
   // Any other required pick-list field still empty (Style, Type, ...): use an
   // eBay value that the item's own title or type already says.
-  const words = ` ${[ctx.title, ctx.itemType, ...Object.values(out).flat()].filter(Boolean).join(" ").toLowerCase()} `;
+  const words = ` ${[ctx.title, ctx.itemType, ctx.material, ...Object.values(out).flat()].filter(Boolean).join(" ").toLowerCase()} `;
   for (const def of defs) {
     if (!def.required || first(out, def.name) || !def.values.length) continue;
-    const v = valueFromWords(def.values, words) ?? styleDefault(def, words);
+    const isMaterial = MATERIAL_FIELD.test(def.name);
+    // A fabric field reads only the fabric/title words, never "Cotton" from an unrelated field.
+    const from = isMaterial ? ` ${[ctx.material, ctx.title, ctx.itemType].filter(Boolean).join(" ").toLowerCase()} ` : words;
+    const v = valueFromWords(def.values, from) ?? styleDefault(def, words);
     if (v) {
       out[def.name] = [v];
       notes.push(`${def.name} set to ${v} from the item's title. Change it if it's wrong.`);
+      continue;
+    }
+    // Sel, Dec 12: required fields must complete on their own in every category.
+    const guess = isMaterial ? materialGuess(def, from, ctx.kind) : null;
+    if (guess) {
+      out[def.name] = [guess];
+      notes.push(`${def.name} set to ${guess}, the usual fabric for this kind of item. Check the care tag.`);
     }
   }
   return { aspects: out, notes };
+}
+
+const MATERIAL_FIELD = /\b(material|fabric)\b/i;
+
+/** The usual fabric when nothing names one (only values eBay lists). */
+export function materialGuess(def: AspectDef, words: string, kind: string): string | null {
+  const pick = (...vs: string[]) => {
+    for (const v of vs) { const hit = acceptsValue({ ...def, mode: "SELECTION_ONLY", valuesTruncated: false }, v); if (hit) return hit; }
+    return null;
+  };
+  if (/\bfaux leather|vegan leather|pleather\b/.test(words)) return pick("Faux Leather", "Polyurethane");
+  if (/\b(leather|suede)\b/.test(words)) return pick("Leather");
+  if (/\b(denim|jeans?|canvas|duck|chambray|flannel|corduroy|t-?shirts?|tees?|oxford)\b/.test(words)) return pick("Cotton");
+  if (/\b(wool|tweed|cardigan|sweaters?|knit)\b/.test(words)) return pick("Wool", "Acrylic");
+  if (/\b(rain|shell|windbreaker|puffer|down (?:jacket|coat|vest)|nylon|track|parka|anorak|softshell)\b/.test(words)) return pick("Polyester", "Nylon");
+  if (/\b(fleece|athletic|jersey|activewear|sweatshirts?|hoodies?)\b/.test(words)) return pick(/fleece|athletic|jersey|activewear/.test(words) ? "Polyester" : "Cotton Blend", "Cotton", "Polyester");
+  if (kind === "outerwear") return pick("Polyester", "Nylon");
+  return pick("Cotton", "Polyester");
 }
 
 /** Style eBay requires but nothing names: pullover/zip from the garment, else Casual. */

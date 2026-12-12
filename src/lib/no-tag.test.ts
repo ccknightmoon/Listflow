@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { noTagFill } from "./no-tag";
 
 describe("no tag: required fields never left empty when the item says it (Dec 12)", () => {
   const def = (name: string, values: string[], required = true) => ({ name, required, mode: "SELECTION_ONLY", values, valuesTruncated: false }) as unknown as import("@/lib/item-specifics").AspectDef;
@@ -45,5 +46,26 @@ describe("real eBay category 155183 (men's activewear hoodies & sweatshirts, Dec
     const c = assessConfidence({ issues: r.notes, missingRequired: [], brandFromTag: false, brandUnbranded: true, sizeFromTag: false });
     expect(c.reasons).toEqual([]);
     expect(c.ready).toBe(true);
+  });
+});
+
+describe("required fabric fills itself (Dec 12, Carhartt jacket)", () => {
+  const materials = ["Acrylic", "Cotton", "Cotton Blend", "Faux Leather", "Leather", "Nylon", "Polyester", "Wool"];
+  const defs = [
+    { name: "Outer Shell Material", required: true, mode: "FREE_TEXT", values: materials },
+    { name: "Brand", required: true, mode: "FREE_TEXT", values: ["Unbranded", "Carhartt"] },
+  ] as unknown as Parameters<typeof noTagFill>[1];
+  const ctx = (title: string, material: string | null = null) => ({ brandFromTag: true, sizeFromTag: true, kind: "outerwear", title, itemType: "Jacket", measurements: [], material });
+  it("rain jacket with nothing read -> Polyester, with a note", () => {
+    const r = noTagFill({ Brand: ["Carhartt"] }, defs, ctx("Carhartt Super Dux Jacket Rain Defender Workwear Men's Size XL Black"));
+    expect(r.aspects["Outer Shell Material"]).toEqual(["Polyester"]);
+    expect(r.notes.join(" ")).toMatch(/Check the care tag/);
+  });
+  it("the AI's own fabric read wins", () => {
+    expect(noTagFill({ Brand: ["Carhartt"] }, defs, ctx("Carhartt Jacket", "Nylon")).aspects["Outer Shell Material"]).toEqual(["Nylon"]);
+  });
+  it("leather and denim", () => {
+    expect(noTagFill({ Brand: ["x"] }, defs, ctx("Candies Leather Moto Jacket")).aspects["Outer Shell Material"]).toEqual(["Leather"]);
+    expect(noTagFill({ Brand: ["x"] }, defs, ctx("Levi's Denim Trucker Jacket")).aspects["Outer Shell Material"]).toEqual(["Cotton"]);
   });
 });
