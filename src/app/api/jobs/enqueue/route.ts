@@ -60,12 +60,19 @@ export async function POST(req: NextRequest) {
       });
     }
   } else if (body.group && typeof body.group === "object") {
-    const raw = (body.group as { photoUrls?: unknown }).photoUrls;
+    const g = body.group as { photoUrls?: unknown; cards?: unknown; times?: unknown };
+    const raw = g.photoUrls;
     const urls = Array.isArray(raw) ? raw.filter((u) => isUsersPhotoUrl(u, userId)) : [];
     if (urls.length === 0 || urls.length > MAX_BATCH_PHOTOS) {
       return NextResponse.json({ error: `Send 1–${MAX_BATCH_PHOTOS} uploaded photos.` }, { status: 400 });
     }
-    jobs.push({ user_id: userId, batch_id: batchId, item_key: "batch", kind: "group", input: { photoUrls: urls } });
+    // SKU cards (Dec 12): the server reads them with the screen's rules. Shot
+    // times only count when there's one per photo (some may be unknown).
+    const cards = g.cards === true;
+    const times = cards && Array.isArray(g.times) && g.times.length === urls.length && Array.isArray(raw) && raw.length === urls.length
+      ? g.times.map((t) => (typeof t === "number" && Number.isFinite(t) ? t : null))
+      : null;
+    jobs.push({ user_id: userId, batch_id: batchId, item_key: "batch", kind: "group", input: { photoUrls: urls, ...(cards ? { cards: true } : {}), ...(times ? { times } : {}) } });
   } else {
     return NextResponse.json({ error: "Send items or group." }, { status: 400 });
   }

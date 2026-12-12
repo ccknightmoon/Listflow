@@ -26,6 +26,8 @@ import { computePriceSuggestion, type PriceInput } from "@/lib/pricing-suggest";
 import { publishDraft, type PublishContext } from "@/lib/publish-draft";
 import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
 import { aiCoverIndex, withCoverFirst } from "@/lib/photo-enhance";
+import { detectCardsCore, type CardDetectResult } from "@/lib/card-detect-core";
+import { applyCardChunk, initialCardScan, nextCardChunk, planCardItems, type CardScanState } from "@/lib/server-card-grouping";
 import { applyChunk, initialGroupingState, isGroupingDone, nextChunk, type GroupingState } from "./grouping-state";
 import type { Job, JobKind, JobStore, NewJob, Outcome } from "./types";
 import { parseSpeedSettings, defaultCostFor, floorPercentFor, templateFor, applyTemplateSpecifics, AUTO_LIST_DELAY_MS, type SpeedSettings } from "@/lib/speed-settings";
@@ -65,6 +67,10 @@ export interface ProcessorDeps {
   ebayConnection(userId: string): Promise<EbayConnectionContext | null>;
   publish(ctx: Omit<PublishContext, "supabase">, draftId: string, opts?: { verifyOnly?: boolean; scheduleAt?: string }): Promise<{ status: number; json: Record<string, unknown> }>;
   groupChunk(apiKey: string, parts: GroupImagePart[]): Promise<GroupChunkResult>;
+  /** SKU-card search for one chunk of photo URLs (Dec 12). Optional = card batches fall back to AI grouping. */
+  detectCards?(apiKey: string, imageUrls: string[]): Promise<CardDetectResult>;
+  /** Which of these SKUs other drafts already hold. Optional = none. */
+  usedSkus?(userId: string, codes: string[]): Promise<Set<string>>;
   /** "Learn my fixes" rules for a seller ([] when off). Optional. */
   learnedRules?(userId: string): Promise<Correction[]>;
   /** "AI learns your history" lookup for a seller (null when off). Optional. */
@@ -154,7 +160,11 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
     // Checkpoint: a retry after this point never pays for the AI again.
     if (!(await ctx.checkpoint(r))) return { type: "retry", error: "Lost the job lease" };
   }
-  const analysis = r.analysis as AiResult;
+  // The server's card grouping had a doubt about this item's photos: hold the
+  // draft ("check the photos") exactly like the AI's own mixed-item flag.
+  const groupCheck = typeof job.input.checkPhotos === "string" && job.input.checkPhotos ? job.input.checkPhotos.slice(0, 400) : null;
+  const skuNoteIn = typeof job.input.skuNote === "string" && job.input.skuNote ? job.input.skuNote.slice(0, 200) : null;
+  const analysis = (groupCheck ? { ...(r.analysis as AiResult), mixedItems: true } : r.analysis) as AiResult;
 
   if (r.pricing === undefined) {
     try {
@@ -227,7 +237,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       price: payload.suggestedPrice,
       floor: payload.bestOfferFloor,
       ready: conf.ready,
-      reasons: [...(skuNote ? [skuNote] : []), ...conf.reasons.filter((x) => x.blocking).map((x) => x.message)].slice(0, 5),
+      reasons: [...(groupCheck ? [groupCheck] : []), ...(skuNote ? [skuNote] : []), ...(skuNoteIn ? [skuNoteIn] : []), ...conf.reasons.filter((x) => x.blocking).map((x) => x.message)].slice(0, 5),
       timings: r.timings,
     },
   };
@@ -272,12 +282,20 @@ export async function processGroup(job: Job, ctx: ProcessorContext, deps: Proces
   const urls = photoUrlsOf(job.input);
   if (urls.length === 0) return { type: "dead", error: "No uploaded photos to group." };
   if (!deps.apiKey) return { type: "dead", error: "OPENAI_API_KEY is not configured on the server." };
+  // SKU cards (Dec 12): read them here too, with the same rules as the
+  // Batch Upload screen. No cards found = the AI groups by look, as before.
+  if (job.input.cards === true && deps.detectCards && job.result?.cardsDone !== true) {
+    const out = await processCardGroup(job, ctx, deps, urls);
+    if (out) return out;
+  }
   let state: GroupingState = (job.result?.grouping as GroupingState | undefined) ?? initialGroupingState();
+  // Keeps "no cards here" across the saves below, so a resumed job never searches again.
+  const carry = job.input.cards === true ? { cardsDone: true } : {};
 
   while (!isGroupingDone(state, urls.length)) {
-    if (ctx.deadline - ctx.now() < CHUNK_MS_RESERVE) return { type: "continue", result: { grouping: state } };
+    if (ctx.deadline - ctx.now() < CHUNK_MS_RESERVE) return { type: "continue", result: { ...carry, grouping: state } };
     const usage = await deps.checkAiUsage(job.user_id, 1);
-    if (!usage.allowed) return { type: "dead", error: usage.message, result: { grouping: state } };
+    if (!usage.allowed) return { type: "dead", error: usage.message, result: { ...carry, grouping: state } };
     const chunk = nextChunk(state, urls.length);
     const chunkUrls = await deps.resolveImages(chunk.map((i) => ({ url: urls[i] })), job.user_id);
     const parts: GroupImagePart[] = chunkUrls.map((img) => ({ type: "image_url", image_url: { url: img.url as string, detail: "low" } }));
@@ -288,12 +306,12 @@ export async function processGroup(job: Job, ctx: ProcessorContext, deps: Proces
       await deps.logTiming?.(job.user_id, "grouping", Date.now() - groupStart, { ok: true, photos: parts.length, route: "queue" }).catch(() => {});
     } catch (e) {
       // Keep what's done; the retry resumes from this chunk.
-      await ctx.checkpoint({ grouping: state });
+      await ctx.checkpoint({ ...carry, grouping: state });
       if ((e as { outOfCredit?: boolean })?.outOfCredit || looksOutOfCredit(errMsg(e))) return { type: "dead", error: OUT_OF_CREDIT_MESSAGE };
       return { type: "retry", error: errMsg(e), rateLimited: isRate(e) };
     }
     state = applyChunk(state, chunk, answer, urls.length);
-    if (!(await ctx.checkpoint({ grouping: state }))) return { type: "retry", error: "Lost the job lease" };
+    if (!(await ctx.checkpoint({ ...carry, grouping: state }))) return { type: "retry", error: "Lost the job lease" };
   }
 
   // Hand each item to analysis. Idempotent: item keys are fixed per group.
@@ -309,6 +327,73 @@ export async function processGroup(job: Job, ctx: ProcessorContext, deps: Proces
     type: "done",
     result: { items: items.length, autoPlaced: state.autoPlaced.length, unusable: state.unusable },
   };
+}
+
+/** null = no SKU cards in this batch (fall through to AI grouping). */
+async function processCardGroup(job: Job, ctx: ProcessorContext, deps: ProcessorDeps, urls: string[]): Promise<Outcome | null> {
+  const total = urls.length;
+  let scan: CardScanState = (job.result?.cardScan as CardScanState | undefined) ?? initialCardScan(total);
+  while (scan.cursor < total) {
+    if (ctx.deadline - ctx.now() < CHUNK_MS_RESERVE) return { type: "continue", result: { cardScan: scan } };
+    const usage = await deps.checkAiUsage(job.user_id, 1);
+    if (!usage.allowed) return { type: "dead", error: usage.message, result: { cardScan: scan } };
+    const chunk = nextCardChunk(scan, total);
+    let answer: CardDetectResult | null = null;
+    try {
+      const resolved = await deps.resolveImages(chunk.map((i) => ({ url: urls[i] })), job.user_id);
+      answer = await deps.detectCards!(deps.apiKey!, resolved.map((x) => x.url as string));
+    } catch (e) {
+      if ((e as { outOfCredit?: boolean })?.outOfCredit || looksOutOfCredit(errMsg(e))) {
+        await ctx.checkpoint({ cardScan: scan });
+        return { type: "dead", error: OUT_OF_CREDIT_MESSAGE };
+      }
+      // AI rate limit: wait and pick up from this chunk.
+      if (isRate(e)) {
+        await ctx.checkpoint({ cardScan: scan });
+        return { type: "retry", error: errMsg(e), rateLimited: true };
+      }
+      // Asked twice with no usable answer: those photos are marked unchecked (their item gets held for a look).
+      answer = null;
+    }
+    scan = applyCardChunk(scan, chunk, answer);
+    if (!(await ctx.checkpoint({ cardScan: scan }))) return { type: "retry", error: "Lost the job lease" };
+  }
+  if (scan.unread.length === total) {
+    // Nothing could be checked: try the whole search again later.
+    await ctx.checkpoint({});
+    return { type: "retry", error: "Couldn't check the photos for SKU cards." };
+  }
+  if (scan.markers.length === 0) {
+    await ctx.checkpoint({ cardsDone: true, cardScan: scan });
+    return null;
+  }
+  const speed = deps.speedSettings ? await deps.speedSettings(job.user_id).catch(() => parseSpeedSettings(null)) : parseSpeedSettings(null);
+  const times = Array.isArray(job.input.times) && job.input.times.length === total
+    ? (job.input.times as unknown[]).map((t) => (typeof t === "number" && Number.isFinite(t) ? t : null))
+    : null;
+  const codes = [...new Set(scan.markers.map((m) => m.code).filter(Boolean))];
+  const used = deps.usedSkus && codes.length ? await deps.usedSkus(job.user_id, codes).catch(() => new Set<string>()) : new Set<string>();
+  const plan = planCardItems({ total, scan, times, mode: speed.skuCardMode, stats: speed.skuCardStats, learn: speed.groupLearn ?? null, used });
+  if (!plan) {
+    await ctx.checkpoint({ cardsDone: true, cardScan: scan });
+    return null;
+  }
+  const items: NewJob[] = plan.items.map((it, i) => ({
+    user_id: job.user_id,
+    batch_id: job.batch_id,
+    item_key: `g${String(i).padStart(4, "0")}`,
+    kind: "analyze",
+    input: {
+      photoUrls: it.photos.slice(0, MAX_ANALYSIS_PHOTOS).map((idx) => urls[idx]),
+      skuCards: true,
+      ...(it.sku ? { sku: it.sku } : {}),
+      ...(it.check ? { checkPhotos: it.check } : {}),
+      ...(it.skuNote ? { skuNote: it.skuNote } : {}),
+    },
+  }));
+  await deps.store.enqueue(items);
+  const held = plan.items.filter((it) => it.check).length;
+  return { type: "done", result: { items: items.length, cards: scan.markers.length, held, fixedSkus: plan.fixedSkus, unread: scan.unread.length } };
 }
 
 export function makeProcessors(deps: ProcessorDeps): Record<JobKind, Processor> {
@@ -389,6 +474,11 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
       return { status: res.status, json: (await res.json()) as Record<string, unknown> };
     },
     groupChunk: groupPhotosCore,
+    detectCards: (apiKey, imageUrls) => detectCardsCore(apiKey, imageUrls, { fingerprint: true, detail: "low", attempts: 2 }),
+    async usedSkus(userId, codes) {
+      const { data } = await db.from("drafts").select("custom_sku").eq("user_id", userId).in("custom_sku", codes.slice(0, 500));
+      return new Set(((data ?? []) as { custom_sku: string | null }[]).map((r) => r.custom_sku).filter((x): x is string => !!x));
+    },
     priceJobs: {
       ebayConnection: (userId) => ebayConnectionForUser(db, userId),
       async draftPriceInfo(userId, draftId) {

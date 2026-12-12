@@ -299,7 +299,29 @@ function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function resizeFromDataUrl(
+// A photo switched to its server copy (iPhone dead-Blob repair) has an https
+// previewUrl. Drawing that straight onto a canvas "taints" it and Safari's
+// toDataURL throws "The operation is insecure" (Dec 12, 2026 crash), which
+// left grouping hanging. Fetch it into a local Blob first instead.
+async function resizeFromDataUrl(
+  dataUrl: string,
+  maxDim: number,
+  quality: number
+): Promise<{ dataUrl: string; mediaType: string }> {
+  if (/^https?:/i.test(dataUrl)) {
+    const res = await fetch(dataUrl, { mode: "cors", cache: "force-cache" });
+    if (!res.ok) throw new Error("Could not load photo");
+    const local = URL.createObjectURL(await res.blob());
+    try {
+      return await resizeLocal(local, maxDim, quality);
+    } finally {
+      URL.revokeObjectURL(local);
+    }
+  }
+  return resizeLocal(dataUrl, maxDim, quality);
+}
+
+function resizeLocal(
   dataUrl: string,
   maxDim: number,
   quality: number
@@ -327,8 +349,14 @@ function resizeFromDataUrl(
         reject(new Error("Could not get canvas context"));
         return;
       }
-      ctx.drawImage(img, 0, 0, width, height);
-      resolve({ dataUrl: canvas.toDataURL("image/jpeg", quality), mediaType: "image/jpeg" });
+      try {
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve({ dataUrl: canvas.toDataURL("image/jpeg", quality), mediaType: "image/jpeg" });
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error("Could not read photo"));
+      } finally {
+        canvas.width = 0; // free it right away (iPhone memory)
+      }
     };
     img.onerror = () => reject(new Error("Could not load image"));
     img.src = dataUrl;
@@ -1544,7 +1572,12 @@ export default function BatchUploadPage() {
       // just dropped with the count line reading a smaller-than-expected
       // number and no explanation why.
       if (skipped > 0) {
-        setError(`Added ${fileArray.length} photo${fileArray.length === 1 ? "" : "s"} -- ${skipped} more couldn't fit under the ${MAX_PHOTOS}-photo batch limit and ${skipped === 1 ? "was" : "were"} skipped.`);
+        // The newest photos are the ones left out (shot order): say where the
+        // next batch starts so the seller can pick the rest in one go.
+        const firstLeft = incoming[fileArray.length];
+        const ms = firstLeft ? (pickedTimes[picked.indexOf(firstLeft)] ?? firstLeft.lastModified) : null;
+        const when = ms ? new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null;
+        setError(`Added the first ${fileArray.length} photos (a batch holds ${MAX_PHOTOS}). The last ${skipped} ${when ? `(taken from ${when} on) ` : ""}weren't added: make drafts from these, then start a new batch with the rest. The last item here may be cut short, so check it.`);
       }
     } catch (err) {
       setError(`Could not process photos: ${(err as Error).message}`);
@@ -2621,7 +2654,7 @@ export default function BatchUploadPage() {
       // the in-app camera's "Next item"), else the pauses between shots.
       let known: number[][] | null = null;
       if (anyManualMarks) known = buildGroupsFromDividers(manualDividers, newItemStarts, photos.length);
-      else {
+      else if (!skuCardsOn) {
         setHandoff("Grouping by when each photo was taken…");
         const byTime = await groupByTime(makeThumb).catch(() => null);
         if (byTime) known = byTime.groups;
@@ -2645,7 +2678,9 @@ export default function BatchUploadPage() {
       } else {
         const all = photos.map((_, i) => i);
         const urls = await ensurePhotoUrls(all, (d) => setHandoff(`Uploading photos ${d}/${all.length} — keep the app open until this finishes…`));
-        const r = await enqueueGroup(batchId, urls);
+        // SKU cards: the server reads them with the same rules as this screen,
+        // and holds any item it isn't sure about for a look (never moves photos).
+        const r = await enqueueGroup(batchId, urls, { cards: skuCardsOn, times: groupingTimes(photos) });
         if (r.available === false) throw new Error(r.message || "Background processing isn't available.");
       }
       window.dispatchEvent(new Event("listflow:jobs-started"));
@@ -4517,11 +4552,10 @@ export default function BatchUploadPage() {
               <p className="text-xs text-center mt-1.5" style={{ color: "var(--text-tertiary)" }}>
                 {anyManualMarks || skuCardsOn ? "Drafts start right away when every item is clear; you only check the groups when something's unsure." : "You'll get a quick look at the groups first."}
               </p>
-              {/* SKU-card batches group on this screen (cards + the Dec 12 grouping rules); the server path doesn't read cards. */}
-              {bgAvailable && (!skuCardsOn || anyManualMarks) && (
+              {bgAvailable && (
                 <BackgroundHandoff
                   label="Finish without me (keeps going if I close the app)"
-                  note={anyManualMarks ? "Uses your markers. You won't review the groups first." : "AI groups the photos on the server, then analyzes each item. You won't review the groups first — fix any mix-ups in the drafts."}
+                  note={anyManualMarks ? "Uses your markers. You won't review the groups first." : skuCardsOn ? "The server splits by your SKU cards, then analyzes each item. Anything it isn't sure about waits in Drafts for a look." : "AI groups the photos on the server, then analyzes each item. You won't review the groups first — fix any mix-ups in the drafts."}
                   busy={handoff}
                   onClick={handleGroupInBackground}
                 />

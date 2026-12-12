@@ -2,8 +2,8 @@ import { imageListError } from "@/lib/input-validation";
 import { NextRequest, NextResponse } from "next/server";
 import { openAIPost } from "@/lib/openai-request";
 import { parseCardReads } from "@/lib/sku-run";
-import { DIVIDER_SCHEMA, parseDividerReply, parseSameReply } from "@/lib/divider-reply";
-import { FINGERPRINT_PROMPT } from "@/lib/photo-fingerprint";
+import { parseSameReply } from "@/lib/divider-reply";
+import { CARD_DETECT_ATTEMPTS, detectCardsCore } from "@/lib/card-detect-core";
 import { visionModel } from "@/lib/ai-models";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
@@ -11,7 +11,6 @@ import { checkAndConsumeAiUsage, AI_USAGE_LIMIT_MESSAGE } from "@/lib/ai-usage";
 
 export const runtime = "nodejs";
 
-const MAX_ATTEMPTS = 3;
 const RATE_LIMIT_DELAY_MS = 15000;
 const RETRY_DELAY_MS = 2000;
 
@@ -78,77 +77,15 @@ export async function POST(req: NextRequest) {
   if (body.compare && typeof body.compare.a === "number") return compareItems(apiKey, images, body.compare.a);
   const withPrints = body.fingerprint === true;
 
-  const imageContent = images.flatMap((img, i) => [
-    { type: "text" as const, text: `Photo index ${i}:` },
-    {
-      type: "image_url" as const,
-      image_url: {
-        url: `data:${img.mediaType};base64,${img.data}`,
-      },
-    },
-  ]);
-
-  const prompt = `A reseller photographs items to sell. Between items, they
-sometimes photograph a hand-written or printed number -- on a card, a tag,
-a sticky note, or the outside of a clear poly bag/mailer -- to mark "this
-item is done, the next photos are a new item." That marker photo shows
-mainly the number itself, not a piece of clothing or merchandise being
-worn/laid out for sale.
-
-There are ${images.length} photos, indexed 0 to ${images.length - 1} in the
-order shown above. Find every photo that is one of these number-marker
-photos (there may be none, one, or several), and read the number/code
-written on it.
-
-Respond with ONLY a JSON object (no markdown, no extra text) in this exact
-shape:
-
-{
-  "markers": [{ "index": 3, "code": "042" }, { "index": 9, "code": "043" }],
-  "photos": [${withPrints ? `{ "index": 0, "shot": "front", "type": "tee", "colors": ["black"], "print": true, "fabric": "knit" }, ...` : ""}]
-}
-
-Only list photos that are genuinely a number marker -- not a regular item
-photo that happens to include a price tag or size label as a secondary
-detail. "code" is exactly the digits/characters visible, nothing added. If
-no photo is a number marker, "markers" is [].
-${withPrints ? `\n${FINGERPRINT_PROMPT.replace("N-1", String(images.length - 1))}` : `\n"photos" is always [].`}`;
-
-  let lastError: string | null = null;
-
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    try {
-      const data = await openAIPost(apiKey, {
-        model: visionModel(),
-        max_tokens: withPrints ? 3000 : 1000,
-        response_format: { type: "json_schema", json_schema: { name: "item_dividers", strict: true, schema: DIVIDER_SCHEMA } },
-        messages: [
-          {
-            role: "user",
-            content: [{ type: "text", text: prompt }, ...imageContent],
-          },
-        ],
-      }) as { choices?: { message?: { content?: string } }[] };
-
-      // An unusable answer is asked again (Dec 12: one bad answer used to
-      // fail grouping for the whole batch).
-      const parsed = parseDividerReply(data.choices?.[0]?.message?.content ?? "", images.length);
-      if (!parsed) throw new Error("Could not read the card-finding answer.");
-      return NextResponse.json(withPrints ? parsed : { markers: parsed.markers });
-    } catch (err) {
-      lastError = (err as Error).message;
-      const isRateLimit = (err as { isRateLimit?: boolean }).isRateLimit;
-
-      if (attempt < MAX_ATTEMPTS) {
-        await delay(isRateLimit ? RATE_LIMIT_DELAY_MS : RETRY_DELAY_MS * attempt);
-      }
-    }
+  try {
+    const parsed = await detectCardsCore(apiKey, images.map((img) => `data:${img.mediaType};base64,${img.data}`), { fingerprint: withPrints });
+    return NextResponse.json(withPrints ? parsed : { markers: parsed.markers });
+  } catch (err) {
+    return NextResponse.json(
+      { error: `Request failed after ${CARD_DETECT_ATTEMPTS} attempts: ${(err as Error).message}` },
+      { status: 500 }
+    );
   }
-
-  return NextResponse.json(
-    { error: `Request failed after ${MAX_ATTEMPTS} attempts: ${lastError}` },
-    { status: 500 }
-  );
 }
 
 const READ_PROMPT = (n: number) => `Each of these ${n} photos (index 0 to ${n - 1}) is a SKU card a reseller photographed: a hand-written or printed number on a card, tag, sticky note or bag. Read the number on each one carefully, digit by digit. Handwritten 1/7, 5/6/9, 3/8 and 0/O are easy to mix up: look closely.

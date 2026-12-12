@@ -124,7 +124,9 @@ export function beaconEnqueue(batchId: string, items: { key: string; photoUrls: 
 /** No work lost (Dec 2026): items the page is analysing itself, kept on the server as backstops. */
 export const enqueueBackstops = (batchId: string, sessionId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }[]) =>
   post("/api/jobs/enqueue", { batchId, items, backstop: { sessionId } });
-export const enqueueGroup = (batchId: string, photoUrls: string[]) => post("/api/jobs/enqueue", { batchId, group: { photoUrls } });
+/** cards: read SKU cards on the server (same rules as the screen); times: when each photo was taken. */
+export const enqueueGroup = (batchId: string, photoUrls: string[], opts: { cards?: boolean; times?: Array<number | null> | null } = {}) =>
+  post("/api/jobs/enqueue", { batchId, group: { photoUrls, ...(opts.cards ? { cards: true } : {}), ...(opts.cards && opts.times ? { times: opts.times } : {}) } });
 export const publishReady = (batchId: string, draftIds?: string[], opts: { auto?: boolean; scheduleAt?: string } = {}) => post("/api/jobs/publish-ready", { batchId, ...(draftIds ? { draftIds } : {}), ...(opts.auto ? { auto: true } : {}), ...(opts.scheduleAt ? { scheduleAt: opts.scheduleAt } : {}) });
 export const retryJob = (jobId: string) => post("/api/jobs/action", { action: "retry", jobId });
 export const cancelBatch = (batchId: string) => post("/api/jobs/action", { action: "cancel", batchId });
