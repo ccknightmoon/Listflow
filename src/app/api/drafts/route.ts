@@ -212,9 +212,8 @@ export async function POST(req: NextRequest) {
     ({ data, error } = await auth.supabase.from("drafts").insert([row]).select());
   }
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
+  // A repeated SKU used to come back as the raw database error.
+  if (error) return draftsQueryError(error);
 
   return NextResponse.json({ draft: data?.[0] });
 }

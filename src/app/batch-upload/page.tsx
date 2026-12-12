@@ -3173,7 +3173,7 @@ export default function BatchUploadPage() {
           const sku = payload.customSku;
           // apiFetch turns a 409 into a friendly line; the server's own words are in .data.error.
           const said = `${(e as Error).message ?? ""} ${(e as { data?: { error?: unknown } }).data?.error ?? ""}`;
-          if (!sku || !/SKU is already used/i.test(said)) throw e;
+          if (!sku || !/SKU is already used|custom_sku/i.test(said)) throw e;
           const res = await send({ ...payload, customSku: undefined });
           setCustomSkus((prev) => (prev[index] === sku ? { ...prev, [index]: "" } : prev));
           setSkuNotes((prev) => ({ ...prev, [index]: `SKU ${sku} is already on another item (its card was probably misread), so this one was saved without a SKU. Type the right SKU.` }));
