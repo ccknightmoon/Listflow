@@ -30,9 +30,15 @@ export function escalationModel(env: Record<string, string | undefined> = proces
 
 // ---------------------------------------------------------------- newer models --
 
-/** gpt-5 family and o-series are reasoning models: no max_tokens / temperature. */
+/** gpt-5 / gpt-6 families and o-series are reasoning models: no max_tokens / temperature. */
 export function isReasoningModel(model: string): boolean {
-  return /^(gpt-5|o[1-9])/i.test(model.trim());
+  return /^(gpt-[5-9]|o[1-9])/i.test(model.trim());
+}
+
+/** Reasoning effort for reasoning models: AI_REASONING_EFFORT (none|minimal|low|medium|high), default low. */
+export function reasoningEffort(env: Record<string, string | undefined> = process.env): string {
+  const e = env.AI_REASONING_EFFORT?.trim().toLowerCase();
+  return e && /^(none|minimal|low|medium|high)$/.test(e) ? e : "low";
 }
 
 /**
@@ -50,7 +56,7 @@ export function adaptBodyForModel<T extends Record<string, unknown>>(body: T): T
     delete out.max_tokens;
   }
   delete out.temperature;
-  if (out.reasoning_effort === undefined) out.reasoning_effort = "low";
+  if (out.reasoning_effort === undefined) out.reasoning_effort = reasoningEffort();
   return out as T;
 }
 
@@ -70,10 +76,16 @@ export const MODEL_PRICES: Record<string, { input: number; output: number }> = {
   "gpt-5-mini": { input: 0.25, output: 2 },
   "gpt-5-nano": { input: 0.05, output: 0.4 },
   "gpt-5.1": { input: 1.25, output: 10 },
+  "gpt-5.4-mini": { input: 0.75, output: 4.5 },
+  // Standard tier, OpenAI pricing page Dec 11, 2026 (the half-price table is Batch/Flex).
+  "gpt-6-luna": { input: 0.1, output: 0.5 },
+  "gpt-6.1-terra": { input: 1, output: 5 },
+  "gpt-6.1-sol": { input: 2, output: 10 },
 };
 
 /** Candidates the Benchmark page offers next to the current model. */
-export const COMPARE_MODELS = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-5-mini", "gpt-4o", "gpt-5.1"] as const;
+// gpt-4o-mini shuts down Jan 14, 2027 (OpenAI deprecations; replacement gpt-6-luna). gpt-5-mini shut down Dec 11, 2026.
+export const COMPARE_MODELS = ["gpt-4o-mini", "gpt-6-luna", "gpt-6.1-terra"] as const;
 
 export function priceFor(model: string): { input: number; output: number } | null {
   const m = model.trim().toLowerCase();

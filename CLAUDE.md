@@ -394,3 +394,7 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Learning: answers go to `speed_settings.groupLearn` (POST /api/settings/speed {groupFeedback}); mostly "It's fine" raises the pause bar (`learnedThresholds`). Session timing rows carry `groupFlags` / `groupFixes`.
 - Old 14-photo warning gone (`MISSING_MARKER_PHOTOS` = 30, only blocks auto-start). Split/merge/remove keep SKUs with the right item (card side from `cardPosRef`).
 - Vision prompt returns `mixedItems` / `otherItemPhotos`; the result card warns "they look like more than one item".
+
+### Dec 12, 2026: AI model switch prep (gpt-4o-mini shuts down Jan 14, 2027)
+- OpenAI deprecations: `gpt-4o-mini-2024-07-18` shutdown Jan 14, 2027, replacement gpt-6-luna; gpt-5-mini shut down Dec 11, 2026. Every call now uses `visionModel()`/`textModel()` (grouping, SKU-card reader, suggest-specifics, store-category suggest were hard-coded). `isReasoningModel` covers gpt-6 (no max_tokens/temperature); effort = `AI_REASONING_EFFORT` (default low).
+- Prices (standard tier): gpt-6-luna $0.10/$0.50, gpt-6.1-terra $1/$5. Newer models bill photos by 32-px patches, so luna is ~0.5¢/item vs ~3¢ for gpt-4o-mini (tile billing). Plan (advisor): luna default, terra as `AI_ESCALATION_MODEL`, after a /benchmark run (`/benchmark?compare=gpt-6-luna&n=15`) on Sel's real items. Switch = set `OPENAI_VISION_MODEL`/`OPENAI_TEXT_MODEL` in Vercel.

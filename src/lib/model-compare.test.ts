@@ -71,3 +71,21 @@ describe("side-by-side comparison", () => {
     ]);
   });
 });
+
+import { adaptBodyForModel as adaptBody, isReasoningModel as isReasoning, reasoningEffort } from "./ai-models";
+describe("gpt-6 models (gpt-4o-mini replacement)", () => {
+  it("gets reasoning-model settings", () => {
+    expect(isReasoning("gpt-6-luna")).toBe(true);
+    expect(isReasoning("gpt-6.1-terra")).toBe(true);
+    expect(isReasoning("gpt-4o-mini")).toBe(false);
+    const out = adaptBody({ model: "gpt-6-luna", max_tokens: 1000, temperature: 0.2 }) as Record<string, unknown>;
+    expect(out.max_tokens).toBeUndefined();
+    expect(out.temperature).toBeUndefined();
+    expect(out.max_completion_tokens).toBe(4000);
+    expect(out.reasoning_effort).toBe("low");
+  });
+  it("effort comes from AI_REASONING_EFFORT when valid", () => {
+    expect(reasoningEffort({ AI_REASONING_EFFORT: "none" })).toBe("none");
+    expect(reasoningEffort({ AI_REASONING_EFFORT: "silly" })).toBe("low");
+  });
+});

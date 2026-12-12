@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { openAIPost } from "@/lib/openai-request";
+import { textModel } from "@/lib/ai-models";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
 import { checkAndConsumeAiUsage, AI_USAGE_LIMIT_MESSAGE } from "@/lib/ai-usage";
@@ -57,7 +58,7 @@ Return JSON with these keys:
 }`;
 
     const response = await openAIPost(apiKey, {
-      model: "gpt-4o-mini",
+      model: textModel(),
       messages: [{ role: "user", content: prompt }],
       response_format: { type: "json_object" },
       max_tokens: 700,
