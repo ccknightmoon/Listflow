@@ -82,12 +82,13 @@ export function noTagFill(aspects: Aspects, defs: AspectDef[], ctx: NoTagCtx): {
     const dept = first(out, "Department").toLowerCase();
     const text = `${ctx.title ?? ""} ${ctx.itemType ?? ""} ${dept}`;
     const womens = dept === "women" || WOMENS_WORDS.test(text);
-    const mensOk = !KIDS.test(text) && (womens || !dept || dept === "men" || dept === "unisex adult" || dept === "unisex");
+    // eBay says "Unisex Adults" in some categories, "Unisex Adult" in others.
+    const mensOk = !KIDS.test(text) && (womens || !dept || dept === "men" || dept.startsWith("unisex"));
     const m = (k: Measurement["key"]) => ctx.measurements.find((x) => x.key === k)?.inches;
     let raw: string | null = null;
     let from = "";
     if (mensOk && TOPS.has(ctx.kind) && m("pitToPit") != null) {
-      raw = letterFromChest(m("pitToPit")!, FULL_CUT.test(text), womens);
+      raw = letterFromChest(m("pitToPit")!, FULL_CUT.test(text), womens) ?? nearestLetter(m("pitToPit")!, FULL_CUT.test(text), womens);
       from = `${m("pitToPit")}" pit to pit`;
     } else if (mensOk && !womens && ctx.kind === "bottom" && m("waist") != null) {
       raw = waistFromMeasure(m("waist")!);
@@ -101,5 +102,46 @@ export function noTagFill(aspects: Aspects, defs: AspectDef[], ctx: NoTagCtx): {
       notes.push("No size tag seen: pick the size on the card (from the measurements or how it fits).");
     }
   }
+  // Size Type: almost every adult clothing item is "Regular".
+  const sizeTypeDef = findDef(defs, "Size Type");
+  if (sizeTypeDef?.required && !first(out, sizeTypeDef.name)) {
+    const v = acceptsValue(sizeTypeDef, "Regular");
+    if (v) out[sizeTypeDef.name] = [v];
+  }
+
+  // Any other required pick-list field still empty (Style, Type, ...): use an
+  // eBay value that the item's own title or type already says.
+  const words = ` ${[ctx.title, ctx.itemType, ...Object.values(out).flat()].filter(Boolean).join(" ").toLowerCase()} `;
+  for (const def of defs) {
+    if (!def.required || first(out, def.name) || def.mode === "FREE_TEXT" || !def.values.length) continue;
+    const v = valueFromWords(def.values, words);
+    if (v) {
+      out[def.name] = [v];
+      notes.push(`${def.name} set to ${v} from the item's title. Change it if it's wrong.`);
+    }
+  }
   return { aspects: out, notes };
+}
+
+/** Closest letter size when the chest isn't near one size's middle (still within 2"). */
+export function nearestLetter(inches: number, full: boolean, womens = false): string | null {
+  if (!Number.isFinite(inches)) return null;
+  const chart = womens ? WOMENS : full ? FULL : TEE;
+  let best: [string, number] | null = null;
+  for (const row of chart) if (!best || Math.abs(row[1] - inches) < Math.abs(best[1] - inches)) best = row;
+  return best && Math.abs(best[1] - inches) <= 2 ? best[0] : null;
+}
+
+const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The longest eBay value whose words appear in the text (plural "s" allowed). */
+export function valueFromWords(values: string[], text: string): string | null {
+  let best: string | null = null;
+  for (const v of values) {
+    const t = v.trim().toLowerCase();
+    if (t.length < 3 || /^(other|n\/a|none|unknown)$/.test(t)) continue;
+    const re = new RegExp(`[^a-z0-9]${esc(t).replace(/[\s-]+/g, "[\\s-]?")}s?[^a-z0-9]`);
+    if (re.test(text) && (!best || t.length > best.length)) best = v;
+  }
+  return best;
 }

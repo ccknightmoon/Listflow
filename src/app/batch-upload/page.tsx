@@ -60,6 +60,7 @@ import {
   Layers,
   Download,
   CalendarClock,
+  RefreshCw,
 } from "lucide-react";
 import { DRAFTS_WAITING_KEY, formatScheduled } from "@/lib/schedule-time";
 import { getPriceSuggestion, Condition, PriceSuggestion } from "@/lib/pricing";
@@ -393,6 +394,8 @@ export default function BatchUploadPage() {
   const [scheduledFor, setScheduledFor] = useState<Record<number, string>>({});
   const [saveErrors, setSaveErrors] = useState<Record<number, string>>({});
   const [photoUploadWarnings, setPhotoUploadWarnings] = useState<Record<number, string>>({});
+  // SKU already on another item (a misread SKU card): saved without it, said on the card.
+  const [skuNotes, setSkuNotes] = useState<Record<number, string>>({});
   const [savingAll, setSavingAll] = useState(false);
   const [draftIds, setDraftIds] = useState<Record<number, string>>({});
   const [listStatus, setListStatus] = useState<Record<number, "idle" | "saving" | "listing" | "listed" | "error">>({});
@@ -1045,6 +1048,7 @@ export default function BatchUploadPage() {
     setQueueDecisions({});
     setCosts({});
     setCustomSkus({});
+    setSkuNotes({});
     setHeavyItems({});
     setStoreCategoryChoice({}); coverChosen.current = new Set();
     setStoreCategoryPickerOpen(null);
@@ -2901,6 +2905,9 @@ export default function BatchUploadPage() {
         next[index] = retryResult;
         return next;
       });
+      // A saved item gets the new answer in its draft too.
+      autoSaveTries.current[index] = 0;
+      if (draftIdRef.current[index]) queueEditSync(index);
       setStoreCategoryChoice((prev) => ({
         ...prev,
         [index]: matchStoreCategoryByKeyword(
@@ -3155,12 +3162,27 @@ export default function BatchUploadPage() {
       };
 
       let id: string = existingId ?? "";
+      // A SKU already used by another item (two cards read as the same
+      // number) used to stop the save for good ("3 not saved yet"). Save
+      // without it instead, and say so on the card.
+      const skuSafe = async <T,>(send: (body: typeof payload) => Promise<T>): Promise<T> => {
+        try {
+          return await send(payload);
+        } catch (e) {
+          const sku = payload.customSku;
+          if (!sku || !/SKU is already used/i.test((e as Error).message ?? "")) throw e;
+          const res = await send({ ...payload, customSku: undefined });
+          setCustomSkus((prev) => (prev[index] === sku ? { ...prev, [index]: "" } : prev));
+          setSkuNotes((prev) => ({ ...prev, [index]: `SKU ${sku} is already on another item (its card was probably misread), so this one was saved without a SKU. Type the right SKU.` }));
+          return res;
+        }
+      };
       if (id) {
-        const data = await apiFetch<{ draft?: { updated_at?: string }; alreadyListed?: boolean; url?: string }>(`/api/drafts/${id}`, {
+        const data = await skuSafe((body) => apiFetch<{ draft?: { updated_at?: string }; alreadyListed?: boolean; url?: string }>(`/api/drafts/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...payload, expectedUpdatedAt: draftUpdatedAt.current[index], onlyIfDraft: true }),
-        });
+          body: JSON.stringify({ ...body, expectedUpdatedAt: draftUpdatedAt.current[index], onlyIfDraft: true }),
+        }));
         if (data.alreadyListed) {
           // It went live (another screen, a lost response, the eBay app):
           // show it as Listed instead of saving a stale copy over it.
@@ -3170,11 +3192,11 @@ export default function BatchUploadPage() {
         }
         if (data.draft?.updated_at) draftUpdatedAt.current[index] = data.draft.updated_at;
       } else {
-        const data = await apiFetch<{ draft?: { id?: string; updated_at?: string } }>("/api/drafts", {
+        const data = await skuSafe((body) => apiFetch<{ draft?: { id?: string; updated_at?: string } }>("/api/drafts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
+          body: JSON.stringify(body),
+        }));
         id = data.draft?.id ?? "";
         if (data.draft?.updated_at) draftUpdatedAt.current[index] = data.draft.updated_at;
       }
@@ -4583,7 +4605,7 @@ export default function BatchUploadPage() {
                     >
                       {thumb ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={thumb} alt={`Item ${i + 1}`} loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                        <img src={thumb} onError={fallbackToServerCopy(group.map((idx) => photos[idx]?.url ?? uploadedPhotoUrls.current[idx]).find(Boolean))} alt={`Item ${i + 1}`} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                       ) : (
                         <div
                           className="w-full h-full flex items-center justify-center text-[10px] font-medium"
@@ -4874,7 +4896,7 @@ export default function BatchUploadPage() {
                 <div key={i} id={`result-item-${i}`} className="card p-3 flex items-center gap-3" data-in-lot="true">
                   {groupPhotos[0] && (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={groupPhotos[0]} alt="" loading="lazy" decoding="async" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
+                    <img src={groupPhotos[0]} onError={fallbackToServerCopy(groupServer[0])} alt="" loading="lazy" decoding="async" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold">In a lot</p>
@@ -4890,7 +4912,7 @@ export default function BatchUploadPage() {
                   <div className="flex items-center gap-3">
                     {groupPhotos[0] && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={groupPhotos[0]} alt="" loading="lazy" decoding="async" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
+                      <img src={groupPhotos[0]} onError={fallbackToServerCopy(groupServer[0])} alt="" loading="lazy" decoding="async" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
                     )}
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold flex items-center gap-1" style={{ color: "var(--success)" }}>
@@ -5023,7 +5045,7 @@ export default function BatchUploadPage() {
                   <div className="flex items-center gap-3">
                     {groupPhotos[0] && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={groupPhotos[0]} alt="" loading="lazy" decoding="async" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
+                      <img src={groupPhotos[0]} onError={fallbackToServerCopy(groupServer[0])} alt="" loading="lazy" decoding="async" className="w-12 h-12 rounded-md object-cover flex-shrink-0" />
                     )}
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-semibold flex items-center gap-1" style={{ color: "var(--success)" }}>
@@ -5061,6 +5083,20 @@ export default function BatchUploadPage() {
                     Needs a look: {needs.slice(0, 5).join(", ")}
                   </p>
                 )}
+                {/* Redo this item with the AI (a photo didn't load, or for a better title). Always there, also after coming back. */}
+                <div className="flex justify-end px-4 pt-2">
+                  <button
+                    type="button"
+                    className="text-xs underline flex items-center gap-1"
+                    style={{ color: "var(--text-secondary)" }}
+                    disabled={!!retrying[i]}
+                    onClick={() => void handleRetry(i)}
+                    data-testid="redo-item"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${retrying[i] ? "animate-spin" : ""}`} />
+                    {retrying[i] ? "Redoing…" : "Redo with AI"}
+                  </button>
+                </div>
                 {saveStatus[i] !== "saved" && (
                   <div className="flex items-center gap-2 px-4 pt-3">
                     <button
@@ -5488,6 +5524,9 @@ export default function BatchUploadPage() {
                       </button>
                     </div>
                   ) : null}
+                  {skuNotes[i] && !customSkus[i] && (
+                    <p className="text-xs mb-2" style={{ color: "var(--warning-text, var(--danger))" }} data-testid="sku-note">{skuNotes[i]}</p>
+                  )}
                   {photoUploadWarnings[i] && (
                     <div className="text-xs mb-2 flex items-center gap-2" style={{ color: "var(--danger)" }}>
                       {photoUploadWarnings[i]}
