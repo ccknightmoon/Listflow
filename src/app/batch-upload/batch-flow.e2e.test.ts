@@ -149,6 +149,19 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(ms).toBeLessThan(30_000);
   }, 60_000);
 
+  it("SKU already used by another draft (misread card, Dec 12): the item still saves, without the SKU, and the card says so", async () => {
+    start({ uniqueSku: true });
+    server.drafts.set("00000000-0000-4999-8000-000000000001", { id: "00000000-0000-4999-8000-000000000001", customSku: "2001", updated_at: new Date().toISOString() });
+    setPendingPhotos("batch", batchFiles(3, 3, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 4, "all 3 items saved next to the existing draft", 20_000);
+    const skus = savedDrafts().map((d) => d.customSku ?? null);
+    expect(skus.filter((x) => x === "2001").length).toBe(1);
+    expect(skus).toContain("2000");
+    expect(skus).toContain("2002");
+    await until(() => /saved without (a SKU|one)/.test(text()), "card note");
+  }, 40_000);
+
   it("picker hands photos back shuffled (every 3 reversed, iPhone Dec 11): shot order restored, each item gets only its own photos", async () => {
     start();
     const files = batchFiles(4, 3, "last");

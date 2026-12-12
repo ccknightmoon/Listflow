@@ -113,14 +113,23 @@ export function noTagFill(aspects: Aspects, defs: AspectDef[], ctx: NoTagCtx): {
   // eBay value that the item's own title or type already says.
   const words = ` ${[ctx.title, ctx.itemType, ...Object.values(out).flat()].filter(Boolean).join(" ").toLowerCase()} `;
   for (const def of defs) {
-    if (!def.required || first(out, def.name) || def.mode === "FREE_TEXT" || !def.values.length) continue;
-    const v = valueFromWords(def.values, words);
+    if (!def.required || first(out, def.name) || !def.values.length) continue;
+    const v = valueFromWords(def.values, words) ?? styleDefault(def, words);
     if (v) {
       out[def.name] = [v];
       notes.push(`${def.name} set to ${v} from the item's title. Change it if it's wrong.`);
     }
   }
   return { aspects: out, notes };
+}
+
+/** Style eBay requires but nothing names: pullover/zip from the garment, else Casual. */
+function styleDefault(def: AspectDef, words: string): string | null {
+  if (def.name.toLowerCase() !== "style") return null;
+  const pick = (v: string) => acceptsValue({ ...def, mode: "SELECTION_ONLY", valuesTruncated: false }, v);
+  if (/\bzip/.test(words)) return pick("Full Zip") ?? pick("Casual");
+  if (/\b(sweatshirts?|hoodies?|crew ?necks?|pullovers?|sweaters?)\b/.test(words)) return pick("Pullover") ?? pick("Casual");
+  return pick("Casual");
 }
 
 /** Closest letter size when the chest isn't near one size's middle (still within 2"). */

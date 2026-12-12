@@ -22,9 +22,14 @@ export interface Confidence { score: number; ready: boolean; status: "ready" | "
 
 export function assessConfidence(i: ConfidenceInput): Confidence {
   const reasons: ConfidenceReason[] = [];
+  // Fields Listflow filled by itself (Unbranded, size from the tape, a value
+  // from the title): done, nothing for the seller to read (Sel, Dec 12).
+  const autoFilled = (x: string) => /^No (brand|size) tag seen, so\b/.test(x) || /^[\w &]+ set to .+ from the item's title/.test(x);
+  const sizeAuto = (i.issues ?? []).some((x) => /^No size tag seen, so\b/.test(x));
   const add = (field: string, message: string, points: number, blocking = false) => reasons.push({ field, message, points, blocking });
   if (i.categoryNeedsReview) add("Category", "Confirm the eBay category", 40, true);
   for (const x of i.issues ?? []) {
+    if (autoFilled(x)) continue;
     if (/^Category looks wrong/.test(x)) add("Category", x, 40, true);
     else if (/isn't one of eBay's values/.test(x)) add(x.split(":")[0], x, 15, true);
     // Untagged items (Brand "Unbranded" / Size from the tape): shown, but scored once below, not twice.
@@ -34,7 +39,7 @@ export function assessConfidence(i: ConfidenceInput): Confidence {
   for (const m of i.missingRequired ?? []) add(m, `${m} is required by eBay — fill it in`, 20, true);
   for (const t of i.titleIssues ?? []) add("Title", t, 15, true);
   if (!i.brandFromTag && !i.brandUnbranded) add("Brand", "Brand wasn't read from a tag — check it", 15);
-  if (!i.sizeFromTag) {
+  if (!i.sizeFromTag && !sizeAuto) {
     // No tag is normal for used clothing: a size taken from the tape costs less than a guess.
     if (i.hasMeasurements) add("Size", "No size tag: check the size against the measurements", 10);
     else add("Size", "Size wasn't read from a tag — check it", 15);
