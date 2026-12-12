@@ -333,7 +333,9 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
   const noTag = noTagFill(deduped, defs, { brandFromTag: tagEv.brandFromTag, sizeFromTag: tagEv.sizeFromTag, kind, title: titleForCategory, itemType: facts.item_type, measurements: ms });
   const merged = { ...merged0, aspects: noTag.aspects, missingRequired: missingRequiredAspects(noTag.aspects, defs) };
   const rejected = [...baseMerge.dropped, ...merged0.dropped]
-    .filter((d) => defs.some((x) => x.name === d.name && x.mode === "SELECTION_ONLY"))
+    // Only worth a word when eBay needs that field and it's still empty; an
+    // optional field with an odd value is simply left out (it never blocks).
+    .filter((d) => defs.some((x) => x.name === d.name && x.mode === "SELECTION_ONLY" && x.required) && !(merged.aspects[d.name]?.length))
     .map((d) => `${d.name}: "${d.value}" isn't one of eBay's values — pick one from the list.`);
   const issues = [...measurementFlagIssues(tape), ...consistencyIssues({ title: titleForCategory, kind, categoryPath: cat?.categoryPath ?? null, aspects: merged.aspects, measurementKeys: ms.map((m) => m.key) }), ...new Set(rejected)];
   issues.push(...noTag.notes);
