@@ -490,6 +490,14 @@ export default function BatchUploadPage() {
   const [listingAllProgress, setListingAllProgress] = useState<{ done: number; total: number } | null>(null);
   const [analyzingProgress, setAnalyzingProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The "out of AI credit" banner goes away once no item still has that error
+  // (Dec 12, 2026: it stayed up after credit was added and items retried).
+  useEffect(() => {
+    if (error !== OUT_OF_CREDIT_MESSAGE) return;
+    if (results.some((r) => r?.error === OUT_OF_CREDIT_MESSAGE)) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- clears a stale banner once
+    setError(null);
+  }, [error, results]);
   const [groupingProgress, setGroupingProgress] = useState<string>("");
   // Photo indices the seller tapped as "this is my SKU/number photo" on
   // the upload screen (Scissors button on each thumbnail) -- excluded from
