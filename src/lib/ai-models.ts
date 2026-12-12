@@ -81,11 +81,12 @@ export const MODEL_PRICES: Record<string, { input: number; output: number }> = {
   "gpt-6-luna": { input: 0.1, output: 0.5 },
   "gpt-6.1-terra": { input: 1, output: 5 },
   "gpt-6.1-sol": { input: 2, output: 10 },
+  "gpt-6.2-sol": { input: 2, output: 10 },
 };
 
 /** Candidates the Benchmark page offers next to the current model. */
 // gpt-4o-mini shuts down Jan 14, 2027 (OpenAI deprecations; replacement gpt-6-luna). gpt-5-mini shut down Dec 11, 2026.
-export const COMPARE_MODELS = ["gpt-4o-mini", "gpt-6-luna", "gpt-6.1-terra"] as const;
+export const COMPARE_MODELS = ["gpt-4o-mini", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"] as const;
 
 export function priceFor(model: string): { input: number; output: number } | null {
   const m = model.trim().toLowerCase();
