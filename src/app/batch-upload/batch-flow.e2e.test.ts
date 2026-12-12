@@ -171,6 +171,16 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(text()).not.toMatch(/duplicate key/);
   }, 40_000);
 
+  it("SKU cards misread on the thumbnail (Dec 12 plan): re-read sharp and fixed into one run", async () => {
+    start({ misreadCards: { "2002": "2902", "2003": "2002", "2004": "204" } });
+    setPendingPhotos("batch", batchFiles(5, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 5, "5 drafts", 30_000);
+    const skus = savedDrafts().map((d) => String(d.customSku ?? d.custom_sku)).sort();
+    expect(skus).toEqual(["2000", "2001", "2002", "2003", "2004"]);
+    expect(server.calls.some((c) => c.path === "/api/detect-item-dividers" && (c.body as { read?: boolean }).read)).toBe(true);
+  }, 60_000);
+
   it("picker hands photos back shuffled (every 3 reversed, iPhone Dec 11): shot order restored, each item gets only its own photos", async () => {
     start();
     const files = batchFiles(4, 3, "last");
