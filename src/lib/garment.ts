@@ -13,7 +13,7 @@ const RE = {
   jersey: W("jerseys?"),
   sportsHint: W("nfl|nba|mlb|nhl|mls|ncaa|football|basketball|baseball|hockey|soccer|team"),
   jerseyNumber: /#\s?\d{1,2}\b/,
-  outerwear: W("jackets?|coats?|parkas?|puffers?|bombers?|windbreakers?|anoraks?|blazers?|vests?|gilets?|fleece jackets?|hoodies?|sweatshirts?|pullovers?|cardigans?|sweaters?|quarter zip|1/4 zip"),
+  outerwear: W("jackets?|coats?|parkas?|puffers?|bombers?|windbreakers?|anoraks?|blazers?|vests?|gilets?|fleeces?|fleece jackets?|hoodies?|hoody|sweatshirts?|crew ?necks?|crewneck sweatshirts?|pullovers?|cardigans?|sweaters?|quarter zip|1/4 zip|half zip|1/2 zip|zip[- ]?ups?"),
   top: W("t-?shirts?|tees?|shirts?|tops?|blouses?|polos?|tank tops?|tanks?|henleys?|button[- ]?(ups?|downs?)|camisoles?|tunics?|crop tops?"),
   bottom: W("pants|jeans|shorts|trousers|joggers|sweatpants|leggings|chinos|cargos?|skirts?|overalls|capris|culottes"),
   dress: W("dress(es)?|gowns?|jumpsuits?|rompers?"),
@@ -49,7 +49,7 @@ export function classifyGarment(itemType: string | null | undefined, title: stri
 const isTopLike = (k: GarmentKind) => k === "top" || k === "sports-jersey" || k === "outerwear";
 
 /** Does an eBay category path fit this kind of item? (Tops never in pants, and vice versa.) */
-export function categoryFits(kind: GarmentKind, path: string): { ok: boolean; reason?: string } {
+export function categoryFits(kind: GarmentKind, path: string, opts: { itemText?: string | null } = {}): { ok: boolean; reason?: string } {
   // Judge by everything below the top-level vertical: eBay's root
   // "Clothing, Shoes & Accessories" would otherwise look like "shoes".
   const segs = path.split(">").map((x) => x.trim()).filter(Boolean);
@@ -63,6 +63,10 @@ export function categoryFits(kind: GarmentKind, path: string): { ok: boolean; re
   if (kind === "shoes" && !has(/\b(shoes|sneakers|boots|sandals|footwear|cleats)\b/)) return { ok: false, reason: "shoes outside a shoes category" };
   if (isTopLike(kind) && has(/\b(shoes|footwear|hats|caps|jewelry|handbags)\b/)) return { ok: false, reason: "clothing in an accessories category" };
   if (kind === "bottom" && has(/\b(shoes|footwear|hats|caps|jewelry)\b/)) return { ok: false, reason: "clothing in an accessories category" };
+  if (kind === "unknown" && has(/\b(hats?|caps?|headwear|beanies?|shoes|footwear|jewelry|handbags|wallets|belts|sunglasses)\b/) && !opts.itemText?.match(/\b(hats?|caps?|beanies?|visors?|shoes?|sneakers?|boots?|sandals?|jewelry|necklaces?|rings?|earrings?|bracelets?|bags?|purses?|wallets?|belts?|sunglasses)\b/i)) {
+    // Sel, Dec 12: a "Golf" sweatshirt the AI didn't name went into Hats. An accessory leaf needs the item to say so.
+    return { ok: false, reason: "an accessories category for an item that isn't an accessory" };
+  }
   if (kind === "sports-jersey" && !has(/\b(jerseys?|fan apparel|shirts?|tops|activewear)\b/)) return { ok: false, reason: "a jersey outside a jerseys/fan apparel/tops category" };
   // Nov 25, 2026: a short-sleeve polo was filed as outerwear. Tops and
   // outerwear are both "top-like" (same measurements/aspects) but never the

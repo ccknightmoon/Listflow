@@ -199,8 +199,8 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     }
   }, 60_000);
 
-  it("missed SKU card: the self-check flags the long pause, nothing starts by itself, Split it fixes it", async () => {
-    start();
+  it("missed SKU card, look unknown: the self-check flags the long pause, nothing starts by itself, Split it fixes it", async () => {
+    start({ noLooks: true });
     const files: File[] = [];
     let t = Date.UTC(2026, 11, 11, 15);
     for (let i = 0; i < 3; i++) {
@@ -226,6 +226,69 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
       const items = new Set(imgs.map((im) => /ITEM:(\d+)/.exec(im.data ? Buffer.from(im.data, "base64").toString() : decodeURIComponent(String(im.url)))?.[1] ?? "?"));
       expect(items.size).toBe(1);
     }
+  }, 60_000);
+
+  it("missed SKU card between two different items (Dec 12 rules): split by itself, numbered, waits for a look, then lists right", async () => {
+    start();
+    const files: File[] = [];
+    let t = Date.UTC(2026, 11, 12, 15);
+    for (let i = 0; i < 3; i++) {
+      for (let k = 0; k < 3; k++) { files.push(photo(`ITEM:${i}:${k}`, t)); t += 3_000; }
+      if (i !== 1) { files.push(photo(`CARD:${2000 + i}`, t)); t += 3_000; } // item 1's card was missed
+      t += 40_000;
+    }
+    setPendingPhotos("batch", files);
+    mount();
+    await until(() => !!host.querySelector('[data-testid="auto-fixes"]'), "auto-fix note");
+    await settle(20, 5);
+    expect(savedDrafts().length).toBe(0); // anything fixed by itself gets a look first
+    await click(buttons(/Analyze & price all/)[0], "Analyze");
+    await until(() => savedDrafts().length >= 3, "3 drafts", 30_000);
+    await settle(20, 5);
+    const skus = savedDrafts().map((d) => String(d.customSku ?? d.custom_sku)).sort();
+    expect(skus).toEqual(["2000", "2001", "2002"]);
+    for (const c of analyzeCalls()) {
+      const imgs = (c.body as { groups: Array<{ images: Array<{ data?: string; url?: string }> }> }).groups[0].images;
+      const items = new Set(imgs.map((im) => /ITEM:(\d+)/.exec(im.data ? Buffer.from(im.data, "base64").toString() : decodeURIComponent(String(im.url)))?.[1] ?? "?"));
+      expect(items.size).toBe(1);
+    }
+  }, 60_000);
+
+  it("a photo that only LOOKS out of place is never moved by itself: flagged, nothing starts", async () => {
+    start();
+    const files: File[] = [];
+    let t = Date.UTC(2026, 11, 12, 16);
+    // Item 1's front photo was shot at the end of item 0, with no pause: only the look says so.
+    const shots = [["ITEM:0:0", "ITEM:0:1", "ITEM:0:2", "ITEM:1:0", "CARD:2000"], ["ITEM:1:0:again", "ITEM:1:1", "ITEM:1:3", "CARD:2001"], ["ITEM:2:0", "ITEM:2:1", "CARD:2002"]];
+    for (const item of shots) { for (const s of item) { files.push(photo(s, t)); t += 3_000; } t += 40_000; }
+    setPendingPhotos("batch", files);
+    mount();
+    await until(() => !!host.querySelector('[data-testid="split-suspects"]'), "flagged");
+    await settle(20, 5);
+    expect(savedDrafts().length).toBe(0);
+    expect(text()).toMatch(/Item 1: this photo looks like Item 2/);
+    expect(host.querySelector('[data-testid="auto-fixes"]')).toBeNull();
+  }, 60_000);
+
+  it("missed SKU card + long pause + two different items: split by itself with Undo, waits for the missing SKU", async () => {
+    start();
+    const files: File[] = [];
+    let t = Date.UTC(2026, 11, 11, 15);
+    for (let i = 0; i < 3; i++) {
+      for (let k = 0; k < 4; k++) { files.push(photo(`ITEM:${i}:${k}`, t)); t += 5_000; }
+      if (i !== 0) { files.push(photo(`CARD:${2000 + i}`, t)); t += 5_000; }
+      t += 150_000;
+    }
+    setPendingPhotos("batch", files);
+    mount();
+    await until(() => !!host.querySelector('[data-testid="auto-fixes"]'), "auto-fix note");
+    await settle(20, 5);
+    expect(savedDrafts().length).toBe(0); // item 1 has no SKU yet: waits
+    expect(text()).toMatch(/Fixed 1 spot by itself/);
+    expect(text()).toMatch(/Split into Items 1 and 2/);
+    await click(host.querySelector('[data-testid="auto-fixes-undo"]') as HTMLElement, "Undo");
+    await until(() => !host.querySelector('[data-testid="auto-fixes"]') && !!host.querySelector('[data-testid="split-suspects"]'), "undone, flag back");
+    expect(text()).toMatch(/Item 1 · 8 photos/);
   }, 60_000);
 
   it("SKU card FIRST works the same", async () => {

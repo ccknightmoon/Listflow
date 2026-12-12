@@ -46,12 +46,13 @@ export async function chooseCategory(item: ItemForCategory): Promise<CategoryPic
   const kind = classifyGarment(item.itemType, item.title, item);
   const queries = categoryQueries({ kind, ...item });
   const results: Array<{ query: string; suggestions: Suggestion[] }> = [];
+  const itemText = `${item.itemType ?? ""} ${item.title ?? ""}`;
   for (const q of queries) {
     results.push({ query: q, suggestions: await suggestCategories(q) });
-    const pick = pickFitting(kind, results);
+    const pick = pickFitting(kind, results, itemText);
     if (!pick.needsReview) return { ...pick, kind };
   }
-  const pick = pickFitting(kind, results);
+  const pick = pickFitting(kind, results, itemText);
   // Nothing fit: a known-safe leaf for this garment, flagged for review.
   const fallbackTitle = `${item.department ?? ""} ${kind === "sports-jersey" ? "jersey shirt" : item.itemType ?? ""} ${item.title ?? ""}`;
   return { ...pick, categoryId: getSafeFallbackCategory(fallbackTitle), categoryPath: null, needsReview: true, kind };

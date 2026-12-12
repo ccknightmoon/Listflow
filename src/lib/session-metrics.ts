@@ -51,6 +51,9 @@ export interface SessionState {
   /** Grouping: spots the split self-check flagged, and moves/splits/merges Sel made on the group screen. */
   groupFlags?: number;
   groupFixes?: number;
+  /** Moves/splits grouping made by itself (two clues agreed), and how many Sel undid. */
+  groupAutoFixes?: number;
+  groupUndos?: number;
 }
 
 export function newSession(now = Date.now(), id = randomId()): SessionState {
@@ -129,6 +132,9 @@ export interface SessionSummary {
   /** Grouping accuracy log: flagged spots and Sel's own group fixes. */
   groupFlags?: number;
   groupFixes?: number;
+  /** Moves/splits grouping made by itself (two clues agreed), and how many Sel undid. */
+  groupAutoFixes?: number;
+  groupUndos?: number;
 }
 
 /** Pure: the numbers App health shows ("Last session: X s/item, Y taps/item"). */
@@ -153,6 +159,8 @@ export function summarizeSession(s: SessionState, now = Date.now()): SessionSumm
     corrected,
     ...(s.groupFlags ? { groupFlags: s.groupFlags } : {}),
     ...(s.groupFixes ? { groupFixes: s.groupFixes } : {}),
+    ...(s.groupAutoFixes ? { groupAutoFixes: s.groupAutoFixes } : {}),
+    ...(s.groupUndos ? { groupUndos: s.groupUndos } : {}),
   };
 }
 
@@ -189,6 +197,8 @@ export function parseSessionSummary(body: unknown): SessionSummary | null {
     corrected,
     ...(num(o.groupFlags, 2000) ? { groupFlags: Math.round(num(o.groupFlags, 2000)!) } : {}),
     ...(num(o.groupFixes, 5000) ? { groupFixes: Math.round(num(o.groupFixes, 5000)!) } : {}),
+    ...(num(o.groupAutoFixes, 5000) ? { groupAutoFixes: Math.round(num(o.groupAutoFixes, 5000)!) } : {}),
+    ...(num(o.groupUndos, 5000) ? { groupUndos: Math.round(num(o.groupUndos, 5000)!) } : {}),
   };
 }
 

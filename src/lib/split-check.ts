@@ -7,7 +7,7 @@
 // they flag it, say why in plain words, and offer a one-tap fix.
 // Pure functions only -- tested in split-check.test.ts.
 
-export type SuspectKind = "cut_off" | "pause_inside" | "skipped_number" | "huge" | "out_of_order";
+export type SuspectKind = "cut_off" | "pause_inside" | "skipped_number" | "huge" | "out_of_order" | "odd_photo" | "two_items" | "unread";
 
 export interface Fix {
   /** Move these photos to the neighbouring item (they belong there). */
@@ -187,11 +187,23 @@ export function checkSplit(input: {
     out.push({ kind: "skipped_number", group: g, photos: [] });
   }
 
+  const limit = hugeLimit(groups.map((g) => g.length));
   groups.forEach((g, k) => {
-    if (g.length > HUGE_ITEM_PHOTOS && !out.some((s) => s.group === k)) out.push({ kind: "huge", group: k, photos: [] });
+    if (g.length > limit && !out.some((s) => s.group === k)) out.push({ kind: "huge", group: k, photos: [] });
   });
 
   return out.sort((x, y) => x.group - y.group);
+}
+
+/**
+ * Pure: how many photos is "a lot" for one item in THIS batch: 2.5x the
+ * batch's typical item, at least 12, never above HUGE_ITEM_PHOTOS. (Dec 12:
+ * a 19-photo item mixing several garments slipped under the fixed 30.)
+ * Small batches (under 4 items) keep the fixed limit.
+ */
+export function hugeLimit(sizes: number[]): number {
+  if (sizes.length < 4) return HUGE_ITEM_PHOTOS;
+  return Math.min(HUGE_ITEM_PHOTOS, Math.max(12, Math.ceil(median(sizes) * 2.5)));
 }
 
 /** Plain words for one suspect (item numbers are 1-based). */
@@ -210,8 +222,15 @@ export function suspectText(s: Suspect, codes?: Array<string | undefined>): stri
       return `${item}${c ? ` (SKU ${c})` : ""}: a SKU number before it was skipped, so a card may be missing and this could be two items.`;
     }
     case "huge":
-      return `${item}: ${HUGE_ITEM_PHOTOS}+ photos. Make sure it's only one item.`;
+      return `${item}: a lot of photos for one item. Make sure it's only one item.`;
     case "out_of_order":
       return `${item}: photos aren't in the order they were taken. Check that they're all the same item.`;
+    case "odd_photo":
+      if (s.fix?.move) return `${item}: ${n === 1 ? "this photo looks" : `${n} photos look`} like Item ${s.fix.move.to === "next" ? s.group + 2 : s.group}, not this one.`;
+      return `${item}: ${n === 1 ? "this photo doesn't" : `${n} photos don't`} look like the rest of the item.`;
+    case "two_items":
+      return s.fix?.splitAt !== undefined ? `${item}: looks like two different items. Split it where the second one starts?` : `${item}: the photos show more than one item.`;
+    case "unread":
+      return `${item}: some photos couldn't be checked for SKU cards. Make sure it's one item.`;
   }
 }

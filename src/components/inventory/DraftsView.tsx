@@ -423,7 +423,7 @@ export default function DraftsView() {
   // Swipe actions (one draft at a time).
   function listOneInBackground(d: Draft) {
     // Don't send what eBay would refuse anyway: say what's missing instead.
-    const missing = draftFixes(d).map((w) => (w === "details" || w === "fewer photos" ? w : `a ${w}`));
+    const missing = draftFixes(d).map((w) => (w === "details" || w === "fewer photos" || w === "check photos" ? w : `a ${w}`));
     if (missing.length) {
       setError(`Add ${missing.join(" and ")} before listing "${d.title ?? "this draft"}".`);
       return;

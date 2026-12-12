@@ -67,6 +67,8 @@ export interface AiResult {
   /** AI: the photos show more than one item (a grouping mistake). */
   mixedItems?: boolean | string;
   otherItemPhotos?: number[];
+  /** The seller said the photos are all one item (batch card), despite mixedItems. */
+  mixedOk?: boolean;
   /** Client only: the batch photo id the AI picked as cover. */
   coverPhotoId?: number;
   /** Package typed on the review card (Shipping presets fill only what's empty). */
@@ -80,11 +82,17 @@ export interface StoredSpecifics {
   categoryNeedsReview?: boolean;
   aspects: Record<string, string[]>;
   measurements: import("./item-specifics").Measurement[];
+  /** The AI saw more than one item in the photos: listing waits until the seller says they're one item. */
+  mixedPhotos?: boolean;
 }
 
-export function storedSpecificsFrom(r: Pick<AiResult, "categoryId" | "categoryPath" | "categoryNeedsReview" | "itemSpecifics" | "measurementsList"> | null | undefined): StoredSpecifics | null {
-  if (!r || (!r.itemSpecifics && !r.measurementsList)) return null;
-  return { categoryId: r.categoryId ?? null, categoryPath: r.categoryPath ?? null, categoryNeedsReview: !!r.categoryNeedsReview, aspects: r.itemSpecifics ?? {}, measurements: r.measurementsList ?? [] };
+export const isMixedResult = (r: Pick<AiResult, "mixedItems"> | null | undefined) => !!r && (r.mixedItems === true || r.mixedItems === "true");
+
+export function storedSpecificsFrom(r: Pick<AiResult, "categoryId" | "categoryPath" | "categoryNeedsReview" | "itemSpecifics" | "measurementsList" | "mixedItems"> | null | undefined, opts: { mixedOk?: boolean } = {}): StoredSpecifics | null {
+  if (!r) return null;
+  const mixed = isMixedResult(r) && !opts.mixedOk;
+  if (!r.itemSpecifics && !r.measurementsList && !mixed) return null;
+  return { categoryId: r.categoryId ?? null, categoryPath: r.categoryPath ?? null, categoryNeedsReview: !!r.categoryNeedsReview, aspects: r.itemSpecifics ?? {}, measurements: r.measurementsList ?? [], ...(mixed ? { mixedPhotos: true } : {}) };
 }
 
 export function formatMeasurements(r: AiResult): string {

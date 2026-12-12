@@ -68,7 +68,7 @@ import { DRAFTS_WAITING_KEY, formatScheduled } from "@/lib/schedule-time";
 import { getPriceSuggestion, Condition, PriceSuggestion } from "@/lib/pricing";
 import { dataUrlToBlob, uploadThumbnail } from "@/lib/storage";
 import { apiFetch } from "@/lib/api";
-import { AiResult as BaseAiResult, formatMeasurements, storedSpecificsFrom, currentConfidence } from "@/lib/ai-result";
+import { AiResult as BaseAiResult, formatMeasurements, storedSpecificsFrom, currentConfidence, isMixedResult } from "@/lib/ai-result";
 import SpecificsEditor from "@/components/SpecificsEditor";
 import ConfidenceBadge from "@/components/ConfidenceBadge";
 import { matchStoreCategoryByKeyword, storeCategoryConflict, StoreCategoryLite } from "@/lib/store-category-match";
@@ -90,8 +90,10 @@ import { aiCoverIndex, pickCover, withCoverFirst } from "@/lib/photo-enhance";
 import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
 import { DECODE_CONCURRENCY, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
-import { buildSkuGroups, inferCardPosition, isCleanSplit, skuSplitNotice, type Marker } from "@/lib/sku-markers";
-import { checkSplit, suspectText, type Suspect } from "@/lib/split-check";
+import { buildSkuGroups, inferCardPosition, MISSING_MARKER_PHOTOS, skuSplitNotice, type Marker } from "@/lib/sku-markers";
+import { settleGroups } from "@/lib/group-consistency";
+import { clearlyOneItem, type Fingerprint } from "@/lib/photo-fingerprint";
+import { suspectText, type Suspect } from "@/lib/split-check";
 import { solveSkuRun, shiftFrom } from "@/lib/sku-run";
 import { applyTemplateSpecifics, defaultCostFor, floorPercentFor, parseSpeedSettings, SPEED_DEFAULTS, templateFor, type SpeedSettings } from "@/lib/speed-settings";
 import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
@@ -384,7 +386,7 @@ export default function BatchUploadPage() {
   const cardPosRef = useRef<"first" | "last">("last");
   const undoSkus = useRef<Record<number, string> | null>(null);
   // Last SKU-card search (which photos, what it found), so a second Group tap doesn't repeat it.
-  const markerSearch = useRef<{ key: string; markers: { index: number; code: string }[] } | null>(null);
+  const markerSearch = useRef<{ key: string; markers: { index: number; code: string }[]; prints: Array<Fingerprint | null>; unread: number[] } | null>(null);
   // SKU card per card photo: what was read, what the run says it should be (advisor plan, Dec 12).
   const [skuCardInfo, setSkuCardInfo] = useState<Record<number, { read: string; expected?: string; changed?: boolean; doubtful?: boolean }>>({});
   const [skuShift, setSkuShift] = useState<{ at: number; items: Array<{ group: number; to: string }> } | null>(null);
@@ -416,6 +418,16 @@ export default function BatchUploadPage() {
   // Duplicate catcher (release/v3): possible matches already in Listflow, per card; "List anyway" dismisses.
   const [dupMatches, setDupMatches] = useState<Record<number, DupMatch[]>>({});
   const [dupDismissed, setDupDismissed] = useState<Record<number, boolean>>({});
+  // The AI saw more than one item in a card's photos: listing waits until the
+  // photos are fixed (Redo) or the seller says they're all one item.
+  // "They're all one item" is kept ON the result (mixedOk): card edits copy
+  // it along, a Redo replaces the result and asks again.
+  const mixedFor = (i: number) => {
+    const r = results[i];
+    return isMixedResult(r) && !r!.mixedOk;
+  };
+  // Changes grouping made by itself (Dec 12 rules), with one-tap Undo.
+  const [autoFixes, setAutoFixes] = useState<{ texts: string[]; after: number[][]; undo: () => void } | null>(null);
   const dupChecked = useRef<Record<number, string>>({});
   useEffect(() => {
     // Waits for a 1 s pause so typing a title doesn't send a check per letter.
@@ -1827,28 +1839,37 @@ export default function BatchUploadPage() {
     return { codes: result.codes, fixed, doubtful: result.doubtful };
   }
 
+  // A sharp "same item?" look (512 px) at flagged spots. It only ever CLEARS
+  // a flag (the photos are the same piece) or confirms it: it never moves a
+  // photo. Budget grows with the batch: 4, or 1 per 8 items, up to 30.
   async function reviewSuspects(found: Suspect[], codes: Array<string | undefined>) {
     const out: Array<Suspect & { id: number; text: string; ai?: "different" | "same" }> = found.map((s, k) => ({ ...s, id: k, text: suspectText(s, codes) }));
-    const toCheck = out.filter((s) => (s.kind === "pause_inside" || s.kind === "cut_off") && s.before?.length && s.after?.length).slice(0, 4);
+    const lookable = new Set(["pause_inside", "cut_off", "odd_photo", "two_items"]);
+    const budget = Math.min(30, Math.max(4, Math.ceil(groups.length / 8), Math.ceil(new Set(found.map((s) => s.group)).size / 2)));
+    const toCheck = out.filter((s) => lookable.has(s.kind) && s.before?.length && s.after?.length).slice(0, budget);
     if (!toCheck.length) return out;
     setGroupingProgress(`Double-checking ${toCheck.length} spot${toCheck.length === 1 ? "" : "s"}…`);
     await mapLimit(toCheck, 4, async (s) => {
       try {
-        const before = s.before!.slice(-2), after = s.after!.slice(0, 2);
-        const images = await Promise.all([...before, ...after].map((idx) => makeThumb(idx, 512)));
-        const data = await apiFetch<{ groups?: number[][] }>("/api/group-photos", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ images }),
-        });
-        if (data.groups) s.ai = sameItemFromAiGroups(data.groups, before.length) ? "same" : "different";
+        const a = s.before!.slice(-2), b = s.after!.slice(0, 2);
+        const images = await Promise.all([...a, ...b].map((idx) => makeThumb(idx, 512)));
+        const data = await withTimeout(
+          apiFetch<{ same?: boolean; sure?: boolean }>("/api/detect-item-dividers", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ images, compare: { a: a.length } }),
+          }),
+          30_000,
+          () => ({ same: false, sure: false }),
+        );
+        if (data.sure) s.ai = data.same ? "same" : "different";
       } catch {
         /* no answer: keep the flag */
       }
     });
     return out
-      .filter((s) => !(s.kind === "pause_inside" && s.ai === "same"))
-      .map((s) => (s.ai === "different" ? { ...s, text: `${s.text} The AI agrees these look like different items.` } : s));
+      .filter((s) => !(s.ai === "same" && lookable.has(s.kind)))
+      .map((s) => (s.ai === "different" ? { ...s, text: `${s.text} A closer look agrees.` } : s));
   }
 
   function showSuspects(list: Array<Suspect & { id: number; text: string; ai?: "different" | "same" }>) {
@@ -1940,6 +1961,7 @@ export default function BatchUploadPage() {
     setGroupingNotices([]);
     setAutoPlacedPhotos(new Set());
     setSplitSuspects([]);
+    setAutoFixes(null);
     if (anyManualMarks) {
       const finalGroups = buildGroupsFromDividers(manualDividers, newItemStarts, photos.length);
       setManualDividers(new Set());
@@ -1982,31 +2004,60 @@ export default function BatchUploadPage() {
         const searchKey = photos.map((p) => p.previewUrl.slice(-40)).join("|");
         const cachedMarkers = markerSearch.current?.key === searchKey ? markerSearch.current.markers : null;
         const chunkMarkers: { index: number; code: string }[][] = cachedMarkers ? [cachedMarkers] : new Array(chunks.length);
+        // What each photo shows (kind, colours, print, fabric look): one garment per item (Dec 12 rules).
+        const prints: Array<Fingerprint | null> = markerSearch.current?.key === searchKey ? [...markerSearch.current.prints] : new Array(totalPhotos).fill(null);
+        const unread: number[] = markerSearch.current?.key === searchKey ? [...markerSearch.current.unread] : [];
         let detectCursor = 0;
+        let detectDone = 0;
+        async function detectChunk(chunk: { start: number; images: Thumbnail[] }) {
+          const data = await apiFetch<{ markers?: { index: number; code: string }[]; fingerprints?: Array<Fingerprint | null>; error?: string }>(
+            "/api/detect-item-dividers",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ images: chunk.images, fingerprint: true }),
+            }
+          );
+          if (!data.markers) throw new Error(data.error || "Divider detection failed");
+          return data;
+        }
         async function detectWorker() {
           while (detectCursor < chunks.length) {
             const c = detectCursor++;
             const chunk = chunks[c];
-            const data = await apiFetch<{ markers?: { index: number; code: string }[]; error?: string }>(
-              "/api/detect-item-dividers",
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ images: chunk.images }),
+            let data: Awaited<ReturnType<typeof detectChunk>> | null = null;
+            // One more try after a short wait; a chunk that still fails is
+            // flagged for a look instead of failing the whole batch.
+            for (let attempt = 0; attempt < 2 && !data; attempt++) {
+              try {
+                data = await detectChunk(chunk);
+              } catch (e) {
+                const why = (e as { data?: { error?: string } }).data?.error ?? (e as Error).message;
+                // No credit, signed out, or the AI usage limit: retrying can't help, say so.
+                if (looksOutOfCredit(why) || (e as { status?: number }).status === 401 || /usage limit|safety limit/i.test(why)) throw new Error(why);
+                if (attempt === 0) await new Promise((r) => setTimeout(r, 3000));
               }
-            );
-            if (!data.markers) throw new Error(data.error || "Divider detection failed");
-            chunkMarkers[c] = data.markers.map((m) => ({ index: m.index + chunk.start, code: m.code }));
+            }
+            if (!data) {
+              chunkMarkers[c] = [];
+              for (let k = 0; k < chunk.images.length; k++) unread.push(chunk.start + k);
+            } else {
+              chunkMarkers[c] = (data.markers ?? []).map((m) => ({ index: m.index + chunk.start, code: m.code }));
+              (data.fingerprints ?? []).forEach((f, k) => { if (f && chunk.start + k < totalPhotos) prints[chunk.start + k] = f; });
+            }
+            detectDone++;
+            if (chunks.length > 3) setGroupingProgress(`Finding SKU cards — ${Math.min(totalPhotos, detectDone * GROUPING_CHUNK_SIZE)} of ${totalPhotos} photos checked…`);
           }
         }
         if (!cachedMarkers) {
           await Promise.all(
             Array.from({ length: Math.min(DIVIDER_DETECT_CONCURRENCY, chunks.length) }, () => detectWorker())
           );
+          if (unread.length === totalPhotos) throw new Error("Couldn't check the photos for SKU cards. Try again in a minute.");
         }
 
         const markers = chunkMarkers.flat();
-        markerSearch.current = { key: searchKey, markers };
+        markerSearch.current = { key: searchKey, markers, prints, unread };
 
         if (markers.length > 0) {
           // Cards open or close their items? Settings, then the batch itself
@@ -2022,20 +2073,41 @@ export default function BatchUploadPage() {
           if (opts.auto) setGroupingProgress("Checking SKU numbers…");
           const seq = await settleSkuRun(split.groups, split.skuByGroupIndex, decision.position);
           seq.codes.forEach((c, k) => { if (c) split.skuByGroupIndex[k] = c; else delete split.skuByGroupIndex[k]; });
-          // Self-check against when each photo was taken (free), then a sharp
-          // AI look only at the doubtful spots. Nothing is moved: flagged only.
-          const suspects = await reviewSuspects(checkSplit({ groups: split.groups, times: groupingTimes(photos), codes: seq.codes, position: decision.position, learn: speed.groupLearn }), seq.codes);
-          const finalMarkerGroups = withCovers(split.groups, photos);
-          skuByPhoto.current = {};
-          split.groups.forEach((g, k) => {
-            const code = split.skuByGroupIndex[k];
-            if (code) for (const idx of g) skuByPhoto.current[idx] = code;
-          });
-          groupsRef.current = finalMarkerGroups;
-          setGroups(finalMarkerGroups);
-          if (Object.keys(split.skuByGroupIndex).length > 0) {
-            setCustomSkus((prev) => ({ ...prev, ...split.skuByGroupIndex }));
-          }
+          // One garment per item (Dec 12 rules, src/lib/group-consistency.ts):
+          // cards + shot times + what each photo shows. A photo moves, or an
+          // item splits, only when two clues agree (listed, one-tap Undo);
+          // one clue alone is flagged for a look. Then a sharp AI look at the
+          // flagged spots clears the false alarms.
+          const settleInput = { fps: prints, times: groupingTimes(photos), position: decision.position, learn: speed.groupLearn, unread };
+          const before = { groups: split.groups.map((g) => [...g]), codes: [...seq.codes] };
+          const settled = settleGroups({ ...settleInput, groups: before.groups, codes: before.codes });
+          const suspects = await reviewSuspects(settled.suspects, settled.codes);
+          const applyGrouping = (gs: number[][], codes: Array<string | undefined>) => {
+            const finalGroups = withCovers(gs, photos);
+            skuByPhoto.current = {};
+            gs.forEach((g, k) => { const code = codes[k]; if (code) for (const idx of g) skuByPhoto.current[idx] = code; });
+            groupsRef.current = finalGroups;
+            setGroups(finalGroups);
+            setCustomSkus((prev) => {
+              const next = { ...prev };
+              gs.forEach((_, k) => { if (codes[k]) next[k] = codes[k]!; else delete next[k]; });
+              for (const key of Object.keys(next)) if (Number(key) >= gs.length) delete next[Number(key)];
+              return next;
+            });
+            return finalGroups;
+          };
+          const finalMarkerGroups = applyGrouping(settled.groups, settled.codes);
+          setAutoFixes(settled.corrections.length ? {
+            texts: settled.corrections.map((c) => c.text),
+            after: finalMarkerGroups,
+            undo: () => {
+              applyGrouping(before.groups, before.codes);
+              const flagsOnly = settleGroups({ ...settleInput, groups: before.groups, codes: before.codes, autoFix: false });
+              showSuspects(flagsOnly.suspects.map((sp, k) => ({ ...sp, id: 1000 + k, text: suspectText(sp, before.codes) })));
+              sessionRef.current.groupUndos = (sessionRef.current.groupUndos ?? 0) + 1;
+              setAutoFixes(null);
+            },
+          } : null);
           setGroupingNotices([
             skuSplitNotice(split, decision),
             ...(seq.fixed.length ? [`Fixed ${seq.fixed.length} SKU number${seq.fixed.length === 1 ? "" : "s"} that looked misread: ${seq.fixed.map((f) => `${f.from || "?"} → ${f.to}`).join(", ")}.`] : []),
@@ -2043,11 +2115,20 @@ export default function BatchUploadPage() {
           ]);
           showSuspects(suspects);
           sessionRef.current.groupFlags = (sessionRef.current.groupFlags ?? 0) + suspects.length;
+          sessionRef.current.groupAutoFixes = (sessionRef.current.groupAutoFixes ?? 0) + settled.corrections.length;
           if (decision.reason === "structure" || decision.reason === "timing") {
             void fetch("/api/settings/speed", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cardPosition: decision.position }) }).catch(() => {});
           }
           setStep("review");
-          return { groups: finalMarkerGroups, clean: isCleanSplit(split) && suspects.length === 0 };
+          // Starts by itself only when every item has its own unique SKU, nothing is flagged,
+          // and no item is suspiciously big unless its photos clearly show one item.
+          const codesNow = settled.codes;
+          const clean = codesNow.length === settled.groups.length && codesNow.every(Boolean) && new Set(codesNow).size === codesNow.length
+            && suspects.length === 0
+            // Anything it fixed by itself gets your look (and Undo) before drafts start.
+            && settled.corrections.length === 0
+            && settled.groups.every((g) => g.length <= MISSING_MARKER_PHOTOS || clearlyOneItem(g.map((idx) => prints[idx])));
+          return { groups: finalMarkerGroups, clean };
         }
         // Auto-start found no SKU cards: back to the upload screen, nothing changed.
         if (opts.auto) {
@@ -3267,7 +3348,7 @@ export default function BatchUploadPage() {
         characterFamily: result.characterFamily ?? null,
         yearManufactured: result.yearManufactured ?? null,
         season: result.season ?? null,
-        ...(storedSpecificsFrom(result) ? { itemSpecifics: storedSpecificsFrom(result) } : {}),
+        ...(storedSpecificsFrom(result, { mixedOk: !!result.mixedOk }) ? { itemSpecifics: storedSpecificsFrom(result, { mixedOk: !!result.mixedOk }) } : {}),
         storeCategoryId: storeCategoryChoice[index]?.id ?? null,
         storeCategoryName: storeCategoryChoice[index]?.path ?? null,
         isHeavy: false,
@@ -3470,6 +3551,7 @@ export default function BatchUploadPage() {
       invalidSpecifics: result.invalidSpecifics,
       storeCategoryIssue: storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[index]),
       brand: result.brand ?? null, description: result.description ?? null, subject: result.character ?? null, authenticityChecked: !!result.authenticityChecked,
+      mixedPhotos: mixedFor(index),
     });
     if (!readiness.ready) {
       setListStatus((prev) => ({ ...prev, [index]: "error" }));
@@ -3575,6 +3657,7 @@ export default function BatchUploadPage() {
       invalidSpecifics: result.invalidSpecifics,
       storeCategoryIssue: storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[index]),
       brand: result.brand ?? null, description: result.description ?? null, subject: result.character ?? null, authenticityChecked: !!result.authenticityChecked,
+      mixedPhotos: mixedFor(index),
     });
     if (!readiness.ready) {
       setCheckStatus((prev) => ({ ...prev, [index]: { state: "error", message: `Fix first: ${readiness.blockers.join(" • ")}` } }));
@@ -3728,6 +3811,7 @@ export default function BatchUploadPage() {
       categoryIssues: r.issues, invalidSpecifics: r.invalidSpecifics,
       storeCategoryIssue: storeCategoryConflict({ title: r.suggestedTitle, itemType: r.itemType }, storeCategoryChoice[i]),
       brand: r.brand ?? null, description: r.description ?? null, subject: r.character ?? null, authenticityChecked: !!r.authenticityChecked,
+      mixedPhotos: mixedFor(i),
     });
     const ap = (r.pricing ?? {}) as AutopilotPrice;
     const confidence = withPriceCheck(currentConfidence(r, group.length), pc);
@@ -4433,7 +4517,8 @@ export default function BatchUploadPage() {
               <p className="text-xs text-center mt-1.5" style={{ color: "var(--text-tertiary)" }}>
                 {anyManualMarks || skuCardsOn ? "Drafts start right away when every item is clear; you only check the groups when something's unsure." : "You'll get a quick look at the groups first."}
               </p>
-              {bgAvailable && (
+              {/* SKU-card batches group on this screen (cards + the Dec 12 grouping rules); the server path doesn't read cards. */}
+              {bgAvailable && (!skuCardsOn || anyManualMarks) && (
                 <BackgroundHandoff
                   label="Finish without me (keeps going if I close the app)"
                   note={anyManualMarks ? "Uses your markers. You won't review the groups first." : "AI groups the photos on the server, then analyzes each item. You won't review the groups first — fix any mix-ups in the drafts."}
@@ -4464,6 +4549,22 @@ export default function BatchUploadPage() {
             <li><b>Two items in one group?</b> Tap <SquarePlus className="inline w-3.5 h-3.5 -mt-0.5" /> on the photo where the second starts.</li>
             <li className="text-xs" style={{ color: "var(--text-tertiary)" }}>Up to {MAX_ANALYSIS_PHOTOS} photos per item are read; tags at full detail.</li>
           </ul>
+
+          {autoFixes && (
+            <details className="card p-3 mb-4 text-sm" data-testid="auto-fixes" open>
+              <summary className="flex items-center gap-2 cursor-pointer list-none">
+                <span className="flex-1">Fixed {autoFixes.texts.length === 1 ? "1 spot" : `${autoFixes.texts.length} spots`} by itself. Check {autoFixes.texts.length === 1 ? "it" : "them"}, then tap Analyze.</span>
+                {groups === autoFixes.after ? (
+                  <button type="button" className="btn text-xs min-h-[36px] px-3" data-testid="auto-fixes-undo" onClick={(e) => { e.preventDefault(); autoFixes.undo(); }}>Undo</button>
+                ) : (
+                  <span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>You changed the groups since</span>
+                )}
+              </summary>
+              <ul className="mt-2 flex flex-col gap-1 text-xs" style={{ color: "var(--text-secondary)" }}>
+                {autoFixes.texts.map((t) => <li key={t}>{t}</li>)}
+              </ul>
+            </details>
+          )}
 
           {splitSuspects.length > 0 && (
             <div role="status" data-testid="split-suspects" className="card p-3 mb-4 text-sm" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)" }}>
@@ -5169,6 +5270,7 @@ export default function BatchUploadPage() {
               invalidSpecifics: result.invalidSpecifics,
               storeCategoryIssue: storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[i]),
               brand: result.brand ?? null, description: result.description ?? null, subject: result.character ?? null, authenticityChecked: !!result.authenticityChecked,
+      mixedPhotos: mixedFor(i),
             });
             const locked = isCardLocked(saveStatus[i], listStatus[i]);
             const storeIssue = storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[i]);
@@ -5358,7 +5460,12 @@ export default function BatchUploadPage() {
                     <TitleCounter title={result.suggestedTitle} className="!mt-0" />
                     {(result.mixedItems === true || result.mixedItems === "true") && (
                       <p className="text-xs mt-1 p-2 rounded-lg" data-testid="mixed-items" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
-                        <strong>Check the photos:</strong> they look like more than one item{Array.isArray(result.otherItemPhotos) && result.otherItemPhotos.length ? ` (photo ${result.otherItemPhotos.filter((n) => Number.isInteger(n)).map((n) => n + 1).join(", ")} looks different)` : ""}. Remove any photo of another item before listing.
+                        <strong>Check the photos:</strong> they look like more than one item{Array.isArray(result.otherItemPhotos) && result.otherItemPhotos.length ? ` (photo ${result.otherItemPhotos.filter((n) => Number.isInteger(n)).map((n) => n + 1).join(", ")} looks different)` : ""}. {!mixedFor(i) ? "You said they're all one item." : "It won't be listed until this is fixed: remove the other item's photo, then Redo with AI."}
+                        {mixedFor(i) && (
+                          <span className="flex gap-2 mt-1.5">
+                            <button type="button" className="btn text-xs min-h-[36px] px-3" data-testid="mixed-ok" onClick={() => { setResults((prev) => prev.map((x, j) => (j === i ? { ...x, mixedOk: true } : x))); markEdited(i); }}>They&apos;re all one item</button>
+                          </span>
+                        )}
                       </p>
                     )}
                     {!!result.learnedFixes?.length && (

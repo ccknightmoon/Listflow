@@ -28,6 +28,21 @@ export interface FakeServerOptions {
   uniqueSku?: boolean | "raw";
   /** First (thumbnail) read of a card: true code -> what the reader says. The sharp re-read gets it right. */
   misreadCards?: Record<string, string>;
+  /** The fingerprint reader returns nothing (older answers / failed reads). */
+  noLooks?: boolean;
+}
+
+// What each test item looks like to the fingerprint reader (photo k=0 front, 1 back, then tags).
+const LOOKS = [
+  { type: "tee", colors: ["red"] }, { type: "jeans", colors: ["blue"] }, { type: "sweatshirt", colors: ["green"] },
+  { type: "tee", colors: ["yellow"] }, { type: "jacket", colors: ["black"] }, { type: "shorts", colors: ["pink"] },
+];
+function fingerprintOf(t: string) {
+  const m = /^ITEM:(\d+):(\d+)/.exec(t);
+  if (!m) return t.startsWith("CARD:") ? { shot: "card", type: "other", colors: [], print: false, fabric: "unknown" } : null;
+  const look = LOOKS[Number(m[1]) % LOOKS.length];
+  const k = Number(m[2]);
+  return { shot: k === 0 ? "front" : k === 1 ? "back" : "tag", type: look.type, colors: k > 1 ? [] : look.colors, print: false, fabric: "unknown" };
 }
 
 export interface FakeJob { id: string; batch_id: string; item_key: string; kind: string; status: string; input: Record<string, unknown>; run_after?: string; result?: unknown; error?: string | null; draft_id?: string | null; attempts: number }
@@ -78,6 +93,12 @@ export function makeServer(opts: FakeServerOptions = {}) {
     if (p === "/api/timings" || p === "/api/client-errors" || p === "/api/app-events") return json(200, { ok: true });
     if (p === "/api/detect-item-dividers") {
       const images = (body as { images: Array<{ data: string }>; read?: boolean }).images;
+      const cmp = (body as { compare?: { a: number } }).compare;
+      if (cmp) {
+        const item = (im: { data: string }) => /ITEM:(\d+)/.exec(unb64(im.data))?.[1] ?? "?";
+        const a = new Set(images.slice(0, cmp.a).map(item)), b = new Set(images.slice(cmp.a).map(item));
+        return json(200, { same: a.size === 1 && b.size === 1 && [...a][0] === [...b][0], sure: true });
+      }
       if ((body as { read?: boolean }).read) {
         return json(200, { cards: images.map((im, index) => ({ index, code: unb64(im.data).slice(5), sure: true })) });
       }
@@ -85,6 +106,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
         const t = unb64(im.data);
         return t.startsWith("CARD:") ? [{ index, code: opts.misreadCards?.[t.slice(5)] ?? t.slice(5) }] : [];
       });
+      if ((body as { fingerprint?: boolean }).fingerprint && !opts.noLooks) return json(200, { markers, fingerprints: images.map((im) => fingerprintOf(unb64(im.data))) });
       return json(200, { markers });
     }
     if (p === "/api/analyze-batch") {

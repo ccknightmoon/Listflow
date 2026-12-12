@@ -32,6 +32,8 @@ export type ListingReadinessInput = {
   subject?: string | null;
   /** Seller ticked "I checked it's genuine" for a high-risk brand. */
   authenticityChecked?: boolean | null;
+  /** The AI saw more than one item in the photos and the seller hasn't said they're all one item. */
+  mixedPhotos?: boolean;
 };
 
 export type ListingReadiness = {
@@ -46,6 +48,7 @@ export function getListingReadiness(input: ListingReadinessInput): ListingReadin
 
   if (input.photoCount < 1) blockers.push("Add at least one photo");
   if (input.photoCount > 24) blockers.push("Use 24 photos or fewer");
+  if (input.mixedPhotos) blockers.push("Check the photos: they look like more than one item");
   if (!input.title?.trim()) blockers.push("Add a title");
   if ((input.title?.trim().length ?? 0) > 80) blockers.push("Keep the title to 80 characters or fewer");
   if (input.price == null || !Number.isFinite(input.price) || input.price <= 0) {
