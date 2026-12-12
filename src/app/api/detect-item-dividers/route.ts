@@ -1,6 +1,7 @@
 import { imageListError } from "@/lib/input-validation";
 import { NextRequest, NextResponse } from "next/server";
 import { openAIPost } from "@/lib/openai-request";
+import { visionModel } from "@/lib/ai-models";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
 import { checkAndConsumeAiUsage, AI_USAGE_LIMIT_MESSAGE } from "@/lib/ai-usage";
@@ -106,7 +107,7 @@ no photo is a number marker, respond with {"markers": []}.`;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
       const data = await openAIPost(apiKey, {
-        model: "gpt-4o-mini",
+        model: visionModel(),
         max_tokens: 1000,
         messages: [
           {

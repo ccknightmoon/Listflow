@@ -1,6 +1,7 @@
 // AI photo grouping for one chunk of photos, shared by POST /api/group-photos
 // (in-browser flow) and the background queue worker (Volume Phase 3).
 import { openAIPost } from "@/lib/openai-request";
+import { visionModel } from "@/lib/ai-models";
 import { checkGrouping, repairGroups, groupsFromStarts } from "@/lib/grouping-repair";
 
 const MAX_ATTEMPTS = 3;
@@ -72,7 +73,7 @@ Photo 0 always starts a new item. Respond with JSON like:
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
         const data = (await openAIPost(apiKey, {
-          model: "gpt-4o-mini",
+          model: visionModel(),
           max_tokens: 4000,
           response_format: { type: "json_schema", json_schema: { name: "photo_grouping", strict: true, schema } },
           messages: [{ role: "user", content: [{ type: "text", text: content }, ...imageContent] }],

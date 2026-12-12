@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { openAIPost } from "@/lib/openai-request";
+import { textModel } from "@/lib/ai-models";
 import { requireUser } from "@/lib/auth";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
@@ -103,7 +104,7 @@ never invent an id that isn't in the list.`;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
         const data = await openAIPost(apiKey, {
-          model: "gpt-4o-mini",
+          model: textModel(),
           max_tokens: 50,
           messages: [{ role: "user", content: prompt }],
         }) as { choices?: { message?: { content?: string } }[] };

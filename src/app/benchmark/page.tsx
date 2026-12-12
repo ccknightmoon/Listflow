@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Download, Loader2, Play, Square } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -30,6 +30,16 @@ export default function BenchmarkPage() {
   const [n, setN] = useState(40);
   const [model, setModel] = useState("");
   const [compare, setCompare] = useState("");
+  // Link presets (e.g. /benchmark?compare=gpt-6-luna&n=15), read once after the first render.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const clean = (v: string | null) => (v ?? "").replace(/[^a-z0-9.\-:]/gi, "").slice(0, 60);
+    /* eslint-disable react-hooks/set-state-in-effect -- one-time read of the link's presets */
+    if (q.get("n")) setN(Math.max(1, Math.min(60, Number(q.get("n")) || 40)));
+    if (q.get("model")) setModel(clean(q.get("model")));
+    if (q.get("compare")) setCompare(clean(q.get("compare")));
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, []);
   const [source, setSource] = useState<"live" | "listflow">("live");
   const [rows, setRows] = useState<Row[]>([]);
   const [rowsB, setRowsB] = useState<Row[]>([]);
@@ -115,7 +125,7 @@ export default function BenchmarkPage() {
           <input className="input w-48 mt-1" placeholder="e.g. gpt-4o" list="bench-models" value={model} onChange={(e) => setModel(e.target.value.trim())} />
         </label>
         <label className="text-xs" style={{ color: "var(--text-secondary)" }}>Compare with (optional)
-          <input className="input w-48 mt-1" placeholder="e.g. gpt-5-mini" list="bench-models" value={compare} onChange={(e) => setCompare(e.target.value.trim())} />
+          <input className="input w-48 mt-1" placeholder="e.g. gpt-6-luna" list="bench-models" value={compare} onChange={(e) => setCompare(e.target.value.trim())} />
         </label>
         <datalist id="bench-models">{COMPARE_MODELS.map((m) => <option key={m} value={m} />)}</datalist>
         {running ? (
