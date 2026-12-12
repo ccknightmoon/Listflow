@@ -1,6 +1,7 @@
 import { imageListError } from "@/lib/input-validation";
 import { NextRequest, NextResponse } from "next/server";
 import { openAIPost } from "@/lib/openai-request";
+import { parseCardReads } from "@/lib/sku-run";
 import { visionModel } from "@/lib/ai-models";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { images?: { data: string; mediaType: string }[] };
+  let body: { images?: { data: string; mediaType: string }[]; read?: boolean };
 
   try {
     body = await req.json();
@@ -67,6 +68,10 @@ export async function POST(req: NextRequest) {
   if (!usage.allowed) {
     return NextResponse.json({ error: usage.message || AI_USAGE_LIMIT_MESSAGE }, { status: 429 });
   }
+
+  // Sharp re-read of known SKU cards (advisor plan, Dec 12): the cards were
+  // first read from 256 px thumbnails, which is where "1955" for 1755 came from.
+  if (body.read === true) return readCards(apiKey, images);
 
   const imageContent = images.flatMap((img, i) => [
     { type: "text" as const, text: `Photo index ${i}:` },
@@ -168,4 +173,30 @@ no photo is a number marker, respond with {"markers": []}.`;
     { error: `Request failed after ${MAX_ATTEMPTS} attempts: ${lastError}` },
     { status: 500 }
   );
+}
+
+const READ_PROMPT = (n: number) => `Each of these ${n} photos (index 0 to ${n - 1}) is a SKU card a reseller photographed: a hand-written or printed number on a card, tag, sticky note or bag. Read the number on each one carefully, digit by digit. Handwritten 1/7, 5/6/9, 3/8 and 0/O are easy to mix up: look closely.
+
+Respond with ONLY JSON (no markdown): {"cards": [{"index": 0, "code": "1755", "sure": true}]}
+"code" is exactly the digits written. "sure" is true only when every digit is clearly readable.`;
+
+async function readCards(apiKey: string, images: { data: string; mediaType: string }[]) {
+  if (images.length > 24) return NextResponse.json({ error: "Up to 24 cards at a time." }, { status: 400 });
+  const content = [
+    { type: "text" as const, text: READ_PROMPT(images.length) },
+    ...images.flatMap((img, i) => [
+      { type: "text" as const, text: `Photo index ${i}:` },
+      { type: "image_url" as const, image_url: { url: `data:${img.mediaType};base64,${img.data}`, detail: "high" as const } },
+    ]),
+  ];
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const data = await openAIPost(apiKey, { model: visionModel(), max_tokens: 600, messages: [{ role: "user", content }] }) as { choices?: { message?: { content?: string } }[] };
+      return NextResponse.json({ cards: parseCardReads(data.choices?.[0]?.message?.content ?? "", images.length) });
+    } catch (err) {
+      if (attempt === 2) return NextResponse.json({ error: (err as Error).message }, { status: 502 });
+      await delay((err as { isRateLimit?: boolean }).isRateLimit ? RATE_LIMIT_DELAY_MS : RETRY_DELAY_MS);
+    }
+  }
+  return NextResponse.json({ cards: [] });
 }

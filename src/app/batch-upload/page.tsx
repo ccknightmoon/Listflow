@@ -27,6 +27,7 @@ import BatchTimingsPanel, { type PublishSpan } from "@/components/BatchTimingsPa
 import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqueueGroup, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
 import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
 import { fallbackToServerCopy, repairDeadPhotos } from "@/lib/photo-blob-check";
+import { withTimeout, isNetworkFailure } from "@/lib/with-timeout";
 import { completeRequired } from "@/lib/complete-required";
 import { doneKeysOf, fromServerSnapshot, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
 import { closeSession, createSessionSync, fetchLatestSession, type SessionPayload } from "@/lib/batch-session-client";
@@ -90,7 +91,8 @@ import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
 import { DECODE_CONCURRENCY, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
 import { buildSkuGroups, inferCardPosition, isCleanSplit, skuSplitNotice, type Marker } from "@/lib/sku-markers";
-import { checkSplit, fixSkuSequence, suspectText, type Suspect } from "@/lib/split-check";
+import { checkSplit, suspectText, type Suspect } from "@/lib/split-check";
+import { solveSkuRun, shiftFrom } from "@/lib/sku-run";
 import { applyTemplateSpecifics, defaultCostFor, floorPercentFor, parseSpeedSettings, SPEED_DEFAULTS, templateFor, type SpeedSettings } from "@/lib/speed-settings";
 import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
 import { attentionFields, autoListGate, countdown } from "@/lib/auto-list";
@@ -257,6 +259,11 @@ const SAVE_RETRY_LIMIT = 5;
 /** Price lookups at once (eBay Browse API limits). */
 const PRICING_CONCURRENCY = 3;
 const ANALYSIS_RATE_LIMIT_RETRIES = 2;
+// One item's AI answer takes ~25 s for 14 photos; past this the phone gives
+// up on that try (weak signal drops replies) and tries again by itself.
+const ANALYZE_TIMEOUT_MS = 75_000;
+const ANALYZE_NETWORK_RETRIES = 2;
+const STALE_NET_ERROR = /^(No connection|No answer from the server|The answer took too long)/i;
 const GROUPING_CHUNK_SIZE = 15;
 // Past this many photos, AI grouping alone needs 5+ sequential chunks
 // (see DELAY_BETWEEN_CHUNKS_MS below) even before analysis starts -- long
@@ -378,6 +385,10 @@ export default function BatchUploadPage() {
   const undoSkus = useRef<Record<number, string> | null>(null);
   // Last SKU-card search (which photos, what it found), so a second Group tap doesn't repeat it.
   const markerSearch = useRef<{ key: string; markers: { index: number; code: string }[] } | null>(null);
+  // SKU card per card photo: what was read, what the run says it should be (advisor plan, Dec 12).
+  const [skuCardInfo, setSkuCardInfo] = useState<Record<number, { read: string; expected?: string; changed?: boolean; doubtful?: boolean }>>({});
+  const [skuShift, setSkuShift] = useState<{ at: number; items: Array<{ group: number; to: string }> } | null>(null);
+  const [skuCardOpen, setSkuCardOpen] = useState<number | null>(null);
   // Full-screen photo viewer (tap any photo).
   const [viewer, setViewer] = useState<{ photos: string[]; index: number } | null>(null);
   const openViewer = (list: string[], index: number) => { if (list.length) setViewer({ photos: list, index: Math.max(0, Math.min(index, list.length - 1)) }); };
@@ -397,6 +408,7 @@ export default function BatchUploadPage() {
   const [photoUploadWarnings, setPhotoUploadWarnings] = useState<Record<number, string>>({});
   // SKU already on another item (a misread SKU card): saved without it, said on the card.
   const [skuNotes, setSkuNotes] = useState<Record<number, string>>({});
+  const [redoNotes, setRedoNotes] = useState<Record<number, string>>({});
   const [savingAll, setSavingAll] = useState(false);
   const [draftIds, setDraftIds] = useState<Record<number, string>>({});
   const [listStatus, setListStatus] = useState<Record<number, "idle" | "saving" | "listing" | "listed" | "error">>({});
@@ -1050,6 +1062,8 @@ export default function BatchUploadPage() {
     setCosts({});
     setCustomSkus({});
     setSkuNotes({});
+    setSkuCardInfo({});
+    setSkuShift(null);
     setHeavyItems({});
     setStoreCategoryChoice({}); coverChosen.current = new Set();
     setStoreCategoryPickerOpen(null);
@@ -1737,6 +1751,82 @@ export default function BatchUploadPage() {
   // card). "Same item" from the AI drops a pause flag; a cut_off flag stays
   // (the shot timing alone is strong). Max 4 looks a batch; a failed look
   // keeps the flag. The AI never moves a photo.
+  /** A SKU clashed with another draft: take the first free number after it (checked with the server). */
+  async function takeNextFreeSku(i: number) {
+    const base = Number(skuNotes[i]?.match(/SKU (\d+)/)?.[1]);
+    if (!Number.isFinite(base)) return;
+    const width = String(skuNotes[i]?.match(/SKU (\d+)/)?.[1] ?? "").length;
+    const tries = Array.from({ length: 40 }, (_, k) => String(base + k + 1).padStart(width, "0"));
+    try {
+      const u = await apiFetch<{ used?: Array<{ sku: string }> }>(`/api/drafts/skus?codes=${tries.join(",")}`);
+      const taken = new Set([...(u.used ?? []).map((x) => x.sku), ...Object.values(customSkus)]);
+      const free = tries.find((t) => !taken.has(t));
+      if (!free) return;
+      markEdited(i); touchField(i, "sku");
+      setCustomSkus((prev) => ({ ...prev, [i]: free }));
+      setSkuNotes((n) => { const c = { ...n }; delete c[i]; return c; });
+    } catch { /* leave it; the seller can type one */ }
+  }
+
+  /** Card photo of each group (the photo just after the group for "last" cards, just before for "first"). */
+  function cardPhotoOf(group: number[] | undefined, position: "first" | "last", cards: Record<number, unknown>): number | undefined {
+    if (!group?.length) return undefined;
+    const at = position === "last" ? Math.max(...group) + 1 : Math.min(...group) - 1;
+    return at in cards ? at : undefined;
+  }
+
+  // The batch's SKU cards as one run: cards that don't fit get a sharp
+  // re-read (1024 px), then misreads are renumbered, never onto a SKU
+  // another draft already holds. Any failure keeps the first reads.
+  async function settleSkuRun(groups: number[][], sku: Record<number, string>, position: "first" | "last") {
+    const reads = groups.map((_, k) => sku[k]);
+    const cardSet: Record<number, true> = {};
+    for (const m of markerSearch.current?.markers ?? []) cardSet[m.index] = true;
+    const cardOf = groups.map((g) => cardPhotoOf(g, position, cardSet));
+    const codes = [...reads];
+    const sure: boolean[] = codes.map(() => false);
+    const first = solveSkuRun(codes);
+    const noRun = first.expected.every((e) => e === null);
+    const recheck = groups.map((_, k) => k).filter((k) => cardOf[k] !== undefined && (noRun ? codes.length >= 3 : first.doubtful.includes(k) || first.fixed.some((f) => f.group === k) || !codes[k])).slice(0, 24);
+    if (recheck.length) {
+      try {
+        const imgs = await mapLimit(recheck, 4, (k) => makeThumb(cardOf[k]!, 1024));
+        const data = await withTimeout(
+          apiFetch<{ cards?: Array<{ index: number; code: string; sure: boolean }> }>("/api/detect-item-dividers", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ images: imgs, read: true }),
+          }),
+          30_000,
+          () => ({ cards: [] }),
+        );
+        for (const c of data.cards ?? []) {
+          const k = recheck[c.index];
+          if (k === undefined) continue;
+          // Agrees with the first read = sure; otherwise the sharp read wins only when it's sure.
+          if (c.code === codes[k]) sure[k] = true;
+          else if (c.sure) { codes[k] = c.code; sure[k] = true; }
+        }
+      } catch { /* keep the first reads */ }
+    }
+    let used = new Set<string>();
+    try {
+      const ask = [...new Set([...codes, ...solveSkuRun(codes, { sure }).codes].filter(Boolean) as string[])];
+      if (ask.length) {
+        const u = await withTimeout(apiFetch<{ used?: Array<{ sku: string }> }>(`/api/drafts/skus?codes=${encodeURIComponent(ask.join(","))}`), 8000, () => ({ used: [] }));
+        used = new Set((u.used ?? []).map((x) => x.sku));
+      }
+    } catch { /* checked again at save */ }
+    const result = solveSkuRun(codes, { sure, used });
+    const info: Record<number, { read: string; expected?: string; changed?: boolean; doubtful?: boolean }> = {};
+    groups.forEach((_, k) => {
+      const card = cardOf[k];
+      if (card === undefined) return;
+      info[card] = { read: reads[k] ?? "", expected: result.expected[k] ?? undefined, changed: (result.codes[k] ?? "") !== (reads[k] ?? ""), doubtful: result.doubtful.includes(k) };
+    });
+    setSkuCardInfo(info);
+    const fixed = groups.map((_, k) => k).filter((k) => (result.codes[k] ?? "") !== (reads[k] ?? "")).map((k) => ({ group: k, from: reads[k] ?? "", to: result.codes[k] ?? "" }));
+    return { codes: result.codes, fixed, doubtful: result.doubtful };
+  }
+
   async function reviewSuspects(found: Suspect[], codes: Array<string | undefined>) {
     const out: Array<Suspect & { id: number; text: string; ai?: "different" | "same" }> = found.map((s, k) => ({ ...s, id: k, text: suspectText(s, codes) }));
     const toCheck = out.filter((s) => (s.kind === "pause_inside" || s.kind === "cut_off") && s.before?.length && s.after?.length).slice(0, 4);
@@ -1928,9 +2018,10 @@ export default function BatchUploadPage() {
           })!;
           const split = buildSkuGroups(markers as Marker[], totalPhotos, decision.position);
           cardPosRef.current = decision.position;
-          // Card numbers read wrong (1755 read as "1955") are fixed from their neighbours.
-          const seq = fixSkuSequence(split.groups.map((_, k) => split.skuByGroupIndex[k]));
-          for (const f of seq.fixed) split.skuByGroupIndex[f.group] = f.to;
+          // Card numbers as one run: doubtful cards re-read sharp, then misreads fixed (advisor plan, Dec 12).
+          if (opts.auto) setGroupingProgress("Checking SKU numbers…");
+          const seq = await settleSkuRun(split.groups, split.skuByGroupIndex, decision.position);
+          seq.codes.forEach((c, k) => { if (c) split.skuByGroupIndex[k] = c; else delete split.skuByGroupIndex[k]; });
           // Self-check against when each photo was taken (free), then a sharp
           // AI look only at the doubtful spots. Nothing is moved: flagged only.
           const suspects = await reviewSuspects(checkSplit({ groups: split.groups, times: groupingTimes(photos), codes: seq.codes, position: decision.position, learn: speed.groupLearn }), seq.codes);
@@ -1948,6 +2039,7 @@ export default function BatchUploadPage() {
           setGroupingNotices([
             skuSplitNotice(split, decision),
             ...(seq.fixed.length ? [`Fixed ${seq.fixed.length} SKU number${seq.fixed.length === 1 ? "" : "s"} that looked misread: ${seq.fixed.map((f) => `${f.from || "?"} → ${f.to}`).join(", ")}.`] : []),
+            ...(seq.doubtful.length ? [`${seq.doubtful.length} SKU number${seq.doubtful.length === 1 ? "" : "s"} didn't fit the run: check ${seq.doubtful.map((k) => seq.codes[k] || "?").join(", ")}.`] : []),
           ]);
           showSuspects(suspects);
           sessionRef.current.groupFlags = (sessionRef.current.groupFlags ?? 0) + suspects.length;
@@ -2236,7 +2328,8 @@ export default function BatchUploadPage() {
       const idx = idxs[k];
       if (urls[k]) { out.push({ url: urls[k] }); sent.push(idx); }
       else if (inline < MAX_PHOTOS_PER_ITEM && photoList[idx]) {
-        const data = await photoBase64(photoList[idx]);
+        // A dead photo blob (iPhone, after a reload) can hang the read: skip it after 8 s.
+        const data = await withTimeout(photoBase64(photoList[idx]), 8000, () => null);
         if (data) {
           out.push({ data, mediaType: photoList[idx].mediaType });
           sent.push(idx);
@@ -2251,18 +2344,33 @@ export default function BatchUploadPage() {
   // OpenAI rate-limited it (the server already backed off once inside).
   async function analyzeItem(group: number[], photoList?: SlotImage[]): Promise<{ results?: AiResult[]; error?: string }> {
     const images = await groupImagesForRequest(group, photoList);
+    let netTries = 0;
     for (let attempt = 1; ; attempt++) {
       const start = Date.now();
       let data: { results?: AiResult[]; error?: string };
+      // Never wait forever: a reply lost on weak signal used to leave the
+      // card on "Retrying…" for good. Abort, then try again by itself.
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), ANALYZE_TIMEOUT_MS);
       try {
         // A reply cut off (app sent to the background mid-answer) parses as null.
         data = (await apiFetch<{ results?: AiResult[]; error?: string } | null>("/api/analyze-batch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ groups: [{ images }] }),
+          signal: ctrl.signal,
         })) ?? { error: "No answer from the server. Tap Retry." };
       } catch (error) {
-        data = { error: error instanceof Error ? error.message : "Analysis failed" };
+        if ((isNetworkFailure(error) || ctrl.signal.aborted) && netTries < ANALYZE_NETWORK_RETRIES) {
+          netTries++;
+          clearTimeout(timer);
+          recordSpan(timingsRef.current, "analysis", start, Date.now());
+          await delay(2000 * netTries);
+          continue;
+        }
+        data = { error: ctrl.signal.aborted ? "The answer took too long (weak signal?). Tap Redo with AI." : error instanceof Error ? error.message : "Analysis failed" };
+      } finally {
+        clearTimeout(timer);
       }
       recordSpan(timingsRef.current, "analysis", start, Date.now());
       const r = data.results?.[0];
@@ -2890,6 +2998,7 @@ export default function BatchUploadPage() {
 
   async function handleRetry(index: number) {
     setRetrying((prev) => ({ ...prev, [index]: true }));
+    setRedoNotes((n) => { if (!(index in n)) return n; const c = { ...n }; delete c[index]; return c; });
 
     try {
       const group = groups[index] ?? [];
@@ -2950,7 +3059,13 @@ export default function BatchUploadPage() {
     } catch (err) {
       setResults((prev) => {
         const next = [...prev];
-        next[index] = { ...next[index], error: (err as Error).message };
+        const cur = next[index];
+        // A Redo that fails keeps the good answer the card already had.
+        if (cur && !cur.error && !cur.pending && cur.suggestedTitle) {
+          setRedoNotes((n) => ({ ...n, [index]: "Redo didn't get through, so the card kept its answer. Try again on a better signal." }));
+          return prev;
+        }
+        next[index] = { ...cur, error: (err as Error).message };
         return next;
       });
     } finally {
@@ -3238,6 +3353,14 @@ export default function BatchUploadPage() {
     const fixes: Record<number, AiResult> = {};
     results.forEach((r, i) => {
       if (!r || listedRef.current[i] || removedRef.current[i]) return;
+      // A lost reply on a Redo left "No connection" on top of a good answer:
+      // the answer stands, so drop the stale error.
+      if (r.error && r.suggestedTitle && r.aspectDefs?.length && STALE_NET_ERROR.test(r.error)) {
+        const { error: _gone, ...rest } = r;
+        void _gone;
+        fixes[i] = completeRequired(rest as AiResult) ?? (rest as AiResult);
+        return;
+      }
       const done = completeRequired(r);
       if (done) fixes[i] = done;
     });
@@ -5119,6 +5242,7 @@ export default function BatchUploadPage() {
                     {retrying[i] ? "Redoing…" : "Redo with AI"}
                   </button>
                 </div>
+                {redoNotes[i] && <p className="text-xs px-4 pt-1 text-right" style={{ color: "var(--text-secondary)" }} data-testid="redo-note">{redoNotes[i]}</p>}
                 {saveStatus[i] !== "saved" && (
                   <div className="flex items-center gap-2 px-4 pt-3">
                     <button
@@ -5340,16 +5464,65 @@ export default function BatchUploadPage() {
                     </div>
                     <div className="mt-2">
                       <p className="text-[10px] text-[var(--text-tertiary)] mb-0.5">SKU (optional — alphanumeric only)</p>
-                      <input
-                        className="input text-xs w-full"
-                        placeholder="e.g. HDSHIRT001"
-                        value={customSkus[i] ?? ""}
-                        disabled={locked}
-                        onChange={(e) => {
-                          const val = e.target.value.replace(/[^a-zA-Z0-9]/g, "").slice(0, 50);
-                          markEdited(i); touchField(i, "sku"); setCustomSkus((prev) => ({ ...prev, [i]: val }));
-                        }}
-                      />
+                      {(() => {
+                        const card = cardPhotoOf(groups[i], cardPosRef.current, skuCardInfo);
+                        const info = card !== undefined ? skuCardInfo[card] : undefined;
+                        const cardUrl = card !== undefined ? photos[card]?.previewUrl || photos[card]?.url : undefined;
+                        const suggest = info?.expected && info.expected !== customSkus[i] ? info.expected : null;
+                        const shift = skuShift?.at === i && skuShift.items.length ? skuShift.items : null;
+                        return (
+                          <>
+                            <div className="flex items-center gap-2">
+                              {cardUrl && (
+                                <button type="button" className="shrink-0" onClick={() => setSkuCardOpen((v) => (v === i ? null : i))} aria-label="Show the SKU card photo" data-testid="sku-card-thumb">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img src={cardUrl} alt="SKU card" className="w-9 h-9 rounded object-cover" onError={(e) => fallbackToServerCopy(photos[card!]?.url)(e)} />
+                                </button>
+                              )}
+                              <input
+                                className="input text-xs w-full"
+                                placeholder="e.g. HDSHIRT001"
+                                inputMode="numeric"
+                                value={customSkus[i] ?? ""}
+                                disabled={locked}
+                                onChange={(e) => {
+                                  const val = e.target.value.replace(/[^a-zA-Z0-9]/g, "").slice(0, 50);
+                                  markEdited(i); touchField(i, "sku"); setCustomSkus((prev) => ({ ...prev, [i]: val }));
+                                }}
+                                onBlur={(e) => {
+                                  // One misread usually puts every later card off by one: offer to shift them.
+                                  const items = shiftFrom(groups.map((_, k) => customSkus[k]), i, e.target.value).filter((x) => !listedRef.current[x.group] && customSkus[x.group]);
+                                  setSkuShift(items.length ? { at: i, items } : null);
+                                }}
+                                data-testid="sku-input"
+                              />
+                            </div>
+                            {skuCardOpen === i && cardUrl && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={cardUrl} alt="SKU card, full size" className="mt-2 w-full rounded-lg" onClick={() => setSkuCardOpen(null)} onError={(e) => fallbackToServerCopy(photos[card!]?.url)(e)} />
+                            )}
+                            {info?.changed && info.read !== (customSkus[i] ?? "") && (
+                              <p className="text-[10px] mt-0.5" style={{ color: "var(--text-secondary)" }} data-testid="sku-fixed">Card read as {info.read || "?"}, fixed to fit the run.</p>
+                            )}
+                            {suggest && !locked && (
+                              <button type="button" className="tap text-xs font-semibold mt-1 underline" style={{ color: "var(--accent)" }} data-testid="sku-suggest"
+                                onClick={() => { markEdited(i); touchField(i, "sku"); setCustomSkus((prev) => ({ ...prev, [i]: suggest })); setSkuNotes((n) => { const c = { ...n }; delete c[i]; return c; }); }}>
+                                Use {suggest}
+                              </button>
+                            )}
+                            {shift && !locked && (
+                              <button type="button" className="tap text-xs font-semibold mt-1 underline block" style={{ color: "var(--accent)" }} data-testid="sku-shift"
+                                onClick={() => {
+                                  setCustomSkus((prev) => { const next = { ...prev }; for (const x of shift) next[x.group] = x.to; return next; });
+                                  for (const x of shift) { markEdited(x.group); touchField(x.group, "sku"); }
+                                  setSkuShift(null);
+                                }}>
+                                Shift the next {shift.length} to {shift[0].to}{shift.length > 1 ? `–${shift[shift.length - 1].to}` : ""}
+                              </button>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                     {storeCategories.length > 0 && (
                       <div className="mt-2 relative">
@@ -5547,7 +5720,10 @@ export default function BatchUploadPage() {
                     </div>
                   ) : null}
                   {skuNotes[i] && !customSkus[i] && (
-                    <p className="text-xs mb-2" style={{ color: "var(--warning-text, var(--danger))" }} data-testid="sku-note">{skuNotes[i]}</p>
+                    <div className="mb-2">
+                      <p className="text-xs" style={{ color: "var(--warning-text, var(--danger))" }} data-testid="sku-note">{skuNotes[i]}</p>
+                      <button type="button" className="tap text-xs font-semibold underline" style={{ color: "var(--accent)" }} onClick={() => void takeNextFreeSku(i)} data-testid="sku-next-free">Use the next free number</button>
+                    </div>
                   )}
                   {photoUploadWarnings[i] && (
                     <div className="text-xs mb-2 flex items-center gap-2" style={{ color: "var(--danger)" }}>

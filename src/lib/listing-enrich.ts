@@ -330,7 +330,7 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
   const deduped = dedupeAspects(merged0.aspects, defs.map((d) => d.name));
   // Items with no tag: Brand "Unbranded" / Size from the tape (said on the card), never a dead end.
   const tagEv = tagEvidence(v);
-  const noTag = noTagFill(deduped, defs, { brandFromTag: tagEv.brandFromTag, sizeFromTag: tagEv.sizeFromTag, kind, title: titleForCategory, itemType: facts.item_type, measurements: ms });
+  const noTag = noTagFill(deduped, defs, { brandFromTag: tagEv.brandFromTag, sizeFromTag: tagEv.sizeFromTag, kind, title: titleForCategory, itemType: facts.item_type, measurements: ms, material: facts.material ?? null });
   const merged = { ...merged0, aspects: noTag.aspects, missingRequired: missingRequiredAspects(noTag.aspects, defs) };
   const rejected = [...baseMerge.dropped, ...merged0.dropped]
     // Only worth a word when eBay needs that field and it's still empty; an

@@ -18,6 +18,7 @@ export function completeRequired<T extends AiResult & { pending?: boolean; error
     title: r.suggestedTitle ?? null,
     itemType: r.itemType ?? null,
     measurements: r.measurementsList ?? [],
+    material: r.material ?? null,
   });
   const stillMissing = missingRequiredAspects(aspects, defs);
   if (stillMissing.length >= missing.length) return null;

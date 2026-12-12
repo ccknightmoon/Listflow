@@ -26,6 +26,8 @@ export interface FakeServerOptions {
   aiFailFirst?: number;
   /** Enforce one draft per SKU like the real database (409 on a repeat). */
   uniqueSku?: boolean | "raw";
+  /** First (thumbnail) read of a card: true code -> what the reader says. The sharp re-read gets it right. */
+  misreadCards?: Record<string, string>;
 }
 
 export interface FakeJob { id: string; batch_id: string; item_key: string; kind: string; status: string; input: Record<string, unknown>; run_after?: string; result?: unknown; error?: string | null; draft_id?: string | null; attempts: number }
@@ -75,10 +77,13 @@ export function makeServer(opts: FakeServerOptions = {}) {
     if (p === "/api/ebay/store-categories") return json(200, { categories: [] });
     if (p === "/api/timings" || p === "/api/client-errors" || p === "/api/app-events") return json(200, { ok: true });
     if (p === "/api/detect-item-dividers") {
-      const images = (body as { images: Array<{ data: string }> }).images;
+      const images = (body as { images: Array<{ data: string }>; read?: boolean }).images;
+      if ((body as { read?: boolean }).read) {
+        return json(200, { cards: images.map((im, index) => ({ index, code: unb64(im.data).slice(5), sure: true })) });
+      }
       const markers = images.flatMap((im, index) => {
         const t = unb64(im.data);
-        return t.startsWith("CARD:") ? [{ index, code: t.slice(5) }] : [];
+        return t.startsWith("CARD:") ? [{ index, code: opts.misreadCards?.[t.slice(5)] ?? t.slice(5) }] : [];
       });
       return json(200, { markers });
     }
@@ -111,6 +116,10 @@ export function makeServer(opts: FakeServerOptions = {}) {
     }
     if (p === "/api/pricing/suggest") return json(200, { suggestedPrice: 24.99, avgSold: 25, activeRangeLow: 20, activeRangeHigh: 30, sellOdds: "High", comparableSoldCount: 0, comparableActiveCount: 8, priceSource: "comps", priceSourceLabel: "From 8 eBay listings" });
     if (p === "/api/drafts/duplicates") return json(200, { matches: [] });
+    if (p === "/api/drafts/skus") {
+      const codes = (new URL(`http://x${path}`).searchParams.get("codes") ?? "").split(",");
+      return json(200, { used: [...drafts.values()].filter((d) => codes.includes(String(d.customSku ?? d.custom_sku ?? ""))).map((d) => ({ sku: String(d.customSku ?? d.custom_sku), draftId: d.id })) });
+    }
     if (p === "/api/drafts/status") {
       const ids = (new URL(`http://x${path}`).searchParams.get("ids") ?? "").split(",").filter(Boolean);
       return json(200, { items: ids.map((id) => { const d = drafts.get(id); return { id, exists: !!d, ebayListingId: (d?.ebay_listing_id as string) ?? null, updatedAt: (d?.updated_at as string) ?? null }; }) });
