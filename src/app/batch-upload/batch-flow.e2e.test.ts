@@ -381,7 +381,9 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     await click(buttons(/Schedule 3 for/)[0], "Schedule 3");
     await until(() => server.jobs.filter((j) => j.kind === "publish").length >= 3, "3 publish jobs");
     const want = new Date(); want.setDate(want.getDate() + 1); want.setHours(8, 0, 0, 0);
-    for (const j of server.jobs.filter((x) => x.kind === "publish")) expect(j.input.scheduleAt).toBe(want.toISOString());
+    // SKU order (Dec 12): a scheduled batch starts one minute apart, first item at the picked time.
+    const times = server.jobs.filter((x) => x.kind === "publish").map((j) => Date.parse(j.input.scheduleAt as string)).sort((a, b) => a - b);
+    times.forEach((t, k) => expect(t).toBe(want.getTime() + k * 60_000));
   }, 60_000);
 
   it("Retry failed retries a few at a time, each failed item once", async () => {

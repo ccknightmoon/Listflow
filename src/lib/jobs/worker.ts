@@ -16,7 +16,9 @@ export type Processor = (job: Job, ctx: ProcessorContext) => Promise<Outcome>;
 /** Claim pools: grouping+analysis share OpenAI capacity; publishing is eBay-bound. */
 export const POOLS: Omit<ClaimOptions, "leaseSeconds">[] = [
   { kinds: ["group", "analyze"], limit: 6, perUserLimit: 6 },
-  { kinds: ["publish"], limit: 4, perUserLimit: 2 },
+  // One publish at a time per seller (Dec 12): a batch goes up in SKU order,
+  // so the store's "newly listed" order matches the shelf.
+  { kinds: ["publish"], limit: 4, perUserLimit: 1 },
   // Bulk price changes (Dec 2026): small price-only eBay calls.
   { kinds: ["price"], limit: 8, perUserLimit: 8 }, // 8 = two eBay calls of 4 (ebay-price.ts createPriceBatcher)
 ];

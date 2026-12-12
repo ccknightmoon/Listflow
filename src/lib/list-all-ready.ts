@@ -5,6 +5,8 @@
 // run, already-queued/listing/listed drafts are skipped, the queue dedupes,
 // and POST /api/ebay/list returns an existing listing instead of listing twice.
 
+import { inSkuOrder } from "@/lib/sku-order";
+
 export type ReadyRowStatus = "waiting" | "checking" | "queued" | "rejected" | "skipped";
 
 export interface ReadyDraft {
@@ -13,6 +15,7 @@ export interface ReadyDraft {
   thumbnail_url: string | null;
   ebay_listing_id?: string | null;
   ebay_scheduled_for?: string | null;
+  custom_sku?: string | null;
 }
 
 export interface ReadyRow {
@@ -21,6 +24,7 @@ export interface ReadyRow {
   thumbnail: string | null;
   status: ReadyRowStatus;
   message?: string;
+  sku?: string | null;
 }
 
 export interface CheckResult {
@@ -47,7 +51,7 @@ export function initialRows(drafts: ReadyDraft[], inQueue: (id: string) => boole
   for (const d of drafts) {
     if (seen.has(d.id)) continue;
     seen.add(d.id);
-    const base = { id: d.id, title: d.title || "Untitled", thumbnail: d.thumbnail_url ?? null };
+    const base = { id: d.id, title: d.title || "Untitled", thumbnail: d.thumbnail_url ?? null, sku: d.custom_sku ?? null };
     if (d.ebay_listing_id) rows.push({ ...base, status: "skipped", message: "Already on eBay" });
     else if (d.ebay_scheduled_for) rows.push({ ...base, status: "skipped", message: "Already scheduled on eBay" });
     else if (inQueue(d.id)) rows.push({ ...base, status: "skipped", message: "Already being listed" });
@@ -63,20 +67,39 @@ export async function runListAllReady(rows: ReadyRow[], deps: RunDeps): Promise<
     current = current.map((r) => (r.id === id ? { ...r, ...patch } : r));
     deps.onUpdate(current);
   };
-  const todo = current.filter((r) => r.status === "waiting").map((r) => r.id);
+  // Lowest SKU first, and handed to the queue in that order even though the
+  // eBay checks run side by side (Dec 12: the store follows the shelf).
+  const waiting = current.filter((r) => r.status === "waiting");
+  const todo = inSkuOrder(waiting.map((_, i) => i), (i) => waiting[i].sku).map((i) => waiting[i].id);
+  const accepted: Array<boolean | undefined> = new Array(todo.length).fill(undefined);
+  let handed = 0;
+  const handOver = () => {
+    while (handed < todo.length && accepted[handed] !== undefined) {
+      const pos = handed++;
+      if (!accepted[pos]) continue;
+      const row = current.find((x) => x.id === todo[pos])!;
+      deps.enqueue({ draftId: row.id, title: row.title, thumbnail: row.thumbnail });
+      set(row.id, { status: "queued", message: "eBay accepted it — listing now" });
+    }
+  };
   let stopForConnection: string | null = null;
   let next = 0;
   async function worker() {
     while (next < todo.length) {
-      const id = todo[next++];
+      const pos = next++;
+      const id = todo[pos];
+      accepted[pos] = false;
       if (deps.cancelled?.() || stopForConnection) {
         set(id, { status: "waiting", message: stopForConnection ?? "Stopped" });
+        handOver();
         continue;
       }
       if (deps.inQueue(id)) {
         set(id, { status: "skipped", message: "Already being listed" });
+        handOver();
         continue;
       }
+      accepted[pos] = undefined;
       set(id, { status: "checking", message: undefined });
       let r: CheckResult;
       try {
@@ -87,15 +110,18 @@ export async function runListAllReady(rows: ReadyRow[], deps: RunDeps): Promise<
       if (r.connect || r.reconnect) {
         stopForConnection = r.connect ? "Connect eBay first (Settings → eBay)." : "Reconnect eBay first (Settings → eBay).";
         set(id, { status: "rejected", message: stopForConnection });
+        accepted[pos] = false;
+        handOver();
         continue;
       }
       if (r.success) {
-        const row = current.find((x) => x.id === id)!;
-        deps.enqueue({ draftId: id, title: row.title, thumbnail: row.thumbnail });
-        set(id, { status: "queued", message: "eBay accepted it — listing now" });
+        accepted[pos] = true;
+        set(id, { status: "checking", message: "eBay accepted it — waiting its turn" });
       } else {
+        accepted[pos] = false;
         set(id, { status: "rejected", message: r.error || "eBay didn't accept this listing." });
       }
+      handOver();
     }
   }
   const n = Math.max(1, Math.min(deps.concurrency ?? 2, 3));

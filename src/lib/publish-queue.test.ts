@@ -5,9 +5,11 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
 
 describe("background publish queue", () => {
-  it("publishes everything, never more than 2 at once", async () => {
+  it("publishes everything, one at a time, in the order handed over", async () => {
     let inFlight = 0, maxInFlight = 0;
-    const q = createPublishQueue(async () => {
+    const order: string[] = [];
+    const q = createPublishQueue(async (id) => {
+      order.push(id);
       inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
       await tick(); await tick();
       inFlight--;
@@ -15,7 +17,8 @@ describe("background publish queue", () => {
     });
     for (let i = 0; i < 6; i++) q.enqueue({ draftId: `d${i}`, title: `Item ${i}` });
     await settle();
-    expect(maxInFlight).toBe(2);
+    expect(maxInFlight).toBe(1);
+    expect(order).toEqual(["d0", "d1", "d2", "d3", "d4", "d5"]);
     expect(summarizeQueue(q.getItems())).toMatchObject({ total: 6, listed: 6, failed: 0, active: 0 });
   });
 

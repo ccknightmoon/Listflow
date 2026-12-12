@@ -3,10 +3,10 @@
 // Settings → "Shipping presets": weight + package per item type. The review
 // cards fill an item's EMPTY package fields from the detected type; anything
 // typed on the item wins. ON by default with Sel's numbers.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FocusEvent } from "react";
 import { apiFetch } from "@/lib/api";
 import { Switch } from "@/components/AutomationSettings";
-import { formatOz, PACKAGE_LABELS, PRESETS_DEFAULT, type PackageFields, type PackageType, type ShippingPreset, type ShippingPresetSettings } from "@/lib/shipping-presets";
+import { formatOz, ozFromBoxes, splitOz, PACKAGE_LABELS, PRESETS_DEFAULT, type PackageFields, type PackageType, type ShippingPreset, type ShippingPresetSettings } from "@/lib/shipping-presets";
 
 interface Resp { available: boolean; settings: ShippingPresetSettings }
 
@@ -22,18 +22,29 @@ export function useShippingPresets(): ShippingPresetSettings {
   return s;
 }
 
-/** lb + oz inputs for an ounce value. */
+/**
+ * lb + oz inputs for an ounce value.
+ * Dec 12 fix (Sel's tee showed 5 lb 12 oz): the boxes used to re-split the
+ * total on every key, so typing "12" into an ounce box that said "8" became
+ * 81 oz (5 lb 1 oz) and then 5 lb 12 oz. Now each box keeps what is typed
+ * while it has focus, tapping a box selects its number (typing replaces it),
+ * and ounces stop at 15 (more goes in the pound box).
+ */
 export function WeightInput({ oz, onChange, label, disabled }: { oz: number | null | undefined; onChange: (oz: number | null) => void; label: string; disabled?: boolean }) {
-  const lb = oz ? Math.floor(oz / 16) : "";
-  const rest = oz ? Math.round(oz - Math.floor(oz / 16) * 16) : "";
-  const set = (l: string, o: string) => {
-    const total = (Number(l) || 0) * 16 + (Number(o) || 0);
-    onChange(total > 0 ? Math.min(1120, total) : null);
+  const split = splitOz(oz);
+  const [edit, setEdit] = useState<{ lb: string; oz: string } | null>(null);
+  const shown = edit ?? split;
+  const set = (lb: string, o: string) => {
+    const next = { lb: lb.replace(/\D/g, "").slice(0, 2), oz: o.replace(/\D/g, "").slice(0, 2) };
+    if (Number(next.oz) > 15) next.oz = "15";
+    setEdit(next);
+    onChange(ozFromBoxes(next.lb, next.oz));
   };
+  const focus = (e: FocusEvent<HTMLInputElement>) => { setEdit(split); e.target.select(); };
   return (
     <span className="inline-flex items-center gap-1">
-      <input className="input py-1 w-12 text-center" inputMode="numeric" aria-label={`${label} pounds`} disabled={disabled} value={lb} onChange={(e) => set(e.target.value.replace(/\D/g, ""), String(rest))} />lb
-      <input className="input py-1 w-12 text-center" inputMode="numeric" aria-label={`${label} ounces`} disabled={disabled} value={rest} onChange={(e) => set(String(lb), e.target.value.replace(/\D/g, "").slice(0, 2))} />oz
+      <input className="input py-1 w-12 text-center" inputMode="numeric" aria-label={`${label} pounds`} disabled={disabled} value={shown.lb} onFocus={focus} onBlur={() => setEdit(null)} onChange={(e) => set(e.target.value, shown.oz)} />lb
+      <input className="input py-1 w-12 text-center" inputMode="numeric" aria-label={`${label} ounces`} disabled={disabled} value={shown.oz} onFocus={focus} onBlur={() => setEdit(null)} onChange={(e) => set(shown.lb, e.target.value)} />oz
     </span>
   );
 }
@@ -131,13 +142,15 @@ export default function ShippingPresetsCard() {
  * declared (typed values, else the preset for the detected type) and lets
  * Sel change any of it. An edit is saved as the item's own value.
  */
-export function PackageFieldsRow({ fields, presetLabel, onChange, disabled, idPrefix }: {
+export function PackageFieldsRow({ fields, presetLabel, onChange, disabled, idPrefix, warning }: {
   fields: PackageFields;
   /** Set when some values come from a preset (shown as a hint). */
   presetLabel?: string | null;
   onChange: (f: PackageFields) => void;
   disabled?: boolean;
   idPrefix: string;
+  /** "Check the weight" note (weightLooksOff). */
+  warning?: string | null;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs" data-testid={`${idPrefix}-package`}>
@@ -146,6 +159,7 @@ export function PackageFieldsRow({ fields, presetLabel, onChange, disabled, idPr
       <PackageTypeSelect label="Package" value={fields.packageType} disabled={disabled} onChange={(t) => onChange({ ...fields, packageType: t })} />
       {fields.lengthIn && fields.widthIn && fields.heightIn ? <span style={{ color: "var(--text-tertiary)" }}>{fields.lengthIn}×{fields.widthIn}×{fields.heightIn} in</span> : null}
       {presetLabel ? <span style={{ color: "var(--text-tertiary)" }}>· preset: {presetLabel}</span> : !fields.weightOz ? <span style={{ color: "var(--text-tertiary)" }}>· auto estimate</span> : null}
+      {warning ? <span className="w-full font-medium" style={{ color: "var(--warning-text, #b45309)" }} data-testid={`${idPrefix}-weight-warning`}>{warning}</span> : null}
     </div>
   );
 }

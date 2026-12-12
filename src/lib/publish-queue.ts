@@ -51,7 +51,9 @@ export interface ListResponse {
 
 export type Publisher = (draftId: string, opts?: { scheduleAt?: string }) => Promise<ListResponse>;
 
-export const PUBLISH_CONCURRENCY = 2;
+// One at a time (Dec 12): "List all" hands items over in SKU order and they
+// must reach eBay in that order.
+export const PUBLISH_CONCURRENCY = 1;
 
 export function createPublishQueue(publish: Publisher, concurrency = PUBLISH_CONCURRENCY) {
   let items: PublishItem[] = [];

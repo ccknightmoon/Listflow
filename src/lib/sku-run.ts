@@ -30,45 +30,102 @@ function digitsOff(a: string, b: string): number {
   return d;
 }
 
-/** Start number most cards agree with (card k = start + k, allowing real skips). Null when no clear run. */
-export function bestRunStart(codes: Array<string | undefined>, opts: { sure?: Array<boolean | undefined> } = {}): { start: number; matches: number; width: number } | null {
-  const starts = new Set<number>();
-  codes.forEach((c, k) => { const v = num(c); if (v !== null) starts.add(v - k); });
-  const ranked = [...starts].map((st) => ({ start: st, matches: walk(codes, st, 0, opts.sure).matches })).sort((a, b) => b.matches - a.matches || a.start - b.start);
-  if (!ranked.length) return null;
-  const { start, matches } = ranked[0];
-  const second = ranked[1]?.matches ?? 0;
-  const n = codes.length;
-  if (matches < Math.min(3, n) || matches < Math.ceil(0.4 * n) || matches <= second) return null;
-  const width = Math.max(...codes.filter((c) => num(c) !== null).map((c) => c!.trim().length));
-  return { start, matches, width };
+// Dec 12 rewrite (advisor-checked): the cards that already form a clean
+// run are trusted (longest chain that keeps going up, allowing real skips
+// of up to 3 numbers between neighbours); only cards outside that chain are
+// looked at. A card in a slot with exactly one possible number is fixed
+// when it reads close to it (or is unreadable / a repeat); where a skip
+// makes several numbers possible, it's fixed only when exactly one of them
+// is one digit away. Anything else is flagged, never changed. The old
+// solver shifted a whole run when a misread sat right after a real skip
+// (1753, 1755, 1956 -> 1754, 1755...). Works for runs going down too.
+const MAX_SKIP = 3;
+
+function longestChain(vals: Array<number | null>): number[] {
+  const n = vals.length;
+  const len = new Array(n).fill(0);
+  const extra = new Array(n).fill(0);
+  const prev = new Array(n).fill(-1);
+  for (let j = 0; j < n; j++) {
+    const vj = vals[j];
+    if (vj === null) continue;
+    len[j] = 1;
+    for (let i = 0; i < j; i++) {
+      const vi = vals[i];
+      if (vi === null || !len[i]) continue;
+      const gap = vj - vi - (j - i);
+      if (gap < 0 || gap > MAX_SKIP) continue;
+      const l = len[i] + 1, e = extra[i] + gap;
+      if (l > len[j] || (l === len[j] && e < extra[j])) { len[j] = l; extra[j] = e; prev[j] = i; }
+    }
+  }
+  let best = -1;
+  for (let j = 0; j < n; j++) if (len[j] && (best < 0 || len[j] > len[best] || (len[j] === len[best] && extra[j] < extra[best]))) best = j;
+  const out: number[] = [];
+  for (let k = best; k >= 0; k = prev[k]) out.unshift(k);
+  return out;
 }
 
-/** Expected number per card from a start, with real skips (2+ cards agree on a jump of 1-3). */
-function walk(codes: Array<string | undefined>, start: number, width: number, sure?: Array<boolean | undefined>) {
+function solveUp(codes: Array<string | undefined>, opts: { sure?: Array<boolean | undefined>; used?: Set<string> }): RunResult & { chain: number } {
   const n = codes.length;
-  const expected: number[] = [];
-  const skipped: number[] = [];
-  let off = 0;
-  let matches = 0;
-  for (let k = 0; k < n; k++) {
-    let want = start + off + k;
-    const v = num(codes[k]);
-    if (k > 0 && v !== null && v > want && v - want <= 3) {
-      const d = v - want;
-      let agree = 0;
-      for (let j = k; j < n && num(codes[j]) === start + off + d + j; j++) agree++;
-      if (agree >= 2 || (agree === 1 && sure?.[k])) {
-        for (let x = want; x < v; x++) skipped.push(x);
-        off += d;
-        want = v;
-      }
-    }
-    expected.push(want);
-    if (v === want) matches++;
+  const out = codes.map((c) => c?.trim() || undefined);
+  const vals = out.map((c) => num(c));
+  const chain = longestChain(vals);
+  const none = { codes: out, fixed: [], doubtful: [], skipped: [], expected: out.map(() => null), chain: chain.length };
+  if (chain.length < Math.max(2, Math.ceil(0.4 * n))) return none;
+  const width = Math.max(...chain.map((k) => out[k]!.length));
+  const pad = (v: number) => String(v).padStart(width, "0");
+  const inChain = new Set(chain);
+  const expected: Array<string | null> = out.map((c, k) => (inChain.has(k) ? c! : null));
+  const skipped: string[] = [];
+  for (let t = 1; t < chain.length; t++) {
+    const a = chain[t - 1], b = chain[t];
+    if (b - a === 1) for (let x = vals[a]! + 1; x < vals[b]!; x++) skipped.push(pad(x));
   }
-  void width;
-  return { expected, skipped, matches };
+  const counts = new Map<string, number>();
+  for (const c of out) if (c) counts.set(c, (counts.get(c) ?? 0) + 1);
+  const taken = new Set(chain.map((k) => out[k]!));
+  const fixed: RunFix[] = [];
+  const doubtful: number[] = [];
+  for (let k = 0; k < n; k++) {
+    if (inChain.has(k)) continue;
+    let lo = -1, hi = -1;
+    for (const c of chain) { if (c < k) lo = c; else if (hi < 0) hi = c; }
+    // Numbers that fit this slot.
+    const min = lo >= 0 ? vals[lo]! + (k - lo) : vals[hi]! - (hi - k) - MAX_SKIP;
+    const max = hi >= 0 ? vals[hi]! - (hi - k) : vals[lo]! + (k - lo) + MAX_SKIP;
+    const cands: string[] = [];
+    for (let v = Math.max(0, min); v <= max && cands.length < 8; v++) cands.push(pad(v));
+    const c = out[k];
+    const unreadable = !c || num(c) === null || c.length !== width;
+    const repeat = !!c && (counts.get(c) ?? 0) > 1;
+    let pick: string | undefined;
+    if (cands.length === 1) {
+      expected[k] = cands[0];
+      if (unreadable || repeat || digitsOff(c!, cands[0]) <= 2) pick = cands[0];
+    } else if (cands.length > 1) {
+      const near = cands.filter((w) => c && digitsOff(c, w) === 1);
+      if (near.length === 1) pick = near[0];
+      else if ((unreadable || repeat) && lo >= 0 && hi < 0) pick = cands[0]; // last cards: the next number
+      else if ((unreadable || repeat) && hi >= 0 && lo < 0) pick = cands[cands.length - 1]; // first cards: the one before
+      if (pick) expected[k] = pick;
+    }
+    if (!pick || pick === c || opts.sure?.[k] || taken.has(pick) || opts.used?.has(pick)) {
+      if (pick !== c) doubtful.push(k);
+      continue;
+    }
+    fixed.push({ group: k, from: c ?? "", to: pick });
+    out[k] = pick;
+    taken.add(pick);
+  }
+  // Last check: still one clean run (going up, no repeats among numbers), else undo the fixes.
+  const after = out.map((c) => num(c)).filter((v): v is number => v !== null);
+  const clean = after.every((v, i) => i === 0 || v > after[i - 1]);
+  if (!clean && fixed.length) {
+    for (const f of fixed) out[f.group] = codes[f.group]?.trim() || undefined;
+    return { codes: out, fixed: [], doubtful: [...new Set([...doubtful, ...fixed.map((f) => f.group)])].sort((a, b) => a - b), skipped, expected, chain: chain.length };
+  }
+  return { codes: out, fixed, doubtful: doubtful.sort((a, b) => a - b), skipped, expected, chain: chain.length };
 }
 
 export function solveSkuRun(
@@ -76,41 +133,33 @@ export function solveSkuRun(
   opts: { sure?: Array<boolean | undefined>; used?: Set<string> } = {},
 ): RunResult {
   const n = codes.length;
-  const out = codes.map((c) => c?.trim() || undefined);
-  const none: RunResult = { codes: out, fixed: [], doubtful: [], skipped: [], expected: out.map(() => null) };
+  const none: RunResult = { codes: codes.map((c) => c?.trim() || undefined), fixed: [], doubtful: [], skipped: [], expected: codes.map(() => null) };
   if (n < 3) return none;
-  const run = bestRunStart(out, opts);
-  if (!run) return none;
-  const pad = (v: number) => String(v).padStart(run.width, "0");
-  const plan = walk(out, run.start, run.width, opts.sure);
-  const seen = new Map<string, number>();
-  for (const c of out) if (c) seen.set(c, (seen.get(c) ?? 0) + 1);
-
-  const fixed: RunFix[] = [];
-  const expected = plan.expected.map(pad);
-  // Repeat: a fix can free the number another card needs (1753, 1753, 1754).
-  const pending = new Set<number>(expected.map((w, k) => (out[k] === w ? -1 : k)).filter((k) => k >= 0));
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const k of [...pending]) {
-      const w = expected[k];
-      const c = out[k];
-      const v = num(c);
-      const repeat = !!c && (seen.get(c) ?? 0) > 1;
-      const misread = !c || v === null || c.length !== w.length || digitsOff(c, w) <= 2 || repeat;
-      const taken = out.some((x, j) => j !== k && x === w) || !!opts.used?.has(w);
-      if (!misread || opts.sure?.[k] || taken) continue;
-      fixed.push({ group: k, from: c ?? "", to: w });
-      if (c) seen.set(c, (seen.get(c) ?? 1) - 1);
-      out[k] = w;
-      seen.set(w, 1);
-      pending.delete(k);
-      changed = true;
-    }
+  const up = solveUp(codes, opts);
+  // A run counting down: solve it backwards and turn the answer around.
+  const rev = <T,>(a: T[]) => [...a].reverse();
+  const downRaw = solveUp(rev(codes), { sure: opts.sure ? rev(opts.sure) : undefined, used: opts.used });
+  if (downRaw.chain > up.chain) {
+    const m = (k: number) => n - 1 - k;
+    return {
+      codes: rev(downRaw.codes),
+      fixed: downRaw.fixed.map((f) => ({ ...f, group: m(f.group) })).sort((a, b) => a.group - b.group),
+      doubtful: downRaw.doubtful.map(m).sort((a, b) => a - b),
+      skipped: rev(downRaw.skipped),
+      expected: rev(downRaw.expected),
+    };
   }
-  fixed.sort((a, b) => a.group - b.group);
-  const doubtful = [...pending].sort((a, b) => a - b);
-  return { codes: out, fixed, doubtful, skipped: plan.skipped.map(pad), expected };
+  const { chain: _c, ...res } = up;
+  void _c;
+  return res;
+}
+
+/** Start number of the trusted run (null = no clear run). */
+export function bestRunStart(codes: Array<string | undefined>): { start: number; matches: number; width: number } | null {
+  const out = codes.map((c) => c?.trim() || undefined);
+  const chain = longestChain(out.map((c) => num(c)));
+  if (codes.length < 2 || chain.length < Math.max(2, Math.ceil(0.4 * codes.length))) return null;
+  return { start: num(out[chain[0]])! - chain[0], matches: chain.length, width: Math.max(...chain.map((k) => out[k]!.length)) };
 }
 
 /** After one SKU is typed: the following cards as a run from it (for "Shift the next N"). */

@@ -148,6 +148,29 @@ export function fillFromPreset(current: PackageFields | null | undefined, preset
   return { fields, filled };
 }
 
+/** What the lb / oz boxes show for an ounce value ("" when empty). */
+export function splitOz(oz: number | null | undefined): { lb: string; oz: string } {
+  if (!oz || !Number.isFinite(oz) || oz <= 0) return { lb: "", oz: "" };
+  const lb = Math.floor(oz / 16);
+  return { lb: lb ? String(lb) : "", oz: String(Math.round(oz - lb * 16)) };
+}
+
+/** Typed lb + oz boxes → total ounces (null = empty). Ounces count at most 15. */
+export function ozFromBoxes(lb: string, oz: string): number | null {
+  const total = (Number(lb.replace(/\D/g, "")) || 0) * 16 + Math.min(15, Number(oz.replace(/\D/g, "")) || 0);
+  return total > 0 ? Math.min(MAX_PACKAGE_OZ, total) : null;
+}
+
+/**
+ * A weight far above the preset for the item's type (over 3x and 2 lb more),
+ * e.g. a tee at 5 lb 12 oz: the card asks to check it before listing.
+ */
+export function weightLooksOff(weightOz: number | null | undefined, preset: { weightOz: number; label: string } | null): string | null {
+  if (!preset || !weightOz || !Number.isFinite(weightOz)) return null;
+  if (weightOz > preset.weightOz * 3 && weightOz - preset.weightOz >= 32) return `${formatOz(weightOz)} is heavy for a ${preset.label.split(" / ")[0].toLowerCase()} (usually ${formatOz(preset.weightOz)}). Check the weight.`;
+  return null;
+}
+
 /** "1 lb 8 oz" / "10 oz". */
 export function formatOz(oz: number): string {
   const lb = Math.floor(oz / 16), rest = Math.round(oz - lb * 16);
