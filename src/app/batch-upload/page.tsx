@@ -68,7 +68,7 @@ import { DRAFTS_WAITING_KEY, formatScheduled } from "@/lib/schedule-time";
 import { getPriceSuggestion, Condition, PriceSuggestion } from "@/lib/pricing";
 import { dataUrlToBlob, uploadThumbnail } from "@/lib/storage";
 import { apiFetch } from "@/lib/api";
-import { AiResult as BaseAiResult, formatMeasurements, storedSpecificsFrom, currentConfidence } from "@/lib/ai-result";
+import { AiResult as BaseAiResult, formatMeasurements, storedSpecificsFrom, currentConfidence, isMixedResult } from "@/lib/ai-result";
 import SpecificsEditor from "@/components/SpecificsEditor";
 import ConfidenceBadge from "@/components/ConfidenceBadge";
 import { matchStoreCategoryByKeyword, storeCategoryConflict, StoreCategoryLite } from "@/lib/store-category-match";
@@ -420,10 +420,11 @@ export default function BatchUploadPage() {
   const [dupDismissed, setDupDismissed] = useState<Record<number, boolean>>({});
   // The AI saw more than one item in a card's photos: listing waits until the
   // photos are fixed (Redo) or the seller says they're all one item.
-  const [mixedOk, setMixedOk] = useState<Record<number, boolean>>({});
+  // Kept per AI answer: a Redo asks again, a delete/reorder keeps the answer with its item.
+  const [mixedOk, setMixedOk] = useState<Set<object>>(new Set());
   const mixedFor = (i: number) => {
     const r = results[i];
-    return !!r && (r.mixedItems === true || r.mixedItems === "true") && !mixedOk[i];
+    return isMixedResult(r) && !mixedOk.has(r!);
   };
   // Changes grouping made by itself (Dec 12 rules), with one-tap Undo.
   const [autoFixes, setAutoFixes] = useState<{ texts: string[]; after: number[][]; undo: () => void } | null>(null);
@@ -1059,7 +1060,7 @@ export default function BatchUploadPage() {
     setPhotoUploadWarnings({});
     setDraftIds({});
     setListStatus({});
-    setListErrors({}); setDupMatches({}); setDupDismissed({}); setMixedOk({}); dupChecked.current = {};
+    setListErrors({}); setDupMatches({}); setDupDismissed({}); setMixedOk(new Set()); dupChecked.current = {};
     setListMissingAspects({});
     setListStoreCategoryWarnings({});
     setListFieldErrors({});
@@ -2032,7 +2033,8 @@ export default function BatchUploadPage() {
                 data = await detectChunk(chunk);
               } catch (e) {
                 const why = (e as { data?: { error?: string } }).data?.error ?? (e as Error).message;
-                if (looksOutOfCredit(why) || (e as { status?: number }).status === 401) throw e;
+                // No credit, signed out, or the AI usage limit: retrying can't help, say so.
+                if (looksOutOfCredit(why) || (e as { status?: number }).status === 401 || /usage limit|safety limit/i.test(why)) throw new Error(why);
                 if (attempt === 0) await new Promise((r) => setTimeout(r, 3000));
               }
             }
@@ -2123,6 +2125,8 @@ export default function BatchUploadPage() {
           const codesNow = settled.codes;
           const clean = codesNow.length === settled.groups.length && codesNow.every(Boolean) && new Set(codesNow).size === codesNow.length
             && suspects.length === 0
+            // Anything it fixed by itself gets your look (and Undo) before drafts start.
+            && settled.corrections.length === 0
             && settled.groups.every((g) => g.length <= MISSING_MARKER_PHOTOS || clearlyOneItem(g.map((idx) => prints[idx])));
           return { groups: finalMarkerGroups, clean };
         }
@@ -2850,7 +2854,7 @@ export default function BatchUploadPage() {
     else {
       setStoreCategoryChoice({}); coverChosen.current = new Set();
       setListStatus({});
-      setListErrors({}); setDupMatches({}); setDupDismissed({}); setMixedOk({}); dupChecked.current = {};
+      setListErrors({}); setDupMatches({}); setDupDismissed({}); setMixedOk(new Set()); dupChecked.current = {};
       setListFieldErrors({});
       setCheckStatus({});
       setSaveStatus({});
@@ -3344,7 +3348,7 @@ export default function BatchUploadPage() {
         characterFamily: result.characterFamily ?? null,
         yearManufactured: result.yearManufactured ?? null,
         season: result.season ?? null,
-        ...(storedSpecificsFrom(result) ? { itemSpecifics: storedSpecificsFrom(result) } : {}),
+        ...(storedSpecificsFrom(result, { mixedOk: mixedOk.has(result) }) ? { itemSpecifics: storedSpecificsFrom(result, { mixedOk: mixedOk.has(result) }) } : {}),
         storeCategoryId: storeCategoryChoice[index]?.id ?? null,
         storeCategoryName: storeCategoryChoice[index]?.path ?? null,
         isHeavy: false,
@@ -4513,7 +4517,8 @@ export default function BatchUploadPage() {
               <p className="text-xs text-center mt-1.5" style={{ color: "var(--text-tertiary)" }}>
                 {anyManualMarks || skuCardsOn ? "Drafts start right away when every item is clear; you only check the groups when something's unsure." : "You'll get a quick look at the groups first."}
               </p>
-              {bgAvailable && (
+              {/* SKU-card batches group on this screen (cards + the Dec 12 grouping rules); the server path doesn't read cards. */}
+              {bgAvailable && (!skuCardsOn || anyManualMarks) && (
                 <BackgroundHandoff
                   label="Finish without me (keeps going if I close the app)"
                   note={anyManualMarks ? "Uses your markers. You won't review the groups first." : "AI groups the photos on the server, then analyzes each item. You won't review the groups first — fix any mix-ups in the drafts."}
@@ -4545,11 +4550,15 @@ export default function BatchUploadPage() {
             <li className="text-xs" style={{ color: "var(--text-tertiary)" }}>Up to {MAX_ANALYSIS_PHOTOS} photos per item are read; tags at full detail.</li>
           </ul>
 
-          {autoFixes && groups === autoFixes.after && (
-            <details className="card p-3 mb-4 text-sm" data-testid="auto-fixes">
+          {autoFixes && (
+            <details className="card p-3 mb-4 text-sm" data-testid="auto-fixes" open>
               <summary className="flex items-center gap-2 cursor-pointer list-none">
-                <span className="flex-1">Fixed {autoFixes.texts.length === 1 ? "1 spot" : `${autoFixes.texts.length} spots`} by itself</span>
-                <button type="button" className="btn text-xs min-h-[36px] px-3" data-testid="auto-fixes-undo" onClick={(e) => { e.preventDefault(); autoFixes.undo(); }}>Undo</button>
+                <span className="flex-1">Fixed {autoFixes.texts.length === 1 ? "1 spot" : `${autoFixes.texts.length} spots`} by itself. Check {autoFixes.texts.length === 1 ? "it" : "them"}, then tap Analyze.</span>
+                {groups === autoFixes.after ? (
+                  <button type="button" className="btn text-xs min-h-[36px] px-3" data-testid="auto-fixes-undo" onClick={(e) => { e.preventDefault(); autoFixes.undo(); }}>Undo</button>
+                ) : (
+                  <span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>You changed the groups since</span>
+                )}
               </summary>
               <ul className="mt-2 flex flex-col gap-1 text-xs" style={{ color: "var(--text-secondary)" }}>
                 {autoFixes.texts.map((t) => <li key={t}>{t}</li>)}
@@ -5451,10 +5460,10 @@ export default function BatchUploadPage() {
                     <TitleCounter title={result.suggestedTitle} className="!mt-0" />
                     {(result.mixedItems === true || result.mixedItems === "true") && (
                       <p className="text-xs mt-1 p-2 rounded-lg" data-testid="mixed-items" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
-                        <strong>Check the photos:</strong> they look like more than one item{Array.isArray(result.otherItemPhotos) && result.otherItemPhotos.length ? ` (photo ${result.otherItemPhotos.filter((n) => Number.isInteger(n)).map((n) => n + 1).join(", ")} looks different)` : ""}. {mixedOk[i] ? "You said they're all one item." : "It won't be listed until this is fixed: remove the other item's photo, then Redo with AI."}
-                        {!mixedOk[i] && (
+                        <strong>Check the photos:</strong> they look like more than one item{Array.isArray(result.otherItemPhotos) && result.otherItemPhotos.length ? ` (photo ${result.otherItemPhotos.filter((n) => Number.isInteger(n)).map((n) => n + 1).join(", ")} looks different)` : ""}. {!mixedFor(i) ? "You said they're all one item." : "It won't be listed until this is fixed: remove the other item's photo, then Redo with AI."}
+                        {mixedFor(i) && (
                           <span className="flex gap-2 mt-1.5">
-                            <button type="button" className="btn text-xs min-h-[36px] px-3" data-testid="mixed-ok" onClick={() => setMixedOk((m) => ({ ...m, [i]: true }))}>They&apos;re all one item</button>
+                            <button type="button" className="btn text-xs min-h-[36px] px-3" data-testid="mixed-ok" onClick={() => { setMixedOk((m) => new Set(m).add(result)); markEdited(i); }}>They&apos;re all one item</button>
                           </span>
                         )}
                       </p>

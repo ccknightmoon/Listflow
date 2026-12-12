@@ -18,7 +18,7 @@
 // Pure functions only -- tested in group-consistency.test.ts.
 
 import { checkSplit, type GroupLearn, type Suspect } from "@/lib/split-check";
-import { clearlyOneItem, identityOf, isBody, photoFit, bodiesConflict, type Fingerprint } from "@/lib/photo-fingerprint";
+import { bodiesClashStrongly, clearlyOneItem, identityOf, isBody, photoFit, bodiesConflict, type Fingerprint } from "@/lib/photo-fingerprint";
 
 type Fps = ReadonlyArray<Fingerprint | null | undefined>;
 type Times = Array<number | null | undefined> | null | undefined;
@@ -46,7 +46,7 @@ const bodiesOf = (fps: Fps, photos: number[]) => photos.map((i) => fpOf(fps, i))
  * Returns the position (in the group) of the first whole-item shot of the
  * second item and the range where the cut can be (neutral close-ups between).
  */
-export function findTwoItems(photos: number[], fps: Fps): { firstB: number; lastA: number } | null {
+export function findTwoItems(photos: number[], fps: Fps, opts: { strong?: boolean } = {}): { firstB: number; lastA: number } | null {
   const bodyPos = photos.map((p, k) => (isBody(fpOf(fps, p)) ? k : -1)).filter((k) => k >= 0);
   if (bodyPos.length < 4) return null;
   const f = (k: number) => fpOf(fps, photos[k]) as Fingerprint;
@@ -55,6 +55,8 @@ export function findTwoItems(photos: number[], fps: Fps): { firstB: number; last
     const inner = (xs: number[]) => xs.every((x, n) => xs.slice(n + 1).every((y) => !bodiesConflict(f(x), f(y))));
     if (!inner(a) || !inner(b)) continue;
     if (!a.every((x) => b.every((y) => bodiesConflict(f(x), f(y))))) continue;
+    // Acting by itself needs a different kind of item or fabric, never colour alone.
+    if (opts.strong && !a.every((x) => b.every((y) => bodiesClashStrongly(f(x), f(y))))) continue;
     return { firstB: b[0], lastA: a[a.length - 1] };
   }
   return null;
@@ -118,36 +120,54 @@ export function settleGroups(input: {
   while (codes.length < groups.length) codes.push(undefined);
   const corrections: Array<{ kind: "move" | "split"; photo: number; to?: number; n?: number; why: string }> = [];
 
-  // --- 1. Moves: a pause says "wrong side of the cut" AND the photos look like the neighbour.
+  // --- 1. Moves: a pause says "wrong side of the cut" AND a whole-item shot
+  // among those photos is clearly another kind of item (or fabric) than its
+  // item and fits the neighbour. Close-ups never move by themselves. Applied
+  // one at a time against the current items; an item always keeps 2+ photos
+  // and a whole-item shot.
   const first = checkSplit({ groups, times, codes, position, learn });
-  const moves: Array<{ photos: number[]; from: number; to: number }> = [];
+  const moved = new Set<number>();
   for (const s of autoFix ? first : []) {
-    if (s.kind !== "cut_off" || !s.fix?.move) continue;
-    const from = s.group, to = s.fix.move.to === "next" ? from + 1 : from - 1;
+    if (s.kind !== "cut_off" || !s.fix?.move || s.photos.some((p) => moved.has(p))) continue;
+    const from = groups.findIndex((g) => g.includes(s.photos[0]));
+    if (from < 0 || !s.photos.every((p) => groups[from].includes(p))) continue;
+    const to = s.fix.move.to === "next" ? from + 1 : from - 1;
     if (to < 0 || to >= groups.length) continue;
     const rest = groups[from].filter((p) => !s.photos.includes(p));
+    if (rest.length < 2 || !bodiesOf(fps, rest).length) continue;
     const own = identityOf(rest.map((p) => fpOf(fps, p)));
     const nb = identityOf(groups[to].map((p) => fpOf(fps, p)));
-    if (!own || !nb || !bodiesOf(fps, rest).length) continue;
-    const clashOwn = s.photos.some((p) => photoFit(fpOf(fps, p), own) === "conflict");
-    if (clashOwn && fitsItem(s.photos, fps, nb)) moves.push({ photos: s.photos, from, to });
-  }
-  for (const m of moves) {
-    groups[m.from] = groups[m.from].filter((p) => !m.photos.includes(p));
-    groups[m.to] = m.to > m.from ? [...m.photos, ...groups[m.to]] : [...groups[m.to], ...m.photos];
-    corrections.push({ kind: "move", photo: m.photos[0], n: m.photos.length, why: "they were taken after a pause and look like that item" });
+    if (!own || !nb) continue;
+    const bodies = s.photos.map((p) => fpOf(fps, p)).filter(isBody);
+    const clearlyOther = bodies.some((b) => own.filter((o) => bodiesClashStrongly(b, o)).length * 2 > own.length);
+    if (!clearlyOther || !fitsItem(s.photos, fps, nb) || bodies.some((b) => nb.some((n) => bodiesConflict(b, n)))) continue;
+    groups[from] = rest;
+    groups[to] = to > from ? [...s.photos, ...groups[to]] : [...groups[to], ...s.photos];
+    s.photos.forEach((p) => moved.add(p));
+    corrections.push({ kind: "move", photo: s.photos[0], n: s.photos.length, why: "they were taken after a pause and show that item" });
   }
 
   // --- 2. Splits: two different items inside one AND (a long pause between them OR a skipped SKU number).
   const pauses = checkSplit({ groups, times, codes, position, learn }).filter((s) => s.kind === "pause_inside");
+  const t = (i: number) => (times ? times[i] : null);
   for (let g = autoFix ? groups.length - 1 : -1; g >= 0; g--) {
-    const two = findTwoItems(groups[g], fps);
+    const two = findTwoItems(groups[g], fps, { strong: true });
     if (!two) continue;
     const region = groups[g].slice(two.lastA + 1, two.firstB + 1);
     const pause = pauses.find((s) => s.group === g && s.fix?.splitAt !== undefined && region.includes(s.fix.splitAt));
     const skipped = skippedNear(codes, g, position);
     if (!pause && !skipped) continue;
-    const at = pause ? groups[g].indexOf(pause.fix!.splitAt!) : two.firstB;
+    // Where the second item starts: the pause, else the biggest gap between
+    // the two items' shots. With close-ups in between and no times, it's
+    // unclear whose they are: ask instead.
+    let at = two.firstB;
+    if (pause) at = groups[g].indexOf(pause.fix!.splitAt!);
+    else if (region.length > 1) {
+      const ks = Array.from({ length: two.firstB - two.lastA }, (_, n) => two.lastA + 1 + n);
+      const gaps = ks.map((k) => { const x = t(groups[g][k]), y = t(groups[g][k - 1]); return typeof x === "number" && typeof y === "number" ? x - y : null; });
+      if (gaps.some((d) => d === null)) continue;
+      at = ks[gaps.indexOf(Math.max(...(gaps as number[])))];
+    }
     const a = groups[g].slice(0, at), b = groups[g].slice(at);
     if (!a.length || !b.length) continue;
     const code = codes[g];
@@ -159,6 +179,9 @@ export function settleGroups(input: {
     codes = [...codes.slice(0, g), codeA, codeB, ...codes.slice(g + 1)];
     corrections.push({ kind: "split", photo: b[0], why: pause && skipped ? "two different items, a long pause and a skipped SKU number" : pause ? "two different items with a long pause between them" : "two different items and a skipped SKU number" });
   }
+
+  // Never leave an empty item (guards above should make this impossible).
+  for (let g = groups.length - 1; g >= 0; g--) if (!groups[g].length) { groups.splice(g, 1); codes.splice(g, 1); }
 
   // --- 3. What's left: flags only (one clue, or clues that disagree).
   const flags = checkSplit({ groups, times, codes, position, learn }).filter((s) => {

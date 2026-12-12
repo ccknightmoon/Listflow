@@ -6,7 +6,7 @@ import { isPrivatePhotoRef } from "@/lib/private-photos";
 import { externalPhotoUrls, OPENAI_URL_TTL_S, resolveImagesForOpenAI } from "@/lib/private-photos-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AiResult } from "@/lib/ai-result";
-import { currentConfidence } from "@/lib/ai-result";
+import { currentConfidence, isMixedResult } from "@/lib/ai-result";
 import { analyzeAndEnrich, isOwnPhotoUrl } from "@/lib/analyze-core";
 import type { Correction } from "@/lib/learned-fixes";
 import { loadLearnedRules, loadTitleFixes } from "@/lib/learned-fixes-server";
@@ -468,6 +468,7 @@ export async function scheduleAutoList(
     categoryIssues: analysis.issues, invalidSpecifics: (analysis as { invalidSpecifics?: Array<{ name: string; value: string }> }).invalidSpecifics,
     // A high-risk brand never auto-lists: the seller confirms it's genuine first.
     brand: analysis.brand ?? null, description: analysis.description ?? null, authenticityChecked: false,
+    mixedPhotos: isMixedResult(analysis),
   });
   const dups = deps.duplicates ? await deps.duplicates(job.user_id, { title: analysis.suggestedTitle ?? null, brand: analysis.brand ?? null, size: analysis.size ?? null }, draftId).catch(() => 1) : 1;
   const gate = autoListGate({

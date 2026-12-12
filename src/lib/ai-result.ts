@@ -80,11 +80,17 @@ export interface StoredSpecifics {
   categoryNeedsReview?: boolean;
   aspects: Record<string, string[]>;
   measurements: import("./item-specifics").Measurement[];
+  /** The AI saw more than one item in the photos: listing waits until the seller says they're one item. */
+  mixedPhotos?: boolean;
 }
 
-export function storedSpecificsFrom(r: Pick<AiResult, "categoryId" | "categoryPath" | "categoryNeedsReview" | "itemSpecifics" | "measurementsList"> | null | undefined): StoredSpecifics | null {
-  if (!r || (!r.itemSpecifics && !r.measurementsList)) return null;
-  return { categoryId: r.categoryId ?? null, categoryPath: r.categoryPath ?? null, categoryNeedsReview: !!r.categoryNeedsReview, aspects: r.itemSpecifics ?? {}, measurements: r.measurementsList ?? [] };
+export const isMixedResult = (r: Pick<AiResult, "mixedItems"> | null | undefined) => !!r && (r.mixedItems === true || r.mixedItems === "true");
+
+export function storedSpecificsFrom(r: Pick<AiResult, "categoryId" | "categoryPath" | "categoryNeedsReview" | "itemSpecifics" | "measurementsList" | "mixedItems"> | null | undefined, opts: { mixedOk?: boolean } = {}): StoredSpecifics | null {
+  if (!r) return null;
+  const mixed = isMixedResult(r) && !opts.mixedOk;
+  if (!r.itemSpecifics && !r.measurementsList && !mixed) return null;
+  return { categoryId: r.categoryId ?? null, categoryPath: r.categoryPath ?? null, categoryNeedsReview: !!r.categoryNeedsReview, aspects: r.itemSpecifics ?? {}, measurements: r.measurementsList ?? [], ...(mixed ? { mixedPhotos: true } : {}) };
 }
 
 export function formatMeasurements(r: AiResult): string {

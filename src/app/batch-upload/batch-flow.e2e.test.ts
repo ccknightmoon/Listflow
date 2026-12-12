@@ -228,7 +228,7 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     }
   }, 60_000);
 
-  it("missed SKU card between two different items (Dec 12 rules): split by itself, numbered, starts by itself", async () => {
+  it("missed SKU card between two different items (Dec 12 rules): split by itself, numbered, waits for a look, then lists right", async () => {
     start();
     const files: File[] = [];
     let t = Date.UTC(2026, 11, 12, 15);
@@ -239,6 +239,10 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     }
     setPendingPhotos("batch", files);
     mount();
+    await until(() => !!host.querySelector('[data-testid="auto-fixes"]'), "auto-fix note");
+    await settle(20, 5);
+    expect(savedDrafts().length).toBe(0); // anything fixed by itself gets a look first
+    await click(buttons(/Analyze & price all/)[0], "Analyze");
     await until(() => savedDrafts().length >= 3, "3 drafts", 30_000);
     await settle(20, 5);
     const skus = savedDrafts().map((d) => String(d.customSku ?? d.custom_sku)).sort();

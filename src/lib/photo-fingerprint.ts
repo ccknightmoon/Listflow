@@ -139,11 +139,20 @@ export const isBody = (f: Fingerprint | null | undefined): f is Fingerprint => !
 
 /** Close-ups that show the item's colour (tag close-ups don't count: the label's colour isn't the item's). */
 export const isColorCloseup = (f: Fingerprint | null | undefined): boolean =>
-  !!f && (f.shot === "detail" || f.shot === "tape" || f.shot === "flaw") && f.colors.length > 0;
+  !!f && (f.shot === "tape" || f.shot === "flaw" || (f.shot === "detail" && !f.print)) && f.colors.length > 0;
 
 /** Two whole-item shots that can't be the same item. */
 export function bodiesConflict(a: Fingerprint, b: Fingerprint): boolean {
   return typesConflict(a.type, b.type) || colorsConflict(a.colors, b.colors) || fabricsConflict(a.fabric, b.fabric);
+}
+
+/**
+ * A clash strong enough to act on by itself: a different KIND of item or a
+ * clearly different fabric. Colour alone never moves anything (teal reads
+ * blue one time and green the next; heather, ecru, big back prints).
+ */
+export function bodiesClashStrongly(a: Fingerprint, b: Fingerprint): boolean {
+  return typesConflict(a.type, b.type) || fabricsConflict(a.fabric, b.fabric);
 }
 
 /** Two whole-item shots that agree on everything that can be read (kind, colour, fabric). */

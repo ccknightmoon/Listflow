@@ -2,6 +2,7 @@
 // seller) and the background queue worker (Volume Phase 3), which runs it
 // with the service-role client -- so EVERY drafts query below is scoped to
 // ctx.userId explicitly, not left to RLS.
+import { draftPhotosMixed } from "@/lib/item-specifics";
 import { brandMisuse } from "@/lib/listing-policy";
 import { highRiskBrand } from "@/lib/brand-watch";
 import { loadDescriptionSettings } from "@/lib/description-settings-server";
@@ -188,6 +189,10 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
     // A piece of a lot never lists on its own (the lot listing sells it).
     if (draft.lot_parent_id) {
       return NextResponse.json({ error: "This item is part of a lot. List the lot, or split the lot first.", inLot: true, lotId: draft.lot_parent_id }, { status: 409 });
+    }
+    // The photos looked like more than one item (Dec 12): never listed until the seller checks them.
+    if (!verifyOnly && !draft.ebay_listing_id && draftPhotosMixed(draft.item_specifics)) {
+      return NextResponse.json({ error: "The photos look like more than one item. Open the draft, remove any photo of another item, or tap \"They're all one item\"." , mixedPhotos: true }, { status: 409 });
     }
 
     // Shipping presets (migration 052): an item with no package of its own

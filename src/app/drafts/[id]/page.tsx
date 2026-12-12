@@ -591,6 +591,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       categoryNeedsReview: specifics?.categoryNeedsReview,
       categoryIssues,
       brand: brand || null, description, subject: character || null, authenticityChecked: authChecked,
+      mixedPhotos: specifics?.mixedPhotos === true,
     });
     if (!readiness.ready) {
       setError(`Before listing: ${readiness.blockers.join(" • ")}`);
@@ -1376,6 +1377,17 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               </button>
             )}
           </div>
+          {specifics?.mixedPhotos && (
+            <p className="text-xs mb-2 p-2 rounded-lg" data-testid="mixed-items" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
+              <strong>Check the photos:</strong> they looked like more than one item. Remove any photo of another item. It won&apos;t be listed until you do or tap below.
+              <span className="flex gap-2 mt-1.5">
+                <button type="button" className="btn text-xs min-h-[36px] px-3" onClick={() => {
+                  specificsTouched.current = true;
+                  setSpecifics((prev) => (prev ? { ...prev, mixedPhotos: undefined } : prev));
+                }}>They&apos;re all one item</button>
+              </span>
+            </p>
+          )}
           <div
             ref={photoScrollerRef}
             className={photoEditorLayout === "grid"
@@ -1783,7 +1795,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         issues={categoryIssues}
         onCategoryChange={(r) => {
           specificsTouched.current = true;
-          setSpecifics((prev) => ({ categoryId: r.categoryId, categoryPath: r.categoryPath, categoryNeedsReview: false, aspects: r.aspects, measurements: prev?.measurements ?? [] }));
+          setSpecifics((prev) => ({ categoryId: r.categoryId, categoryPath: r.categoryPath, categoryNeedsReview: false, aspects: r.aspects, measurements: prev?.measurements ?? [], ...(prev?.mixedPhotos ? { mixedPhotos: true } : {}) }));
           setMissingSpecifics(r.missingRequired);
           setCategoryIssues(r.issues);
         }}

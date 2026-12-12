@@ -84,7 +84,9 @@ describe("settleGroups", () => {
   it("splits two items only with a second clue (skipped SKU number), and numbers both", () => {
     const fps = [blackHoodie(), blackHoodie("back"), tag(), redTee(), redTee("back"), tag(), jeans(), jeans("back"), tag()];
     // Card 101 was missed: the red tee joined the jeans' item (cards close items).
-    const r = settleGroups({ groups: [[0, 1, 2], [3, 4, 5, 6, 7, 8]], codes: ["100", "102"], fps, position: "last" });
+    // Tag (5) shot right after the tee; a 20 s gap before the jeans (under the long-pause bar).
+    const times = [0, 3_000, 6_000, 40_000, 43_000, 46_000, 66_000, 69_000, 72_000];
+    const r = settleGroups({ groups: [[0, 1, 2], [3, 4, 5, 6, 7, 8]], codes: ["100", "102"], fps, times, position: "last" });
     expect(r.groups).toEqual([[0, 1, 2], [3, 4, 5], [6, 7, 8]]);
     expect(r.codes).toEqual(["100", "101", "102"]);
     expect(r.corrections[0].text).toMatch(/Split into Items 2 and 3/);
@@ -93,7 +95,7 @@ describe("settleGroups", () => {
 
   it("cards that open items: the new item gets the next number", () => {
     const fps = [redTee(), redTee("back"), tag(), jeans(), jeans("back"), blackHoodie(), blackHoodie("back")];
-    const r = settleGroups({ groups: [[0, 1, 2, 3, 4], [5, 6]], codes: ["0041", "0043"], fps, position: "first" });
+    const r = settleGroups({ groups: [[0, 1, 2, 3, 4], [5, 6]], codes: ["0041", "0043"], fps, times: [0, 3_000, 6_000, 26_000, 29_000, 60_000, 63_000], position: "first" });
     expect(r.groups).toEqual([[0, 1, 2], [3, 4], [5, 6]]);
     expect(r.codes).toEqual(["0041", "0042", "0043"]);
   });
@@ -123,6 +125,41 @@ describe("settleGroups", () => {
     const groups = [[0, 1, 2], [3, 4, 5, 6, 7, 8, 9]];
     const r = settleGroups({ groups, codes: ["100", "102"], fps, position: "last", times: fps.map((_, i) => i * 5_000) });
     expect(all(r.groups)).toEqual(all(groups));
+  });
+});
+
+describe("settleGroups: never makes it worse (advisor review, Dec 12)", () => {
+  const blackTee = (shot: Fingerprint["shot"] = "front") => fp(shot, "tee", ["black"], "knit");
+  it("a close-up never moves by itself (red graphic close-up on a black tee)", () => {
+    const fps = [blackTee(), blackTee("back"), fp("detail", "tee", ["red"], "knit", false), redTee(), redTee("back"), tag()];
+    const r = settleGroups({ groups: [[0, 1, 2], [3, 4, 5]], codes: ["1", "2"], fps, times: [0, 3_000, 70_000, 72_000, 75_000, 78_000], position: "last" });
+    expect(r.groups).toEqual([[0, 1, 2], [3, 4, 5]]);
+    expect(r.corrections).toEqual([]);
+  });
+  it("colour alone never moves or splits by itself", () => {
+    const tealA = (shot: Fingerprint["shot"]) => fp(shot, "tee", ["blue"], "knit");
+    const tealB = (shot: Fingerprint["shot"]) => fp(shot, "tee", ["green"], "knit");
+    const fps = [tealA("front"), tealA("back"), tealB("front"), tealB("back"), redTee(), redTee("back")];
+    const r = settleGroups({ groups: [[0, 1, 2, 3], [4, 5]], codes: ["1", "3"], fps, position: "last" });
+    expect(r.corrections).toEqual([]);
+    expect(r.groups).toEqual([[0, 1, 2, 3], [4, 5]]);
+  });
+  it("graphic close-ups aren't colour-checked", () => {
+    const fps = [blackTee(), blackTee("back"), fp("detail", "tee", ["red"], "knit", true), tag()];
+    expect(settleGroups({ groups: [[0, 1, 2, 3]], codes: ["1"], fps }).suspects).toEqual([]);
+  });
+  it("two moves can't empty an item", () => {
+    const fps = [redTee(), redTee("back"), tag(), jeans(), jeans("back"), blackHoodie(), blackHoodie("back"), blackHoodie(), blackHoodie("back"), tag()];
+    const times = [0, 3_000, 6_000, 9_000, 12_000, 80_000, 83_000, 86_000, 89_000, 92_000];
+    const r = settleGroups({ groups: [[0, 1, 2], [3, 4, 5, 6], [7, 8, 9]], codes: ["1", "2", "3"], fps, times, position: "last" });
+    expect(r.groups.every((g) => g.length >= 2)).toBe(true);
+    expect(all(r.groups)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+  it("skipped number with close-ups between and no times: asks, doesn't split", () => {
+    const fps = [redTee(), redTee("back"), tag(), jeans(), jeans("back")];
+    const r = settleGroups({ groups: [[0, 1, 2, 3, 4]], codes: ["2"], fps, position: "last" });
+    expect(r.corrections).toEqual([]);
+    expect(r.suspects.map((s) => s.kind)).toContain("two_items");
   });
 });
 
