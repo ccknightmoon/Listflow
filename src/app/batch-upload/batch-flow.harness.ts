@@ -24,6 +24,8 @@ export interface FakeServerOptions {
   aiExtra?: Record<string, unknown>;
   /** The first N items analysed fail (like a rate limit); later calls work. */
   aiFailFirst?: number;
+  /** Enforce one draft per SKU like the real database (409 on a repeat). */
+  uniqueSku?: boolean;
 }
 
 export interface FakeJob { id: string; batch_id: string; item_key: string; kind: string; status: string; input: Record<string, unknown>; run_after?: string; result?: unknown; error?: string | null; draft_id?: string | null; attempts: number }
@@ -114,6 +116,8 @@ export function makeServer(opts: FakeServerOptions = {}) {
       return json(200, { items: ids.map((id) => { const d = drafts.get(id); return { id, exists: !!d, ebayListingId: (d?.ebay_listing_id as string) ?? null, updatedAt: (d?.updated_at as string) ?? null }; }) });
     }
     if (p === "/api/drafts" && method === "POST") {
+      const sku = (body as { customSku?: string }).customSku;
+      if (opts.uniqueSku && sku && [...drafts.values()].some((d) => (d.customSku ?? d.custom_sku) === sku)) return json(409, { error: "That SKU is already used by another draft. Choose a different SKU." });
       const id = `00000000-0000-4${String(gen).padStart(3, "0")}-8000-${String(++seq).padStart(12, "0")}`;
       drafts.set(id, { ...(body as object), id, updated_at: new Date().toISOString() });
       return json(200, { id, draft: { id } });

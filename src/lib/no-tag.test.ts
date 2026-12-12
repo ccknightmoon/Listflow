@@ -23,3 +23,27 @@ describe("no tag: required fields never left empty when the item says it (Dec 12
     expect(valueFromWords(["Coat"], " coaster ")).toBeNull();
   });
 });
+
+describe("real eBay category 155183 (men's activewear hoodies & sweatshirts, Dec 12)", () => {
+  // Required fields as eBay sends them (Style and Size are FREE_TEXT with suggested values).
+  const defs = [
+    { name: "Brand", required: true, mode: "FREE_TEXT", values: ["Unbranded"], valuesTruncated: true },
+    { name: "Type", required: true, mode: "FREE_TEXT", values: ["Hoodie", "Sweatshirt"], valuesTruncated: false },
+    { name: "Size Type", required: true, mode: "SELECTION_ONLY", values: ["Regular", "Big & Tall"], valuesTruncated: false },
+    { name: "Size", required: true, mode: "FREE_TEXT", values: ["XS", "S", "M", "L", "XL", "2XL"], valuesTruncated: false },
+    { name: "Department", required: true, mode: "SELECTION_ONLY", values: ["Men", "Teens", "Unisex Adults"], valuesTruncated: false },
+    { name: "Style", required: true, mode: "FREE_TEXT", values: ["Athleisure", "Basic", "Casual", "Full Zip", "Pullover", "Vintage"], valuesTruncated: false },
+  ] as unknown as import("@/lib/item-specifics").AspectDef[];
+  it("the purple Bermuda Dunes sweatshirt completes on its own", async () => {
+    const { noTagFill } = await import("./no-tag");
+    const { assessConfidence } = await import("./confidence");
+    const r = noTagFill({ Department: ["Unisex Adults"], Type: ["Sweatshirt"], Color: ["Purple"] }, defs, { brandFromTag: false, sizeFromTag: false, kind: "top", title: "Bermuda Dunes Golf Embroidered Sweatshirt", itemType: "Sweatshirt", measurements: [{ key: "pitToPit", inches: 23 }] as never });
+    expect(r.aspects["Brand"]).toEqual(["Unbranded"]);
+    expect(r.aspects["Size"]).toEqual(["M"]);
+    expect(r.aspects["Size Type"]).toEqual(["Regular"]);
+    expect(r.aspects["Style"]).toEqual(["Pullover"]);
+    const c = assessConfidence({ issues: r.notes, missingRequired: [], brandFromTag: false, brandUnbranded: true, sizeFromTag: false });
+    expect(c.reasons).toEqual([]);
+    expect(c.ready).toBe(true);
+  });
+});

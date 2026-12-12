@@ -27,6 +27,7 @@ import BatchTimingsPanel, { type PublishSpan } from "@/components/BatchTimingsPa
 import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqueueGroup, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
 import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
 import { fallbackToServerCopy, repairDeadPhotos } from "@/lib/photo-blob-check";
+import { completeRequired } from "@/lib/complete-required";
 import { doneKeysOf, fromServerSnapshot, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
 import { closeSession, createSessionSync, fetchLatestSession, type SessionPayload } from "@/lib/batch-session-client";
 import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
@@ -3170,7 +3171,9 @@ export default function BatchUploadPage() {
           return await send(payload);
         } catch (e) {
           const sku = payload.customSku;
-          if (!sku || !/SKU is already used/i.test((e as Error).message ?? "")) throw e;
+          // apiFetch turns a 409 into a friendly line; the server's own words are in .data.error.
+          const said = `${(e as Error).message ?? ""} ${(e as { data?: { error?: unknown } }).data?.error ?? ""}`;
+          if (!sku || !/SKU is already used/i.test(said)) throw e;
           const res = await send({ ...payload, customSku: undefined });
           setCustomSkus((prev) => (prev[index] === sku ? { ...prev, [index]: "" } : prev));
           setSkuNotes((prev) => ({ ...prev, [index]: `SKU ${sku} is already on another item (its card was probably misread), so this one was saved without a SKU. Type the right SKU.` }));
@@ -3228,6 +3231,22 @@ export default function BatchUploadPage() {
       return null;
     }
   }
+
+  // Required eBay fields still empty on a card (older analysis, or a rule
+  // added later): fill them from the card's own facts, no AI (Dec 12).
+  useEffect(() => {
+    const fixes: Record<number, AiResult> = {};
+    results.forEach((r, i) => {
+      if (!r || listedRef.current[i] || removedRef.current[i]) return;
+      const done = completeRequired(r);
+      if (done) fixes[i] = done;
+    });
+    const idx = Object.keys(fixes).map(Number);
+    if (!idx.length) return;
+    setResults((prev) => prev.map((r, i) => (fixes[i] && prev[i] === results[i] ? fixes[i] : r)));
+    for (const i of idx) if (draftIdRef.current[i]) queueEditSync(i);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- queueEditSync only touches refs
+  }, [results]);
 
   // Auto-save each item the moment its AI analysis finishes, instead of
   // only ever persisting on an explicit "Save draft"/"Save all"/"List on
@@ -5055,6 +5074,9 @@ export default function BatchUploadPage() {
                       <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
                         ${priceTextFor(i, suggestion) || "—"}{floorTextFor(i, suggestion) ? ` · floor $${floorTextFor(i, suggestion)}` : ""}{(suggestion as AutopilotPrice).priceSourceLabel ? ` · ${(suggestion as AutopilotPrice).priceSourceLabel}` : ""}
                       </p>
+                      {skuNotes[i] && !customSkus[i] && (
+                        <p className="text-xs" style={{ color: "var(--warning-text, var(--danger))" }} data-testid="sku-note">SKU {skuNotes[i].match(/SKU (\S+)/)?.[1]} was already used, so this was saved without one. Tap Open to type it.</p>
+                      )}
                       {waitMs !== null && (
                         <p className="text-xs font-medium" data-testid="auto-list-wait">Listing by itself in <AutoListCountdown at={waitMs} /></p>
                       )}
