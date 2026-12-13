@@ -19,7 +19,9 @@ export const DIVIDER_SCHEMA = {
 /**
  * Pure: the model's text -> markers + fingerprints, or null when the text
  * isn't usable JSON (the caller asks again instead of failing the batch).
- * Out-of-range or malformed entries are dropped, never trusted.
+ * Out-of-range or malformed entries are dropped, never trusted. A marker
+ * with an empty code is kept (Dec 13: a bag marker whose writing can't be
+ * read still ends its item; the number is read again sharp or asked).
  */
 export function parseDividerReply(raw: string, count: number): { markers: Array<{ index: number; code: string }>; fingerprints: Array<Fingerprint | null> } | null {
   let parsed: unknown;
@@ -33,7 +35,7 @@ export function parseDividerReply(raw: string, count: number): { markers: Array<
   const seen = new Set<number>();
   const markers = (o.markers as Array<{ index?: unknown; code?: unknown }>)
     .filter((m): m is { index: number; code: string } =>
-      typeof m?.index === "number" && Number.isInteger(m.index) && m.index >= 0 && m.index < count && typeof m.code === "string" && m.code.trim().length > 0)
+      typeof m?.index === "number" && Number.isInteger(m.index) && m.index >= 0 && m.index < count && typeof m.code === "string")
     .filter((m) => (seen.has(m.index) ? false : (seen.add(m.index), true)))
     .map((m) => ({ index: m.index, code: m.code.trim() }));
   return { markers, fingerprints: parseFingerprints(o.photos, count) };
