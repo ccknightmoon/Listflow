@@ -14,8 +14,10 @@ export interface AutoListInput {
   blockers: string[];
   priceOk: boolean;
   /** Price source from the autopilot (own history / comps / estimate). */
-  priceSource?: "own" | "comps" | "estimate";
+  priceSource?: "own" | "house" | "kind" | "comps" | "estimate";
   ownCount?: number;
+  /** Similar own listings behind a "house" price. */
+  houseCount?: number;
   comparableActiveCount?: number;
   priceWarning?: string;
   /** Duplicate catcher found anything (strong or weak). */
@@ -45,8 +47,10 @@ export function autoListGate(i: AutoListInput): AutoListGate {
   if (!i.confidence.ready || i.confidence.score < AUTO_LIST_MIN_SCORE) reasons.push(`Confidence ${i.confidence.score} (needs ${AUTO_LIST_MIN_SCORE})`);
   for (const b of i.blockers) reasons.push(b);
   if (!i.priceOk) reasons.push("Price or floor needs fixing");
-  const priceBacked = (i.priceSource === "own" && (i.ownCount ?? 0) >= 2) || (i.priceSource === "comps" && (i.comparableActiveCount ?? 0) >= MIN_COMPS_FOR_AUTO);
-  if (!priceBacked) reasons.push("Price isn't backed by your sales or 3+ eBay listings");
+  const priceBacked = (i.priceSource === "own" && (i.ownCount ?? 0) >= 2)
+    || (i.priceSource === "house" && (i.houseCount ?? 0) >= 3)
+    || (i.priceSource === "comps" && (i.comparableActiveCount ?? 0) >= MIN_COMPS_FOR_AUTO);
+  if (!priceBacked) reasons.push("Price isn't backed by your sales, 3+ of your similar listings, or 3+ eBay listings");
   if (i.priceWarning) reasons.push("Price flagged");
   if (i.duplicate) reasons.push("Looks like something you already have");
   if (i.requireSku && !i.hasSku) reasons.push("No SKU");

@@ -55,6 +55,14 @@ export function draftBodyError(body: Body): string | null {
   return null;
 }
 
+/** The suggested price before edits: body.aiPrice, else the first saved price. */
+export function aiPriceOf(body: Body): number | null {
+  const ok = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 100_000;
+  if (ok(body.aiPrice)) return Math.round(body.aiPrice * 100) / 100;
+  if (ok(body.suggestedPrice)) return Math.round(body.suggestedPrice * 100) / 100;
+  return null;
+}
+
 /** The drafts row to insert for a create body. */
 export function draftRowFromBody(userId: string, body: Body) {
   const specifics = body.itemSpecifics !== undefined ? sanitizeStoredSpecifics(body.itemSpecifics) : undefined;
@@ -104,6 +112,9 @@ export function draftRowFromBody(userId: string, body: Body) {
         ...(typeof body.authenticityChecked === "boolean" && { authenticity_checked: body.authenticityChecked }),
         // Plan item 25: the first saved title (the AI's), to learn the seller's title edits.
         ...(typeof body.title === "string" && body.title.trim() && { ai_title: body.title.trim().slice(0, 200) }),
+        // Dec 13, 2026: the price Listflow suggested (before any edit) and its source.
+        ...(aiPriceOf(body) !== null && { ai_price: aiPriceOf(body) }),
+        ...(typeof body.aiPriceSource === "string" && /^(own|house|kind|comps|estimate)$/.test(body.aiPriceSource) && { ai_price_source: body.aiPriceSource }),
       };
   return row;
 }
@@ -113,7 +124,7 @@ export function draftRowFromBody(userId: string, body: Body) {
  * a write fails because one is missing, returns the values without it so
  * the rest still saves; null when the error is something else.
  */
-export const OPTIONAL_DRAFT_COLUMNS = ["item_specifics", "best_offer_floor", "package_override", "photo_hash", "photo_originals", "authenticity_checked", "ai_title"] as const;
+export const OPTIONAL_DRAFT_COLUMNS = ["item_specifics", "best_offer_floor", "package_override", "photo_hash", "photo_originals", "authenticity_checked", "ai_title", "ai_price", "ai_price_source"] as const;
 export function withoutMissingColumn<T extends Record<string, unknown>>(values: T, error: { code?: string; message?: string } | null | undefined): T | null {
   for (const col of OPTIONAL_DRAFT_COLUMNS) {
     if (col in values && isMissingColumnError(error, col)) {

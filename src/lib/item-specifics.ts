@@ -1,3 +1,4 @@
+import { syncSizeInText } from "@/lib/listing-consistency";
 import { coveredTopics, dropRepeats, tightenSummary } from "@/lib/description-tighten";
 import { lotIncludedLines, parseLotItems } from "@/lib/lots";
 // Listing quality (Nov 2026): eBay item specifics, measurements, condition,
@@ -811,7 +812,8 @@ export function listingDescriptionHtml(
   ];
   return buildDescriptionHtml({
     title: draft.title ?? "",
-    summary: plainSummary(draft.description),
+    // The summary may still name the AI's first size after the size was changed (Dec 13, 2026).
+    summary: (() => { const sm = plainSummary(draft.description); return syncSizeInText(sm, first("Size")) ?? sm; })(),
     details,
     measurements,
     conditionLabel: draft.condition,

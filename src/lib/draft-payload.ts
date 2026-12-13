@@ -30,6 +30,8 @@ export function buildDraftPayload(result: AiResult, pricing: PriceSuggestion | n
     condition: result.condition,
     flaws: result.flaws,
     suggestedPrice: suggestion.suggestedPrice,
+    ...(suggestion.suggestedPrice > 0 ? { aiPrice: suggestion.suggestedPrice } : {}),
+    ...((suggestion as { priceSource?: string }).priceSource ? { aiPriceSource: (suggestion as { priceSource?: string }).priceSource } : {}),
     // Best Offer floor defaults to the AI's floor (offers below it are
     // auto-declined); the seller can change or clear it before listing.
     bestOfferFloor: defaultFloorFor(suggestion.suggestedPrice, suggestion.floorPrice),

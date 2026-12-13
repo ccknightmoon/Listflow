@@ -1675,6 +1675,31 @@ export default function BatchUploadPage() {
     await Promise.all(Array.from({ length: Math.min(RETRY_CONCURRENCY, failedIndices.length) }, () => worker()));
   }
 
+  // Out of AI credit (Dec 13, 2026): while this page is open, try one item
+  // every 3 minutes; once it works (credit added), retry the rest. Free: a
+  // call with no credit fails at once without using any.
+  const creditProbe = useRef(false);
+  const handleRetryRef = useRef<(index: number) => Promise<void>>(async () => {});
+  useEffect(() => {
+    if (!results.some((r) => r?.error === OUT_OF_CREDIT_MESSAGE)) return;
+    const t = window.setInterval(async () => {
+      if (creditProbe.current || document.visibilityState !== "visible") return;
+      const waiting = resultsRef.current.map((r, i) => (r?.error === OUT_OF_CREDIT_MESSAGE ? i : -1)).filter((i) => i >= 0);
+      if (!waiting.length) return;
+      creditProbe.current = true;
+      try {
+        await handleRetryRef.current(waiting[0]);
+        if (resultsRef.current[waiting[0]]?.error === OUT_OF_CREDIT_MESSAGE) return;
+        let cursor = 1;
+        const worker = async () => { while (cursor < waiting.length) await handleRetryRef.current(waiting[cursor++]); };
+        await Promise.all(Array.from({ length: Math.min(RETRY_CONCURRENCY, waiting.length - 1) }, () => worker()));
+      } finally {
+        creditProbe.current = false;
+      }
+    }, 3 * 60_000);
+    return () => window.clearInterval(t);
+  }, [results]);
+
   async function handleRetryFailedListings() {
     const failedIndices = results
       .map((r, i) => ({ r, i }))
@@ -3222,6 +3247,7 @@ export default function BatchUploadPage() {
     return run;
   }
   saveDraftRef.current = handleSaveDraft;
+  handleRetryRef.current = handleRetry;
   runEditSyncRef.current = runEditSync;
 
   // ---- No work lost (Dec 2026): review edits go to the draft as you type ----
@@ -3370,6 +3396,9 @@ export default function BatchUploadPage() {
         customSku: customSkus[index] || undefined,
         ...(priceOk ? { suggestedPrice: priceCheck.price } : {}),
         ...(priceCheck.ok ? { bestOfferFloor: priceCheck.floor } : {}),
+        // The suggestion before any edit (measures how often prices get changed).
+        ...(suggestion.suggestedPrice > 0 ? { aiPrice: suggestion.suggestedPrice } : {}),
+        ...((suggestion as AutopilotPrice).priceSource ? { aiPriceSource: (suggestion as AutopilotPrice).priceSource } : {}),
         costBasis: costs[index] ? Number(costs[index]) : null,
         authenticityChecked: !!result.authenticityChecked,
         avgSold: hasRealPricing ? suggestion.avgSold : null,
@@ -3876,7 +3905,7 @@ export default function BatchUploadPage() {
       readiness,
       confidence,
       gate: autoListGate({
-        confidence, blockers: readiness.blockers, priceOk: pc.ok, priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount,
+        confidence, blockers: readiness.blockers, priceOk: pc.ok, priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount, houseCount: ap.houseCount,
         comparableActiveCount: ap.comparableActiveCount, priceWarning: ap.priceWarning, duplicate: (dupMatches[i]?.length ?? 0) > 0 && !dupDismissed[i],
         ebayCheck: checkStatus[i]?.state, hasSku: !!customSkus[i], requireSku: skuCardsOn,
         listedOrListing: listStatus[i] === "listed" || listStatus[i] === "listing" || listStatus[i] === "saving", undone: autoUndone.current.has(i),

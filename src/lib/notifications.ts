@@ -26,7 +26,7 @@ export const ALERT_LABELS: Record<AlertType, { title: string; help: string }> = 
   weekly: { title: "Weekly summary", help: "Your week in one look (Mondays)." },
   didIt: { title: "What Listflow did", help: "Things automations did on their own." },
   vacation: { title: "Vacation ended", help: "Time away is over." },
-  storage: { title: "Space running low", help: "Photo storage or downloads close to the free limit. At most once a day." },
+  storage: { title: "Space or AI credit running out", help: "Photo storage or downloads close to the free limit, or the AI account out of credit. At most once a day each." },
 };
 
 export const PRESETS: Record<Exclude<Preset, "custom">, Record<AlertType, Delivery>> = {

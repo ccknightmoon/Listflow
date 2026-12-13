@@ -17,7 +17,7 @@ export function useShippingPresets(): ShippingPresetSettings {
   const [s, setS] = useState<ShippingPresetSettings>(cache ?? PRESETS_DEFAULT);
   useEffect(() => {
     if (cache) return;
-    apiFetch<Resp>("/api/settings/shipping-presets").then((r) => { cache = r.settings ?? PRESETS_DEFAULT; setS(cache); }, () => {});
+    apiFetch<Resp>("/api/settings/shipping-presets?learned=1").then((r) => { cache = r.settings ?? PRESETS_DEFAULT; setS(cache); }, () => {});
   }, []);
   return s;
 }
@@ -116,7 +116,7 @@ export function ShippingPresetsView({ initial, available, onSave }: { initial: S
 export default function ShippingPresetsCard() {
   const [state, setState] = useState<Resp | null>(null);
   useEffect(() => {
-    apiFetch<Resp>("/api/settings/shipping-presets").then(setState, () => setState({ available: false, settings: PRESETS_DEFAULT }));
+    apiFetch<Resp>("/api/settings/shipping-presets?learned=1").then(setState, () => setState({ available: false, settings: PRESETS_DEFAULT }));
   }, []);
   if (!state) return <p className="text-xs">Loading…</p>;
   return (

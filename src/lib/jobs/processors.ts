@@ -1,7 +1,7 @@
 // What each background job actually does. Server only. Every external
 // dependency is injectable so the whole pipeline can be tested end to end
 // with mocked AI / eBay / database.
-import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
+import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE, OUT_OF_CREDIT_WAITING } from "@/lib/ai-credit";
 import { isPrivatePhotoRef } from "@/lib/private-photos";
 import { externalPhotoUrls, OPENAI_URL_TTL_S, resolveImagesForOpenAI } from "@/lib/private-photos-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -16,7 +16,7 @@ import type { HistoryLookup } from "@/lib/seller-history";
 import { checkAndConsumeAiUsage, type UsageCheckResult } from "@/lib/ai-usage";
 import { buildDraftPayload } from "@/lib/draft-payload";
 import { logStepTiming, type TimingStep } from "@/lib/step-timing";
-import { presetsFromRow, PRESETS_DEFAULT, type ShippingPresetSettings } from "@/lib/shipping-presets";
+import { PRESETS_DEFAULT, type ShippingPresetSettings } from "@/lib/shipping-presets";
 import { draftRowFromBody, withoutMissingColumn } from "@/lib/draft-row";
 import { ebayConnectionForUser } from "@/lib/ebay-connection";
 import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-context";
@@ -31,12 +31,15 @@ import { applyCardChunk, initialCardScan, nextCardChunk, planCardItems, type Car
 import { applyChunk, initialGroupingState, isGroupingDone, nextChunk, type GroupingState } from "./grouping-state";
 import type { Job, JobKind, JobStore, NewJob, Outcome } from "./types";
 import { parseSpeedSettings, defaultCostFor, floorPercentFor, templateFor, applyTemplateSpecifics, AUTO_LIST_DELAY_MS, type SpeedSettings } from "@/lib/speed-settings";
-import { decidePrice, floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
+import { decidePrice, floorFromPercent, type AutopilotPrice, type HouseInput } from "@/lib/price-autopilot";
 import { autoListGate } from "@/lib/auto-list";
 import { getListingReadiness } from "@/lib/listing-readiness";
 import { checkPriceAndFloor, withPriceCheck } from "@/lib/offer-floor";
 import type { OwnSummary } from "@/lib/own-sales-pricing";
 import { ownSalesSummary } from "@/lib/own-sales-pricing";
+import { houseInput } from "@/lib/house-prices-server";
+import { presetsWithLearning } from "@/lib/shipping-presets-server";
+import { notify } from "@/lib/notify-server";
 import { cachedOwnSales } from "@/lib/own-sales-cache";
 import { findDuplicates, type DupRow } from "@/lib/duplicates";
 import { selectAllRows } from "@/lib/db-pages";
@@ -85,6 +88,10 @@ export interface ProcessorDeps {
   speedSettings?(userId: string): Promise<SpeedSettings>;
   /** Speed plan: the seller's own sold prices for this item (price autopilot). Optional. */
   ownSummary?(userId: string, q: { title: string; brand: string; itemType: string; size: string }): Promise<OwnSummary | null>;
+  /** One "AI out of credit" alert to the seller (deduped per day). Optional. */
+  creditAlert?(userId: string): Promise<unknown>;
+  /** The seller's own listing prices (house pricing). Optional; absent = skipped. */
+  houseSummary?(userId: string, q: { title: string; brand: string; itemType: string; size: string; condition?: string }): Promise<HouseInput | null>;
   /** Speed plan: anything in Listflow that looks like this item (duplicate catcher). Optional = none. */
   duplicates?(userId: string, q: { title: string | null; brand: string | null; size: string | null }, excludeId: string): Promise<number>;
   /** Speed plan: the draft as it is now (auto-list re-checks before publishing). Optional. */
@@ -112,6 +119,21 @@ const isRate = (e: unknown) => !looksOutOfCredit(errMsg(e)) && (!!(e as { isRate
 export function photoUrlsOf(input: Record<string, unknown>): string[] {
   const raw = Array.isArray(input.photoUrls) ? input.photoUrls : [];
   return raw.filter((u): u is string => typeof u === "string" && (isOwnPhotoUrl(u) || isPrivatePhotoRef(u)));
+}
+
+// ---------- out of AI credit (Dec 13, 2026) ----------
+// Dec 11: OpenAI credit ran out mid-batch and 9 items went straight to
+// "failed". Now the job waits and tries again every 15 minutes for up to 2
+// days (no attempt used), and the seller gets one alert. Adding credit is
+// the only fix; the batch then finishes by itself.
+export const CREDIT_WAIT_MS = 15 * 60_000;
+export const CREDIT_WAIT_MAX_MS = 48 * 3_600_000;
+export function outOfCreditOutcome(job: Job, deps: Pick<ProcessorDeps, "creditAlert">, now = Date.now()): Outcome {
+  void deps.creditAlert?.(job.user_id).catch(() => {});
+  const age = now - Date.parse(job.created_at);
+  return Number.isFinite(age) && age < CREDIT_WAIT_MAX_MS
+    ? { type: "later", ms: CREDIT_WAIT_MS, error: OUT_OF_CREDIT_WAITING }
+    : { type: "dead", error: OUT_OF_CREDIT_MESSAGE };
 }
 
 // ---------- analyze: photos -> AI (Pass A/B, category, specifics, title) -> price -> draft ----------
@@ -154,7 +176,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       await deps.logTiming?.(userId, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, route: "queue" }).catch(() => {});
     } catch (e) {
       // Out of AI credit: stop now with a plain message; Retry after adding credit.
-      if ((e as { outOfCredit?: boolean })?.outOfCredit || looksOutOfCredit(errMsg(e))) return { type: "dead", error: OUT_OF_CREDIT_MESSAGE };
+      if ((e as { outOfCredit?: boolean })?.outOfCredit || looksOutOfCredit(errMsg(e))) return outOfCreditOutcome(job, deps);
       return { type: "retry", error: errMsg(e), rateLimited: isRate(e) };
     }
     // Checkpoint: a retry after this point never pays for the AI again.
@@ -182,7 +204,10 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
         size: analysis.size,
         shippingMode: "calculated",
       }).catch(() => null);
-      r.pricing = deps.ownSummary ? decidePrice(comps, own) : comps;
+      const house = deps.houseSummary
+        ? await deps.houseSummary(userId, { title: analysis.suggestedTitle ?? "", brand: analysis.brand ?? "", itemType: analysis.itemType ?? "", size: analysis.size ?? "", condition: analysis.condition ?? "" }).catch(() => null)
+        : null;
+      r.pricing = deps.ownSummary ? decidePrice(comps, own, house) : comps;
     } catch {
       r.pricing = null; // falls back to the built-in estimate, same as the browser
     }
@@ -307,7 +332,7 @@ export async function processGroup(job: Job, ctx: ProcessorContext, deps: Proces
     } catch (e) {
       // Keep what's done; the retry resumes from this chunk.
       await ctx.checkpoint({ ...carry, grouping: state });
-      if ((e as { outOfCredit?: boolean })?.outOfCredit || looksOutOfCredit(errMsg(e))) return { type: "dead", error: OUT_OF_CREDIT_MESSAGE };
+      if ((e as { outOfCredit?: boolean })?.outOfCredit || looksOutOfCredit(errMsg(e))) return outOfCreditOutcome(job, deps);
       return { type: "retry", error: errMsg(e), rateLimited: isRate(e) };
     }
     state = applyChunk(state, chunk, answer, urls.length);
@@ -345,7 +370,7 @@ async function processCardGroup(job: Job, ctx: ProcessorContext, deps: Processor
     } catch (e) {
       if ((e as { outOfCredit?: boolean })?.outOfCredit || looksOutOfCredit(errMsg(e))) {
         await ctx.checkpoint({ cardScan: scan });
-        return { type: "dead", error: OUT_OF_CREDIT_MESSAGE };
+        return outOfCreditOutcome(job, deps);
       }
       // AI rate limit: wait and pick up from this chunk.
       if (isRate(e)) {
@@ -517,6 +542,12 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
       if (!connection) return null;
       return ownSalesSummary(q, await cachedOwnSales(db, userId, connection));
     },
+    houseSummary: (userId, q) => houseInput(db, userId, q),
+    creditAlert: (userId) => notify(db, userId, "storage", {
+      title: "AI credit ran out",
+      body: "OpenAI is out of credit, so new items are waiting. Add credit in OpenAI billing: they'll finish by themselves within 15 minutes.",
+      url: "/batch-upload",
+    }, { dedup: `ai-credit:${new Date().toISOString().slice(0, 10)}` }),
     duplicates: async (userId, q, excludeId) => {
       const { data, error } = await selectAllRows<DupRow>(() => db.from("drafts").select("id, title, brand, size, photo_hash, ebay_listing_id, sold_at, custom_sku, thumbnail_url").eq("user_id", userId), { maxRows: 20_000 });
       if (error) return 1; // can't check = treat as "maybe" (never auto-list blind)
@@ -526,10 +557,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
       const { data } = await db.from("drafts").select("updated_at, ebay_listing_id").eq("user_id", userId).eq("id", draftId).maybeSingle();
       return data ? { updatedAt: (data.updated_at as string) ?? null, listed: !!data.ebay_listing_id } : null;
     },
-    shippingPresets: async (userId) => {
-      const { data, error } = await db.from("app_settings").select("shipping_presets").eq("user_id", userId).maybeSingle();
-      return error ? PRESETS_DEFAULT : presetsFromRow((data as { shipping_presets?: unknown } | null)?.shipping_presets);
-    },
+    shippingPresets: async (userId) => (await presetsWithLearning(db, userId)).settings,
   };
 }
 
@@ -563,7 +591,7 @@ export async function scheduleAutoList(
   const dups = deps.duplicates ? await deps.duplicates(job.user_id, { title: analysis.suggestedTitle ?? null, brand: analysis.brand ?? null, size: analysis.size ?? null }, draftId).catch(() => 1) : 1;
   const gate = autoListGate({
     confidence: withPriceCheck(currentConfidence(analysis, urls.length), pc), blockers: readiness.blockers, priceOk: pc.ok,
-    priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: pricing?.priceWarning,
+    priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, houseCount: pricing?.houseCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: pricing?.priceWarning,
     duplicate: dups > 0, ebayCheck: "ok", hasSku: !!payload.customSku, requireSku: job.input.skuCards === true, listedOrListing: false, undone: false,
   });
   if (!gate.ok) return { scheduled: false, reasons: gate.reasons };
