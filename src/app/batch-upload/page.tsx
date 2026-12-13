@@ -2045,7 +2045,9 @@ export default function BatchUploadPage() {
           chunks.push({ start, images: thumbnails.slice(start, start + GROUPING_CHUNK_SIZE) });
         }
 
-        const DIVIDER_DETECT_CONCURRENCY = 3;
+        // Dec 13: all chunks at once (up to 8): with the stronger model each chunk
+        // takes ~1 min, and 3 at a time made a 74-photo batch wait 2 rounds.
+        const DIVIDER_DETECT_CONCURRENCY = 8;
         // Same photos already searched (e.g. auto-start found no cards, then
         // "Make drafts"): reuse that answer instead of asking the AI again.
         const searchKey = photos.map((p) => p.previewUrl.slice(-40)).join("|");

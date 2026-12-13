@@ -67,9 +67,17 @@ export async function uploadThumbnail(src: string | Blob, opts: { key?: string }
   // Private draft photos (off unless NEXT_PUBLIC_PRIVATE_DRAFT_PHOTOS=1 and
   // migration 033 is applied): see src/lib/private-photos.ts.
   if (privatePhotosEnabled()) {
-    const { error: pErr } = await supabase.storage
-      .from(PRIVATE_BUCKET)
-      .upload(filename, blob, { contentType: "image/jpeg", upsert: false });
+    photoUploadsActive++;
+    let pErr: { message: string } | null = null;
+    try {
+      ({ error: pErr } = await supabase.storage
+        .from(PRIVATE_BUCKET)
+        .upload(filename, blob, { contentType: "image/jpeg", upsert: false }));
+    } finally {
+      photoUploadsActive--;
+      lastPhotoUploadAt = Date.now();
+      scheduleEbayCopies();
+    }
     if (pErr && !(stable && isAlreadyExists(pErr.message))) throw new Error(pErr.message);
     // Photo storage plan: also hand the same bytes to eBay now, so a listing
     // uses eBay's copy instead of eBay downloading ours. Never awaited.
@@ -93,7 +101,27 @@ export async function uploadThumbnail(src: string | Blob, opts: { key?: string }
 // hundreds of requests at once. Stops for this page if eBay isn't connected,
 // the feature is off, or eBay says "too many calls" (then publish just uses
 // the app's own short links, as before). Failures never reach the seller.
-const EBAY_COPY_CONCURRENCY = 3;
+// Dec 13 (Sel's first batch): the copies shared the phone's upload with the
+// batch's own photos and slowed them to ~77 s a photo. Now they wait until
+// no photo has been uploading for a few seconds, and go one at a time.
+const EBAY_COPY_CONCURRENCY = 1;
+const EBAY_COPY_QUIET_MS = 4000;
+let photoUploadsActive = 0;
+let lastPhotoUploadAt = 0;
+let ebayCopyTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleEbayCopies(): void {
+  if (ebayCopyTimer || typeof setTimeout !== "function") return;
+  ebayCopyTimer = setTimeout(() => {
+    ebayCopyTimer = null;
+    pumpEbayCopies();
+  }, EBAY_COPY_QUIET_MS);
+}
+
+/** True while the batch's own photos are still going up (copies wait). */
+function photoUploadsBusy(): boolean {
+  return photoUploadsActive > 0 || Date.now() - lastPhotoUploadAt < EBAY_COPY_QUIET_MS;
+}
 const ebayCopyQueue: Array<{ path: string; blob: Blob }> = [];
 let ebayCopyActive = 0;
 let ebayCopyStopped = false;
@@ -107,6 +135,10 @@ export function sendCopyToEbay(path: string, blob: Blob): void {
 }
 
 function pumpEbayCopies(): void {
+  if (photoUploadsBusy()) {
+    if (ebayCopyQueue.length && !ebayCopyStopped) scheduleEbayCopies();
+    return;
+  }
   while (!ebayCopyStopped && ebayCopyActive < EBAY_COPY_CONCURRENCY && ebayCopyQueue.length) {
     const job = ebayCopyQueue.shift()!;
     ebayCopyActive++;
