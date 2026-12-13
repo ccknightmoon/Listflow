@@ -3369,6 +3369,9 @@ export default function BatchUploadPage() {
         customSku: customSkus[index] || undefined,
         ...(priceOk ? { suggestedPrice: priceCheck.price } : {}),
         ...(priceCheck.ok ? { bestOfferFloor: priceCheck.floor } : {}),
+        // The suggestion before any edit (measures how often prices get changed).
+        ...(suggestion.suggestedPrice > 0 ? { aiPrice: suggestion.suggestedPrice } : {}),
+        ...((suggestion as AutopilotPrice).priceSource ? { aiPriceSource: (suggestion as AutopilotPrice).priceSource } : {}),
         costBasis: costs[index] ? Number(costs[index]) : null,
         authenticityChecked: !!result.authenticityChecked,
         avgSold: hasRealPricing ? suggestion.avgSold : null,
@@ -3875,7 +3878,7 @@ export default function BatchUploadPage() {
       readiness,
       confidence,
       gate: autoListGate({
-        confidence, blockers: readiness.blockers, priceOk: pc.ok, priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount,
+        confidence, blockers: readiness.blockers, priceOk: pc.ok, priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount, houseCount: ap.houseCount,
         comparableActiveCount: ap.comparableActiveCount, priceWarning: ap.priceWarning, duplicate: (dupMatches[i]?.length ?? 0) > 0 && !dupDismissed[i],
         ebayCheck: checkStatus[i]?.state, hasSku: !!customSkus[i], requireSku: skuCardsOn,
         listedOrListing: listStatus[i] === "listed" || listStatus[i] === "listing" || listStatus[i] === "saving", undone: autoUndone.current.has(i),

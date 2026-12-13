@@ -6,6 +6,7 @@ import { requireEbayConnection } from "@/lib/ebay-connection";
 import { cachedOwnSales } from "@/lib/own-sales-cache";
 import { ownSalesSummary, type OwnSummary } from "@/lib/own-sales-pricing";
 import { decidePrice } from "@/lib/price-autopilot";
+import { houseInput } from "@/lib/house-prices-server";
 
 export const runtime = "nodejs";
 
@@ -40,9 +41,11 @@ export async function POST(req: NextRequest) {
   };
   try {
     if (!wantOwn) return NextResponse.json(await computePriceSuggestion(input));
-    const [comps, own] = await Promise.all([computePriceSuggestion(input).catch(() => null), ownLookup()]);
-    if (!comps && !own) throw new Error("No price data right now.");
-    return NextResponse.json(decidePrice(comps, own));
+    const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+    const houseLookup = () => houseInput(auth.supabase, auth.user!.id, { title: str(input.title, 200), brand: str(input.brand, 80), itemType: str(input.itemType, 80), size: str(input.size, 40), condition: str(input.condition, 40) }).catch(() => null);
+    const [comps, own, house] = await Promise.all([computePriceSuggestion(input).catch(() => null), ownLookup(), houseLookup()]);
+    if (!comps && !own && !house?.similar && !house?.kind) throw new Error("No price data right now.");
+    return NextResponse.json(decidePrice(comps, own, house));
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }

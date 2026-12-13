@@ -31,12 +31,13 @@ import { applyCardChunk, initialCardScan, nextCardChunk, planCardItems, type Car
 import { applyChunk, initialGroupingState, isGroupingDone, nextChunk, type GroupingState } from "./grouping-state";
 import type { Job, JobKind, JobStore, NewJob, Outcome } from "./types";
 import { parseSpeedSettings, defaultCostFor, floorPercentFor, templateFor, applyTemplateSpecifics, AUTO_LIST_DELAY_MS, type SpeedSettings } from "@/lib/speed-settings";
-import { decidePrice, floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
+import { decidePrice, floorFromPercent, type AutopilotPrice, type HouseInput } from "@/lib/price-autopilot";
 import { autoListGate } from "@/lib/auto-list";
 import { getListingReadiness } from "@/lib/listing-readiness";
 import { checkPriceAndFloor, withPriceCheck } from "@/lib/offer-floor";
 import type { OwnSummary } from "@/lib/own-sales-pricing";
 import { ownSalesSummary } from "@/lib/own-sales-pricing";
+import { houseInput } from "@/lib/house-prices-server";
 import { cachedOwnSales } from "@/lib/own-sales-cache";
 import { findDuplicates, type DupRow } from "@/lib/duplicates";
 import { selectAllRows } from "@/lib/db-pages";
@@ -85,6 +86,8 @@ export interface ProcessorDeps {
   speedSettings?(userId: string): Promise<SpeedSettings>;
   /** Speed plan: the seller's own sold prices for this item (price autopilot). Optional. */
   ownSummary?(userId: string, q: { title: string; brand: string; itemType: string; size: string }): Promise<OwnSummary | null>;
+  /** The seller's own listing prices (house pricing). Optional; absent = skipped. */
+  houseSummary?(userId: string, q: { title: string; brand: string; itemType: string; size: string; condition?: string }): Promise<HouseInput | null>;
   /** Speed plan: anything in Listflow that looks like this item (duplicate catcher). Optional = none. */
   duplicates?(userId: string, q: { title: string | null; brand: string | null; size: string | null }, excludeId: string): Promise<number>;
   /** Speed plan: the draft as it is now (auto-list re-checks before publishing). Optional. */
@@ -182,7 +185,10 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
         size: analysis.size,
         shippingMode: "calculated",
       }).catch(() => null);
-      r.pricing = deps.ownSummary ? decidePrice(comps, own) : comps;
+      const house = deps.houseSummary
+        ? await deps.houseSummary(userId, { title: analysis.suggestedTitle ?? "", brand: analysis.brand ?? "", itemType: analysis.itemType ?? "", size: analysis.size ?? "", condition: analysis.condition ?? "" }).catch(() => null)
+        : null;
+      r.pricing = deps.ownSummary ? decidePrice(comps, own, house) : comps;
     } catch {
       r.pricing = null; // falls back to the built-in estimate, same as the browser
     }
@@ -517,6 +523,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
       if (!connection) return null;
       return ownSalesSummary(q, await cachedOwnSales(db, userId, connection));
     },
+    houseSummary: (userId, q) => houseInput(db, userId, q),
     duplicates: async (userId, q, excludeId) => {
       const { data, error } = await selectAllRows<DupRow>(() => db.from("drafts").select("id, title, brand, size, photo_hash, ebay_listing_id, sold_at, custom_sku, thumbnail_url").eq("user_id", userId), { maxRows: 20_000 });
       if (error) return 1; // can't check = treat as "maybe" (never auto-list blind)
@@ -563,7 +570,7 @@ export async function scheduleAutoList(
   const dups = deps.duplicates ? await deps.duplicates(job.user_id, { title: analysis.suggestedTitle ?? null, brand: analysis.brand ?? null, size: analysis.size ?? null }, draftId).catch(() => 1) : 1;
   const gate = autoListGate({
     confidence: withPriceCheck(currentConfidence(analysis, urls.length), pc), blockers: readiness.blockers, priceOk: pc.ok,
-    priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: pricing?.priceWarning,
+    priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, houseCount: pricing?.houseCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: pricing?.priceWarning,
     duplicate: dups > 0, ebayCheck: "ok", hasSku: !!payload.customSku, requireSku: job.input.skuCards === true, listedOrListing: false, undone: false,
   });
   if (!gate.ok) return { scheduled: false, reasons: gate.reasons };
