@@ -27,6 +27,14 @@ describe("photo cleanup rules", () => {
     expect(publishedDue(ds, SB, 3, NOW).map((d) => d.id)).toEqual(["old-listed"]);
   });
 
+  it("0 days = about an hour after listing, never sooner", () => {
+    const ds = [
+      draft("two-hours", { ebay_listing_id: "1", ebay_listed_at: new Date(NOW - 2 * 3600_000).toISOString(), photo_urls: [ours("a.jpg")] }),
+      draft("ten-minutes", { ebay_listing_id: "2", ebay_listed_at: new Date(NOW - 10 * 60_000).toISOString(), photo_urls: [ours("b.jpg")] }),
+    ];
+    expect(publishedDue(ds, SB, 0, NOW).map((d) => d.id)).toEqual(["two-hours"]);
+  });
+
   it("never deletes a photo another draft still uses", () => {
     const target = draft("t", { photo_urls: [ours("a.jpg"), ours("shared.jpg")], thumbnail_url: ours("a.jpg") });
     const other = draft("o", { photo_urls: [ours("shared.jpg")] });
@@ -80,6 +88,18 @@ function fakeDb(state: { settings: Record<string, unknown> | null; settingsError
 }
 
 describe("runPhotoCleanup", () => {
+  it("has no daily cap: stops only at the time budget and leaves the rest for next run", async () => {
+    const many = Array.from({ length: 40 }, (_, i) => draft(`m${i}`, { ebay_listing_id: String(1000 + i), ebay_listed_at: new Date(NOW - 2 * DAY - i * 60_000).toISOString(), photo_urls: [ours(`m${i}.jpg`)] }));
+    const f = fakeDb({ settings: { photo_cleanup_enabled: true, photo_cleanup_days: 0 }, drafts: many });
+    const all = await runPhotoCleanup({ db: f.db, supabaseUrl: SB, ebayPictures: async () => ["https://i.ebayimg.com/1.jpg"], now: () => NOW }, U);
+    expect(all.draftsCleaned).toBe(40);
+    let t = NOW;
+    const g = fakeDb({ settings: { photo_cleanup_enabled: true, photo_cleanup_days: 0 }, drafts: many.map((d) => ({ ...d, photo_urls: [ours(`${d.id}.jpg`)] })) });
+    const part = await runPhotoCleanup({ db: g.db, supabaseUrl: SB, ebayPictures: async () => { t += 1000; return ["https://i.ebayimg.com/1.jpg"]; }, now: () => t }, U, { budgetMs: 10_500 });
+    expect(part.draftsCleaned).toBe(11);
+    expect(part.leftForNextRun).toBe(29);
+  });
+
   const listed = () => [
     draft("d1", { ebay_listing_id: "111", ebay_listed_at: new Date(NOW - 5 * DAY).toISOString(), photo_urls: [ours("a.jpg"), ours("b.jpg")], thumbnail_url: ours("a.jpg") }),
     draft("d2", { photo_urls: [ours("c.jpg")] }), // unpublished
@@ -109,9 +129,11 @@ describe("runPhotoCleanup", () => {
     expect(f.removed).toEqual([]);
   });
 
-  it("runs at most once a day and respects the off switch", async () => {
-    const f = fakeDb({ settings: { photo_cleanup_enabled: true, photo_cleanup_days: 3, photo_cleanup_last_run: new Date(NOW - 3600_000).toISOString() }, drafts: listed() });
-    expect((await runPhotoCleanup({ db: f.db, supabaseUrl: SB, ebayPictures: async () => ["x"], now: () => NOW }, U)).skippedReason).toBe("already ran today");
+  it("runs at most every 50 minutes and respects the off switch", async () => {
+    const f = fakeDb({ settings: { photo_cleanup_enabled: true, photo_cleanup_days: 3, photo_cleanup_last_run: new Date(NOW - 30 * 60_000).toISOString() }, drafts: listed() });
+    expect((await runPhotoCleanup({ db: f.db, supabaseUrl: SB, ebayPictures: async () => ["x"], now: () => NOW }, U)).skippedReason).toBe("ran recently");
+    const h = fakeDb({ settings: { photo_cleanup_enabled: true, photo_cleanup_days: 3, photo_cleanup_last_run: new Date(NOW - 3600_000).toISOString() }, drafts: listed() });
+    expect((await runPhotoCleanup({ db: h.db, supabaseUrl: SB, ebayPictures: async () => ["https://i.ebayimg.com/1.jpg"], now: () => NOW }, U)).draftsCleaned).toBe(1);
     const g = fakeDb({ settings: { photo_cleanup_enabled: false, photo_cleanup_orphans: false }, drafts: listed() });
     expect((await runPhotoCleanup({ db: g.db, supabaseUrl: SB, ebayPictures: async () => ["x"], now: () => NOW }, U)).skippedReason).toBe("turned off");
   });

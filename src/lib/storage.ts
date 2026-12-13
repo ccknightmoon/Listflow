@@ -71,6 +71,9 @@ export async function uploadThumbnail(src: string | Blob, opts: { key?: string }
       .from(PRIVATE_BUCKET)
       .upload(filename, blob, { contentType: "image/jpeg", upsert: false });
     if (pErr && !(stable && isAlreadyExists(pErr.message))) throw new Error(pErr.message);
+    // Photo storage plan: also hand the same bytes to eBay now, so a listing
+    // uses eBay's copy instead of eBay downloading ours. Never awaited.
+    sendCopyToEbay(filename, blob);
     return privatePhotoRef(filename);
   }
 
@@ -82,4 +85,46 @@ export async function uploadThumbnail(src: string | Blob, opts: { key?: string }
 
   const { data } = supabase.storage.from("photos").getPublicUrl(filename);
   return data.publicUrl;
+}
+
+// ---------------------------------------------------------------------------
+// Photos straight to eBay (Dec 13, 2026; src/lib/ebay-photo-upload.ts).
+// A small background queue: 3 at a time, so a 500-photo batch doesn't open
+// hundreds of requests at once. Stops for this page if eBay isn't connected,
+// the feature is off, or eBay says "too many calls" (then publish just uses
+// the app's own short links, as before). Failures never reach the seller.
+const EBAY_COPY_CONCURRENCY = 3;
+const ebayCopyQueue: Array<{ path: string; blob: Blob }> = [];
+let ebayCopyActive = 0;
+let ebayCopyStopped = false;
+const ebayCopySent = new Set<string>();
+
+export function sendCopyToEbay(path: string, blob: Blob): void {
+  if (ebayCopyStopped || ebayCopySent.has(path) || typeof fetch !== "function") return;
+  ebayCopySent.add(path);
+  ebayCopyQueue.push({ path, blob });
+  pumpEbayCopies();
+}
+
+function pumpEbayCopies(): void {
+  while (!ebayCopyStopped && ebayCopyActive < EBAY_COPY_CONCURRENCY && ebayCopyQueue.length) {
+    const job = ebayCopyQueue.shift()!;
+    ebayCopyActive++;
+    void fetch(`/api/ebay/photo-copy?path=${encodeURIComponent(job.path)}`, {
+      method: "POST",
+      headers: { "Content-Type": job.blob.type || "image/jpeg" },
+      body: job.blob,
+    })
+      .then(async (res) => {
+        if (res.status === 429) { ebayCopyStopped = true; return; }
+        const data = (await res.json().catch(() => null)) as { skipped?: string } | null;
+        if (data?.skipped) ebayCopyStopped = true; // "off" / "not connected"
+      })
+      .catch(() => { ebayCopySent.delete(job.path); })
+      .finally(() => {
+        ebayCopyActive--;
+        if (ebayCopyStopped) ebayCopyQueue.length = 0;
+        pumpEbayCopies();
+      });
+  }
 }

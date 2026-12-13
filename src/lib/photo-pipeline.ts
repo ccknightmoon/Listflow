@@ -14,8 +14,13 @@
 
 /** eBay recommends 1600 px on the long side for zoom. */
 export const LISTING_MAX_DIM = 1600;
-/** Good visual quality at ~250-400 KB for a 1600 px clothing photo. */
-export const LISTING_JPEG_QUALITY = 0.82;
+/**
+ * JPEG quality for listing photos. 0.82 until Dec 13, 2026; Sel's December
+ * batches averaged ~1.2 MB a photo at 0.82. 0.75 saves roughly a quarter of
+ * the bytes (storage + downloads) at the same 1600 px size: eBay re-saves
+ * every picture anyway, and zoom is set by the pixel size, not this.
+ */
+export const LISTING_JPEG_QUALITY = 0.75;
 /** Photo decodes in flight at once (a 12 MP decode is ~48 MB on iPhone). */
 export const DECODE_CONCURRENCY = 2;
 

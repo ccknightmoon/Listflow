@@ -8,6 +8,8 @@ import { featureBlocked } from "@/lib/billing/entitlements";
 import { maybeSendShipAlert } from "@/lib/ship-alert-server";
 import { maybeBuyerAlerts } from "@/lib/buyer-alerts-server";
 import { maybeAutoFeedback } from "@/lib/feedback-server";
+import { runPhotoCleanupForUser } from "@/lib/photo-cleanup-server";
+import { maybeWarnUsage } from "@/lib/storage-usage-server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -21,12 +23,16 @@ export const maxDuration = 60;
 // workflow in .github/workflows/ebay-sync.yml can add a 10-minute schedule
 // (off until the repo variable EBAY_SYNC_ENABLED=true is set).
 const CONCURRENCY = 4;
+/** Photo cleanup gets whatever is left of the 60 s limit, minus a margin. */
+const FUNCTION_BUDGET_MS = 54_000;
+const MIN_CLEANUP_MS = 5_000;
 
 export async function GET(req: NextRequest) {
   const expected = process.env.CRON_SECRET;
   if (!expected || req.headers.get("authorization") !== `Bearer ${expected}`) {
     return NextResponse.json({ error: "Not authorized" }, { status: 401 });
   }
+  const startedAt = Date.now();
   const db = getServiceClient();
   const { data: rows, error } = await db.from("ebay_connections").select("user_id");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -58,5 +64,23 @@ export async function GET(req: NextRequest) {
     }
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, users.length) }, () => worker()));
-  return NextResponse.json({ sellers: users.length, results });
+  // Photo storage plan (Dec 13, 2026): every hour, delete the app's copies
+  // of photos for items listed 1+ hour ago (after switching each draft to
+  // eBay's own copies). Runs at most every 50 min per seller; whatever
+  // doesn't fit in the time left is picked up next hour.
+  const cleanup: Array<{ userId: string; cleaned?: number; left?: number; skipped?: string; error?: string }> = [];
+  for (const userId of users) {
+    const left = FUNCTION_BUDGET_MS - (Date.now() - startedAt);
+    if (left < MIN_CLEANUP_MS) break;
+    try {
+      const r = await runPhotoCleanupForUser(userId, { budgetMs: left - 3_000 });
+      cleanup.push({ userId, cleaned: r.draftsCleaned, left: r.leftForNextRun, skipped: r.skippedReason });
+      if (r.skippedReason !== "ran recently") console.log(JSON.stringify({ event: "photo_cleanup", cron: true, userId, ...r }));
+    } catch (e) {
+      cleanup.push({ userId, error: (e as Error).message });
+    }
+  }
+  // Storage / download warning for admins (at most once a day per level).
+  const usage = await maybeWarnUsage(db).catch(() => null);
+  return NextResponse.json({ sellers: users.length, results, cleanup, usage: usage ? { storage: usage.storage.level, downloads: usage.downloads.level } : null });
 }

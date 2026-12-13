@@ -18,7 +18,16 @@ import { parsePrivatePhotoRef, PRIVATE_BUCKET } from "@/lib/private-photos";
 import { selectAllRows } from "@/lib/db-pages";
 
 export const ORPHAN_MIN_AGE_DAYS = 7;
-const MAX_DRAFTS_PER_RUN = 25;
+/** Upper bound per run; the time budget below usually stops it first. */
+const MAX_DRAFTS_PER_RUN = 300;
+/** Stop starting new drafts this long after the run began (60 s function limit). */
+export const CLEANUP_BUDGET_MS = 35_000;
+/** Minimum wait after listing, even when the setting is 0 days. */
+export const MIN_WAIT_AFTER_LISTING_MS = 3600_000;
+/** Runs at most this often per seller (hourly cron + app opens). */
+export const CLEANUP_MIN_INTERVAL_MS = 50 * 60_000;
+/** Default for new sellers: 0 = about an hour after listing (Dec 13, 2026). */
+export const DEFAULT_CLEANUP_DAYS = 0;
 const BUCKET = "photos";
 
 export interface CleanupSettings {
@@ -80,7 +89,8 @@ export function draftUrls(d: Pick<CleanupDraft, "photo_urls" | "thumbnail_url">)
 
 /** Published drafts old enough whose photos are still in our storage. */
 export function publishedDue(drafts: CleanupDraft[], supabaseUrl: string, days: number, now: number): CleanupDraft[] {
-  const cutoff = now - days * 86400_000;
+  // days 0 = as soon as eBay has its copies, with an hour's margin.
+  const cutoff = now - Math.max(days * 86400_000, MIN_WAIT_AFTER_LISTING_MS);
   return drafts.filter(
     (d) =>
       !!d.ebay_listing_id &&
@@ -118,6 +128,8 @@ export interface CleanupReport {
   orphansDeleted: number;
   /** Old photos/public/ files removed (only for PHOTO_LEGACY_OWNER_ID). */
   legacyDeleted?: number;
+  /** Listed drafts not reached before the time budget ran out. */
+  leftForNextRun?: number;
   skipped: number;
   skippedReason?: string;
 }
@@ -131,23 +143,29 @@ export async function readCleanupSettings(db: SupabaseClient, userId: string): P
   if (error) return null; // migration 030 not applied -> cleanup off
   return {
     enabled: data?.photo_cleanup_enabled ?? true,
-    days: data?.photo_cleanup_days ?? 3,
+    days: data?.photo_cleanup_days ?? DEFAULT_CLEANUP_DAYS,
     orphans: data?.photo_cleanup_orphans ?? false,
     lastRun: data?.photo_cleanup_last_run ?? null,
   };
 }
 
-/** Runs at most once a day per seller (called from the app-open sweep). */
-export async function runPhotoCleanup(deps: CleanupDeps, userId: string, opts: { force?: boolean } = {}): Promise<CleanupReport> {
-  const now = (deps.now ?? Date.now)();
+/**
+ * Runs at most every 50 minutes per seller: from the hourly eBay sync cron
+ * and the app-open sweep. Stops starting new drafts after `budgetMs`; the
+ * rest are picked up next run (oldest listings first).
+ */
+export async function runPhotoCleanup(deps: CleanupDeps, userId: string, opts: { force?: boolean; budgetMs?: number } = {}): Promise<CleanupReport> {
+  const clock = deps.now ?? Date.now;
+  const now = clock();
+  const stopAt = now + (opts.budgetMs ?? CLEANUP_BUDGET_MS);
   const report: CleanupReport = { draftsCleaned: 0, photosDeleted: 0, orphansDeleted: 0, skipped: 0 };
   const settings = await readCleanupSettings(deps.db, userId);
   if (!settings) return { ...report, skippedReason: "migration 030 not applied" };
   if (!settings.enabled && !settings.orphans) return { ...report, skippedReason: "turned off" };
-  if (!opts.force && settings.lastRun && now - Date.parse(settings.lastRun) < 20 * 3600_000) {
-    return { ...report, skippedReason: "already ran today" };
+  if (!opts.force && settings.lastRun && now - Date.parse(settings.lastRun) < CLEANUP_MIN_INTERVAL_MS) {
+    return { ...report, skippedReason: "ran recently" };
   }
-  // Claim today's run first so two app opens don't both run it.
+  // Claim this run first so the cron and an app open don't both run it.
   await deps.db.from("app_settings").update({ photo_cleanup_last_run: new Date(now).toISOString() }).eq("user_id", userId);
 
   // Every draft (paged: one response stops at 1,000 rows, and a missing
@@ -160,7 +178,14 @@ export async function runPhotoCleanup(deps: CleanupDeps, userId: string, opts: {
   let drafts = (rows ?? []) as CleanupDraft[];
 
   if (settings.enabled) {
-    for (const d of publishedDue(drafts, deps.supabaseUrl, settings.days, now).slice(0, MAX_DRAFTS_PER_RUN)) {
+    const due = publishedDue(drafts, deps.supabaseUrl, settings.days, now)
+      .sort((a, b) => Date.parse(a.ebay_listed_at!) - Date.parse(b.ebay_listed_at!))
+      .slice(0, MAX_DRAFTS_PER_RUN);
+    for (const d of due) {
+      if (clock() >= stopAt) {
+        report.leftForNextRun = (report.leftForNextRun ?? 0) + 1;
+        continue;
+      }
       const pics = await deps.ebayPictures(d.ebay_listing_id!).catch(() => []);
       if (pics.length === 0) {
         report.skipped++;
@@ -182,12 +207,17 @@ export async function runPhotoCleanup(deps: CleanupDeps, userId: string, opts: {
       drafts = drafts.map((x) => (x.id === d.id ? { ...x, photo_urls: pics, thumbnail_url: pics[0] } : x));
       if (paths.length) {
         report.photosDeleted += await removeStoragePaths(deps.db, paths);
+        await forgetEbayCopies(deps.db, userId, paths);
       }
       report.draftsCleaned++;
     }
   }
 
   if (settings.orphans) report.orphansDeleted = await removeOrphans(deps, userId, drafts, now);
+  // eBay-copy rows older than eBay keeps unused pictures: never usable again.
+  try {
+    await deps.db.from("photo_ebay_copies").delete().eq("user_id", userId).lt("expires_at", new Date(now).toISOString());
+  } catch { /* table missing */ }
   if (settings.orphans && legacyOwner() === userId) {
     const l = await findLegacyOrphans(deps, now);
     let n = 0;
@@ -195,6 +225,15 @@ export async function runPhotoCleanup(deps: CleanupDeps, userId: string, opts: {
     report.legacyDeleted = n;
   }
   return report;
+}
+
+/** The photo is gone from our storage: its eBay-copy row isn't needed anymore (best effort). */
+async function forgetEbayCopies(db: SupabaseClient, userId: string, paths: string[]): Promise<void> {
+  const priv = paths.filter((p) => p.startsWith(PRIVATE_PATH_MARK)).map((p) => p.slice(PRIVATE_PATH_MARK.length));
+  if (!priv.length) return;
+  try {
+    await db.from("photo_ebay_copies").delete().eq("user_id", userId).in("path", priv);
+  } catch { /* table missing: nothing to forget */ }
 }
 
 /** Every storage path this seller's drafts, queued jobs and recycle bin still use; null = unsure (delete nothing). */

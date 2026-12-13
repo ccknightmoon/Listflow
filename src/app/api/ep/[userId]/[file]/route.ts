@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { parsePrivatePhotoRef, PRIVATE_BUCKET } from "@/lib/private-photos";
 import { photoLinkSecret, verifyPhotoLink } from "@/lib/ebay-photo-links";
 import { getServiceClient } from "@/lib/supabase-service";
+import { addPhotoTraffic } from "@/lib/ebay-photo-upload";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,10 +18,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ userId: 
   if (!ref || !secret || !verifyPhotoLink(ref.path, q.get("x"), q.get("s"), secret)) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
-  const { data, error } = await getServiceClient().storage.from(PRIVATE_BUCKET).download(ref.path);
+  const db = getServiceClient();
+  const { data, error } = await db.storage.from(PRIVATE_BUCKET).download(ref.path);
   if (error || !data) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const bytes = await data.arrayBuffer();
+  // Download warning: every byte served here came out of Supabase storage.
+  await addPhotoTraffic(db, "ebay_proxy", bytes.byteLength);
   const type = data.type && data.type.startsWith("image/") ? data.type : /\.png$/i.test(ref.path) ? "image/png" : "image/jpeg";
-  return new NextResponse(await data.arrayBuffer(), {
+  return new NextResponse(bytes, {
     status: 200,
     headers: { "Content-Type": type, "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff" },
   });

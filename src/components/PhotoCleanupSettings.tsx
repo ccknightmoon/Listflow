@@ -11,6 +11,15 @@ interface State {
   lastRun: string | null;
 }
 
+type Usage = {
+  hidden?: boolean;
+  storage?: { bytes: number; limit: number; fraction: number };
+  downloads?: { bytes: number; limit: number; fraction: number };
+  sentToEbay?: { files: number };
+};
+const mb = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`);
+const pct = (f: number) => `${Math.round(f * 100)}%`;
+
 /** Settings → Photo storage. Hidden detail until migration 030 is applied. */
 export default function PhotoCleanupSettings() {
   const [s, setS] = useState<State | null>(null);
@@ -19,6 +28,7 @@ export default function PhotoCleanupSettings() {
   const [preview, setPreview] = useState<{ orphans: { files: number; mb: number; error?: string }; legacy: { files: number; mb: number; error?: string } | null } | null>(null);
   const [checking, setChecking] = useState(false);
   const [runMsg, setRunMsg] = useState<string | null>(null);
+  const [usage, setUsage] = useState<Usage | null>(null);
 
   async function check() {
     setChecking(true);
@@ -52,9 +62,13 @@ export default function PhotoCleanupSettings() {
   }
 
   useEffect(() => {
+    fetch("/api/storage-usage").then((r) => r.json()).then((d: Usage) => setUsage(d)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     fetch("/api/settings/photo-cleanup")
       .then((r) => r.json())
-      .then((d) => setS(d.available ? d : { available: false, enabled: true, days: 3, orphans: false, lastRun: null }))
+      .then((d) => setS(d.available ? d : { available: false, enabled: true, days: 0, orphans: false, lastRun: null }))
       .catch(() => setS(null));
   }, []);
 
@@ -81,13 +95,19 @@ export default function PhotoCleanupSettings() {
   }
   return (
     <div className="flex flex-col gap-3 text-sm">
+      {usage && !usage.hidden && usage.storage && usage.downloads && (
+        <p className="text-xs" data-testid="storage-usage" style={{ color: "var(--text-secondary)" }}>
+          Storage: {mb(usage.storage.bytes)} of {mb(usage.storage.limit)} ({pct(usage.storage.fraction)}). Photo downloads this month: about {mb(usage.downloads.bytes)} of {mb(usage.downloads.limit)} ({pct(usage.downloads.fraction)}, estimated; Supabase → Usage has the exact number).
+          {usage.sentToEbay ? ` Photos sent straight to eBay this month: ${usage.sentToEbay.files}.` : ""}
+        </p>
+      )}
       <label className="flex items-start gap-3">
         <input type="checkbox" className="mt-1" checked={s.enabled} onChange={(e) => void save({ enabled: e.target.checked })} />
         <span>
           Delete our copies of photos{" "}
           <input
             type="number"
-            min={1}
+            min={0}
             max={90}
             inputMode="numeric"
             aria-label="Days after listing"
@@ -95,11 +115,11 @@ export default function PhotoCleanupSettings() {
             value={s.days}
             disabled={!s.enabled}
             onChange={(e) => setS({ ...s, days: Number(e.target.value) })}
-            onBlur={() => s.days >= 1 && s.days <= 90 && void save({ days: s.days })}
+            onBlur={() => s.days >= 0 && s.days <= 90 && void save({ days: s.days })}
           />{" "}
           days after an item is listed on eBay
           <span className="block text-xs" style={{ color: "var(--text-secondary)" }}>
-            eBay keeps its own copies; the draft switches to them first. Photos of drafts that aren&apos;t listed are never deleted.
+            0 = about an hour after listing (recommended). eBay keeps its own copies; the draft switches to them first, so editing and relisting still work. Photos of drafts that aren&apos;t listed are never deleted.
           </span>
         </span>
       </label>
@@ -131,7 +151,7 @@ export default function PhotoCleanupSettings() {
       )}
       {runMsg && <p className="text-xs" role="status">{runMsg}</p>}
       <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-        Runs once a day when you open the app.{s.lastRun ? ` Last run ${new Date(s.lastRun).toLocaleString()}.` : ""}
+        Runs every hour, and when you open the app.{s.lastRun ? ` Last run ${new Date(s.lastRun).toLocaleString()}.` : ""}
         {saving ? " Saving…" : ""}
       </p>
       {error && <p className="text-xs" style={{ color: "var(--danger)" }}>{error}</p>}

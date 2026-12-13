@@ -1,4 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
+import { ebayConnectionForUser } from "@/lib/ebay-connection";
+import { ebayContext } from "@/lib/ebay-request-context";
+import { addPhotoTraffic, directPhotosOn, saveEbayCopy, uploadPictureToEbay } from "@/lib/ebay-photo-upload";
 import { getServiceClient } from "@/lib/supabase-service";
 import { PRIVATE_BUCKET, privatePhotosEnabled } from "@/lib/private-photos";
 import { hashUploadKey, imageKind, keyFromHeader, nextDayCount, shortcutFileName, SHORTCUT_MAX_BYTES } from "@/lib/shortcut-upload";
@@ -30,5 +33,20 @@ export async function POST(req: NextRequest) {
   const { error } = await db.storage.from(bucket).upload(name, buf, { contentType: kind === "png" ? "image/png" : "image/jpeg", upsert: false });
   if (error) return NextResponse.json({ error: `Couldn't save the photo: ${error.message}` }, { status: 500 });
   await db.from("upload_keys").update({ day: today, day_count: next, last_used_at: new Date().toISOString() }).eq("user_id", userId);
+  // Photo storage plan: hand the same bytes to eBay now (after the reply),
+  // so listing uses eBay's copy instead of eBay downloading ours.
+  if (bucket === PRIVATE_BUCKET && directPhotosOn()) {
+    after(async () => {
+      try {
+        const conn = await ebayConnectionForUser(db, userId);
+        if (!conn) return;
+        const r = await ebayContext.run(conn, () => uploadPictureToEbay(Buffer.from(buf), name.split("/")[1]));
+        if (r.ok) {
+          await saveEbayCopy(db, userId, name, r.image);
+          await addPhotoTraffic(db, "ebay_upload", buf.length);
+        }
+      } catch { /* publish falls back to the app's own link */ }
+    });
+  }
   return NextResponse.json({ ok: true });
 }
