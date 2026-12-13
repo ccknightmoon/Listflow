@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
       const r = await runPhotoCleanupForUser(userId);
       // Logged every run (incl. why it skipped) so a cleanup that frees
       // nothing can be diagnosed from Vercel logs.
-      if (r.skippedReason !== "already ran today") console.log(JSON.stringify({ event: "photo_cleanup", userId, ...r }));
+      if (r.skippedReason !== "ran recently") console.log(JSON.stringify({ event: "photo_cleanup", userId, ...r }));
     } catch (err) {
       console.error("photo cleanup:", (err as Error).message);
     }

@@ -5,6 +5,11 @@
 import { getServiceClient } from "@/lib/supabase-service";
 import { parsePrivatePhotoRef, PRIVATE_BUCKET } from "@/lib/private-photos";
 import { ebayPhotoLink, photoLinkBase, photoLinkSecret } from "@/lib/ebay-photo-links";
+import { addPhotoTraffic, directPhotosOn, lookupEbayCopies } from "@/lib/ebay-photo-upload";
+
+/** Download warning estimate: OpenAI fetches each photo about twice per read (tag finder + main read). */
+export const AI_FETCHES_PER_PHOTO = 2;
+export const ESTIMATED_PHOTO_BYTES = 800_000;
 
 export const OPENAI_URL_TTL_S = 60 * 60; // an hour covers retries/backoff
 export const EBAY_URL_TTL_S = 24 * 60 * 60; // eBay fetches at publish; a day is plenty
@@ -44,6 +49,10 @@ export async function externalPhotoUrls(urls: string[], ttlS: number, onlyUserId
 /** Analysis images with private links swapped for signed URLs (this seller's own only). */
 export async function resolveImagesForOpenAI<T extends { url?: string }>(images: T[], userId: string, signer?: Signer): Promise<T[]> {
   if (!images.some((img) => parsePrivatePhotoRef(img.url))) return images;
+  const n = images.filter((img) => parsePrivatePhotoRef(img.url)).length;
+  if (!signer && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    void addPhotoTraffic(getServiceClient(), "ai", n * AI_FETCHES_PER_PHOTO * ESTIMATED_PHOTO_BYTES, n);
+  }
   const out: T[] = [];
   for (const img of images) {
     if (!parsePrivatePhotoRef(img.url)) { out.push(img); continue; }
@@ -55,22 +64,49 @@ export async function resolveImagesForOpenAI<T extends { url?: string }>(images:
   return out;
 }
 
+type CopyLookup = (userId: string, paths: string[]) => Promise<Map<string, string>>;
+
+const defaultCopyLookup: CopyLookup = async (userId, paths) => {
+  if (!directPhotosOn() || !process.env.SUPABASE_SERVICE_ROLE_KEY) return new Map();
+  try {
+    return await lookupEbayCopies(getServiceClient(), userId, paths);
+  } catch {
+    return new Map();
+  }
+};
+
 /**
- * Photo links for eBay: private photos become SHORT signed links on our own
- * site (src/lib/ebay-photo-links.ts), so any photo count up to eBay's 24
- * stays under eBay's link-length limits (error 20002). Falls back to signed
- * Supabase URLs only when the app's address or secret isn't known.
+ * Photo links for eBay. A private photo already sent to eBay Picture
+ * Services (src/lib/ebay-photo-upload.ts, photo storage plan Dec 13, 2026)
+ * uses eBay's own copy, so eBay downloads nothing from us. Any other private
+ * photo becomes a SHORT signed link on our own site (src/lib/ebay-photo-links.ts),
+ * so any photo count up to eBay's 24 stays under eBay's link-length limits
+ * (error 20002). Falls back to signed Supabase URLs only when the app's
+ * address or secret isn't known.
  */
-export async function ebayPhotoUrls(urls: string[], userId: string, opts: { env?: Record<string, string | undefined>; signer?: Signer; nowMs?: number } = {}): Promise<string[]> {
+export async function ebayPhotoUrls(urls: string[], userId: string, opts: { env?: Record<string, string | undefined>; signer?: Signer; nowMs?: number; copies?: CopyLookup } = {}): Promise<string[]> {
+  const me = userId.toLowerCase();
+  const mine = urls.map((u) => parsePrivatePhotoRef(u)).filter((r): r is { userId: string; path: string } => !!r && r.userId === me);
+  const copies = mine.length ? await (opts.copies ?? defaultCopyLookup)(userId, mine.map((r) => r.path)) : new Map<string, string>();
   const base = photoLinkBase(opts.env);
   const secret = photoLinkSecret(opts.env);
-  if (!base || !secret) return externalPhotoUrls(urls, EBAY_URL_TTL_S, userId, opts.signer);
-  const me = userId.toLowerCase();
+  if (!base || !secret) {
+    // Rare (no app address/secret): eBay copies where we have them, signed
+    // Supabase links for the rest, in the original order.
+    const out: string[] = [];
+    for (const u of urls) {
+      const r = parsePrivatePhotoRef(u);
+      const c = r && r.userId === me ? copies.get(r.path) : undefined;
+      if (c) out.push(c);
+      else out.push(...(await externalPhotoUrls([u], EBAY_URL_TTL_S, userId, opts.signer)));
+    }
+    return out;
+  }
   const out: string[] = [];
   for (const u of urls) {
     const r = parsePrivatePhotoRef(u);
     if (!r) out.push(u);
-    else if (r.userId === me) out.push(ebayPhotoLink(base, r.path, EBAY_URL_TTL_S, secret, opts.nowMs));
+    else if (r.userId === me) out.push(copies.get(r.path) ?? ebayPhotoLink(base, r.path, EBAY_URL_TTL_S, secret, opts.nowMs));
   }
   return out;
 }

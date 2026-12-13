@@ -5,7 +5,7 @@ import { ebayContext } from "@/lib/ebay-request-context";
 import { tradingRequest } from "@/lib/ebay-inventory";
 import { parsePictureUrls, runPhotoCleanup, type CleanupReport } from "@/lib/photo-cleanup";
 
-export async function runPhotoCleanupForUser(userId: string, opts: { force?: boolean } = {}): Promise<CleanupReport> {
+export async function runPhotoCleanupForUser(userId: string, opts: { force?: boolean; budgetMs?: number } = {}): Promise<CleanupReport> {
   const db = serviceDb();
   const conn = await ebayConnectionForUser(db, userId).catch(() => null);
   return runPhotoCleanup(

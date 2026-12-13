@@ -5,6 +5,7 @@ import NeedsAttention from "@/components/NeedsAttention";
 import OnboardingChecklist from "@/components/OnboardingChecklist";
 import { SyncIndicator, UnlinkedAlert } from "@/components/SyncStatus";
 import HealthAlert from "@/components/HealthAlert";
+import StorageAlert from "@/components/StorageAlert";
 import ContinueBatchCard from "@/components/ContinueBatchCard";
 import ApprovalsHomeCard from "@/components/approvals/ApprovalsHomeCard";
 import AlertsPrompt from "@/components/AlertsPrompt";
@@ -481,6 +482,7 @@ export default function DashboardPage() {
         <OnboardingChecklist />
         <UnlinkedAlert />
         <HealthAlert />
+        <StorageAlert />
         <EbayPermissionsCard compact />
         <NeedsAttention
           counts={{

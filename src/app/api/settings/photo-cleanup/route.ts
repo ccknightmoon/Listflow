@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { serviceDb } from "@/lib/jobs/supabase-store";
-import { previewCleanup } from "@/lib/photo-cleanup";
+import { DEFAULT_CLEANUP_DAYS, previewCleanup } from "@/lib/photo-cleanup";
 import { runPhotoCleanupForUser } from "@/lib/photo-cleanup-server";
 
 export const runtime = "nodejs";
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     available: true,
     enabled: data?.photo_cleanup_enabled ?? true,
-    days: data?.photo_cleanup_days ?? 3,
+    days: data?.photo_cleanup_days ?? DEFAULT_CLEANUP_DAYS,
     orphans: data?.photo_cleanup_orphans ?? false,
     lastRun: data?.photo_cleanup_last_run ?? null,
   });
@@ -41,7 +41,7 @@ export async function PATCH(req: NextRequest) {
   if (typeof body.orphans === "boolean") patch.photo_cleanup_orphans = body.orphans;
   if (body.days !== undefined) {
     const d = Math.trunc(Number(body.days));
-    if (!Number.isFinite(d) || d < 1 || d > 90) return NextResponse.json({ error: "Days must be 1–90." }, { status: 400 });
+    if (!Number.isFinite(d) || d < 0 || d > 90) return NextResponse.json({ error: "Days must be 0–90." }, { status: 400 });
     patch.photo_cleanup_days = d;
   }
   if (Object.keys(patch).length === 0) return NextResponse.json({ error: "Nothing to change." }, { status: 400 });
@@ -50,7 +50,7 @@ export async function PATCH(req: NextRequest) {
   return NextResponse.json({ ok: true });
 }
 
-// POST: run the cleanup now (same rules as the daily run; uses your settings).
+// POST: run the cleanup now (same rules as the hourly run; uses your settings).
 export async function POST() {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
