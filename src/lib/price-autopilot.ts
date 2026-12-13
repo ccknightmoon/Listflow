@@ -1,14 +1,18 @@
 // Speed plan P1-6: price autopilot v1 (pure).
 // 1. The seller's OWN sold history (real sold prices, >= 2 similar sales)
-// 2. else eBay comps (active listings; eBay's sold-price API is restricted)
-// 3. else the built-in estimate.
+// 2. else the seller's own similar listings (house prices, Dec 13 2026)
+// 3. else eBay comps when the brand matters (or the item is new with tags)
+// 4. else the seller's usual price for this kind of item
+// 5. else eBay comps, else the built-in estimate.
 // Every item gets a Best Offer floor at Sel's % (default 80) of the price,
 // never under the item's cost. Guardrail: an own-history price more than
 // 25% under today's comps is flagged (never auto-listed without a look).
 import type { PriceSuggestion } from "@/lib/pricing";
 import type { OwnSummary } from "@/lib/own-sales-pricing";
+import type { HouseSummary } from "@/lib/house-prices";
 
-export type PriceSource = "own" | "comps" | "estimate";
+/** own = own sales; house = own similar listings; kind = own listings of this kind; comps = eBay listings. */
+export type PriceSource = "own" | "house" | "kind" | "comps" | "estimate";
 
 export interface AutopilotPrice extends PriceSuggestion {
   priceSource?: PriceSource;
@@ -17,6 +21,18 @@ export interface AutopilotPrice extends PriceSuggestion {
   /** Set when the price needs a look before listing (guardrail). */
   priceWarning?: string;
   ownCount?: number;
+  /** Similar own listings behind a "house" price. */
+  houseCount?: number;
+}
+
+/** The seller's own listing prices (src/lib/house-prices.ts). */
+export interface HouseInput {
+  similar: HouseSummary | null;
+  kind: HouseSummary | null;
+  /** Brand says something about the price (not blank-shirt / no brand). */
+  brandMatters: boolean;
+  /** New with tags: own (mostly used) listings undersell it; comps first. */
+  isNew?: boolean;
 }
 
 export const MIN_OWN_SALES = 2;
@@ -46,7 +62,7 @@ export function floorFromPercent(price: number | null | undefined, pct: number, 
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
 /** Combine eBay comps with the seller's own sales into one suggestion. */
-export function decidePrice(comps: PriceSuggestion | null, own: OwnSummary | null): AutopilotPrice {
+export function decidePrice(comps: PriceSuggestion | null, own: OwnSummary | null, house?: HouseInput | null): AutopilotPrice {
   const compsOk = !!comps && !comps.noData && comps.suggestedPrice > 0;
   if (own && own.count >= MIN_OWN_SALES && own.median > 0) {
     const price = toNinetyNine(own.median);
@@ -69,6 +85,32 @@ export function decidePrice(comps: PriceSuggestion | null, own: OwnSummary | nul
       out.priceWarning = `Your past sales (${money(price)}) are more than 25% under today's eBay prices (${money(comps!.suggestedPrice)}) — check the price.`;
     }
     return out;
+  }
+  const base: PriceSuggestion = comps ?? { suggestedPrice: 0, avgSold: 0, activeRangeLow: 0, activeRangeHigh: 0, sellOdds: "Medium", comparableSoldCount: 0, comparableActiveCount: 0 };
+  const fromHouse = (h: HouseSummary, source: "house" | "kind", label: string): AutopilotPrice => {
+    const price = toNinetyNine(h.median);
+    const out: AutopilotPrice = { ...base, suggestedPrice: price, listPrice: price, floorPrice: undefined, priceSource: source, priceSourceLabel: label, ...(source === "house" ? { houseCount: h.count } : {}) };
+    delete out.noData;
+    if (compsOk && price < comps!.suggestedPrice * (1 - UNDER_COMPS_FLAG)) {
+      out.priceWarning = `Your usual price (${money(price)}) is more than 25% under today's eBay prices (${money(comps!.suggestedPrice)}) — check the price.`;
+    }
+    return out;
+  };
+  const range = (h: HouseSummary) => (h.low === h.high ? money(h.low) : `${money(Math.round(h.low))}–${money(Math.round(h.high))}`);
+  // 2. Your own similar listings (what you ask for items like this).
+  // A few similar listings with wildly different prices is a weak signal: eBay comps win then.
+  const weak = (h: HouseSummary) => h.count < 5 && h.low > 0 && h.high / h.low > 2.5;
+  if (house?.similar && house.similar.count > 0 && house.similar.median > 0 && !(house.isNew && compsOk) && !(compsOk && weak(house.similar))) {
+    return fromHouse(house.similar, "house", `From your ${house.similar.count} similar listings (${range(house.similar)})`);
+  }
+  // 3. A brand you have no listings for: eBay's prices for that brand beat a kind-wide average.
+  const kindOk = !!house?.kind && house.kind.count > 0 && house.kind.median > 0;
+  if (compsOk && (!kindOk || house!.brandMatters || house!.isNew)) {
+    return { ...comps!, priceSource: "comps", priceSourceLabel: `From ${comps!.comparableActiveCount} eBay listing${comps!.comparableActiveCount === 1 ? "" : "s"}` };
+  }
+  // 4. Your usual price for this kind of item.
+  if (kindOk) {
+    return fromHouse(house!.kind!, "kind", `Your usual ${house!.kind!.kindLabel ?? "price"} price (${house!.kind!.count} listings)`);
   }
   if (compsOk) {
     return { ...comps!, priceSource: "comps", priceSourceLabel: `From ${comps!.comparableActiveCount} eBay listing${comps!.comparableActiveCount === 1 ? "" : "s"}` };

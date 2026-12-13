@@ -1,14 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { parsePresetsBody, presetsFromRow, PRESETS_DEFAULT } from "@/lib/shipping-presets";
+import { presetsWithLearning } from "@/lib/shipping-presets-server";
 
 export const runtime = "nodejs";
 
 // Settings → "Shipping presets" (app_settings.shipping_presets, migration
 // 051). No row / missing column = the built-in defaults, ON.
-export async function GET() {
+export async function GET(req: NextRequest) {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
+  // ?learned=1 (listing screens): weights moved to what the seller types lately.
+  if (req.nextUrl.searchParams.get("learned") === "1") {
+    const { settings, learned } = await presetsWithLearning(auth.supabase, auth.user.id);
+    return NextResponse.json({ available: true, settings, learned });
+  }
   const { data, error } = await auth.supabase.from("app_settings").select("shipping_presets").eq("user_id", auth.user.id).maybeSingle();
   if (error) return NextResponse.json({ available: false, settings: PRESETS_DEFAULT });
   return NextResponse.json({ available: true, settings: presetsFromRow((data as { shipping_presets?: unknown } | null)?.shipping_presets) });

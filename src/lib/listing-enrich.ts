@@ -7,6 +7,7 @@
 //     category's exact aspect names/values — facts only, blanks allowed,
 //  5. fit the title and flag required aspects that are still empty.
 // Runs inside an eBay request context (taxonomy calls use the seller's token).
+import { harmonizeListing } from "@/lib/listing-consistency";
 import { noTagFill } from "@/lib/no-tag";
 import { openAIPost } from "@/lib/openai-request";
 import { historyHintText, type HistoryLookup } from "@/lib/seller-history";
@@ -26,6 +27,8 @@ import {
 } from "@/lib/item-specifics";
 
 export interface EnrichedListing {
+  /** What the free check before listing changed (listing-consistency.ts). */
+  checkFixes?: string[];
   /** Ready vs Needs a look, with the exact fields (src/lib/confidence.ts). */
   confidence: Confidence;
   /** Which facts were read from tags/labels (evidence) vs. inferred from the look. */
@@ -355,7 +358,12 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
   const evWithSubject = { ...ev, subject: subject || null };
   const era = evidence ? str(v.era) || eraFromYear(contractYear(v)) : null;
   const composed = seoTitle(merged.aspects, { vintage: evidence, era, singleStitch: ev.singleStitch, graphic: /graphic/i.test(str(v.pattern)) || !!str(v.printedText) && kind === "top", subject, ...titleExtras(v) });
-  const finalTitle = ensureSubjectInTitle(composed.split(" ").length >= 4 ? composed : chooseTitle(v, merged.aspects), subject, merged.aspects["Brand"]?.[0]);
+  const titled = ensureSubjectInTitle(composed.split(" ").length >= 4 ? composed : chooseTitle(v, merged.aspects), subject, merged.aspects["Brand"]?.[0]);
+  // Free check (Dec 13, 2026): long sleeve in the title, graphic != Solid, no "Organic" fabric, brand spelling, filler words.
+  const checked = harmonizeListing({ title: titled, aspects: merged.aspects });
+  const finalTitle = checked.title;
+  merged.aspects = checked.aspects;
+  merged.missingRequired = missingRequiredAspects(merged.aspects, defs);
   return {
     categoryId,
     categoryPath: cat?.categoryPath ?? null,
@@ -370,6 +378,7 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
     measurementFlags: tape.flags,
     tapeDetected: tape.tapeDetected,
     suggestedTitle: finalTitle,
+    ...(checked.fixes.length ? { checkFixes: checked.fixes } : {}),
     evidence: evWithSubject,
     confidence: assessConfidence({
       categoryNeedsReview: !!cat?.needsReview,
@@ -434,7 +443,10 @@ export async function enrichVisionResult(
   if (!runWithEbay) return { ...plain(), ...hint };
   try {
     const e = await runWithEbay(() => enrichListing(apiKey, v, history));
-    return { ...withTrustedTopLevel(v, e.measurementsList), ...e, measurementLines: measurementLines(e.measurementsList), ...hint };
+    // A size label read as the brand ("XXX") never stays in the brand field (Dec 13, 2026: SKU 1753).
+    const top = withTrustedTopLevel(v, e.measurementsList) as Vision & { brand?: unknown };
+    const brandFix = typeof top.brand === "string" && isSizeLikeBrand(top.brand) ? { brand: "" } : {};
+    return { ...top, ...e, ...brandFix, measurementLines: measurementLines(e.measurementsList), ...hint };
   } catch {
     return { ...plain(), ...hint };
   }

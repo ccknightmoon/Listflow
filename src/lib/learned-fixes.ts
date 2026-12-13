@@ -7,6 +7,7 @@
 // Only normalisation-type fields are learned. Never size, condition, price,
 // flaws, measurements or description.
 import type { AiResult } from "@/lib/ai-result";
+import { isSizeLikeBrand } from "@/lib/title-subject";
 
 export const MIN_REPEATS = 2;
 const MAX_TITLE = 80;
@@ -45,6 +46,8 @@ export function diffCorrections(before: Record<string, unknown>, body: Record<st
     const to = clean(body[bk]);
     if (!from || !to || from === to) continue;
     if (from.length > 120 || to.length > 120) continue;
+    // A size label ("XXX", "3XL") is never a brand worth learning (Dec 13, 2026).
+    if (field === "brand" && isSizeLikeBrand(to)) continue;
     out.push({ field, from, to });
   }
   return out;
@@ -55,6 +58,7 @@ export function activeRules(rows: CorrectionRow[], min = MIN_REPEATS): Correctio
   const groups = new Map<string, CorrectionRow[]>();
   for (const r of rows) {
     if (!(r.field in LEARNABLE) || r.count < min) continue;
+    if (r.field === "brand" && isSizeLikeBrand(r.to)) continue;
     const k = `${r.field}\u0000${r.from.toLowerCase()}`;
     groups.set(k, [...(groups.get(k) ?? []), r]);
   }

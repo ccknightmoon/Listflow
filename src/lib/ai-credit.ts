@@ -5,6 +5,10 @@
 export const OUT_OF_CREDIT_MESSAGE =
   "The AI account (OpenAI) is out of credit. Add credit in OpenAI billing, then tap Retry. Your photos are saved.";
 
+/** A server job that is waiting for credit (tries again by itself). */
+export const OUT_OF_CREDIT_WAITING =
+  "Waiting for AI credit: OpenAI is out of credit. Add credit in OpenAI billing and this finishes by itself (checked every 15 minutes).";
+
 export function isOutOfCredit(status: number | undefined, code: unknown, message: string): boolean {
   if (code === "insufficient_quota" || code === "billing_hard_limit_reached") return true;
   if (status !== 429 && status !== 402 && status !== 403) return false;
@@ -13,5 +17,5 @@ export function isOutOfCredit(status: number | undefined, code: unknown, message
 
 /** Any error text (server or client) that means "out of credit". */
 export function looksOutOfCredit(text: string | null | undefined): boolean {
-  return !!text && (text.includes("out of credit") || /no credits remaining|insufficient_quota|exceeded your current quota/i.test(text));
+  return !!text && (text.includes("out of credit") || text.includes("Waiting for AI credit") || /no credits remaining|insufficient_quota|exceeded your current quota/i.test(text));
 }
