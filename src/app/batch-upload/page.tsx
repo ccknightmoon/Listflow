@@ -22,7 +22,7 @@ import { getPublishQueue } from "@/lib/publish-queue";
 import { createLimiter, mapLimit, retry } from "@/lib/concurrency";
 import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
 import { retryDelayMs } from "@/lib/backoff";
-import { newTimings, recordItemServer, recordSpan, timed, type BatchTimings, type ItemServerTiming } from "@/lib/batch-timings";
+import { fmtMs, newTimings, recordItemServer, recordSpan, summarize as summarizeTimings, timed, type BatchTimings, type ItemServerTiming } from "@/lib/batch-timings";
 import BatchTimingsPanel, { type PublishSpan } from "@/components/BatchTimingsPanel";
 import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqueueGroup, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
 import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
@@ -65,6 +65,8 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { DRAFTS_WAITING_KEY, formatScheduled } from "@/lib/schedule-time";
+import BatchDoneCard from "@/components/BatchDoneCard";
+import { batchDoneSummary } from "@/lib/batch-done";
 import { getPriceSuggestion, Condition, PriceSuggestion } from "@/lib/pricing";
 import { dataUrlToBlob, uploadThumbnail } from "@/lib/storage";
 import { apiFetch } from "@/lib/api";
@@ -603,6 +605,8 @@ export default function BatchUploadPage() {
   // Review screen: Ready items fold to one line (open on tap) so only what
   // needs a look takes space; "Everything" shows every card in full.
   const [reviewView, setReviewView] = useState<"attention" | "all">("attention");
+  // "Batch done" screen: "See all" / "Fix" open the full list again.
+  const [showAllDone, setShowAllDone] = useState(false);
   const [expandedReady, setExpandedReady] = useState<Set<number>>(new Set());
   // Review list: fixing a title in place (Dec 12, advisor layout).
   const [titleEdit, setTitleEdit] = useState<{ i: number; value: string } | null>(null);
@@ -1104,6 +1108,7 @@ export default function BatchUploadPage() {
     setCheckStatus({});
     setListedUrls({});
     setCustomPrices({});
+    setShowAllDone(false);
     setCustomFloors({});
     setExpandedCards({});
     setScheduledFor({});
@@ -4322,6 +4327,12 @@ export default function BatchUploadPage() {
 
   // Built once per render (was 3x: two on the button, one for the queue).
   const reviewNow = step === "results" ? reviewItemsNow() : [];
+  const doneSummary = batchDoneSummary(step === "results" && !listingAll ? results.map((r, i) => ({
+    error: !!r?.error, pending: !!r?.pending, inLot: !!lotOf[i], status: listStatus[i] ?? "idle",
+    scheduledFor: scheduledFor[i] ?? null,
+    price: (() => { const n = Number(priceTextFor(i)); return Number.isFinite(n) ? n : null; })(),
+  })) : []);
+  const doneView = doneSummary.show && !showAllDone && !queueOpen;
 
   return (
     <main className="relative min-h-screen max-w-md lg:max-w-[1360px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8 pb-24 overflow-hidden" style={{ viewTransitionName: "batch-panel" }}>
@@ -4883,8 +4894,20 @@ export default function BatchUploadPage() {
         </>
       )}
 
+      {step === "results" && doneView && (
+        <BatchDoneCard
+          summary={doneSummary}
+          timeText={(() => { const ms = summarizeTimings(timingsSnap).totalMs; return ms > 0 ? fmtMs(ms) : null; })()}
+          onFix={() => { setShowAllDone(true); setReviewView("attention"); }}
+          onShowAll={() => { setShowAllDone(true); setReviewView("all"); }}
+          onDone={() => { if (editDirty.current.size) runEditSyncRef.current(); flushRecovery.current(); }}
+        />
+      )}
       {step === "results" && (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4" hidden={doneView} data-testid="results-body">
+          {showAllDone && doneSummary.show && (
+            <button type="button" className="btn w-full min-h-[44px]" onClick={() => setShowAllDone(false)}>Back to summary</button>
+          )}
           <AIDisclaimer />
           <BatchTimingsPanel timings={timingsSnap} publishSpans={publishSpans} upload={uploadProgress} />
           {results.length > 1 && (
