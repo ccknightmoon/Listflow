@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { images?: { data: string; mediaType: string }[]; read?: boolean; fingerprint?: boolean; compare?: { a?: number } };
+  let body: { images?: { data: string; mediaType: string }[]; read?: boolean; fingerprint?: boolean; compare?: { a?: number }; prevCode?: unknown; detail?: unknown };
 
   try {
     body = await req.json();
@@ -76,9 +76,10 @@ export async function POST(req: NextRequest) {
   // "Same item?" look at a doubtful grouping spot (Dec 12 grouping rules).
   if (body.compare && typeof body.compare.a === "number") return compareItems(apiKey, images, body.compare.a);
   const withPrints = body.fingerprint === true;
+  const prevCode = typeof body.prevCode === "string" && /^[A-Za-z0-9-]{1,20}$/.test(body.prevCode) ? body.prevCode : undefined;
 
   try {
-    const parsed = await detectCardsCore(apiKey, images.map((img) => `data:${img.mediaType};base64,${img.data}`), { fingerprint: withPrints });
+    const parsed = await detectCardsCore(apiKey, images.map((img) => `data:${img.mediaType};base64,${img.data}`), { fingerprint: withPrints, prevCode, detail: body.detail === "high" ? "high" : undefined });
     return NextResponse.json(withPrints ? parsed : { markers: parsed.markers });
   } catch (err) {
     return NextResponse.json(
@@ -88,7 +89,7 @@ export async function POST(req: NextRequest) {
   }
 }
 
-const READ_PROMPT = (n: number) => `Each of these ${n} photos (index 0 to ${n - 1}) is a SKU card a reseller photographed: a hand-written or printed number on a card, tag, sticky note or bag. Read the number on each one carefully, digit by digit. Handwritten 1/7, 5/6/9, 3/8 and 0/O are easy to mix up: look closely.
+const READ_PROMPT = (n: number) => `Each of these ${n} photos (index 0 to ${n - 1}) is a SKU marker a reseller photographed: a hand-written or printed number on a card, tag, sticky note or label, or written in marker on a plastic poly bag with the item folded inside (read the writing on the bag, not the item's own labels). Read the number on each one carefully, digit by digit. Handwritten 1/7, 5/6/9, 3/8 and 0/O are easy to mix up: look closely.
 
 Respond with ONLY JSON (no markdown): {"cards": [{"index": 0, "code": "1755", "sure": true}]}
 "code" is exactly the digits written. "sure" is true only when every digit is clearly readable.`;

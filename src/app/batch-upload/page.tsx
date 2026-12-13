@@ -92,10 +92,10 @@ import { aiCoverIndex, pickCover, withCoverFirst } from "@/lib/photo-enhance";
 import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
 import { DECODE_CONCURRENCY, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
-import { buildSkuGroups, inferCardPosition, MISSING_MARKER_PHOTOS, skuSplitNotice, type Marker } from "@/lib/sku-markers";
-import { settleGroups } from "@/lib/group-consistency";
-import { clearlyOneItem, type Fingerprint } from "@/lib/photo-fingerprint";
+import { buildSkuGroups, inferCardPosition, skuSplitNotice, type Marker } from "@/lib/sku-markers";
+import { type Fingerprint } from "@/lib/photo-fingerprint";
 import { suspectText, type Suspect } from "@/lib/split-check";
+import { missingCode, NO_MARKERS_MESSAGE, openTail, splitAtFoundMarker, strictSuspects } from "@/lib/strict-marker-grouping";
 import { solveSkuRun, shiftFrom } from "@/lib/sku-run";
 import { inSkuOrder, staggeredTimes } from "@/lib/sku-order";
 import { applyTemplateSpecifics, defaultCostFor, floorPercentFor, parseSpeedSettings, SPEED_DEFAULTS, templateFor, type SpeedSettings } from "@/lib/speed-settings";
@@ -270,6 +270,8 @@ const ANALYZE_TIMEOUT_MS = 75_000;
 const ANALYZE_NETWORK_RETRIES = 2;
 const STALE_NET_ERROR = /^(No connection|No answer from the server|The answer took too long)/i;
 const GROUPING_CHUNK_SIZE = 15;
+/** Card search image size: big enough to read a SKU written on a poly bag (Dec 13). */
+const MARKER_SEARCH_DIM = 512;
 // Past this many photos, AI grouping alone needs 5+ sequential chunks
 // (see DELAY_BETWEEN_CHUNKS_MS below) even before analysis starts -- long
 // enough that a seller deserves a heads-up before they tap "Group photos"
@@ -1914,36 +1916,6 @@ export default function BatchUploadPage() {
   // A sharp "same item?" look (512 px) at flagged spots. It only ever CLEARS
   // a flag (the photos are the same piece) or confirms it: it never moves a
   // photo. Budget grows with the batch: 4, or 1 per 8 items, up to 30.
-  async function reviewSuspects(found: Suspect[], codes: Array<string | undefined>) {
-    const out: Array<Suspect & { id: number; text: string; ai?: "different" | "same" }> = found.map((s, k) => ({ ...s, id: k, text: suspectText(s, codes) }));
-    const lookable = new Set(["pause_inside", "cut_off", "odd_photo", "two_items"]);
-    const budget = Math.min(30, Math.max(4, Math.ceil(groups.length / 8), Math.ceil(new Set(found.map((s) => s.group)).size / 2)));
-    const toCheck = out.filter((s) => lookable.has(s.kind) && s.before?.length && s.after?.length).slice(0, budget);
-    if (!toCheck.length) return out;
-    setGroupingProgress(`Double-checking ${toCheck.length} spot${toCheck.length === 1 ? "" : "s"}…`);
-    await mapLimit(toCheck, 4, async (s) => {
-      try {
-        const a = s.before!.slice(-2), b = s.after!.slice(0, 2);
-        const images = await Promise.all([...a, ...b].map((idx) => makeThumb(idx, 512)));
-        const data = await withTimeout(
-          apiFetch<{ same?: boolean; sure?: boolean }>("/api/detect-item-dividers", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ images, compare: { a: a.length } }),
-          }),
-          30_000,
-          () => ({ same: false, sure: false }),
-        );
-        if (data.sure) s.ai = data.same ? "same" : "different";
-      } catch {
-        /* no answer: keep the flag */
-      }
-    });
-    return out
-      .filter((s) => !(s.ai === "same" && lookable.has(s.kind)))
-      .map((s) => (s.ai === "different" ? { ...s, text: `${s.text} A closer look agrees.` } : s));
-  }
-
   function showSuspects(list: Array<Suspect & { id: number; text: string; ai?: "different" | "same" }>) {
     setSplitSuspects(list);
     if (list.length) setAutoPlacedPhotos((prev) => { const n = new Set(prev); for (const s of list) for (const p of s.photos) n.add(p); return n; });
@@ -2065,12 +2037,18 @@ export default function BatchUploadPage() {
         // similarity-grouping chunks below, no group can straddle a
         // chunk boundary), so chunks are safe to run concurrently instead
         // of strictly one after another.
+        // Dec 13: markers can be a SKU written in marker on a dark poly bag,
+        // which can't be read on the 256 px thumbnail. Card search looks at a
+        // sharper copy (falls back to the thumbnail if it can't be made).
+        const markerImages: Thumbnail[] = await mapLimit(photos.map((_, i) => i), COMPRESS_CONCURRENCY, (i) => makeThumb(i, MARKER_SEARCH_DIM).catch(() => thumbnails[i]));
         const chunks: { start: number; images: Thumbnail[] }[] = [];
         for (let start = 0; start < totalPhotos; start += GROUPING_CHUNK_SIZE) {
-          chunks.push({ start, images: thumbnails.slice(start, start + GROUPING_CHUNK_SIZE) });
+          chunks.push({ start, images: markerImages.slice(start, start + GROUPING_CHUNK_SIZE) });
         }
 
-        const DIVIDER_DETECT_CONCURRENCY = 3;
+        // Dec 13: all chunks at once (up to 8): with the stronger model each chunk
+        // takes ~1 min, and 3 at a time made a 74-photo batch wait 2 rounds.
+        const DIVIDER_DETECT_CONCURRENCY = 8;
         // Same photos already searched (e.g. auto-start found no cards, then
         // "Make drafts"): reuse that answer instead of asking the AI again.
         const searchKey = photos.map((p) => p.previewUrl.slice(-40)).join("|");
@@ -2087,7 +2065,7 @@ export default function BatchUploadPage() {
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ images: chunk.images, fingerprint: true }),
+              body: JSON.stringify({ images: chunk.images, fingerprint: false }),
             }
           );
           if (!data.markers) throw new Error(data.error || "Divider detection failed");
@@ -2145,68 +2123,91 @@ export default function BatchUploadPage() {
           if (opts.auto) setGroupingProgress("Checking SKU numbers…");
           const seq = await settleSkuRun(split.groups, split.skuByGroupIndex, decision.position);
           seq.codes.forEach((c, k) => { if (c) split.skuByGroupIndex[k] = c; else delete split.skuByGroupIndex[k]; });
-          // One garment per item (Dec 12 rules, src/lib/group-consistency.ts):
-          // cards + shot times + what each photo shows. A photo moves, or an
-          // item splits, only when two clues agree (listed, one-tap Undo);
-          // one clue alone is flagged for a look. Then a sharp AI look at the
-          // flagged spots clears the false alarms.
-          const settleInput = { fps: prints, times: groupingTimes(photos), position: decision.position, learn: speed.groupLearn, unread };
-          const before = { groups: split.groups.map((g) => [...g]), codes: [...seq.codes] };
-          const settled = settleGroups({ ...settleInput, groups: before.groups, codes: before.codes });
-          const suspects = await reviewSuspects(settled.suspects, settled.codes);
-          const applyGrouping = (gs: number[][], codes: Array<string | undefined>) => {
-            const finalGroups = withCovers(gs, photos);
+          // Strict markers (Dec 13, Sel's rule): items are cut at SKU markers
+          // and nothing else -- no splitting on pauses, no moving photos by
+          // looks. Doubts (skipped number, huge item) get one sharp look at
+          // that item only; anything still unclear is shown, never guessed.
+          let gs = split.groups.map((g) => [...g]);
+          let codes: Array<string | undefined> = [...seq.codes];
+          const position = decision.position;
+          const secondLookFixes: string[] = [];
+          const doubts = strictSuspects(gs, codes, position).slice(0, 6);
+          if (doubts.length) {
+            if (opts.auto) setGroupingProgress("Taking a closer look at a missing SKU photo…");
+            // Highest group first, so earlier group numbers stay valid after a split.
+            for (const d of [...doubts].sort((x, y) => y.group - x.group)) {
+              const g = gs[d.group];
+              if (!g || g.length < 3) continue;
+              const look = g.slice(0, 24);
+              try {
+                const imgs = await mapLimit(look, 4, (idx) => makeThumb(idx, 768).catch(() => thumbnails[idx]));
+                const data = await withTimeout(
+                  apiFetch<{ markers?: { index: number; code: string }[] }>("/api/detect-item-dividers", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ images: imgs, fingerprint: false, detail: "high" }),
+                  }),
+                  60_000,
+                  () => ({ markers: [] }),
+                );
+                const found = (data.markers ?? []).map((m) => ({ index: look[m.index], code: m.code })).filter((m) => m.index !== undefined);
+                const expected = d.kind === "skipped_number" ? missingCode(codes, d.group, position) : null;
+                const r = splitAtFoundMarker(gs, codes, d.group, found, { position, expected });
+                if (r) {
+                  gs = r.groups;
+                  codes = r.codes;
+                  secondLookFixes.push(r.code);
+                  const markerIdx = found.find((m) => m.code.trim() === r.code)?.index;
+                  if (markerIdx !== undefined && markerSearch.current) markerSearch.current.markers.push({ index: markerIdx, code: r.code });
+                }
+              } catch { /* keep the flag */ }
+            }
+          }
+          const suspects = strictSuspects(gs, codes, position).map((sp, k) => ({ ...sp, id: k, text: suspectText(sp, codes) }));
+          const applyGrouping = (groupsIn: number[][], codesIn: Array<string | undefined>) => {
+            const finalGroups = withCovers(groupsIn, photos);
             skuByPhoto.current = {};
-            gs.forEach((g, k) => { const code = codes[k]; if (code) for (const idx of g) skuByPhoto.current[idx] = code; });
+            groupsIn.forEach((g, k) => { const code = codesIn[k]; if (code) for (const idx of g) skuByPhoto.current[idx] = code; });
             groupsRef.current = finalGroups;
             setGroups(finalGroups);
             setCustomSkus((prev) => {
               const next = { ...prev };
-              gs.forEach((_, k) => { if (codes[k]) next[k] = codes[k]!; else delete next[k]; });
-              for (const key of Object.keys(next)) if (Number(key) >= gs.length) delete next[Number(key)];
+              groupsIn.forEach((_, k) => { if (codesIn[k]) next[k] = codesIn[k]!; else delete next[k]; });
+              for (const key of Object.keys(next)) if (Number(key) >= groupsIn.length) delete next[Number(key)];
               return next;
             });
             return finalGroups;
           };
-          const finalMarkerGroups = applyGrouping(settled.groups, settled.codes);
-          setAutoFixes(settled.corrections.length ? {
-            texts: settled.corrections.map((c) => c.text),
-            after: finalMarkerGroups,
-            undo: () => {
-              applyGrouping(before.groups, before.codes);
-              const flagsOnly = settleGroups({ ...settleInput, groups: before.groups, codes: before.codes, autoFix: false });
-              showSuspects(flagsOnly.suspects.map((sp, k) => ({ ...sp, id: 1000 + k, text: suspectText(sp, before.codes) })));
-              sessionRef.current.groupUndos = (sessionRef.current.groupUndos ?? 0) + 1;
-              setAutoFixes(null);
-            },
-          } : null);
+          const finalMarkerGroups = applyGrouping(gs, codes);
+          setAutoFixes(null);
+          const lastMarker = Math.max(...markers.map((m) => m.index));
+          const tail = openTail(gs, codes, position, lastMarker);
           setGroupingNotices([
             skuSplitNotice(split, decision),
+            ...(secondLookFixes.length ? [`A closer look found ${secondLookFixes.length} SKU photo${secondLookFixes.length === 1 ? "" : "s"} the first pass missed (${secondLookFixes.join(", ")}) and split there.`] : []),
             ...(seq.fixed.length ? [`Fixed ${seq.fixed.length} SKU number${seq.fixed.length === 1 ? "" : "s"} that looked misread: ${seq.fixed.map((f) => `${f.from || "?"} → ${f.to}`).join(", ")}.`] : []),
             ...(seq.doubtful.length ? [`${seq.doubtful.length} SKU number${seq.doubtful.length === 1 ? "" : "s"} didn't fit the run: check ${seq.doubtful.map((k) => seq.codes[k] || "?").join(", ")}.`] : []),
+            ...(tail ? [`The last item (${tail} photo${tail === 1 ? "" : "s"}) has no SKU photo after it yet: add its SKU photo, or type its SKU.`] : []),
           ]);
           showSuspects(suspects);
           sessionRef.current.groupFlags = (sessionRef.current.groupFlags ?? 0) + suspects.length;
-          sessionRef.current.groupAutoFixes = (sessionRef.current.groupAutoFixes ?? 0) + settled.corrections.length;
+          sessionRef.current.groupAutoFixes = (sessionRef.current.groupAutoFixes ?? 0) + secondLookFixes.length;
           if (decision.reason === "structure" || decision.reason === "timing") {
             void fetch("/api/settings/speed", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cardPosition: decision.position }) }).catch(() => {});
           }
           setStep("review");
           // Starts by itself only when every item has its own unique SKU, nothing is flagged,
-          // and no item is suspiciously big unless its photos clearly show one item.
-          const codesNow = settled.codes;
-          const clean = codesNow.length === settled.groups.length && codesNow.every(Boolean) && new Set(codesNow).size === codesNow.length
-            && suspects.length === 0
-            // Anything it fixed by itself gets your look (and Undo) before drafts start.
-            && settled.corrections.length === 0
-            && settled.groups.every((g) => g.length <= MISSING_MARKER_PHOTOS || clearlyOneItem(g.map((idx) => prints[idx])));
+          // and nothing was split by the second look (that gets your look first).
+          const clean = codes.length === gs.length && codes.every(Boolean) && new Set(codes).size === codes.length
+            && suspects.length === 0 && secondLookFixes.length === 0 && tail === 0;
           return { groups: finalMarkerGroups, clean };
         }
-        // Auto-start found no SKU cards: back to the upload screen, nothing changed.
-        if (opts.auto) {
-          setStep("upload");
-          return null;
-        }
+        // No SKU photo found at all (Dec 13): never fall back to pauses or
+        // looks -- that split Sel's items into pieces. Back to the upload
+        // screen with what to do.
+        setStep("upload");
+        if (!opts.auto || totalPhotos >= 4) setError(NO_MARKERS_MESSAGE);
+        return null;
         // Setting is on but this batch had no marker photos -- fall
         // through to AI-similarity grouping below instead of leaving the
         // seller with nothing.
