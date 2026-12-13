@@ -16,7 +16,7 @@ import type { HistoryLookup } from "@/lib/seller-history";
 import { checkAndConsumeAiUsage, type UsageCheckResult } from "@/lib/ai-usage";
 import { buildDraftPayload } from "@/lib/draft-payload";
 import { logStepTiming, type TimingStep } from "@/lib/step-timing";
-import { presetsFromRow, PRESETS_DEFAULT, type ShippingPresetSettings } from "@/lib/shipping-presets";
+import { PRESETS_DEFAULT, type ShippingPresetSettings } from "@/lib/shipping-presets";
 import { draftRowFromBody, withoutMissingColumn } from "@/lib/draft-row";
 import { ebayConnectionForUser } from "@/lib/ebay-connection";
 import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-context";
@@ -38,6 +38,7 @@ import { checkPriceAndFloor, withPriceCheck } from "@/lib/offer-floor";
 import type { OwnSummary } from "@/lib/own-sales-pricing";
 import { ownSalesSummary } from "@/lib/own-sales-pricing";
 import { houseInput } from "@/lib/house-prices-server";
+import { presetsWithLearning } from "@/lib/shipping-presets-server";
 import { cachedOwnSales } from "@/lib/own-sales-cache";
 import { findDuplicates, type DupRow } from "@/lib/duplicates";
 import { selectAllRows } from "@/lib/db-pages";
@@ -533,10 +534,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
       const { data } = await db.from("drafts").select("updated_at, ebay_listing_id").eq("user_id", userId).eq("id", draftId).maybeSingle();
       return data ? { updatedAt: (data.updated_at as string) ?? null, listed: !!data.ebay_listing_id } : null;
     },
-    shippingPresets: async (userId) => {
-      const { data, error } = await db.from("app_settings").select("shipping_presets").eq("user_id", userId).maybeSingle();
-      return error ? PRESETS_DEFAULT : presetsFromRow((data as { shipping_presets?: unknown } | null)?.shipping_presets);
-    },
+    shippingPresets: async (userId) => (await presetsWithLearning(db, userId)).settings,
   };
 }
 

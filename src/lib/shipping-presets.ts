@@ -198,3 +198,61 @@ export function packageOverrideFor(item: { packageOverride?: PackageFields | nul
   const out = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined && v !== null)) as PackageFields;
   return Object.keys(out).length ? out : null;
 }
+
+// ------------------------------------------------ weights learned from edits --
+// Dec 13, 2026 (Sel picked "Build all five"): Sel changed the package on 5 of
+// 16 items. When the seller keeps typing a different weight for one kind of
+// item, new items of that kind start at the weight they use.
+
+export interface WeightSample {
+  itemType: string | null;
+  title: string | null;
+  weightOz: number;
+}
+
+export interface LearnedWeight {
+  weightOz: number;
+  /** The preset's own weight before learning. */
+  fromOz: number;
+  /** How many recent items it's based on. */
+  n: number;
+}
+
+/** Recent items of one kind looked at (newest first). */
+export const LEARN_LAST = 5;
+/** Items needed, and the share of them that must disagree with the preset (same direction). */
+export const LEARN_MIN = 3;
+export const LEARN_SHARE = 0.6;
+
+/**
+ * Presets with each weight moved to what the seller actually uses lately.
+ * `samples` newest first, one per saved item (its package weight). A
+ * preset changes only when at least LEARN_MIN of its last LEARN_LAST items
+ * AND LEARN_SHARE of them were heavier (or all lighter) than the preset;
+ * the new weight is the middle of those.
+ */
+export function learnPresetWeights(s: ShippingPresetSettings, samples: WeightSample[]): { settings: ShippingPresetSettings; learned: Record<string, LearnedWeight> } {
+  const learned: Record<string, LearnedWeight> = {};
+  if (!s.enabled) return { settings: s, learned };
+  const byKey = new Map<string, number[]>();
+  for (const x of samples) {
+    if (!Number.isFinite(x.weightOz) || x.weightOz < 1 || x.weightOz > MAX_PACKAGE_OZ) continue;
+    const p = presetFor(x.itemType, x.title, s);
+    if (!p) continue;
+    const list = byKey.get(p.key) ?? [];
+    if (list.length < LEARN_LAST) list.push(Math.ceil(x.weightOz));
+    byKey.set(p.key, list);
+  }
+  const presets = s.presets.map((p) => {
+    const ws = byKey.get(p.key) ?? [];
+    if (ws.length < LEARN_MIN) return p;
+    const heavier = ws.filter((w) => w > p.weightOz), lighter = ws.filter((w) => w < p.weightOz);
+    const side = heavier.length >= lighter.length ? heavier : lighter;
+    if (side.length < LEARN_MIN || side.length / ws.length < LEARN_SHARE) return p;
+    const sorted = [...side].sort((a, b) => a - b);
+    const mid = sorted[Math.floor((sorted.length - 1) / 2)];
+    learned[p.key] = { weightOz: mid, fromOz: p.weightOz, n: ws.length };
+    return { ...p, weightOz: mid };
+  });
+  return { settings: { ...s, presets }, learned };
+}
