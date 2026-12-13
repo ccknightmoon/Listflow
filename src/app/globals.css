@@ -448,3 +448,8 @@ input[type="search"]::-webkit-search-decoration {
   display: none;
 }
 input[type="search"]::-ms-clear { display: none; }
+
+/* Batch done screen: the check draws in once (advisor, Dec 13, 2026). */
+@keyframes batch-done-pop { from { transform: scale(0.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.batch-done-check { animation: batch-done-pop 400ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .batch-done-check { animation: none; } }

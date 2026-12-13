@@ -353,6 +353,10 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
       await server.runServerJobs();
       await until(() => server.ebayListings.size >= n, "listed");
       await until(() => /All listed on eBay/.test(text()), "page shows all listed", 15_000);
+      // The page turns into the "batch done" screen with one big next step.
+      await until(() => document.querySelector("[data-testid=batch-done-headline]")?.textContent === `${n} listed`, "batch done screen");
+      expect(document.querySelector("[data-testid=results-body]")?.hasAttribute("hidden")).toBe(true);
+      expect(document.querySelector("[data-testid=next-batch]")).not.toBeNull();
       // A second worker pass / retry never makes a second listing.
       await server.runServerJobs();
       expect(server.ebayAddCalls).toBe(n);
