@@ -442,3 +442,7 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 ### Dec 14, 2026: SKU on review cards, editor returns to the batch
 - Review queue cards show "SKU 1755 ✎" under the title (`SkuLine` in ReviewQueue.tsx; "No SKU" in amber). Tap = edit in place (`onSaveSku`): batch-upload sets `customSkus[i]` + edit sync (refuses a SKU already on another item in the batch); /batches PATCHes the draft (409 = taken). /batches reads each review draft's `custom_sku` (GET /api/drafts/[id], 4 at a time) so editor fixes show; new server analyze results also carry `sku` (null when it was dropped as taken).
 - Editor return spot: `/drafts/[id]?from=<path>` (`safeReturnPath`, in-app paths only). Back, Delete, List (after 1.5 s) and List & next go to `from`. /batches review links use `from=/batches?batch=<id>&review=<draftId>`, and `?review=` reopens the review on that item (`startAt`); closing drops the param. Batch-upload "Open it" / "Open lot" use `from=/batch-upload` (restores the batch).
+
+### Dec 14, 2026: stretches with no SKU photos are split by look
+- Sel's leather jackets had no SKU photos between them; strict grouping made one 86-photo item. Now a "huge" item (`strictSuspects`) that the closer look finds no marker in is split by look (`lookGroupPhotos`: /api/group-photos on just those photos, groups kept in shot order), SKUs left blank, a notice says so, and nothing starts by itself.
+- Any item with `LOOK_SPLIT_MIN` (16)+ photos has a "Split by look" button on the group review (`splitGroupByLook`).

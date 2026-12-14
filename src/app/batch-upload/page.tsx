@@ -270,6 +270,8 @@ const ANALYZE_TIMEOUT_MS = 75_000;
 const ANALYZE_NETWORK_RETRIES = 2;
 const STALE_NET_ERROR = /^(No connection|No answer from the server|The answer took too long)/i;
 const GROUPING_CHUNK_SIZE = 15;
+// An item this big (or bigger than the first-24 analysis cap) offers "Split by look".
+const LOOK_SPLIT_MIN = 16;
 /** Card search image size: big enough to read a SKU written on a poly bag (Dec 13). */
 const MARKER_SEARCH_DIM = 512;
 // Past this many photos, AI grouping alone needs 5+ sequential chunks
@@ -1992,6 +1994,74 @@ export default function BatchUploadPage() {
     return { data: dataUrl.split(",")[1], mediaType };
   }
 
+  // Look-alike grouping of a list of photos (only the photos given), in
+  // shot order. Used for a stretch of a SKU batch that has no SKU photos at
+  // all (Dec 14: Sel's leather jackets had none, and strict grouping made
+  // one 86-photo item). Each group comes back in shot order.
+  async function lookGroupPhotos(indices: number[]): Promise<number[][]> {
+    const out: number[][] = [];
+    let pending: number[] = [];
+    let cursor = 0;
+    while (cursor < indices.length) {
+      const take = Math.max(GROUPING_CHUNK_SIZE - pending.length, 1);
+      const fresh = indices.slice(cursor, cursor + take);
+      const chunk = [...pending, ...fresh];
+      const images = await mapLimit(chunk, COMPRESS_CONCURRENCY, (idx) => makeThumb(idx));
+      const data = await apiFetch<{ groups?: number[][]; error?: string }>("/api/group-photos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ images }),
+      });
+      if (!data.groups) throw new Error(data.error || "Grouping by look failed");
+      const remapped = data.groups.map((g) => g.map((k) => chunk[k]).filter((x) => x !== undefined));
+      // Anything the AI left out stays with the photo shot just before it.
+      const placed = new Set(remapped.flat());
+      for (const idx of chunk) if (!placed.has(idx)) {
+        const prevIdx = chunk[chunk.indexOf(idx) - 1];
+        const home = remapped.find((g) => prevIdx !== undefined && g.includes(prevIdx)) ?? remapped[remapped.length - 1];
+        if (home) home.push(idx); else remapped.push([idx]);
+      }
+      cursor += fresh.length;
+      const nonEmpty = remapped.filter((g) => g.length).map((g) => [...g].sort((a, b) => a - b)).sort((a, b) => a[0] - b[0]);
+      if (cursor >= indices.length) { out.push(...nonEmpty); pending = []; }
+      else { out.push(...nonEmpty.slice(0, -1)); pending = nonEmpty[nonEmpty.length - 1] ?? []; await delay(DELAY_BETWEEN_CHUNKS_MS); }
+    }
+    return out.filter((g) => g.length);
+  }
+
+  // One tap on a big item: split it by look (no SKU photos inside it).
+  const [lookBusy, setLookBusy] = useState<number | null>(null);
+  async function splitGroupByLook(gIdx: number) {
+    const cur = groups[gIdx];
+    if (!cur || cur.length < 2 || lookBusy !== null) return;
+    setLookBusy(gIdx);
+    setError(null);
+    try {
+      const parts = await lookGroupPhotos(cur);
+      if (parts.length < 2) { setGroupingNotices((n) => [...n, `Item ${gIdx + 1} looks like one item to the AI, so it was left as it is.`]); return; }
+      const extra = parts.length - 1;
+      for (const p of cur) delete skuByPhoto.current[p];
+      setCustomSkus((prev) => {
+        const next: Record<number, string> = {};
+        for (const [k, v] of Object.entries(prev)) { const n = Number(k); if (n !== gIdx) next[n > gIdx ? n + extra : n] = v; }
+        return next;
+      });
+      setGroups((prev) => {
+        if (prev[gIdx] !== cur) return prev; // changed meanwhile
+        const next = prev.map((g) => [...g]);
+        next.splice(gIdx, 1, ...withCovers(parts, photos));
+        return next;
+      });
+      setSplitSuspects((prev) => prev.filter((sp) => sp.group !== gIdx));
+      countGroupFix();
+      setGroupingNotices((n) => [...n, `Item ${gIdx + 1} had no SKU photos inside, so it was split by look into ${parts.length} items (Items ${gIdx + 1}–${gIdx + parts.length}). Check them, then type each one's SKU.`]);
+    } catch (e) {
+      setError((e as Error).message || "Couldn't split that item by look. Try again.");
+    } finally {
+      setLookBusy(null);
+    }
+  }
+
   // auto: the speed-plan auto-start -- only the SKU-card split runs; with no
   // cards found it quietly goes back to the upload screen (Group as before).
   async function handleGroupPhotos(opts: { auto?: boolean } = {}): Promise<{ groups: number[][]; clean: boolean } | null> {
@@ -2163,6 +2233,24 @@ export default function BatchUploadPage() {
               } catch { /* keep the flag */ }
             }
           }
+          // A huge item the closer look found no SKU photo in = a stretch
+          // shot without SKU photos (Dec 14: Sel's leather jackets, 86
+          // photos as one item). Split that stretch by look, leave its SKUs
+          // blank and show it; nothing starts by itself.
+          const lookSplit: string[] = [];
+          const hugeLeft = strictSuspects(gs, codes, position).filter((sp) => sp.kind === "huge").map((sp) => sp.group).sort((a, b) => b - a);
+          for (const gi of hugeLeft) {
+            const g = gs[gi];
+            if (!g || g.length < LOOK_SPLIT_MIN) continue;
+            if (opts.auto) setGroupingProgress("Some photos have no SKU photo: grouping those by look…");
+            try {
+              const parts = await lookGroupPhotos(g);
+              if (parts.length < 2) continue;
+              gs = [...gs.slice(0, gi), ...parts, ...gs.slice(gi + 1)];
+              codes = [...codes.slice(0, gi), ...parts.map(() => undefined), ...codes.slice(gi + 1)];
+              lookSplit.push(`${g.length} photos → ${parts.length} items`);
+            } catch { /* keep it flagged */ }
+          }
           const suspects = strictSuspects(gs, codes, position).map((sp, k) => ({ ...sp, id: k, text: suspectText(sp, codes) }));
           const applyGrouping = (groupsIn: number[][], codesIn: Array<string | undefined>) => {
             const finalGroups = withCovers(groupsIn, photos);
@@ -2187,6 +2275,7 @@ export default function BatchUploadPage() {
             ...(secondLookFixes.length ? [`A closer look found ${secondLookFixes.length} SKU photo${secondLookFixes.length === 1 ? "" : "s"} the first pass missed (${secondLookFixes.join(", ")}) and split there.`] : []),
             ...(seq.fixed.length ? [`Fixed ${seq.fixed.length} SKU number${seq.fixed.length === 1 ? "" : "s"} that looked misread: ${seq.fixed.map((f) => `${f.from || "?"} → ${f.to}`).join(", ")}.`] : []),
             ...(seq.doubtful.length ? [`${seq.doubtful.length} SKU number${seq.doubtful.length === 1 ? "" : "s"} didn't fit the run: check ${seq.doubtful.map((k) => seq.codes[k] || "?").join(", ")}.`] : []),
+            ...(lookSplit.length ? [`Some photos had no SKU photo between items (${lookSplit.join("; ")}), so those were split by look. Check them and type their SKUs.`] : []),
             ...(tail ? [`The last item (${tail} photo${tail === 1 ? "" : "s"}) has no SKU photo after it yet: add its SKU photo, or type its SKU.`] : []),
           ]);
           showSuspects(suspects);
@@ -2199,7 +2288,7 @@ export default function BatchUploadPage() {
           // Starts by itself only when every item has its own unique SKU, nothing is flagged,
           // and nothing was split by the second look (that gets your look first).
           const clean = codes.length === gs.length && codes.every(Boolean) && new Set(codes).size === codes.length
-            && suspects.length === 0 && secondLookFixes.length === 0 && tail === 0;
+            && suspects.length === 0 && secondLookFixes.length === 0 && tail === 0 && lookSplit.length === 0;
           return { groups: finalMarkerGroups, clean };
         }
         // No SKU photo found at all (Dec 13): never fall back to pauses or
@@ -4772,6 +4861,19 @@ export default function BatchUploadPage() {
                     )}
                   </p>
                   <div className="flex items-center gap-1">
+                    {group.length >= LOOK_SPLIT_MIN && (
+                      <button
+                        type="button"
+                        onClick={() => void splitGroupByLook(gIdx)}
+                        disabled={lookBusy !== null}
+                        className="btn text-xs min-h-[36px] px-2.5"
+                        data-testid="split-by-look"
+                        title="This item has no SKU photos inside: split it into items by how they look"
+                      >
+                        {lookBusy === gIdx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Scissors className="w-3.5 h-3.5" />}
+                        {lookBusy === gIdx ? "Splitting…" : "Split by look"}
+                      </button>
+                    )}
                     {gIdx > 0 && (
                       <button
                         onClick={() => mergeGroupUp(gIdx)}
