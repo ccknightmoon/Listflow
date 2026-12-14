@@ -456,10 +456,7 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 ### Dec 14, 2026: items finished on the server come back as normal cards (Sel's card)
 - The analyze job's done result now carries `card` (`analysis`, `pricing`, `photoOrder`, `cost`, `storeCategory`). While batch-upload follows a hand-off, `handoffCard` (src/lib/handoff-card.ts) turns each finished item back into a normal review card: draft id first (ref + state, so nothing saves a second draft), the server's photo order (only when every photo maps back), price/floor/SKU/cost as saved, template shelf or the free keyword match. No second AI or pricing call.
 - Older jobs without `card`, and items the server is auto-listing, keep the "Done on the server · Open it" line.
-<<<<<<< HEAD
 
 ### Dec 14, 2026: Split by look that works on big items; big items are flagged
 - Sel's 106-photo item (items 1771 + 1772 joined on the item check) didn't split: the old split ran 8 AI calls one after another (~80 s), dropped its result silently if the groups array changed meanwhile, and showed its outcome at the top of the page. Now `lookGroupPhotos` sends chunks of 14 (+ the previous photo as context) 4 at a time (`lookChunks` / `joinLookChunks`, src/lib/look-split.ts), the button shows "Splitting… n/N", the item is found again by its photos (not array identity), and the result or error shows on the item's own card (`lookNote`).
 - Any item over `MAX_ANALYSIS_PHOTOS` (24) shows a red line on its card; the Analyze button first says "Show the big item" (scrolls to it), then "Analyze anyway". Joining two items (⤒) now has Undo and warns when the result is over 24 photos.
-=======
->>>>>>> 441c25d8b2a2eb067f48b81ab7523af8c19e41fc
