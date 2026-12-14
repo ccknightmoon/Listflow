@@ -3868,6 +3868,7 @@ export default function BatchUploadPage() {
         size: r.size || null,
         condition: r.condition || null,
         brand: r.brand || null,
+        sku: skuForItem(i) ?? null,
         price: parseMoneyText(priceTextFor(i)),
         floor: parseMoneyText(floorTextFor(i)),
         ready: isReadyItem(i),
@@ -5276,7 +5277,7 @@ export default function BatchUploadPage() {
                     <p className="text-sm font-semibold">In a lot</p>
                     <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>{result.suggestedTitle || `Item ${i + 1}`}{customSkus[i] ? ` · SKU ${customSkus[i]}` : ""}</p>
                   </div>
-                  <Link href={`/drafts/${lotOf[i].id}`} className="text-xs underline font-medium whitespace-nowrap">Open lot</Link>
+                  <Link href={`/drafts/${lotOf[i].id}?from=${encodeURIComponent("/batch-upload")}`} className="text-xs underline font-medium whitespace-nowrap">Open lot</Link>
                 </div>
               );
             }
@@ -5334,7 +5335,7 @@ export default function BatchUploadPage() {
                   )}
                   {handedOff.current.has(i) && handoffDone[i] ? (
                     <div className="px-4 pb-4 text-sm text-[var(--text-secondary)]" data-testid="handed-off-done">
-                      Done on the server and saved to Drafts{handoffDone[i].title ? `: ${handoffDone[i].title}` : ""}. <Link href={`/drafts/${handoffDone[i].draftId}`} className="underline">Open it</Link>
+                      Done on the server and saved to Drafts{handoffDone[i].title ? `: ${handoffDone[i].title}` : ""}. <Link href={`/drafts/${handoffDone[i].draftId}?from=${encodeURIComponent("/batch-upload")}`} className="underline">Open it</Link>
                     </div>
                   ) : handedOff.current.has(i) && serverHandoff ? (
                     <div className="px-4 pb-4 text-sm text-[var(--text-secondary)]" data-testid="handed-off">
@@ -6105,6 +6106,15 @@ export default function BatchUploadPage() {
             if (i < 0) return "This item isn't in the batch any more.";
             setCustomPrices((prev) => ({ ...prev, [i]: moneyText(price) }));
             setCustomFloors((prev) => ({ ...prev, [i]: floor == null ? "" : moneyText(floor) }));
+            markEdited(i);
+            return null;
+          }}
+          onSaveSku={async (draftId, sku) => {
+            const i = queueIndexOf(draftId);
+            if (i < 0) return "This item isn't in the batch any more.";
+            if (sku && results.some((_, j) => j !== i && skuForItem(j) === sku)) return `SKU ${sku} is already on another item in this batch.`;
+            touchField(i, "sku");
+            setCustomSkus((prev) => ({ ...prev, [i]: sku }));
             markEdited(i);
             return null;
           }}

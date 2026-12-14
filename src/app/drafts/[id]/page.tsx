@@ -27,7 +27,8 @@ import { EditorSkeleton } from "@/components/ui";
 import { confirmAction } from "@/lib/confirm";
 import { formatMoney } from "@/lib/format";
 import { use, useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { safeReturnPath } from "@/lib/back-nav";
 import Link from "next/link";
 import { bootlegWatch, highRiskBrand } from "@/lib/brand-watch";
 import { ArrowLeft, Loader2, Trash2, Upload, ExternalLink, Sparkles, BadgeCheck, Camera, X, RefreshCw, Copy, ChevronLeft, ChevronRight, GripVertical, ShieldCheck, Smartphone, MoreHorizontal } from "lucide-react";
@@ -117,6 +118,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const [categoryIssues, setCategoryIssues] = useState<string[]>([]);
   const { id } = use(params);
   const router = useRouter();
+  // Opened from a batch's review (?from=…): Back, Delete and List return there.
+  const returnTo = safeReturnPath(useSearchParams().get("from"));
   const [draft, setDraft] = useState<Draft | null>(null);
   const draftUpdatedAt = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -768,7 +771,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       // (missing eBay fields, store shelf) stays on screen with its own
       // "Go to Live" link instead of flashing past.
       const hasWarning = (data.missingRequiredAspects?.length ?? 0) > 0 || !!data.storeCategoryWarning;
-      if (!hasWarning) setTimeout(() => router.push("/inventory?status=live"), 1500);
+      if (!hasWarning) setTimeout(() => router.push(returnTo ?? "/inventory?status=live"), 1500);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -796,7 +799,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       } catch {
         next = null;
       }
-      router.push(next ? `/drafts/${next}` : "/inventory?status=draft");
+      router.push(returnTo ?? (next ? `/drafts/${next}` : "/inventory?status=draft"));
     } catch (err) {
       setError((err as Error).message);
       setListing(false);
@@ -1164,7 +1167,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       }
       await apiFetch(`/api/drafts/${id}`, { method: "DELETE" });
       rememberDeleted([id]); // no saved copy on this device can show it again
-      router.push("/inventory?status=draft");
+      router.push(returnTo ?? "/inventory?status=draft");
     } catch (err) {
       setError((err as Error).message);
       setDeleting(false);
@@ -1194,7 +1197,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   if (loading) {
     return (
       <main className="min-h-screen max-w-md lg:max-w-[1360px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8" style={{ viewTransitionName: "draft-detail" }}>
-        <Link href="/inventory?status=draft" className="inline-flex mb-4">
+        <Link href={returnTo ?? "/inventory?status=draft"} className="inline-flex mb-4">
           <ArrowLeft className="w-5 h-5" />
         </Link>
         <EditorSkeleton />
@@ -1205,7 +1208,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   if (error && !draft) {
     return (
       <main className="min-h-screen max-w-md lg:max-w-[1360px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8" style={{ viewTransitionName: "draft-detail" }}>
-        <Link href="/inventory?status=draft" className="inline-flex mb-4">
+        <Link href={returnTo ?? "/inventory?status=draft"} className="inline-flex mb-4">
           <ArrowLeft className="w-5 h-5" />
         </Link>
         <div className="card p-4" style={{ color: "var(--danger)" }}>{error}</div>
@@ -1217,7 +1220,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     <main className="min-h-screen max-w-md lg:max-w-[1360px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8" style={{ viewTransitionName: "draft-detail", paddingBottom: `calc(${bottomBarH}px + var(--tray-offset, 0px) + 28px)`, ["--editor-bar-h" as string]: `${bottomBarH}px` }}>
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3">
-          <Link href={draft?.ebay_listing_id ? "/inventory?status=live" : "/inventory?status=draft"} aria-label="Back" className="w-11 h-11 -ml-2 flex items-center justify-center rounded-xl">
+          <Link href={returnTo ?? (draft?.ebay_listing_id ? "/inventory?status=live" : "/inventory?status=draft")} aria-label="Back" className="w-11 h-11 -ml-2 flex items-center justify-center rounded-xl">
             <ArrowLeft className="w-5 h-5" />
           </Link>
           <h1 className="text-xl font-medium">{draft?.ebay_listing_id ? "Edit listing" : "Edit draft"}</h1>

@@ -25,7 +25,7 @@ export interface JobRow {
   status: "queued" | "running" | "done" | "dead" | "canceled";
   attempts: number;
   max_attempts: number;
-  result: { title?: string; thumbnail?: string | null; price?: number; from?: number | null; to?: number; listingId?: string; ready?: boolean; reasons?: string[]; url?: string | null; items?: number } | null;
+  result: { title?: string; thumbnail?: string | null; price?: number; sku?: string | null; from?: number | null; to?: number; listingId?: string; ready?: boolean; reasons?: string[]; url?: string | null; items?: number } | null;
   draft_id: string | null;
   error: string | null;
   created_at: string;

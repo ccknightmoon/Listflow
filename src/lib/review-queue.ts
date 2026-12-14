@@ -27,6 +27,8 @@ export interface ReviewItem {
   brand?: string | null;
   /** All of the item's photos, cover first (batch upload). */
   photos?: string[];
+  /** The item's SKU (null = none saved; undefined = not known yet). */
+  sku?: string | null;
 }
 
 /** Finished, not-yet-listed drafts from a batch's jobs, in item order. */
@@ -43,6 +45,7 @@ export function reviewItemsFromJobs(jobs: JobRow[]): ReviewItem[] {
       floor: typeof (j.result as { floor?: unknown } | null | undefined)?.floor === "number" ? ((j.result as { floor: number }).floor) : null,
       ready: !!j.result?.ready,
       reasons: j.result?.reasons ?? [],
+      ...(typeof (j.result as { sku?: unknown } | null | undefined)?.sku === "string" ? { sku: (j.result as { sku: string }).sku } : {}),
     }));
 }
 
