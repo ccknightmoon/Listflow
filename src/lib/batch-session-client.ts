@@ -57,17 +57,23 @@ export interface SessionPayload {
 }
 
 type PutResult = "ok" | "closed" | "fail";
+const PUT_TIMEOUT_MS = 20_000;
 async function put(id: string, body: unknown, keepalive = false): Promise<PutResult> {
   try {
     const text = JSON.stringify(body);
     if (text.length > SESSION_MAX_BYTES) return "closed"; // too big to keep: the phone's copy still has it
+    // A write that never answers (weak signal) is stopped after 20 s and
+    // retried, so one stuck write can't hold every later one (Dec 14).
+    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), PUT_TIMEOUT_MS) : null;
     const res = await fetch(`/api/batch-session/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: text,
       // Browsers cap keepalive bodies at 64 KB: only small writes use it.
       ...(keepalive && text.length < 60_000 ? { keepalive: true } : {}),
-    });
+      ...(ctl ? { signal: ctl.signal } : {}),
+    }).finally(() => { if (timer) clearTimeout(timer); });
     if (!res.ok) return "fail";
     const json = (await res.json().catch(() => ({}))) as { ok?: boolean };
     // ok:false = the batch was closed elsewhere: nothing to retry.

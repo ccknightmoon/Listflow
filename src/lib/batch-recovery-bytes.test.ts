@@ -40,3 +40,38 @@ describe("reopening a batch: photos not uploaded yet come from the phone's copy"
     expect(snapshot.groups).toEqual([[0, 1]]);
   });
 });
+
+import { planPhotoStore } from "./batch-recovery";
+describe("phone copy stays cheap (Dec 14: 149 photos froze the phone)", () => {
+  const jpg = (n: number) => new Blob([new Uint8Array(n)], { type: "image/jpeg" });
+  it("writes each unsent photo's bytes once, keyed by hash, and keeps only a reference in the list", () => {
+    const a = { hash: "h1", blob: jpg(3), thumbBlob: jpg(1), originalBlob: jpg(5) };
+    const b = { hash: "h2", url: "/b.jpg", blob: jpg(4) };
+    const first = planPhotoStore([a, b], new Set());
+    expect(first.write.map((w) => w.key)).toEqual(["bytes:h1"]);
+    const l0 = first.list[0] as Record<string, unknown>;
+    expect(l0.blob).toEqual({ __ref: "bytes:h1", type: "image/jpeg" });
+    expect("originalBlob" in l0).toBe(false);
+    expect(l0.thumbBlob).toBe(a.thumbBlob);
+    // Uploaded photo: kept as it was, no bytes.
+    expect(first.list[1]).toBe(b);
+    // Next save: nothing new to write.
+    const again = planPhotoStore([a, b], new Set(["bytes:h1"]));
+    expect(again.write).toEqual([]);
+    expect(again.drop).toEqual([]);
+  });
+
+  it("drops the bytes once the photo has uploaded or left the batch", () => {
+    const up = { hash: "h1", url: "/a.jpg", blob: jpg(3) };
+    const plan = planPhotoStore([up], new Set(["bytes:h1", "bytes:gone"]));
+    expect(plan.write).toEqual([]);
+    expect(plan.drop.sort()).toEqual(["bytes:gone", "bytes:h1"]);
+  });
+
+  it("loads references back into Blobs; a missing record leaves no picture (counted as lost)", async () => {
+    const list = [{ hash: "h1", blob: { __ref: "bytes:h1", type: "image/jpeg" } }, { hash: "h2", blob: { __ref: "bytes:h2", type: "image/jpeg" } }];
+    const back = photosFromStorable(list, new Map([["bytes:h1", new Uint8Array([7, 8]).buffer]])) as Array<{ blob?: Blob }>;
+    expect(new Uint8Array(await back[0].blob!.arrayBuffer())).toEqual(new Uint8Array([7, 8]));
+    expect(back[1].blob).toBeUndefined();
+  });
+});
