@@ -11,6 +11,8 @@ import { groupingNoticeLines } from "@/lib/grouping-repair";
 import { buildGroupsFromDividers, countMarkedItems } from "@/lib/manual-dividers";
 import { readCaptureTimeMs } from "@/lib/exif-time";
 import { captureOrder } from "@/lib/capture-order";
+import { isScreenshotFile } from "@/lib/screenshot-detect";
+import { reportClientError } from "@/lib/report-error";
 import { planTimeGroups, resolveTimeGroups, sameItemFromAiGroups } from "@/lib/time-grouping";
 import BatchCamera, { type CapturedShot } from "@/components/BatchCamera";
 import ReviewQueue from "@/components/ReviewQueue";
@@ -272,6 +274,11 @@ const ANALYZE_TIMEOUT_MS = 75_000;
 const ANALYZE_NETWORK_RETRIES = 2;
 const STALE_NET_ERROR = /^(No connection|No answer from the server|The answer took too long)/i;
 const GROUPING_CHUNK_SIZE = 15;
+/** One SKU-card search part gives up after this (weak signal: never wait forever). */
+const DIVIDER_CHUNK_TIMEOUT_MS = 75_000;
+const DIVIDER_CHUNK_ATTEMPTS = 3;
+/** A sharper copy for the card search that takes longer than this uses the small one. */
+const MARKER_THUMB_TIMEOUT_MS = 8_000;
 // An item this big (or bigger than the first-24 analysis cap) offers "Split by look".
 const LOOK_SPLIT_MIN = 16;
 /** Card search image size: big enough to read a SKU written on a poly bag (Dec 13). */
@@ -537,6 +544,8 @@ export default function BatchUploadPage() {
   // Arrived with new photos / the camera: don't restore the last batch into this one.
   const freshStart = useRef(false);
   const [parkedNote, setParkedNote] = useState<string | null>(null);
+  /** Screenshots left out of the last pick (Dec 14): "Add them anyway" puts them in. */
+  const [leftOutShots, setLeftOutShots] = useState<File[]>([]);
   // Items left mid-analysis by a reload / crash, resumed once (see the effect below).
   const [resumePending, setResumePending] = useState<number[] | null>(null);
   // Draft ids readable synchronously (a queued save must not create a second draft).
@@ -563,6 +572,8 @@ export default function BatchUploadPage() {
     setError(null);
   }, [error, results]);
   const [groupingProgress, setGroupingProgress] = useState<string>("");
+  /** Stops a running grouping (the "Stop" button on the grouping screen). */
+  const groupingAbort = useRef<AbortController | null>(null);
   // Photo indices the seller tapped as "this is my SKU/number photo" on
   // the upload screen (Scissors button on each thumbnail) -- excluded from
   // the listing photos, same as an AI-detected marker. Any non-empty set
@@ -902,7 +913,7 @@ export default function BatchUploadPage() {
           void clearBatchRecovery().catch(() => {});
           setParkedNote(`Your last batch's ${checked.unfinished} item${checked.unfinished === 1 ? " is" : "s are"} in Drafts. This is a new batch.`);
         } else {
-          setParkedNote("Your last batch was set aside. This is a new batch. Its items keep going into Drafts.");
+          setParkedNote("Your last batch was set aside, and its items keep going into Drafts. This is a new batch. To add photos to the last one instead, open it from Batches.");
         }
         // Home keeps a way back to it for a few days (ContinueBatchCard).
         rememberParkedBatch(checked.unfinished);
@@ -1564,7 +1575,7 @@ export default function BatchUploadPage() {
   }
 
 
-  async function handleFilesSelected(files: FileList | File[] | null) {
+  async function handleFilesSelected(files: FileList | File[] | null, opts: { keepScreenshots?: boolean } = {}) {
     if (!files || files.length === 0) return;
     // One pick at a time (Dec 2026 fix): a second pick while the first was
     // still preparing got the same photo numbers -- uploads skipped or
@@ -1580,7 +1591,17 @@ export default function BatchUploadPage() {
     // with no warning, easy to not notice until grouping produced far
     // fewer items than expected.
     const room = MAX_PHOTOS - photos.length;
-    const picked = Array.from(files);
+    let picked = Array.from(files);
+    // Screenshots picked by mistake are left out (header read only, no AI).
+    if (!opts.keepScreenshots && typeof window !== "undefined") {
+      const screen = { width: window.screen.width, height: window.screen.height, dpr: window.devicePixelRatio || 1 };
+      pickBusy.current = true; // held while the headers are read: a second pick waits
+      const shot = await Promise.all(picked.map((f) => isScreenshotFile(f, screen))).finally(() => { pickBusy.current = false; });
+      const shots = picked.filter((_, k) => shot[k]);
+      setLeftOutShots(shots);
+      if (shots.length > 0) picked = picked.filter((_, k) => !shot[k]);
+      if (picked.length === 0) return;
+    }
     // Shot order, not the picker's order (it can return photos shuffled,
     // which made SKU cards cut items in the wrong place).
     pickBusy.current = true; // held from here: reading times is async
@@ -2151,6 +2172,13 @@ export default function BatchUploadPage() {
 
     setStep("grouping");
     const groupingStart = Date.now();
+    // "Stop" on the grouping screen (Dec 14: Sel's 149-photo batch sat on
+    // "Finding SKU cards" for 40+ minutes with no way out).
+    groupingAbort.current?.abort();
+    const stopCtl = new AbortController();
+    groupingAbort.current = stopCtl;
+    const stopped = () => stopCtl.signal.aborted;
+    const STOPPED = "__grouping_stopped__";
 
     try {
       // Camera-roll times: group by the pauses between shots -- free for
@@ -2164,7 +2192,7 @@ export default function BatchUploadPage() {
       const totalPhotos = thumbnails.length;
 
       if (skuCardsOn) {
-        if (opts.auto) setGroupingProgress("Finding SKU cards — photos keep uploading meanwhile…");
+        setGroupingProgress(`Getting photos ready — 0 of ${totalPhotos}…`);
         // SKU cards (speed plan P1-1: ON by default; first or last photo). Each chunk is
         // an independent per-photo classification (unlike the
         // similarity-grouping chunks below, no group can straddle a
@@ -2173,15 +2201,23 @@ export default function BatchUploadPage() {
         // Dec 13: markers can be a SKU written in marker on a dark poly bag,
         // which can't be read on the 256 px thumbnail. Card search looks at a
         // sharper copy (falls back to the thumbnail if it can't be made).
-        const markerImages: Thumbnail[] = await mapLimit(photos.map((_, i) => i), COMPRESS_CONCURRENCY, (i) => makeThumb(i, MARKER_SEARCH_DIM).catch(() => thumbnails[i]));
-        const chunks: { start: number; images: Thumbnail[] }[] = [];
+        // Dec 14: each part's sharper copies are made when that part is sent
+        // (was: all 149 first, with no progress shown), and a copy that never
+        // finishes falls back to the small one after a few seconds.
+        let prepared = 0;
+        const markerImage = (i: number): Promise<Thumbnail> =>
+          withTimeout(makeThumb(i, MARKER_SEARCH_DIM), MARKER_THUMB_TIMEOUT_MS, () => thumbnails[i])
+            .catch(() => thumbnails[i])
+            .finally(() => { prepared++; });
+        const chunks: { start: number; count: number }[] = [];
         for (let start = 0; start < totalPhotos; start += GROUPING_CHUNK_SIZE) {
-          chunks.push({ start, images: markerImages.slice(start, start + GROUPING_CHUNK_SIZE) });
+          chunks.push({ start, count: Math.min(GROUPING_CHUNK_SIZE, totalPhotos - start) });
         }
 
-        // Dec 13: all chunks at once (up to 8): with the stronger model each chunk
-        // takes ~1 min, and 3 at a time made a 74-photo batch wait 2 rounds.
-        const DIVIDER_DETECT_CONCURRENCY = 8;
+        // Dec 14: 3 parts at once (was 8). Eight ~1 MB uploads at once on a
+        // weak phone signal is what left a part hanging; each part now gives
+        // up after DIVIDER_CHUNK_TIMEOUT_MS and is tried again.
+        const DIVIDER_DETECT_CONCURRENCY = 3;
         // Same photos already searched (e.g. auto-start found no cards, then
         // "Make drafts"): reuse that answer instead of asking the AI again.
         const searchKey = photos.map((p) => p.previewUrl.slice(-40)).join("|");
@@ -2193,51 +2229,77 @@ export default function BatchUploadPage() {
         const unread: number[] = [];
         let detectCursor = 0;
         let detectDone = 0;
-        async function detectChunk(chunk: { start: number; images: Thumbnail[] }) {
+        let checked = 0;
+        let sending = 0;
+        const showProgress = () => {
+          if (stopped()) return;
+          if (checked === 0 && sending === 0) setGroupingProgress(`Getting photos ready — ${Math.min(prepared, totalPhotos)} of ${totalPhotos}…`);
+          else setGroupingProgress(`Finding SKU cards — ${checked} of ${totalPhotos} photos checked…`);
+        };
+        async function detectChunk(images: Thumbnail[]) {
           const data = await apiFetch<{ markers?: { index: number; code: string }[]; fingerprints?: Array<Fingerprint | null>; error?: string }>(
             "/api/detect-item-dividers",
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ images: chunk.images, fingerprint: false }),
+              body: JSON.stringify({ images, fingerprint: false }),
+              signal: stopCtl.signal,
+              timeoutMs: DIVIDER_CHUNK_TIMEOUT_MS,
             }
           );
-          if (!data.markers) throw new Error(data.error || "Divider detection failed");
+          if (!data?.markers) throw new Error(data?.error || "Divider detection failed");
           return data;
         }
         async function detectWorker() {
           while (detectCursor < chunks.length) {
+            if (stopped()) throw new Error(STOPPED);
             const c = detectCursor++;
             const chunk = chunks[c];
+            const images = await Promise.all(Array.from({ length: chunk.count }, (_, k) => markerImage(chunk.start + k)));
+            showProgress();
+            if (stopped()) throw new Error(STOPPED);
+            sending++;
+            showProgress();
             let data: Awaited<ReturnType<typeof detectChunk>> | null = null;
-            // One more try after a short wait; a chunk that still fails is
-            // flagged for a look instead of failing the whole batch.
-            for (let attempt = 0; attempt < 2 && !data; attempt++) {
+            // Tries again after a short wait (2 s, then 6 s); a part that
+            // still fails is flagged for a look instead of failing the batch.
+            for (let attempt = 0; attempt < DIVIDER_CHUNK_ATTEMPTS && !data; attempt++) {
               try {
-                data = await detectChunk(chunk);
+                data = await detectChunk(images);
               } catch (e) {
+                if (stopped()) throw new Error(STOPPED);
                 const why = (e as { data?: { error?: string } }).data?.error ?? (e as Error).message;
                 // No credit, signed out, or the AI usage limit: retrying can't help, say so.
                 if (looksOutOfCredit(why) || (e as { status?: number }).status === 401 || /usage limit|safety limit/i.test(why)) throw new Error(why);
-                if (attempt === 0) await new Promise((r) => setTimeout(r, 3000));
+                if (attempt < DIVIDER_CHUNK_ATTEMPTS - 1) await new Promise((r) => setTimeout(r, attempt === 0 ? 2000 : 6000));
               }
             }
             if (!data) {
               chunkMarkers[c] = [];
-              for (let k = 0; k < chunk.images.length; k++) unread.push(chunk.start + k);
+              for (let k = 0; k < chunk.count; k++) unread.push(chunk.start + k);
             } else {
               chunkMarkers[c] = (data.markers ?? []).map((m) => ({ index: m.index + chunk.start, code: m.code }));
               (data.fingerprints ?? []).forEach((f, k) => { if (f && chunk.start + k < totalPhotos) prints[chunk.start + k] = f; });
             }
             detectDone++;
-            if (chunks.length > 3) setGroupingProgress(`Finding SKU cards — ${Math.min(totalPhotos, detectDone * GROUPING_CHUNK_SIZE)} of ${totalPhotos} photos checked…`);
+            checked += chunk.count;
+            showProgress();
           }
         }
         if (!cachedMarkers) {
+          showProgress();
           await Promise.all(
             Array.from({ length: Math.min(DIVIDER_DETECT_CONCURRENCY, chunks.length) }, () => detectWorker())
           );
-          if (unread.length === totalPhotos) throw new Error("Couldn't check the photos for SKU cards. Try again in a minute.");
+          if (stopped()) throw new Error(STOPPED);
+          // App health line: how long the search took and what it couldn't check.
+          reportClientError(
+            unread.length ? "grouping.cards_unread" : "grouping.cards_done",
+            new Error(`SKU card search: ${totalPhotos} photos, ${unread.length} not checked, ${Math.round((Date.now() - groupingStart) / 1000)} s`),
+            { photos: totalPhotos, unread: unread.length },
+            "warning",
+          );
+          if (unread.length === totalPhotos) throw new Error("Couldn't check the photos for SKU cards. Check your signal, then tap Make drafts again — or tap Finish without me.");
         }
 
         const markers = chunkMarkers.flat();
@@ -2256,6 +2318,7 @@ export default function BatchUploadPage() {
           // Card numbers as one run: doubtful cards re-read sharp, then misreads fixed (advisor plan, Dec 12).
           if (opts.auto) setGroupingProgress("Checking SKU numbers…");
           const seq = await settleSkuRun(split.groups, split.skuByGroupIndex, decision.position);
+          if (stopped()) throw new Error(STOPPED);
           seq.codes.forEach((c, k) => { if (c) split.skuByGroupIndex[k] = c; else delete split.skuByGroupIndex[k]; });
           // Strict markers (Dec 13, Sel's rule): items are cut at SKU markers
           // and nothing else -- no splitting on pauses, no moving photos by
@@ -2478,11 +2541,16 @@ export default function BatchUploadPage() {
       setStep("review");
       return null;
     } catch (err) {
-      // Auto-start never shows an error for a quiet background try.
-      if (!opts.auto) setError((err as Error).message);
+      const msg = (err as Error).message;
+      // Stopped by the seller: back to the photos, nothing to report.
+      if (msg === STOPPED || stopped()) { setStep("upload"); return null; }
+      // Auto-start used to stay quiet on a failure; now a failed SKU search
+      // says what happened (Dec 14: the seller was left guessing).
+      setError(msg);
       setStep("upload");
       return null;
     } finally {
+      if (groupingAbort.current === stopCtl) groupingAbort.current = null;
       setGroupingProgress("");
       recordSpan(timingsRef.current, "grouping", groupingStart, Date.now(), photos.length);
       bumpTimings();
@@ -4662,6 +4730,22 @@ export default function BatchUploadPage() {
         </div>
       )}
 
+      {leftOutShots.length > 0 && (
+        <div className="card p-3 mb-4 text-sm flex items-start gap-2" role="status" data-testid="left-out-shots">
+          <span className="flex-1">
+            Left out {leftOutShots.length} screenshot{leftOutShots.length === 1 ? "" : "s"} (pictures of your phone screen, not items).
+          </span>
+          <button
+            type="button"
+            className="text-xs underline"
+            onClick={() => { const f = leftOutShots; setLeftOutShots([]); void handleFilesSelected(f, { keepScreenshots: true }); }}
+          >
+            Add them anyway
+          </button>
+          <button type="button" className="text-xs underline" onClick={() => setLeftOutShots([])}>OK</button>
+        </div>
+      )}
+
       {parkedNote && (
         <div className="card p-3 mb-4 text-sm flex items-start gap-2" role="status" data-testid="parked-note">
           <span className="flex-1">{parkedNote}</span>
@@ -4891,6 +4975,23 @@ export default function BatchUploadPage() {
           <Loader2 className="w-6 h-6 mx-auto mb-3 animate-spin" />
           <p className="text-sm text-[var(--text-secondary)]">
             {groupingProgress || "AI is grouping your photos by item..."}
+          </p>
+          {/* A way out (Dec 14: Sel waited 40+ minutes on this screen). */}
+          <button
+            type="button"
+            data-testid="stop-grouping"
+            className="btn w-full min-h-[44px] mt-5 text-sm"
+            onClick={() => {
+              groupingAbort.current?.abort();
+              groupingAbort.current = null;
+              setGroupingProgress("");
+              setStep("upload");
+            }}
+          >
+            Stop
+          </button>
+          <p className="text-xs mt-2" style={{ color: "var(--text-tertiary)" }}>
+            Your photos stay. Then tap Make drafts to try again, or Finish without me to let the server do it.
           </p>
         </div>
       )}

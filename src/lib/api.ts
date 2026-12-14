@@ -4,13 +4,47 @@ import { reportClientError } from "@/lib/report-error";
 export type ApiFetchOptions = RequestInit & {
   headers?: Record<string, string>;
   redirectOnUnauthorized?: boolean;
+  /** Give up after this many ms (no answer on a weak signal must never wait forever). */
+  timeoutMs?: number;
 };
 
 export async function apiFetch<T = unknown>(
   input: RequestInfo | URL,
   options: ApiFetchOptions = {}
 ): Promise<T> {
-  const { redirectOnUnauthorized = true, ...init } = options;
+  const { redirectOnUnauthorized = true, timeoutMs, ...init } = options;
+  // A request that never answers (weak signal, iPhone) is stopped after timeoutMs.
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const outerSignal = init.signal;
+  if (timeoutMs && timeoutMs > 0 && typeof AbortController !== "undefined") {
+    const ctl = new AbortController();
+    const outer = outerSignal;
+    if (outer) {
+      if (outer.aborted) ctl.abort();
+      else outer.addEventListener("abort", () => ctl.abort(), { once: true });
+    }
+    timer = setTimeout(() => ctl.abort(), timeoutMs);
+    init.signal = ctl.signal;
+  }
+  try {
+    return await apiFetchInner<T>(input, init, options, redirectOnUnauthorized);
+  } catch (err) {
+    const aborted = (e: unknown) => (e as Error)?.name === "AbortError";
+    if (timer !== null && (aborted(err) || aborted((err as { cause?: unknown })?.cause)) && !outerSignal?.aborted) {
+      throw Object.assign(new Error("That took too long and was stopped. Tap Retry."), { network: true, timeout: true, cause: err });
+    }
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+async function apiFetchInner<T>(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  options: ApiFetchOptions,
+  redirectOnUnauthorized: boolean,
+): Promise<T> {
   const normalizedHeaders = new Headers(init.headers ?? {});
 
   if (options.headers) {
