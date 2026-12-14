@@ -145,3 +145,69 @@ export function backstopDecision(session: SessionStatus | null | undefined, key:
   if (now - beat < HEARTBEAT_STALE_MS) return age > BACKSTOP_MAX_WAIT_MS ? "skip" : "wait";
   return "run";
 }
+
+/** One in-app batch on the Batches list (built on the server from its saved copy). */
+export interface SessionCard {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  step: string;
+  photoCount: number;
+  itemCount: number;
+  /** Items still to do here (not listed, not scheduled, not handed to the server). */
+  left: number;
+  listed: number;
+  /** First photo of the first item (app link), for the card picture. */
+  cover: string | null;
+  serverBatchId: string | null;
+  /** "needs" = still has work; "done" = nothing left; "server" = all of it went to a server batch (that card shows it). */
+  status: "needs" | "done" | "server";
+  /** Plain words for the card, e.g. "5 items to check". */
+  line: string;
+}
+
+type SessionStateLite = Partial<Pick<SessionSnapshot, "groups" | "results" | "draftIds" | "listedUrls" | "handedOff" | "serverBatchId">> & { photos?: { url?: string; previewUrl?: string }[] };
+
+/**
+ * Where an in-app batch stands. `draftDone` says, per draft id, whether that
+ * draft is listed / scheduled / gone (true) or still to list (false);
+ * missing = unknown (counted as still to do, never hide work by mistake).
+ */
+export function sessionCard(
+  row: { id: string; created_at: string; updated_at: string; step: string | null },
+  state: SessionStateLite,
+  draftDone: Map<string, boolean>
+): SessionCard {
+  const photos = Array.isArray(state.photos) ? state.photos : [];
+  const groups = Array.isArray(state.groups) ? state.groups : [];
+  const results = Array.isArray(state.results) ? state.results : [];
+  const draftIds = state.draftIds ?? {};
+  const listedUrls = state.listedUrls ?? {};
+  const handed = new Set(Array.isArray(state.handedOff) ? state.handedOff : []);
+  const step = row.step || "upload";
+  const coverIdx = groups[0]?.[0] ?? 0;
+  const cover = photos[coverIdx]?.url || photos[0]?.url || null;
+  const base = { id: row.id, createdAt: row.created_at, updatedAt: row.updated_at, step, photoCount: photos.length, itemCount: groups.length, cover, serverBatchId: state.serverBatchId ?? null };
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+  if (groups.length === 0) {
+    return { ...base, left: photos.length ? 1 : 0, listed: 0, status: photos.length ? "needs" : "done", line: photos.length ? `${plural(photos.length, "photo")} · not sorted into items yet` : "Empty" };
+  }
+  let left = 0;
+  let listed = 0;
+  let handedCount = 0;
+  for (let i = 0; i < groups.length; i++) {
+    const id = draftIds[i];
+    if (i in listedUrls || (id && draftDone.get(id) === true)) { listed++; continue; }
+    if (handed.has(i)) { handedCount++; continue; }
+    left++; // still to analyse, check or list (a failed one needs a retry)
+  }
+  if (left === 0 && handedCount > 0 && base.serverBatchId) {
+    return { ...base, left: 0, listed, status: "server", line: `${plural(handedCount, "item")} finishing in the background` };
+  }
+  if (left === 0) return { ...base, left: 0, listed, status: "done", line: `${listed} listed` };
+  const line = step === "review" && results.length === 0
+    ? `${plural(groups.length, "item")} to check`
+    : `${left} to list${listed ? ` · ${listed} listed` : ""}`;
+  return { ...base, left, listed, status: "needs", line };
+}

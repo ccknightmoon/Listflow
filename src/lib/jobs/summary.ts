@@ -6,6 +6,7 @@ export interface JobRowLite {
   kind: JobKind;
   status: JobStatus;
   created_at: string;
+  draft_id?: string | null;
 }
 
 const emptyKind = () => ({ total: 0, done: 0, dead: 0, active: 0 });
@@ -51,4 +52,32 @@ export function progressLine(b: BatchProgress): string {
   const dead = a.dead + p.dead + g.dead;
   if (dead) parts.push(`${dead} need${dead === 1 ? "s" : ""} a look`);
   return parts.join(" · ");
+}
+
+/** What a batch's drafts look like now: "open" = still to list, "done" = listed / scheduled / gone / in a lot. */
+export type DraftState = "open" | "done";
+
+/**
+ * Marks each batch as needing work or completed (the Batches list keeps
+ * finished ones in a separate Completed area so the main list stays short).
+ * Needs work = anything still running, anything stopped with a problem that
+ * wasn't fixed later, or a draft from it that isn't listed or scheduled yet.
+ * A draft whose state is unknown counts as open (never hide work by mistake).
+ */
+export function markNeedsWork(batches: BatchProgress[], rows: JobRowLite[], drafts: Map<string, DraftState>): BatchProgress[] {
+  const toList = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (r.kind !== "analyze" || r.status !== "done" || !r.draft_id) continue;
+    if (drafts.get(r.draft_id) === "done") continue;
+    let set = toList.get(r.batch_id);
+    if (!set) toList.set(r.batch_id, (set = new Set()));
+    set.add(r.draft_id);
+  }
+  return batches.map((b) => {
+    const open = toList.get(b.batchId)?.size ?? 0;
+    // A grouping or analysis that stopped: photos that never became a draft.
+    const stopped = b.byKind.group.dead + b.byKind.analyze.dead > 0;
+    const needsWork = isBatchActive(b) || open > 0 || stopped;
+    return { ...b, needsWork, toList: open };
+  });
 }

@@ -7,6 +7,23 @@ export const runtime = "nodejs";
 
 type Params = { params: Promise<{ id: string }> };
 
+// GET -> one unfinished batch's saved copy (opening it from the Batches list).
+export async function GET(_req: NextRequest, { params }: Params) {
+  const auth = await requireUser();
+  if (!auth.user) return auth.unauthorized;
+  const { id } = await params;
+  if (!UUID_RE.test(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+  const { data, error } = await auth.supabase
+    .from("batch_sessions")
+    .select("id, state, saved_at, heartbeat_at, updated_at, closed_at")
+    .eq("id", id)
+    .eq("user_id", auth.user.id)
+    .maybeSingle();
+  if (error) return NextResponse.json({ session: null, error: error.message }, { status: 500 });
+  if (!data || data.closed_at) return NextResponse.json({ session: null });
+  return NextResponse.json({ session: { id: data.id, state: data.state, savedAt: data.saved_at, heartbeatAt: data.heartbeat_at, updatedAt: data.updated_at } });
+}
+
 // PUT { state?, doneKeys?, step?, itemCount?, savedAt? }
 //   With state: saves the batch copy (and says the page is alive).
 //   Without state: heartbeat only (and doneKeys if sent).
