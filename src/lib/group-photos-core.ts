@@ -20,6 +20,116 @@ export interface GroupChunkResult {
   repairs?: { autoPlaced: { photo: number; group: number }[]; duplicatesRemoved: number[]; unusable: boolean };
 }
 
+export type PhotoKind = "full" | "closeup" | "tag" | "tape" | "lining" | "other";
+
+export interface LookChunkResult {
+  /** Positions (0-based) that start a new item. Position 0 always does. */
+  starts: number[];
+  /** Positions where the AI wasn't sure whether a new item starts. */
+  unsure: number[];
+  kinds: PhotoKind[];
+}
+
+const KINDS: PhotoKind[] = ["full", "closeup", "tag", "tape", "lining", "other"];
+
+/**
+ * "Split by look" for a stretch with NO SKU photos (Dec 14, 2026; advisor):
+ * items here can start with a lining or tag close-up, so "a front shot
+ * starts an item" is wrong. The first `context` photos are the end of the
+ * previous part (already decided): they're shown only so the AI can tell
+ * whether the next photos are the same garment.
+ */
+export function lookSplitPrompt(n: number, context: number): string {
+  const ctx = context > 0
+    ? `Photos 0 to ${context - 1} are the LAST photos of the item before this part (already grouped). Use them only to decide whether photo ${context} is still that same garment.\n`
+    : "";
+  return `A reseller photographed several garments one after another, with NO divider photos between them. The ${n} photos are in shooting order, indexed 0 to ${n - 1}.
+${ctx}
+Rules:
+- One garment's photos are all together, in a row. Each garment usually has 6 to 15 photos.
+- A garment's photos include full views (front, back), close-ups (lining, pocket, zipper, buttons, collar, stitching, flaws), brand/size/care tags, and a tape-measure shot. They can come in ANY order: a garment can start with a lining or tag close-up, not only with a full front view.
+- Close-ups and tags belong to the garment whose full views they match, whether they come before or after those full views.
+- Two garments can look alike (for example two brown leather jackets). Compare: exact colour shade, leather grain and shine, collar shape, buttons or zips and hardware colour, pockets, lining colour or pattern, brand label, and the background or surface.
+- A new garment starts where the garment changes. Do not start a new garment just because the view changes from close-up to full.
+
+For EVERY photo index from 0 to ${n - 1} (${n} entries, in order, none skipped) say:
+- startsNewItem: true if this photo is a different garment from the photo before it. Photo 0 is always true.
+- sure: false if you can't tell whether it's the same garment as the photo before it.
+- kind: full | closeup | tag | tape | lining | other.`;
+}
+
+/** Per-photo "new garment?" answers for a no-marker stretch. */
+export async function lookSplitCore(apiKey: string, parts: GroupImagePart[], context: number): Promise<LookChunkResult> {
+  const n = parts.length;
+  const ctx = Math.max(0, Math.min(context, n - 1));
+  const content = [
+    { type: "text" as const, text: lookSplitPrompt(n, ctx) },
+    ...parts.flatMap((part, i) => [{ type: "text" as const, text: `Photo index ${i}:` }, part]),
+  ];
+  const schema = {
+    type: "object",
+    additionalProperties: false,
+    required: ["photos"],
+    properties: {
+      photos: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["index", "startsNewItem", "sure", "kind"],
+          properties: {
+            index: { type: "integer" },
+            startsNewItem: { type: "boolean" },
+            sure: { type: "boolean" },
+            kind: { type: "string", enum: KINDS },
+          },
+        },
+      },
+    },
+  };
+  let lastError = "";
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      const data = (await openAIPost(apiKey, {
+        model: visionModel(),
+        max_tokens: 4000,
+        response_format: { type: "json_schema", json_schema: { name: "look_split", strict: true, schema } },
+        messages: [{ role: "user", content }],
+      })) as { choices?: { message?: { content?: string } }[] };
+      const parsed = JSON.parse((data.choices?.[0]?.message?.content ?? "").replace(/```json|```/g, "").trim()) as { photos?: unknown };
+      return parseLookAnswer(parsed.photos, n);
+    } catch (err) {
+      lastError = (err as Error).message;
+      const isRateLimit = (err as { isRateLimit?: boolean }).isRateLimit;
+      if (attempt < MAX_ATTEMPTS) await delay(isRateLimit ? RATE_LIMIT_DELAY_MS : RETRY_DELAY_MS * attempt);
+    }
+  }
+  throw new Error(`Request failed after ${MAX_ATTEMPTS} attempts: ${lastError}`);
+}
+
+/** Tolerant reading of the per-photo answer (missing photo = same garment, unsure). */
+export function parseLookAnswer(photos: unknown, n: number): LookChunkResult {
+  const byIndex = new Map<number, { startsNewItem?: unknown; sure?: unknown; kind?: unknown }>();
+  if (Array.isArray(photos)) {
+    for (const p of photos) {
+      const i = (p as { index?: unknown })?.index;
+      if (Number.isInteger(i) && (i as number) >= 0 && (i as number) < n && !byIndex.has(i as number)) byIndex.set(i as number, p as never);
+    }
+  }
+  const starts: number[] = [0];
+  const unsure: number[] = [];
+  const kinds: PhotoKind[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = byIndex.get(i);
+    kinds.push(KINDS.includes(a?.kind as PhotoKind) ? (a!.kind as PhotoKind) : "other");
+    if (i === 0) continue;
+    if (!a) { unsure.push(i); continue; }
+    if (a.startsNewItem === true) starts.push(i);
+    if (a.sure === false) unsure.push(i);
+  }
+  return { starts, unsure, kinds };
+}
+
 /** Groups `parts` (in shooting order) into items. Throws if the AI can't be reached. */
 export async function groupPhotosCore(apiKey: string, parts: GroupImagePart[]): Promise<GroupChunkResult> {
   const n = parts.length;

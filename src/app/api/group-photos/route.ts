@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
 import { checkAndConsumeAiUsage, AI_USAGE_LIMIT_MESSAGE } from "@/lib/ai-usage";
-import { groupPhotosCore, type GroupImagePart } from "@/lib/group-photos-core";
+import { groupPhotosCore, lookSplitCore, type GroupImagePart } from "@/lib/group-photos-core";
 
 export const runtime = "nodejs";
 
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { images?: { data: string; mediaType: string }[] };
+  let body: { images?: { data: string; mediaType: string }[]; mode?: string; context?: number };
 
   try {
     body = await req.json();
@@ -56,6 +56,17 @@ export async function POST(req: NextRequest) {
     type: "image_url",
     image_url: { url: `data:${img.mediaType};base64,${img.data}` },
   }));
+
+  if (body.mode === "look") {
+    // Split by look (no SKU photos in this stretch): per-photo answers.
+    const context = Number.isInteger(body.context) ? Math.max(0, Math.min(Number(body.context), 5)) : 0;
+    try {
+      const look = await withStepTiming(auth.supabase, auth.user.id, "grouping", () => lookSplitCore(apiKey, parts, context), () => ({ photos: parts.length, look: true }));
+      return NextResponse.json(look);
+    } catch (err) {
+      return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    }
+  }
 
   try {
     // Step timing (App health): AI grouping, per batch.

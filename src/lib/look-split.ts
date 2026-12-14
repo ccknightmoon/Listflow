@@ -1,57 +1,84 @@
 // Splitting a stretch of photos with no SKU photos inside it by how they
-// look (Dec 14, 2026). The stretch is cut into chunks that run at once;
-// each chunk after the first also gets the photo just before it ("context")
-// so the AI can say whether the chunk's first photos continue that item.
-// Pure: the page sends each chunk to /api/group-photos.
+// look (Dec 14, 2026; advisor). The stretch is cut into parts; each part
+// after the first also gets the last few photos before it ("context") so the
+// AI can tell whether the part's first photo is still the same garment.
+// Pure: the page sends each part to /api/group-photos (mode "look").
+
+export const LOOK_CONTEXT = 3;
+export const LOOK_NEW_PER_PART = 12;
+/** Typical photos per garment; outside this an item is flagged, never auto-fixed. */
+export const LOOK_MIN_PHOTOS = 3;
+export const LOOK_MAX_PHOTOS = 24;
+
+export type LookKind = "full" | "closeup" | "tag" | "tape" | "lining" | "other";
 
 export interface LookChunk {
-  /** Photo numbers sent, in order. With context, photos[0] is the last photo of the previous chunk. */
+  /** Photo numbers sent, in order. The first `context` are the end of the previous part. */
   photos: number[];
-  context: boolean;
+  context: number;
 }
 
-export function lookChunks(indices: number[], size: number): LookChunk[] {
+export interface LookAnswer {
+  starts: number[];
+  unsure: number[];
+  kinds: LookKind[];
+}
+
+export interface LookResult {
+  items: number[][];
+  /** Photo numbers where the AI wasn't sure a new garment starts (or doesn't). */
+  unsure: number[];
+  /** Items (0-based within `items`) that look off: too few/many photos or no full view. */
+  odd: { item: number; why: "few" | "many" | "no_full" }[];
+}
+
+export function lookChunks(indices: number[], size = LOOK_NEW_PER_PART, context = LOOK_CONTEXT): LookChunk[] {
   const n = Math.max(2, size);
   const out: LookChunk[] = [];
   for (let i = 0; i < indices.length; i += n) {
     const fresh = indices.slice(i, i + n);
-    out.push(i === 0 ? { photos: fresh, context: false } : { photos: [indices[i - 1], ...fresh], context: true });
+    const ctx = indices.slice(Math.max(0, i - context), i);
+    out.push({ photos: [...ctx, ...fresh], context: ctx.length });
   }
   return out;
 }
 
-/**
- * Joins the AI's answers (groups of positions within each chunk) into items,
- * in shot order. A photo the AI left out stays with the photo before it.
- * In a chunk with context, the group holding the context photo continues
- * the previous item; every other group is a new item.
- */
-export function joinLookChunks(chunks: LookChunk[], answers: number[][][]): number[][] {
+/** Same key for the same part, so a retry only re-sends the parts that failed. */
+export function lookChunkKey(chunk: LookChunk): string {
+  return `${chunk.context}:${chunk.photos.join(",")}`;
+}
+
+/** Joins the parts' answers into items, in shot order, and checks them. */
+export function joinLookAnswers(chunks: LookChunk[], answers: LookAnswer[]): LookResult {
   const items: number[][] = [];
+  const unsure: number[] = [];
+  const kindOf = new Map<number, LookKind>();
   chunks.forEach((chunk, c) => {
-    const groups = (answers[c] ?? []).map((g) => g.filter((k) => Number.isInteger(k) && k >= 0 && k < chunk.photos.length));
-    // Each position belongs to one group (first answer wins).
-    const owner = new Map<number, number>();
-    groups.forEach((g, gi) => g.forEach((k) => { if (!owner.has(k)) owner.set(k, gi); }));
-    let prevGroup = -1;
-    for (let k = 0; k < chunk.photos.length; k++) {
-      if (!owner.has(k)) owner.set(k, prevGroup >= 0 ? prevGroup : groups.length);
-      prevGroup = owner.get(k)!;
-    }
-    // Groups in order of their first photo.
-    const byGroup = new Map<number, number[]>();
-    for (let k = 0; k < chunk.photos.length; k++) {
-      const g = owner.get(k)!;
-      if (!byGroup.has(g)) byGroup.set(g, []);
-      byGroup.get(g)!.push(k);
-    }
-    const contextGroup = chunk.context ? owner.get(0) : undefined;
-    for (const [g, ks] of byGroup) {
-      const photos = ks.filter((k) => !(chunk.context && k === 0)).map((k) => chunk.photos[k]);
-      if (!photos.length) continue;
-      if (g === contextGroup && items.length) items[items.length - 1].push(...photos);
-      else items.push(photos);
+    const a = answers[c] ?? { starts: [0], unsure: [], kinds: [] };
+    const starts = new Set(a.starts);
+    const doubt = new Set(a.unsure);
+    for (let k = chunk.context; k < chunk.photos.length; k++) {
+      const photo = chunk.photos[k];
+      const kind = a.kinds[k];
+      if (kind) kindOf.set(photo, kind);
+      const isNew = items.length === 0 || starts.has(k);
+      if (isNew) items.push([photo]);
+      else items[items.length - 1].push(photo);
+      if (k > 0 && items.length > 0 && doubt.has(k)) unsure.push(photo);
     }
   });
-  return items.map((g) => [...g].sort((a, b) => a - b)).filter((g) => g.length).sort((a, b) => a[0] - b[0]);
+  const odd: LookResult["odd"] = [];
+  items.forEach((g, i) => {
+    if (g.length < LOOK_MIN_PHOTOS) odd.push({ item: i, why: "few" });
+    else if (g.length > LOOK_MAX_PHOTOS) odd.push({ item: i, why: "many" });
+    else if (kindOf.size > 0 && !g.some((p) => kindOf.get(p) === "full")) odd.push({ item: i, why: "no_full" });
+  });
+  return { items, unsure, odd };
+}
+
+/** Is this failure worth sending again (signal, timeout, server busy)? */
+export function retryableLookError(err: unknown): boolean {
+  const e = err as { network?: boolean; status?: number; name?: string };
+  if (e?.network || e?.name === "AbortError") return true;
+  return typeof e?.status === "number" && (e.status === 429 || e.status === 408 || e.status >= 500);
 }

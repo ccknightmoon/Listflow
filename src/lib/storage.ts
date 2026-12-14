@@ -53,7 +53,39 @@ export function dataUrlToBlob(dataUrl: string): Blob {
  * upload since the speed plan: photos stay binary, never a base64 copy).
  * `opts.key` = a stable name for retries of the same photo.
  */
+// Hold (Dec 14, 2026): while "Split by look" sends its photos, new photo
+// uploads and eBay copies wait, so a weak phone signal goes to the split
+// first. Released by the caller, or by itself after HOLD_MAX_MS.
+const HOLD_MAX_MS = 3 * 60 * 1000;
+let uploadHolds = 0;
+let holdWaiters: Array<() => void> = [];
+function releaseHoldWaiters(): void {
+  if (uploadHolds > 0) return;
+  const w = holdWaiters;
+  holdWaiters = [];
+  w.forEach((f) => f());
+  scheduleEbayCopies();
+}
+/** Pauses new photo uploads until the returned function is called. */
+export function holdPhotoUploads(): () => void {
+  uploadHolds++;
+  let done = false;
+  const release = () => {
+    if (done) return;
+    done = true;
+    uploadHolds--;
+    releaseHoldWaiters();
+  };
+  if (typeof setTimeout === "function") setTimeout(release, HOLD_MAX_MS);
+  return release;
+}
+function whenUploadsAllowed(): Promise<void> {
+  if (uploadHolds <= 0) return Promise.resolve();
+  return new Promise((resolve) => holdWaiters.push(resolve));
+}
+
 export async function uploadThumbnail(src: string | Blob, opts: { key?: string } = {}): Promise<string> {
+  await whenUploadsAllowed();
   const blob = typeof src === "string" ? dataUrlToBlob(src) : src;
   const stable = !!opts.key && /^[A-Za-z0-9_-]{6,80}$/.test(opts.key);
 
@@ -120,7 +152,7 @@ function scheduleEbayCopies(): void {
 
 /** True while the batch's own photos are still going up (copies wait). */
 function photoUploadsBusy(): boolean {
-  return photoUploadsActive > 0 || Date.now() - lastPhotoUploadAt < EBAY_COPY_QUIET_MS;
+  return uploadHolds > 0 || photoUploadsActive > 0 || Date.now() - lastPhotoUploadAt < EBAY_COPY_QUIET_MS;
 }
 const ebayCopyQueue: Array<{ path: string; blob: Blob }> = [];
 let ebayCopyActive = 0;
