@@ -165,6 +165,68 @@ function getFrom<T>(db: IDBDatabase, store: string): Promise<T | undefined> {
   });
 }
 
+// iPhone Safari can lose Blobs kept in IndexedDB (they come back unreadable
+// after the app is closed for a while: Sel's 2 AM batch, Dec 14, 125 photos
+// that hadn't uploaded yet were gone by morning). The photo bytes are now
+// kept as plain ArrayBuffers, which Safari stores inline, and turned back
+// into Blobs on load. Each Blob is copied once (WeakMap), not on every save.
+const BLOB_FIELDS = ["blob", "thumbBlob", "originalBlob"] as const;
+interface StoredBytes { __bytes: ArrayBuffer; type: string }
+const bytesCache = new WeakMap<Blob, ArrayBuffer>();
+
+function isStoredBytes(v: unknown): v is StoredBytes {
+  return !!v && typeof v === "object" && (v as StoredBytes).__bytes instanceof ArrayBuffer;
+}
+
+async function blobBytes(b: Blob): Promise<ArrayBuffer | null> {
+  const hit = bytesCache.get(b);
+  if (hit) return hit;
+  try {
+    const buf = await b.arrayBuffer();
+    bytesCache.set(b, buf);
+    return buf;
+  } catch {
+    return null; // already unreadable: keep the Blob as it was
+  }
+}
+
+/** Photo list -> storable copy with every photo Blob as bytes. */
+export async function photosToStorable(photos: unknown[]): Promise<unknown[]> {
+  if (typeof Blob === "undefined") return photos;
+  return Promise.all(
+    photos.map(async (p) => {
+      if (!p || typeof p !== "object") return p;
+      const out: Record<string, unknown> = { ...(p as Record<string, unknown>) };
+      for (const f of BLOB_FIELDS) {
+        const v = out[f];
+        if (v instanceof Blob) {
+          const buf = await blobBytes(v);
+          if (buf) out[f] = { __bytes: buf, type: v.type } satisfies StoredBytes;
+        }
+      }
+      return out;
+    }),
+  );
+}
+
+/** Stored photo list -> photos with Blobs again (older saves keep their Blobs). */
+export function photosFromStorable(photos: unknown[]): unknown[] {
+  if (typeof Blob === "undefined") return photos;
+  return photos.map((p) => {
+    if (!p || typeof p !== "object") return p;
+    const out: Record<string, unknown> = { ...(p as Record<string, unknown>) };
+    for (const f of BLOB_FIELDS) {
+      const v = out[f];
+      if (isStoredBytes(v)) {
+        const blob = new Blob([v.__bytes], { type: v.type || "image/jpeg" });
+        bytesCache.set(blob, v.__bytes);
+        out[f] = blob;
+      }
+    }
+    return out;
+  });
+}
+
 export async function loadBatchRecovery(): Promise<BatchRecoverySnapshot | null> {
   if (typeof indexedDB === "undefined") return null;
   const db = await openDatabase();
@@ -174,25 +236,35 @@ export async function loadBatchRecovery(): Promise<BatchRecoverySnapshot | null>
     const photos = await getFrom<unknown[]>(db, PHOTO_STORE);
     const { photosStored: _stored, ...rest } = snap;
     void _stored;
-    return { ...rest, photos: photos ?? [] };
+    return { ...rest, photos: photosFromStorable(photos ?? []) };
   }
-  return snap;
+  return { ...snap, photos: photosFromStorable(snap.photos ?? []) };
 }
 
 // The photo list (with every photo file in it) written last: the 0.75 s
 // saves rewrite only the small state unless the photos themselves changed.
 let lastPhotos: unknown[] | null = null;
 
-export async function saveBatchRecovery(snapshot: BatchRecoverySnapshot): Promise<void> {
+// Saves run one after another, so an older save can never land after a newer one.
+let saveChain: Promise<void> = Promise.resolve();
+export function saveBatchRecovery(snapshot: BatchRecoverySnapshot): Promise<void> {
+  const run = saveChain.then(() => writeBatchRecovery(snapshot));
+  saveChain = run.catch(() => {});
+  return run;
+}
+
+async function writeBatchRecovery(snapshot: BatchRecoverySnapshot): Promise<void> {
   if (typeof indexedDB === "undefined") return;
   const db = await openDatabase();
   const { photos, ...rest } = snapshot;
   const writePhotos = photos !== lastPhotos;
+  // Bytes are read before the transaction opens (IndexedDB transactions close on await).
+  const storable = writePhotos ? await photosToStorable(photos) : null;
   const stores = writePhotos ? [STORE_NAME, PHOTO_STORE] : [STORE_NAME];
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(stores, "readwrite");
     tx.objectStore(STORE_NAME).put({ ...rest, photos: [], photosStored: true }, BATCH_KEY);
-    if (writePhotos) tx.objectStore(PHOTO_STORE).put(photos, BATCH_KEY);
+    if (writePhotos) tx.objectStore(PHOTO_STORE).put(storable, BATCH_KEY);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error("Could not save recovery data."));
     tx.onabort = () => reject(tx.error ?? new Error("Could not save recovery data."));
@@ -200,7 +272,13 @@ export async function saveBatchRecovery(snapshot: BatchRecoverySnapshot): Promis
   if (writePhotos) lastPhotos = photos;
 }
 
-export async function clearBatchRecovery(): Promise<void> {
+export function clearBatchRecovery(): Promise<void> {
+  const run = saveChain.then(() => clearNow());
+  saveChain = run.catch(() => {});
+  return run;
+}
+
+async function clearNow(): Promise<void> {
   if (typeof indexedDB === "undefined") return;
   const db = await openDatabase();
   lastPhotos = null;

@@ -78,18 +78,34 @@ export function toServerSnapshot(s: SessionSnapshot): SessionSnapshot {
  * and every group is renumbered; an item left with no photos keeps its
  * place only if it already has an AI answer or a draft.
  */
-export function fromServerSnapshot(s: SessionSnapshot): { snapshot: SessionSnapshot; missingPhotos: number } {
+export function fromServerSnapshot(s: SessionSnapshot, localPhotos?: unknown[]): { snapshot: SessionSnapshot; missingPhotos: number } {
   const photos = s.photos as PhotoLike[];
+  // Photos that hadn't uploaded yet but are still on THIS phone (same batch):
+  // take their bytes from the phone copy instead of dropping them (Dec 14).
+  const onPhone = new Map<string, Record<string, unknown>>();
+  for (const lp of (localPhotos ?? []) as Array<Record<string, unknown>>) {
+    const h = typeof lp?.hash === "string" ? lp.hash : null;
+    if (h && lp.blob) onPhone.set(h, lp);
+  }
+  const fromPhone = (p: PhotoLike) => {
+    const h = (p as { hash?: unknown })?.hash;
+    return typeof h === "string" ? onPhone.get(h) : undefined;
+  };
   const keep: number[] = [];
   const newIndex = new Map<number, number>();
   photos.forEach((p, i) => {
-    if (p?.url) {
+    if (p?.url || fromPhone(p)) {
       newIndex.set(i, keep.length);
       keep.push(i);
     }
   });
   const missingPhotos = photos.length - keep.length;
-  const restored = keep.map((i) => ({ ...photos[i], previewUrl: photos[i].url! }));
+  const restored = keep.map((i) => {
+    const p = photos[i];
+    if (p.url) return { ...p, previewUrl: p.url };
+    const lp = fromPhone(p)!;
+    return { ...p, blob: lp.blob, ...(lp.thumbBlob ? { thumbBlob: lp.thumbBlob } : {}), ...(lp.originalBlob ? { originalBlob: lp.originalBlob } : {}), previewUrl: "" };
+  });
   const groups = (s.groups ?? []).map((g) => g.map((i) => newIndex.get(i)).filter((i): i is number => i !== undefined));
   // SKU-card codes are keyed by photo index: renumber them the same way.
   const oldSku = (s as { skuByPhoto?: Record<number | string, string> }).skuByPhoto;
