@@ -227,3 +227,29 @@ export function sessionCard(
     : `${left} to list${listed ? ` · ${listed} listed` : ""}`;
   return { ...base, left, listed, status: "needs", line };
 }
+
+/**
+ * Photos already uploaded stay uploaded (Dec 14: a frozen phone never told
+ * the server copy its 147 upload links, so a reopen uploaded all 149 again
+ * on a weak signal). Incoming photos without a link get the link the stored
+ * copy has for the same photo (same `hash`). Returns the filled list and
+ * the links filled, by photo hash (the phone adopts those and skips the upload).
+ */
+export function keepKnownUrls(incoming: unknown[], stored: unknown[]): { photos: unknown[]; filled: Record<string, string> } {
+  const known = new Map<string, string>();
+  for (const p of stored) {
+    const o = p as { hash?: unknown; url?: unknown } | null;
+    if (o && typeof o.hash === "string" && o.hash && typeof o.url === "string" && o.url) known.set(o.hash, o.url);
+  }
+  const filled: Record<string, string> = {};
+  if (known.size === 0) return { photos: incoming, filled };
+  const photos = incoming.map((p) => {
+    const o = p as { hash?: unknown; url?: unknown } | null;
+    if (!o || typeof o !== "object" || (typeof o.url === "string" && o.url)) return p;
+    const url = typeof o.hash === "string" ? known.get(o.hash) : undefined;
+    if (!url) return p;
+    filled[o.hash as string] = url;
+    return { ...(o as object), url };
+  });
+  return { photos, filled };
+}

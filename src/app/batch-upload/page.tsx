@@ -32,11 +32,11 @@ import { fallbackToServerCopy, repairDeadPhotos } from "@/lib/photo-blob-check";
 import { withTimeout, isNetworkFailure } from "@/lib/with-timeout";
 import { completeRequired } from "@/lib/complete-required";
 import { doneKeysOf, fromServerSnapshot, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
-import { closeSession, createSessionSync, fetchLatestSession, fetchSessionById, type SessionPayload } from "@/lib/batch-session-client";
+import { closeSession, createSessionSync, fetchLatestSession, fetchSessionById, type FilledUrls, type SessionPayload } from "@/lib/batch-session-client";
 import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
 import { splitHaulCost } from "@/lib/hauls";
 import { cardFor, finishedGroups, groupKey } from "@/lib/camera-session";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -279,6 +279,8 @@ const DIVIDER_CHUNK_TIMEOUT_MS = 75_000;
 const DIVIDER_CHUNK_ATTEMPTS = 3;
 /** A sharper copy for the card search that takes longer than this uses the small one. */
 const MARKER_THUMB_TIMEOUT_MS = 8_000;
+/** A card-search part waits this long for its photos' uploads, then sends the pictures itself. */
+const UPLOAD_WAIT_FOR_SEARCH_MS = 45_000;
 // An item this big (or bigger than the first-24 analysis cap) offers "Split by look".
 const LOOK_SPLIT_MIN = 16;
 /** Card search image size: big enough to read a SKU written on a poly bag (Dec 13). */
@@ -324,9 +326,12 @@ async function resizeFromDataUrl(
   maxDim: number,
   quality: number
 ): Promise<{ dataUrl: string; mediaType: string }> {
-  if (/^https?:/i.test(dataUrl)) {
-    const res = await fetch(dataUrl, { mode: "cors", cache: "force-cache" });
-    if (!res.ok) throw new Error("Could not load photo");
+  // Server copies are "/api/photos/..." links that redirect to the storage
+  // host: drawn straight, they taint the canvas too (Dec 14: "The operation
+  // is insecure." on Sel's reopened batch). Only blob:/data: are drawn as-is.
+  if (!/^(blob|data):/i.test(dataUrl)) {
+    const res = await fetch(dataUrl, { mode: "cors", cache: "force-cache" }).catch(() => null);
+    if (!res || !res.ok) throw new Error("Couldn't load a photo. Check your connection and try again.");
     const local = URL.createObjectURL(await res.blob());
     try {
       return await resizeLocal(local, maxDim, quality);
@@ -369,7 +374,8 @@ function resizeLocal(
         ctx.drawImage(img, 0, 0, width, height);
         resolve({ dataUrl: canvas.toDataURL("image/jpeg", quality), mediaType: "image/jpeg" });
       } catch (e) {
-        reject(e instanceof Error ? e : new Error("Could not read photo"));
+        // Never show Safari's raw "The operation is insecure." (SecurityError).
+        reject(new Error(e instanceof Error && e.name !== "SecurityError" && !/insecure/i.test(e.message) ? e.message : "Couldn't read a photo on this phone. Try again."));
       } finally {
         canvas.width = 0; // free it right away (iPhone memory)
       }
@@ -535,7 +541,10 @@ export default function BatchUploadPage() {
   // No work lost (Dec 2026): this batch's server copy (batch_sessions) so it
   // reopens on any device, and the analysis backstops waiting on the server.
   const sessionIdRef = useRef<string>(typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : "00000000-0000-4000-8000-000000000000");
-  const sessionSync = useRef(createSessionSync());
+  // Links the server copy already had (photos uploaded before a freeze or
+  // reload): taken over by hash, and those photos aren't uploaded again.
+  const onServerFilled = useRef<(f: FilledUrls) => void>(() => {});
+  const sessionSync = useRef(createSessionSync(3000, (f) => onServerFilled.current(f)));
   const sessionClosed = useRef(false);
   // Builds the server copy from the latest render (refs read at write time).
   const sessionPayload = useRef<(() => SessionPayload) | null>(null);
@@ -563,7 +572,12 @@ export default function BatchUploadPage() {
   useEffect(() => { draftIdRef.current = { ...draftIdRef.current, ...draftIds }; }, [draftIds]);
   const [listingAllProgress, setListingAllProgress] = useState<{ done: number; total: number } | null>(null);
   const [analyzingProgress, setAnalyzingProgress] = useState<{ done: number; total: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorRaw] = useState<string | null>(null);
+  // Safari's raw "The operation is insecure." means nothing to a seller.
+  const setError = useCallback((m: string | null | ((prev: string | null) => string | null)) => {
+    const clean = (x: string | null) => (x && /operation is insecure/i.test(x) ? "Couldn't read some photos on this phone. Your uploaded photos are safe: tap Make drafts again." : x);
+    setErrorRaw((prev) => clean(typeof m === "function" ? m(prev) : m));
+  }, []);
   // The "out of AI credit" banner goes away once no item still has that error
   // (Dec 12, 2026: it stayed up after credit was added and items retried).
   useEffect(() => {
@@ -712,6 +726,28 @@ export default function BatchUploadPage() {
   // discarded batch so a late finish can't land on a new batch's photo.
   const uploadLimiter = useRef(createLimiter(UPLOAD_CONCURRENCY));
   const uploadPromises = useRef<Record<number, Promise<string | undefined>>>({});
+  // Server copy already had these photos' links: use them, skip their uploads.
+  onServerFilled.current = (filled) => {
+    const byHash = new Map(Object.entries(filled));
+    if (byHash.size === 0) return;
+    setPhotos((prev) => {
+      let changed = false;
+      const next = prev.map((p, i) => {
+        const url = !p.url && p.hash ? byHash.get(p.hash) : undefined;
+        if (!url) return p;
+        changed = true;
+        uploadedPhotoUrls.current[i] = url;
+        return { ...p, url };
+      });
+      if (changed) {
+        // A photo whose phone copy died ("?" picture) now shows the server copy.
+        void repairDeadPhotos(next).then(({ fixes }) => {
+          if (fixes.size) setPhotos((cur) => cur.map((p) => fixes.get(p) ?? p));
+        });
+      }
+      return changed ? next : prev;
+    });
+  };
   const uploadGen = useRef(0);
   const [uploadProgress, setUploadProgress] = useState({ done: 0, failed: 0, total: 0 });
   // Per-stage timings for this batch (see BatchTimingsPanel).
@@ -1359,6 +1395,8 @@ export default function BatchUploadPage() {
         .run(() =>
           gen !== uploadGen.current
             ? Promise.resolve(undefined)
+            : uploadedPhotoUrls.current[idx]
+            ? Promise.resolve(uploadedPhotoUrls.current[idx])
             : (() => {
                 // Step timing (Settings → App health): each photo's upload, retries included.
                 const upStart = Date.now();
@@ -2236,13 +2274,16 @@ export default function BatchUploadPage() {
           if (checked === 0 && sending === 0) setGroupingProgress(`Getting photos ready — ${Math.min(prepared, totalPhotos)} of ${totalPhotos}…`);
           else setGroupingProgress(`Finding SKU cards — ${checked} of ${totalPhotos} photos checked…`);
         };
-        async function detectChunk(images: Thumbnail[]) {
+        // Photos already uploaded go as their links (the server reads them
+        // from storage); only a part with an unsent photo sends pictures.
+        const linkOf = (i: number): string | undefined => photos[i]?.url || uploadedPhotoUrls.current[i] || undefined;
+        async function detectChunk(payload: { images: Thumbnail[] } | { urls: string[] }) {
           const data = await apiFetch<{ markers?: { index: number; code: string }[]; fingerprints?: Array<Fingerprint | null>; error?: string }>(
             "/api/detect-item-dividers",
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ images, fingerprint: false }),
+              body: JSON.stringify({ ...payload, fingerprint: false }),
               signal: stopCtl.signal,
               timeoutMs: DIVIDER_CHUNK_TIMEOUT_MS,
             }
@@ -2255,7 +2296,17 @@ export default function BatchUploadPage() {
             if (stopped()) throw new Error(STOPPED);
             const c = detectCursor++;
             const chunk = chunks[c];
-            const images = await Promise.all(Array.from({ length: chunk.count }, (_, k) => markerImage(chunk.start + k)));
+            // A part whose photos are still uploading waits for those uploads
+            // (up to 45 s) instead of sending the same pictures a second time.
+            const pendingUploads = Array.from({ length: chunk.count }, (_, k) => uploadPromises.current[chunk.start + k]).filter(Boolean);
+            if (pendingUploads.length && !Array.from({ length: chunk.count }, (_, k) => linkOf(chunk.start + k)).every(Boolean)) {
+              await Promise.race([Promise.allSettled(pendingUploads), new Promise((r) => setTimeout(r, UPLOAD_WAIT_FOR_SEARCH_MS))]);
+              if (stopped()) throw new Error(STOPPED);
+            }
+            const links = Array.from({ length: chunk.count }, (_, k) => linkOf(chunk.start + k));
+            const payload = links.every((u): u is string => !!u && u.startsWith("/api/photos/"))
+              ? (prepared += chunk.count, { urls: links as string[] })
+              : { images: await Promise.all(Array.from({ length: chunk.count }, (_, k) => markerImage(chunk.start + k))) };
             showProgress();
             if (stopped()) throw new Error(STOPPED);
             sending++;
@@ -2265,7 +2316,7 @@ export default function BatchUploadPage() {
             // still fails is flagged for a look instead of failing the batch.
             for (let attempt = 0; attempt < DIVIDER_CHUNK_ATTEMPTS && !data; attempt++) {
               try {
-                data = await detectChunk(images);
+                data = await detectChunk(payload);
               } catch (e) {
                 if (stopped()) throw new Error(STOPPED);
                 const why = (e as { data?: { error?: string } }).data?.error ?? (e as Error).message;

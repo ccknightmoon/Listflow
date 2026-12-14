@@ -8,6 +8,8 @@ import { visionModel } from "@/lib/ai-models";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
 import { checkAndConsumeAiUsage, AI_USAGE_LIMIT_MESSAGE } from "@/lib/ai-usage";
+import { parsePrivatePhotoRef } from "@/lib/private-photos";
+import { resolveImagesForOpenAI } from "@/lib/private-photos-server";
 
 export const runtime = "nodejs";
 
@@ -46,13 +48,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { images?: { data: string; mediaType: string }[]; read?: boolean; fingerprint?: boolean; compare?: { a?: number }; prevCode?: unknown; detail?: unknown };
+  let body: { images?: { data: string; mediaType: string }[]; urls?: unknown; read?: boolean; fingerprint?: boolean; compare?: { a?: number }; prevCode?: unknown; detail?: unknown };
 
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
+
+  // Dec 14: photos already uploaded are sent as their app links (a few bytes
+  // each) and the AI reads them straight from storage. Sel's phone on a weak
+  // signal was sending ~1 MB per part from the phone, and sat at "0 of 149".
+  if (Array.isArray(body.urls)) return detectFromLinks(apiKey, auth.user.id, body.urls, body.prevCode);
 
   const images = body.images ?? [];
   const badImages = imageListError(images, 60);
@@ -139,4 +146,24 @@ async function compareItems(apiKey: string, images: { data: string; mediaType: s
     }
   }
   return NextResponse.json({ same: false, sure: false });
+}
+
+async function detectFromLinks(apiKey: string, userId: string, urls: unknown[], prevCodeRaw: unknown) {
+  if (urls.length === 0 || urls.length > 30) return NextResponse.json({ error: "Send 1 to 30 photos at a time." }, { status: 400 });
+  const own = urls.every((u) => parsePrivatePhotoRef(u)?.userId === userId.toLowerCase());
+  if (!own) return NextResponse.json({ error: "Those photos aren't yours." }, { status: 400 });
+  const usage = await checkAndConsumeAiUsage(userId, 1);
+  if (!usage.allowed) return NextResponse.json({ error: usage.message || AI_USAGE_LIMIT_MESSAGE }, { status: 429 });
+  const signed = await resolveImagesForOpenAI((urls as string[]).map((url) => ({ url })), userId);
+  if (signed.length !== urls.length || signed.some((s) => !s.url)) {
+    return NextResponse.json({ error: "Couldn't open those photos." }, { status: 502 });
+  }
+  const prevCode = typeof prevCodeRaw === "string" && /^[A-Za-z0-9-]{1,20}$/.test(prevCodeRaw) ? prevCodeRaw : undefined;
+  try {
+    // "low" = the AI looks at a 512 px copy, the same size the phone used to send.
+    const parsed = await detectCardsCore(apiKey, signed.map((s) => s.url as string), { prevCode, detail: "low" });
+    return NextResponse.json({ markers: parsed.markers });
+  } catch (err) {
+    return NextResponse.json({ error: `Request failed after ${CARD_DETECT_ATTEMPTS} attempts: ${(err as Error).message}` }, { status: 500 });
+  }
 }

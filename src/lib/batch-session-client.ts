@@ -57,8 +57,10 @@ export interface SessionPayload {
 }
 
 type PutResult = "ok" | "closed" | "fail";
+/** Upload links the server already had for photos this phone sent without one, by photo hash. */
+export type FilledUrls = Record<string, string>;
 const PUT_TIMEOUT_MS = 20_000;
-async function put(id: string, body: unknown, keepalive = false): Promise<PutResult> {
+async function put(id: string, body: unknown, keepalive = false, onFilled?: (f: FilledUrls) => void): Promise<PutResult> {
   try {
     const text = JSON.stringify(body);
     if (text.length > SESSION_MAX_BYTES) return "closed"; // too big to keep: the phone's copy still has it
@@ -75,7 +77,10 @@ async function put(id: string, body: unknown, keepalive = false): Promise<PutRes
       ...(ctl ? { signal: ctl.signal } : {}),
     }).finally(() => { if (timer) clearTimeout(timer); });
     if (!res.ok) return "fail";
-    const json = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; filled?: FilledUrls };
+    if (json.filled && typeof json.filled === "object" && onFilled) {
+      try { onFilled(json.filled); } catch { /* the copy itself was saved */ }
+    }
     // ok:false = the batch was closed elsewhere: nothing to retry.
     return json.ok === false ? "closed" : "ok";
   } catch {
@@ -88,7 +93,7 @@ export function closeSession(id: string): void {
 }
 
 /** Throttled writer for one batch. */
-export function createSessionSync(throttleMs = 3000) {
+export function createSessionSync(throttleMs = 3000, onFilled?: (f: FilledUrls) => void) {
   let latest: { id: string; build: () => SessionPayload } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let inflight: Promise<boolean> | null = null;
@@ -107,7 +112,7 @@ export function createSessionSync(throttleMs = 3000) {
     } catch {
       return false;
     }
-    inflight = put(job.id, payload, keepalive).then((r) => {
+    inflight = put(job.id, payload, keepalive, onFilled).then((r) => {
       const ok = r === "ok";
       if (ok) { lastOk = Date.now(); okIds.add(job.id); }
       else if (r === "fail" && !latest) {
