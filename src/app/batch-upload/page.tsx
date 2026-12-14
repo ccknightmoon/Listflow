@@ -2183,11 +2183,12 @@ export default function BatchUploadPage() {
         // Same photos already searched (e.g. auto-start found no cards, then
         // "Make drafts"): reuse that answer instead of asking the AI again.
         const searchKey = photos.map((p) => p.previewUrl.slice(-40)).join("|");
-        const cachedMarkers = markerSearch.current?.key === searchKey ? markerSearch.current.markers : null;
+        // Only a full answer is reused: photos a dropped signal left unchecked are asked again.
+        const cachedMarkers = markerSearch.current?.key === searchKey && markerSearch.current.unread.length === 0 ? markerSearch.current.markers : null;
         const chunkMarkers: { index: number; code: string }[][] = cachedMarkers ? [cachedMarkers] : new Array(chunks.length);
         // What each photo shows (kind, colours, print, fabric look): one garment per item (Dec 12 rules).
-        const prints: Array<Fingerprint | null> = markerSearch.current?.key === searchKey ? [...markerSearch.current.prints] : new Array(totalPhotos).fill(null);
-        const unread: number[] = markerSearch.current?.key === searchKey ? [...markerSearch.current.unread] : [];
+        const prints: Array<Fingerprint | null> = cachedMarkers ? [...markerSearch.current!.prints] : new Array(totalPhotos).fill(null);
+        const unread: number[] = [];
         let detectCursor = 0;
         let detectDone = 0;
         async function detectChunk(chunk: { start: number; images: Thumbnail[] }) {
@@ -2352,9 +2353,43 @@ export default function BatchUploadPage() {
             && suspects.length === 0 && secondLookFixes.length === 0 && tail === 0 && lookSplit.length === 0;
           return { groups: finalMarkerGroups, clean };
         }
-        // No SKU photo found at all (Dec 13): never fall back to pauses or
-        // looks -- that split Sel's items into pieces. Back to the upload
-        // screen with what to do.
+        // Some photos couldn't be checked (weak signal): don't guess, say so.
+        if (unread.length > 0) {
+          setStep("upload");
+          setError(`The signal dropped while looking for SKU photos (${unread.length} of ${totalPhotos} photos not checked). Tap Make drafts again to finish checking.`);
+          return null;
+        }
+        // No SKU photo in the whole batch (Dec 14, Sel's hoodies): group by
+        // look instead of stopping (Split by look rules: shade, print, collar,
+        // label; close-ups and tags go with their garment). SKUs are left
+        // blank and nothing starts by itself.
+        if (totalPhotos >= 2) {
+          setGroupingProgress("No SKU photos found — grouping by look…");
+          let look: LookResult;
+          try {
+            look = await lookGroupPhotos(photos.map((_, i) => i), (done, total) => setGroupingProgress(`No SKU photos found — grouping by look: ${done} of ${total} parts…`));
+          } catch (e) {
+            setStep("upload");
+            setError(((e as Error).message || "Couldn't group by look.").replace("Tap Split by look again", "Tap Make drafts again"));
+            return null;
+          }
+          const finalGroups = withCovers(look.items, photos);
+          skuByPhoto.current = {};
+          groupsRef.current = finalGroups;
+          setGroups(finalGroups);
+          setCustomSkus({});
+          setAutoFixes(null);
+          const why = { few: "very few photos", many: "a lot of photos", no_full: "no full view" } as const;
+          const odd = look.odd.map((o) => `Item ${o.item + 1} (${why[o.why]})`);
+          setGroupingNotices([
+            `No SKU photos were found, so these ${totalPhotos} photos were grouped by look into ${finalGroups.length} items. Check each item, then type its SKU.`,
+            ...(odd.length ? [`Look closely at ${odd.join(", ")}.`] : []),
+            ...(look.unsure.length ? [`The AI wasn't sure at ${look.unsure.length} spot${look.unsure.length === 1 ? "" : "s"}; use Move to if a photo is on the wrong item.`] : []),
+          ]);
+          sessionRef.current.groupFlags = (sessionRef.current.groupFlags ?? 0) + odd.length + look.unsure.length;
+          setStep("review");
+          return { groups: finalGroups, clean: false };
+        }
         setStep("upload");
         if (!opts.auto || totalPhotos >= 4) setError(NO_MARKERS_MESSAGE);
         return null;

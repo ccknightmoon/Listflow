@@ -250,12 +250,13 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(host.querySelector('[data-testid="auto-fixes"]')).toBeNull();
   }, 60_000);
 
-  it("no SKU photo found at all: nothing is grouped by pauses or looks, the seller is told what to do", async () => {
+  it("no SKU photo found at all: the batch is grouped by look, SKUs blank, nothing starts by itself", async () => {
     start();
     setPendingPhotos("batch", batchFiles(4, 2, "none"));
     mount();
-    await until(() => /Couldn't find any SKU photos/.test(text()), "no-markers message");
-    expect(buttons(/Analyze & price all/).length).toBe(0);
+    await until(() => /No SKU photos were found/.test(text()), "grouped-by-look notice");
+    expect(text()).toMatch(/into 4 items/);
+    expect(text()).not.toMatch(/Couldn't find any SKU photos/);
     expect(savedDrafts().length).toBe(0);
   }, 60_000);
 

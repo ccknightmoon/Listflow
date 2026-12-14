@@ -109,6 +109,14 @@ export function makeServer(opts: FakeServerOptions = {}) {
       if ((body as { fingerprint?: boolean }).fingerprint && !opts.noLooks) return json(200, { markers, fingerprints: images.map((im) => fingerprintOf(unb64(im.data))) });
       return json(200, { markers });
     }
+    if (p === "/api/group-photos" && (body as { mode?: string }).mode === "look") {
+      // Fake look split: a new garment starts where the ITEM number changes.
+      const b = body as { images: Array<{ data: string }>; context?: number };
+      const item = (im: { data: string }) => /ITEM:(\d+)/.exec(unb64(im.data))?.[1] ?? "?";
+      const ctx = b.context ?? 0;
+      const starts = b.images.flatMap((im, k) => (k >= ctx && (k === 0 || item(im) !== item(b.images[k - 1])) ? [k] : []));
+      return json(200, { starts, unsure: [], kinds: b.images.map(() => "full") });
+    }
     if (p === "/api/analyze-batch") {
       aiCalls++;
       inflightAi++;
