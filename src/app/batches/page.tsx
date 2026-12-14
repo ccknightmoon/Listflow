@@ -87,7 +87,9 @@ function BatchesInner() {
   }, [load, pollKick]);
 
   const items = itemsFromJobs(jobs);
-  const group = jobs.find((j) => j.kind === "group");
+  const group = jobs.find((j) => j.kind === "group" && j.status === "dead") ?? jobs.find((j) => j.kind === "group");
+  // A long stretch with no SKU photo is split by look on the server (Dec 14).
+  const lookSplitting = jobs.filter((j) => j.kind === "group" && j.item_key !== "batch" && (j.status === "queued" || j.status === "running")).length;
   // Review queue: decisions (approve / hold back) per batch, kept on this
   // device. "List all Ready" = server-Ready items not held back + approved.
   const [skus, setSkus] = useState<Record<string, string | null>>({});
@@ -223,6 +225,7 @@ function BatchesInner() {
               You can close the app — we&apos;ll keep working. Drafts appear here and in Drafts as they finish.
             </p>
           )}
+          {lookSplitting > 0 && <p className="text-sm" style={{ color: "var(--text-secondary)" }}>Splitting {lookSplitting === 1 ? "a long stretch" : `${lookSplitting} long stretches`} with no SKU photo into items by look…</p>}
           {group?.status === "dead" && <p className="text-sm" style={{ color: "var(--danger)" }}>Grouping stopped: {group.error}</p>}
           <div className="flex flex-wrap gap-2">
             <button
