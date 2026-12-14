@@ -469,3 +469,8 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 ### Dec 14, 2026: no SKU photos in a batch = group by look (Sel's hoodies)
 - With SKU cards on and no marker found anywhere in the batch, batch-upload now groups the whole batch with `lookGroupPhotos` (Split by look rules) instead of stopping with `NO_MARKERS_MESSAGE`. SKUs blank, notices name odd items/unsure spots, never auto-starts (`clean: false`). A failed part keeps the finished ones; Make drafts again sends only the rest.
 - Marker search: if any photos couldn't be checked (weak signal), it says so and stops instead of treating them as "no markers"; the cached answer is reused only when every photo was checked.
+
+### Dec 14, 2026: photos that haven't uploaded are never lost on reopen
+- Sel's 2 AM batch (150 photos, weak signal): only 16 uploaded; by morning the rest were gone and the batch reopened with 25. The phone copy kept photo Blobs in IndexedDB, which iPhone Safari can lose; and reopening from the server copy dropped every photo without a storage link.
+- `batch-recovery.ts` now stores photo bytes as ArrayBuffers (`photosToStorable` / `photosFromStorable`, WeakMap cache so each Blob is copied once) and saves/clears run one at a time (`saveChain`).
+- `fromServerSnapshot(s, localPhotos)`: for the same batch, photos without a link are taken from the phone copy by `hash` (then uploaded), not dropped. Lost-photo notes say they're still in the camera roll.

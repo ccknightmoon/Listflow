@@ -863,9 +863,11 @@ export default function BatchUploadPage() {
         : pickNewer<SessionSnapshot | null>(localSnap, serverSnap);
       let raw = chosen.pick;
       if (raw && chosen.from === "server") {
-        const { snapshot, missingPhotos } = fromServerSnapshot(raw);
+        // Same batch on this phone: photos that never uploaded come from the phone's copy.
+        const sameBatch = !!localSnap?.sessionId && localSnap.sessionId === raw.sessionId;
+        const { snapshot, missingPhotos } = fromServerSnapshot(raw, sameBatch ? (localSnap!.photos as unknown[]) : undefined);
         raw = snapshot;
-        if (missingPhotos > 0) setMissingPhotosNote(`${missingPhotos} photo${missingPhotos === 1 ? "" : "s"} hadn't finished uploading on the other device, so ${missingPhotos === 1 ? "it" : "they"} couldn't come back. Add ${missingPhotos === 1 ? "it" : "them"} again if needed.`);
+        if (missingPhotos > 0) setMissingPhotosNote(`${missingPhotos} photo${missingPhotos === 1 ? "" : "s"} never finished uploading and ${missingPhotos === 1 ? "isn't" : "aren't"} on this phone anymore, so ${missingPhotos === 1 ? "it" : "they"} couldn't come back. ${missingPhotos === 1 ? "It's" : "They're"} still in your camera roll: tap Add photos and pick ${missingPhotos === 1 ? "it" : "them"} again.`);
       }
       // The phone's own copy of an OLDER batch that the server copy replaced: close that one.
       if (local && raw !== local && (local as SessionSnapshot).sessionId && (local as SessionSnapshot).sessionId !== raw?.sessionId) {
@@ -942,7 +944,7 @@ export default function BatchUploadPage() {
         void repairDeadPhotos(restoredPhotos).then(({ fixes, lost }) => {
           if (cancelled) return;
           if (fixes.size) setPhotos((prev) => prev.map((p) => fixes.get(p) ?? p));
-          if (lost > 0) setMissingPhotosNote(`${lost} photo${lost === 1 ? "" : "s"} couldn't be read back on this phone and ${lost === 1 ? "wasn't" : "weren't"} uploaded yet. Add ${lost === 1 ? "it" : "them"} again if needed.`);
+          if (lost > 0) setMissingPhotosNote(`${lost} photo${lost === 1 ? "" : "s"} couldn't be read back on this phone and ${lost === 1 ? "wasn't" : "weren't"} uploaded yet. ${lost === 1 ? "It's" : "They're"} still in your camera roll: tap Add photos and pick ${lost === 1 ? "it" : "them"} again.`);
         });
         restoredPhotos.forEach((p, i) => {
           if (p.url) uploadedPhotoUrls.current[i] = p.url;
