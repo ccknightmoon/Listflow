@@ -297,6 +297,37 @@ describe("background pipeline (mocked AI + eBay)", () => {
       expect((drafts.rows.get(analyze[0].draft_id!)!.item_specifics as { mixedPhotos?: boolean } | null)?.mixedPhotos).toBeFalsy();
     });
 
+    it("an item with more photos than one item can have is split by look, every photo kept (Sel's leather jackets)", async () => {
+      const { store, drafts, deps, drain } = setup();
+      // 60 photos: SKU photos only at 9 and 59 -> item 2 = photos 10-58 (49 photos, ~5 jackets).
+      deps.detectCards = async (_k, urls) => {
+        const nums = urls.map((u) => Number(u.match(/p(\d+)\.jpg/)![1]));
+        const markers = nums.map((n, i) => ({ n, i })).filter(({ n }) => n === 9 || n === 59).map(({ n, i }) => ({ index: i, code: n === 9 ? "2001" : "2002" }));
+        return { markers, fingerprints: nums.map(() => tee) as never };
+      };
+      let lookCalls = 0;
+      deps.lookChunk = async (_k, parts, context) => {
+        lookCalls++;
+        const nums = parts.map((p) => Number(p.image_url.url.match(/p(\d+)\.jpg/)![1]));
+        // A new jacket every 10 photos (10, 20, 30, 40, 50).
+        const starts = nums.map((n, i) => ({ n, i })).filter(({ n, i }) => i === 0 || (i >= context && n % 10 === 0)).map(({ i }) => i);
+        return { starts, unsure: [], kinds: nums.map(() => "full" as const) };
+      };
+      await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "batch", kind: "group", input: { photoUrls: Array.from({ length: 60 }, (_, i) => photo(i)), cards: true } }]);
+      await drain();
+      expect(lookCalls).toBe(5); // 49 photos, 12 new per part
+      const analyze = store.jobs.filter((j) => j.kind === "analyze");
+      const sizes = analyze.map((j) => (j.input.photoUrls as string[]).length);
+      expect(sizes).toEqual([9, 10, 10, 10, 10, 9]);
+      const sent = analyze.flatMap((j) => j.input.photoUrls as string[]);
+      for (let i = 0; i < 60; i++) if (i !== 9 && i !== 59) expect(sent).toContain(photo(i));
+      expect(analyze[0].input.sku).toBe("2001");
+      expect(analyze.slice(1, 5).every((j) => !j.input.sku && /add its SKU/.test(String(j.input.skuNote)))).toBe(true);
+      expect(analyze[5].input.sku).toBe("2002");
+      expect(drafts.rows.size).toBe(6);
+      expect(store.jobs.every((j) => j.status === "done")).toBe(true);
+    });
+
     it("photos the card search couldn't read hold their item; no cards at all falls back to the look-alike grouping", async () => {
       const a = setup();
       cardsDeps(a.deps, { failChunkWith: 16 }); // second chunk (15-19) fails

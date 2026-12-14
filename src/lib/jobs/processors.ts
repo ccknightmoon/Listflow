@@ -20,11 +20,12 @@ import { PRESETS_DEFAULT, type ShippingPresetSettings } from "@/lib/shipping-pre
 import { draftRowFromBody, withoutMissingColumn } from "@/lib/draft-row";
 import { ebayConnectionForUser } from "@/lib/ebay-connection";
 import { ebayContext, type EbayConnectionContext } from "@/lib/ebay-request-context";
-import { groupPhotosCore, type GroupChunkResult, type GroupImagePart } from "@/lib/group-photos-core";
+import { groupPhotosCore, lookSplitCore, type GroupChunkResult, type GroupImagePart, type LookChunkResult } from "@/lib/group-photos-core";
 import type { PriceSuggestion } from "@/lib/pricing";
 import { computePriceSuggestion, type PriceInput } from "@/lib/pricing-suggest";
 import { publishDraft, type PublishContext } from "@/lib/publish-draft";
 import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
+import { joinLookAnswers, lookChunks, type LookAnswer } from "@/lib/look-split";
 import { aiCoverIndex, withCoverFirst } from "@/lib/photo-enhance";
 import { detectCardsCore, type CardDetectResult } from "@/lib/card-detect-core";
 import { applyCardChunk, initialCardScan, nextCardChunk, planCardItems, type CardScanState } from "@/lib/server-card-grouping";
@@ -72,6 +73,8 @@ export interface ProcessorDeps {
   groupChunk(apiKey: string, parts: GroupImagePart[]): Promise<GroupChunkResult>;
   /** SKU-card search for one chunk of photo URLs (Dec 12). Optional = card batches fall back to AI grouping. */
   detectCards?(apiKey: string, imageUrls: string[]): Promise<CardDetectResult>;
+  /** Split by look for a stretch with no SKU photos (Dec 14). Optional = big items are held whole. */
+  lookChunk?(apiKey: string, parts: GroupImagePart[], context: number): Promise<LookChunkResult>;
   /** Which of these SKUs other drafts already hold. Optional = none. */
   usedSkus?(userId: string, codes: string[]): Promise<Set<string>>;
   /** "Learn my fixes" rules for a seller ([] when off). Optional. */
@@ -318,6 +321,7 @@ export async function processGroup(job: Job, ctx: ProcessorContext, deps: Proces
   const urls = photoUrlsOf(job.input);
   if (urls.length === 0) return { type: "dead", error: "No uploaded photos to group." };
   if (!deps.apiKey) return { type: "dead", error: "OPENAI_API_KEY is not configured on the server." };
+  if (job.input.look === true) return processLookGroup(job, ctx, deps, urls);
   // SKU cards (Dec 12): read them here too, with the same rules as the
   // Batch Upload screen. No cards found = the AI groups by look, as before.
   if (job.input.cards === true && deps.detectCards && job.result?.cardsDone !== true) {
@@ -414,22 +418,111 @@ async function processCardGroup(job: Job, ctx: ProcessorContext, deps: Processor
     await ctx.checkpoint({ cardsDone: true, cardScan: scan });
     return null;
   }
-  const items: NewJob[] = plan.items.map((it, i) => ({
-    user_id: job.user_id,
-    batch_id: job.batch_id,
-    item_key: `g${String(i).padStart(4, "0")}`,
-    kind: "analyze",
-    input: {
-      photoUrls: it.photos.slice(0, MAX_ANALYSIS_PHOTOS).map((idx) => urls[idx]),
-      skuCards: true,
-      ...(it.sku ? { sku: it.sku } : {}),
-      ...(it.check ? { checkPhotos: it.check } : {}),
-      ...(it.skuNote ? { skuNote: it.skuNote } : {}),
-    },
-  }));
+  // Every photo goes with its item (the analysis reads the first
+  // MAX_ANALYSIS_PHOTOS; the draft keeps them all). An item with more photos
+  // than that had no SKU photos inside it (Sel's leather jackets, Dec 14): it
+  // is split by look in its own job instead of being analysed as one item.
+  const items: NewJob[] = [];
+  let lookSplits = 0;
+  plan.items.forEach((it, i) => {
+    const key = `g${String(i).padStart(4, "0")}`;
+    const photoUrls = it.photos.map((idx) => urls[idx]);
+    if (it.photos.length > MAX_ANALYSIS_PHOTOS && deps.lookChunk) {
+      lookSplits++;
+      items.push({
+        user_id: job.user_id,
+        batch_id: job.batch_id,
+        item_key: `${key}-look`,
+        kind: "group",
+        // The SKU photo closes its item, so the stretch's SKU goes to its LAST garment.
+        input: { photoUrls, look: true, keyPrefix: key, ...(it.sku ? { lastSku: it.sku } : {}) },
+      });
+      return;
+    }
+    items.push({
+      user_id: job.user_id,
+      batch_id: job.batch_id,
+      item_key: key,
+      kind: "analyze",
+      input: {
+        photoUrls,
+        skuCards: true,
+        ...(it.sku ? { sku: it.sku } : {}),
+        ...(it.photos.length > MAX_ANALYSIS_PHOTOS
+          ? { checkPhotos: `${it.photos.length} photos in one item: probably several items with no SKU photo between them. Split it before listing.` }
+          : it.check ? { checkPhotos: it.check } : {}),
+        ...(it.skuNote ? { skuNote: it.skuNote } : {}),
+      },
+    });
+  });
   await deps.store.enqueue(items);
   const held = plan.items.filter((it) => it.check).length;
-  return { type: "done", result: { items: items.length, cards: scan.markers.length, held, fixedSkus: plan.fixedSkus, unread: scan.unread.length } };
+  return { type: "done", result: { items: plan.items.length, cards: scan.markers.length, held, lookSplits, fixedSkus: plan.fixedSkus, unread: scan.unread.length } };
+}
+
+interface LookJobState { answers: (LookAnswer | null)[] }
+
+/**
+ * A stretch of photos with no SKU photo inside (more photos than one item
+ * can have): split by look, the same rules as the Batch Upload screen's
+ * "Split by look", one part per step so the job survives the 60 s limit.
+ * Each garment becomes its own analysis, held with a note to check it.
+ * Only the last garment keeps the stretch's SKU (its SKU photo closed it).
+ */
+async function processLookGroup(job: Job, ctx: ProcessorContext, deps: ProcessorDeps, urls: string[]): Promise<Outcome> {
+  const indices = urls.map((_, i) => i);
+  const chunks = lookChunks(indices);
+  const saved = job.result?.look as LookJobState | undefined;
+  const state: LookJobState = { answers: saved?.answers?.length === chunks.length ? [...saved.answers] : chunks.map(() => null) };
+  for (let c = 0; c < chunks.length; c++) {
+    if (state.answers[c]) continue;
+    if (!deps.lookChunk) break;
+    if (ctx.deadline - ctx.now() < CHUNK_MS_RESERVE) return { type: "continue", result: { look: state } };
+    const usage = await deps.checkAiUsage(job.user_id, 1);
+    if (!usage.allowed) return { type: "dead", error: usage.message, result: { look: state } };
+    const chunk = chunks[c];
+    try {
+      const resolved = await deps.resolveImages(chunk.photos.map((i) => ({ url: urls[i] })), job.user_id);
+      const parts: GroupImagePart[] = resolved.map((img) => ({ type: "image_url", image_url: { url: img.url as string } }));
+      const a = await deps.lookChunk(deps.apiKey!, parts, chunk.context);
+      state.answers[c] = { starts: a.starts, unsure: a.unsure, kinds: a.kinds };
+    } catch (e) {
+      await ctx.checkpoint({ look: state });
+      if ((e as { outOfCredit?: boolean })?.outOfCredit || looksOutOfCredit(errMsg(e))) return outOfCreditOutcome(job, deps);
+      return { type: "retry", error: errMsg(e), rateLimited: isRate(e) };
+    }
+    if (!(await ctx.checkpoint({ look: state }))) return { type: "retry", error: "Lost the job lease" };
+  }
+  const joined = joinLookAnswers(chunks, state.answers.map((a) => a ?? { starts: [0], unsure: [], kinds: [] }));
+  const unsure = new Set(joined.unsure);
+  const prefix = typeof job.input.keyPrefix === "string" && job.input.keyPrefix ? job.input.keyPrefix : job.item_key;
+  const odd = new Map(joined.odd.map((o) => [o.item, o.why]));
+  const lastSku = typeof job.input.lastSku === "string" && job.input.lastSku ? job.input.lastSku : null;
+  const items: NewJob[] = joined.items.map((photos, i) => {
+    const why = odd.get(i);
+    // Doubtful pieces are held ("check the photos"); clean ones only need a SKU.
+    const check = why === "many"
+      ? `${photos.length} photos: may still be more than one item. Check before listing.`
+      : why === "few"
+        ? `Only ${photos.length} photo${photos.length === 1 ? "" : "s"}: may belong to the item next to it.`
+        : photos.some((p) => unsure.has(p))
+          ? "Split by look (no SKU photo here) and the AI wasn't sure where it starts. Check it's one item."
+          : null;
+    return {
+      user_id: job.user_id,
+      batch_id: job.batch_id,
+      item_key: `${prefix}-${String(i).padStart(2, "0")}`,
+      kind: "analyze",
+      input: {
+        photoUrls: photos.map((p) => urls[p]),
+        skuCards: true,
+        ...(lastSku && i === joined.items.length - 1 ? { sku: lastSku } : { skuNote: "No SKU photo for this item (split by look): add its SKU." }),
+        ...(check ? { checkPhotos: check } : {}),
+      },
+    };
+  });
+  await deps.store.enqueue(items);
+  return { type: "done", result: { items: items.length, photos: urls.length, unsure: joined.unsure.length, odd: joined.odd.length } };
 }
 
 export function makeProcessors(deps: ProcessorDeps): Record<JobKind, Processor> {
@@ -510,6 +603,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
       return { status: res.status, json: (await res.json()) as Record<string, unknown> };
     },
     groupChunk: groupPhotosCore,
+    lookChunk: lookSplitCore,
     detectCards: (apiKey, imageUrls) => detectCardsCore(apiKey, imageUrls, { fingerprint: true, detail: "low", attempts: 2 }),
     async usedSkus(userId, codes) {
       const { data } = await db.from("drafts").select("custom_sku").eq("user_id", userId).in("custom_sku", codes.slice(0, 500));
