@@ -10,6 +10,7 @@ import { maybeBuyerAlerts } from "@/lib/buyer-alerts-server";
 import { maybeAutoFeedback } from "@/lib/feedback-server";
 import { runPhotoCleanupForUser } from "@/lib/photo-cleanup-server";
 import { maybeWarnUsage } from "@/lib/storage-usage-server";
+import { triggerWorker } from "@/lib/jobs/trigger";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -34,6 +35,14 @@ export async function GET(req: NextRequest) {
   }
   const startedAt = Date.now();
   const db = getServiceClient();
+  // Safety net: server jobs that are waiting (e.g. a batch handed off when
+  // the phone lost signal before the worker was started) get a worker start
+  // every hour even if nobody opens the app. Fire-and-forget.
+  const { count: waitingJobs } = await db
+    .from("listing_jobs")
+    .select("id", { count: "exact", head: true })
+    .or(`and(status.eq.queued,run_after.lte.${new Date().toISOString()}),and(status.eq.running,locked_until.lt.${new Date().toISOString()})`);
+  if ((waitingJobs ?? 0) > 0) await triggerWorker(req.nextUrl.origin).catch(() => false);
   const { data: rows, error } = await db.from("ebay_connections").select("user_id");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const users = (rows ?? []).map((r) => r.user_id as string);
@@ -82,5 +91,5 @@ export async function GET(req: NextRequest) {
   }
   // Storage / download warning for admins (at most once a day per level).
   const usage = await maybeWarnUsage(db).catch(() => null);
-  return NextResponse.json({ sellers: users.length, results, cleanup, usage: usage ? { storage: usage.storage.level, downloads: usage.downloads.level } : null });
+  return NextResponse.json({ sellers: users.length, waitingJobs: waitingJobs ?? 0, results, cleanup, usage: usage ? { storage: usage.storage.level, downloads: usage.downloads.level } : null });
 }
