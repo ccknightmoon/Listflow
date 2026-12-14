@@ -80,8 +80,55 @@ function BatchesInner() {
   const group = jobs.find((j) => j.kind === "group");
   // Review queue: decisions (approve / hold back) per batch, kept on this
   // device. "List all Ready" = server-Ready items not held back + approved.
-  const reviewItems = reviewItemsFromJobs(jobs);
+  const [skus, setSkus] = useState<Record<string, string | null>>({});
+  const reviewItems = reviewItemsFromJobs(jobs).map((it) => (it.draftId in skus ? { ...it, sku: skus[it.draftId] } : it));
   const [reviewOpen, setReviewOpen] = useState(false);
+  // Back from the editor (?review=<draftId>): reopen the review on that item.
+  const reviewParam = params.get("review");
+  const [startAt, setStartAt] = useState<string | null>(null);
+  const [reopened, setReopened] = useState<string | null>(null);
+  if (reviewParam && reopened !== reviewParam && reviewItems.length > 0) {
+    setReopened(reviewParam);
+    setStartAt(reviewItems.some((i) => i.draftId === reviewParam) ? reviewParam : null);
+    setReviewOpen(true);
+  }
+  // The SKU shown on each review card comes from the draft itself, so a fix
+  // made in the editor shows when you come back.
+  const missingSkuIds = reviewOpen ? reviewItems.filter((i) => !(i.draftId in skus)).map((i) => i.draftId).join(",") : "";
+  useEffect(() => {
+    if (!missingSkuIds) return;
+    let stopped = false;
+    const ids = missingSkuIds.split(",");
+    void (async () => {
+      for (let k = 0; k < ids.length && !stopped; k += 4) {
+        const got = await Promise.all(ids.slice(k, k + 4).map(async (id) => {
+          try {
+            const r = await fetch(`/api/drafts/${id}`);
+            if (!r.ok) return [id, null] as const;
+            const j = (await r.json()) as { draft?: { custom_sku?: string | null } };
+            return [id, j.draft?.custom_sku ?? null] as const;
+          } catch { return [id, null] as const; }
+        }));
+        if (!stopped) setSkus((p) => ({ ...p, ...Object.fromEntries(got) }));
+      }
+    })();
+    return () => { stopped = true; };
+  }, [missingSkuIds]);
+  const saveSku = async (draftId: string, sku: string): Promise<string | null> => {
+    try {
+      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ customSku: sku || null }) });
+      if (!res.ok) return ((await res.json().catch(() => ({}))) as { error?: string }).error || "Couldn't save the SKU.";
+      setSkus((p) => ({ ...p, [draftId]: sku || null }));
+      return null;
+    } catch {
+      return "Couldn't save the SKU — check your connection.";
+    }
+  };
+  const closeReview = () => {
+    setReviewOpen(false);
+    setStartAt(null);
+    if (reviewParam && current) router.replace(`/batches?batch=${current.batchId}`);
+  };
   const [decisionsFor, setDecisionsFor] = useState<{ batchId: string | null; d: Decisions }>({ batchId: null, d: {} });
   if (current && decisionsFor.batchId !== current.batchId) setDecisionsFor({ batchId: current.batchId, d: loadDecisions(current.batchId) });
   const decisions = decisionsFor.d;
@@ -221,13 +268,16 @@ function BatchesInner() {
           decisions={decisions}
           onDecide={decide}
           onSavePrice={savePrice}
+          onSaveSku={saveSku}
+          startAt={startAt}
+          editHref={(id) => `/drafts/${id}?from=${encodeURIComponent(`/batches?batch=${current.batchId}&review=${id}`)}`}
           listing={busy === "publish"}
           onListAll={async (ids, scheduleAt) => {
             if (!scheduleAt && !(await confirmAction({ title: `List ${ids.length} item${ids.length === 1 ? "" : "s"} on eBay?`, message: "They'll be published in the background, even if you close the app.", confirmLabel: "List them" }))) return;
-            setReviewOpen(false);
+            closeReview();
             void run("publish", () => publishReady(current.batchId, ids, scheduleAt ? { scheduleAt } : {}));
           }}
-          onClose={() => setReviewOpen(false)}
+          onClose={closeReview}
         />
       )}
 

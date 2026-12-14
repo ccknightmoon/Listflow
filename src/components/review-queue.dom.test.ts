@@ -44,4 +44,38 @@ describe("ReviewQueue", () => {
     await act(async () => { btn!.click(); });
     expect(onEdit).toHaveBeenCalledWith("x");
   });
+
+  it("shows the SKU under the title and saves a fix in place", async () => {
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    const onSaveSku = vi.fn(async () => null);
+    render([{ ...item("x"), sku: "1755" }], {}, { onSaveSku });
+    const chip = host.querySelector('[data-testid="review-sku"]') as HTMLButtonElement;
+    expect(chip.textContent).toContain("SKU 1755");
+    await act(async () => { chip.click(); });
+    const input = host.querySelector('[data-testid="review-sku-edit"] input') as HTMLInputElement;
+    expect(input.value).toBe("1755");
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      set.call(input, "1756");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = [...host.querySelectorAll("button")].find((b) => b.textContent === "Save")!;
+    await act(async () => { save.click(); });
+    expect(onSaveSku).toHaveBeenCalledWith("x", "1756");
+    expect(host.querySelector('[data-testid="review-sku"]')!.textContent).toContain("SKU 1756");
+  });
+
+  it("flags a missing SKU and opens on startAt", () => {
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    render([{ ...item("a"), sku: "1" }, { ...item("b"), sku: null }], {}, { startAt: "b", onSaveSku: async () => null });
+    expect(text()).toContain("Title b");
+    expect(host.querySelector('[data-testid="review-sku"]')!.textContent).toContain("No SKU");
+  });
+
+  it("editor link carries the return spot", () => {
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    render([item("x")], {}, { editHref: (id: string) => `/drafts/${id}?from=%2Fbatches` });
+    const a = [...host.querySelectorAll("a")].find((x) => /Fix other fields/.test(x.textContent ?? ""));
+    expect(a!.getAttribute("href")).toBe("/drafts/x?from=%2Fbatches");
+  });
 });

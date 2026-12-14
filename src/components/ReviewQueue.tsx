@@ -39,11 +39,18 @@ interface Props {
   onEdit?: (draftId: string) => void;
   /** Background "Check with eBay" (nothing listed) for the card on screen and the next. */
   checkWithEbay?: (draftId: string) => Promise<EbayCheck | null>;
+  /** Saves a new SKU ("" = none); returns an error message or null. */
+  onSaveSku?: (draftId: string, sku: string) => Promise<string | null>;
+  /** Open on this item (e.g. coming back from the editor). */
+  startAt?: string | null;
+  /** Where "Fix other fields in the editor" goes (default /drafts/<id>). */
+  editHref?: (draftId: string) => string;
   listing: boolean;
   onClose: () => void;
 }
 
-export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, checkWithEbay, listing, onClose }: Props) {
+export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, checkWithEbay, onSaveSku, startAt, editHref, listing, onClose }: Props) {
+  const hrefFor = (id: string) => (editHref ? editHref(id) : `/drafts/${id}`);
   // The card on screen is remembered by draft id, not by position, and the
   // order is kept while open: an item finishing mid-review joins at the end
   // instead of swapping the card under your thumb.
@@ -87,7 +94,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     setOrder(ids);
     setOpenedCount(ids.length);
     const first = nextUndecided(rawItems, decisions);
-    setCurId(first === -1 ? null : rawItems[first].draftId);
+    setCurId(startAt && ids.includes(startAt) ? startAt : first === -1 ? null : rawItems[first].draftId);
   } else if (!open && openedFor) {
     setOpenedFor(false);
   }
@@ -178,15 +185,17 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       const inField = (e.target as HTMLElement | null)?.tagName === "INPUT";
+      if ((e.target as HTMLElement | null)?.closest?.("[data-own-keys]")) return; // the SKU box handles its own keys
       if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
       if (!item) return;
       if (e.key === "Enter" || (!inField && e.key === "ArrowRight")) { e.preventDefault(); void decide("approve"); }
       else if (!inField && (e.key === "ArrowLeft" || e.key === "Backspace")) { e.preventDefault(); void decide("hold"); }
-      else if (!inField && (e.key === "e" || e.key === "E")) { e.preventDefault(); if (onEdit) onEdit(item.draftId); else router.push(`/drafts/${item.draftId}`); }
+      else if (!inField && (e.key === "e" || e.key === "E")) { e.preventDefault(); if (onEdit) onEdit(item.draftId); else router.push(hrefFor(item.draftId)); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, item, decide, onClose, onEdit, router]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- hrefFor only reads editHref
+  }, [open, item, decide, onClose, onEdit, router, editHref]);
 
   if (!open) return null;
 
@@ -260,6 +269,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             )}
             <p className="font-semibold leading-snug">{item.title}</p>
             <TitleCounter title={item.title} className="!text-left" />
+            <SkuLine key={item.draftId} sku={item.sku} onSave={onSaveSku ? (v) => onSaveSku(item.draftId, v) : undefined} />
             <div className="flex items-center gap-2 mt-1 text-sm">
               <span className="font-semibold">{priceCheck.price != null ? formatMoney(priceCheck.price) : "—"}</span>
               {priceCheck.floor != null && <span className="text-xs" style={{ color: "var(--text-secondary)" }}>offers from {formatMoney(priceCheck.floor)}</span>}
@@ -302,7 +312,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
                 <Pencil className="w-3 h-3" /> Fix other fields<span className="hidden lg:inline"> (E)</span>
               </button>
             ) : (
-              <Link href={`/drafts/${item.draftId}`} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent)" }}>
+              <Link href={hrefFor(item.draftId)} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent)" }}>
                 <Pencil className="w-3 h-3" /> Fix other fields in the editor<span className="hidden lg:inline"> (E)</span>
               </Link>
             )}
@@ -425,5 +435,61 @@ function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, o
       </button>
       <button type="button" className="btn w-full min-h-[44px] mt-2" onClick={onBack}>Back</button>
     </div>
+  );
+}
+
+/** "SKU 1755 ✎" under the title: confirm at a glance, fix in place. */
+function SkuLine({ sku, onSave }: { sku: string | null | undefined; onSave?: (sku: string) => Promise<string | null> }) {
+  const [shown, setShown] = useState<string | null | undefined>(sku);
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [prevSku, setPrevSku] = useState(sku);
+  if (prevSku !== sku) { setPrevSku(sku); if (!editing) setShown(sku); }
+  if (shown === undefined && !onSave) return null;
+  const save = async () => {
+    const v = text.trim();
+    if (v && !/^[A-Za-z0-9]{1,50}$/.test(v)) { setErr("Letters and numbers only."); return; }
+    if (!onSave) return;
+    setSaving(true);
+    const e = await onSave(v);
+    setSaving(false);
+    if (e) { setErr(e); return; }
+    setShown(v || null);
+    setEditing(false);
+    setErr(null);
+  };
+  if (editing) {
+    return (
+      <div className="mt-2" data-testid="review-sku-edit" data-own-keys>
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold">SKU</span>
+          <input
+            autoFocus inputMode="numeric" value={text} disabled={saving} aria-label="SKU"
+            onChange={(e) => { setText(e.target.value); setErr(null); }}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void save(); } if (e.key === "Escape") { e.preventDefault(); setEditing(false); } }}
+            className="input flex-1 min-w-0 text-base py-2"
+          />
+          <button type="button" className="btn btn-primary min-h-[44px] px-3" disabled={saving} onClick={() => void save()}>
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save"}
+          </button>
+          <button type="button" className="btn min-h-[44px] px-3" disabled={saving} onClick={() => { setEditing(false); setErr(null); }}>Cancel</button>
+        </div>
+        {err && <span className="text-xs mt-1 block" style={{ color: "var(--danger)" }} role="alert">{err}</span>}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button" data-testid="review-sku" disabled={!onSave}
+      onClick={() => { setText(shown ?? ""); setEditing(true); setErr(null); }}
+      className="mt-2 inline-flex items-center gap-2 rounded-lg px-3 min-h-[40px] text-base font-semibold"
+      style={{ background: "var(--glass)", color: shown ? undefined : "var(--warning-text)" }}
+      aria-label={shown ? `SKU ${shown}. Tap to change` : "No SKU. Tap to add one"}
+    >
+      {shown === undefined ? <><Loader2 className="w-4 h-4 animate-spin" /> SKU</> : shown ? <>SKU {shown}</> : <><AlertTriangle className="w-4 h-4" /> No SKU</>}
+      {onSave && <Pencil className="w-3.5 h-3.5" style={{ color: "var(--text-secondary)" }} />}
+    </button>
   );
 }

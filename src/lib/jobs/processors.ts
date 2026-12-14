@@ -261,6 +261,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       thumbnail: photoOrder[0],
       price: payload.suggestedPrice,
       floor: payload.bestOfferFloor,
+      sku: skuNote ? null : sku ?? null,
       ready: conf.ready,
       reasons: [...(groupCheck ? [groupCheck] : []), ...(skuNote ? [skuNote] : []), ...(skuNoteIn ? [skuNoteIn] : []), ...conf.reasons.filter((x) => x.blocking).map((x) => x.message)].slice(0, 5),
       timings: r.timings,

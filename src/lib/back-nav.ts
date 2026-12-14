@@ -27,3 +27,13 @@ export function _resetBackNav() {
   paths = 0;
   last = null;
 }
+
+/**
+ * A `?from=` return path an editor may go back to: same-app paths only
+ * ("/batches?batch=…"), never another site ("//evil.com", "https://…").
+ */
+export function safeReturnPath(v: string | null | undefined): string | null {
+  if (!v || v.length > 500) return null;
+  if (!v.startsWith("/") || v.startsWith("//") || v.includes("\\")) return null;
+  return v;
+}
