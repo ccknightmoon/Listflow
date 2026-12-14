@@ -2224,10 +2224,22 @@ export default function BatchUploadPage() {
       // for those). Divider-shot detection, when on, goes first (below).
       if (!skuCardsOn && (await tryTimeGrouping(makeThumb))) return null;
 
-      // The small copy made when each photo was prepared (no full-size re-open).
-      const thumbnails: Thumbnail[] = await mapLimit(photos.map((_, i) => i), COMPRESS_CONCURRENCY, (i) => makeThumb(i));
+      // Small copies are made only when a step needs them (Dec 14: making
+      // all 149 up front, each one a download of the server copy on a
+      // reopened batch, sat on "AI is grouping" with no count). Photos with
+      // server links go to the SKU search as links and need none.
+      const thumbCache = new Map<number, Promise<Thumbnail>>();
+      const thumbOf = (i: number): Promise<Thumbnail> => {
+        let t = thumbCache.get(i);
+        if (!t) {
+          t = makeThumb(i);
+          thumbCache.set(i, t);
+          t.catch(() => thumbCache.delete(i));
+        }
+        return t;
+      };
 
-      const totalPhotos = thumbnails.length;
+      const totalPhotos = photos.length;
 
       if (skuCardsOn) {
         setGroupingProgress(`Getting photos ready — 0 of ${totalPhotos}…`);
@@ -2244,8 +2256,8 @@ export default function BatchUploadPage() {
         // finishes falls back to the small one after a few seconds.
         let prepared = 0;
         const markerImage = (i: number): Promise<Thumbnail> =>
-          withTimeout(makeThumb(i, MARKER_SEARCH_DIM), MARKER_THUMB_TIMEOUT_MS, () => thumbnails[i])
-            .catch(() => thumbnails[i])
+          Promise.race([makeThumb(i, MARKER_SEARCH_DIM), delay(MARKER_THUMB_TIMEOUT_MS).then(() => thumbOf(i))])
+            .catch(() => thumbOf(i))
             .finally(() => { prepared++; });
         const chunks: { start: number; count: number }[] = [];
         for (let start = 0; start < totalPhotos; start += GROUPING_CHUNK_SIZE) {
@@ -2388,7 +2400,7 @@ export default function BatchUploadPage() {
               if (!g || g.length < 3) continue;
               const look = g.slice(0, 24);
               try {
-                const imgs = await mapLimit(look, 4, (idx) => makeThumb(idx, 768).catch(() => thumbnails[idx]));
+                const imgs = await mapLimit(look, 4, (idx) => makeThumb(idx, 768).catch(() => thumbOf(idx)));
                 const data = await withTimeout(
                   apiFetch<{ markers?: { index: number; code: string }[] }>("/api/detect-item-dividers", {
                     method: "POST",
@@ -2515,7 +2527,7 @@ export default function BatchUploadPage() {
       }
 
       // (Divider shots on but none found:) group by the pauses between shots.
-      if (skuCardsOn && (await tryTimeGrouping(async (idx) => thumbnails[idx]))) return null;
+      if (skuCardsOn && (await tryTimeGrouping((idx) => thumbOf(idx)))) return null;
 
       const finalGroups: number[][] = [];
       let pending: number[] = [];
@@ -2545,7 +2557,7 @@ export default function BatchUploadPage() {
         }
 
         const chunkGlobalIndices = [...pending, ...newIndices];
-        const chunkImages = chunkGlobalIndices.map((gi) => thumbnails[gi]);
+        const chunkImages = await mapLimit(chunkGlobalIndices, COMPRESS_CONCURRENCY, (gi) => thumbOf(gi));
 
         const data = await apiFetch<{ groups?: number[][]; error?: string; repairs?: { autoPlaced: { photo: number; group: number }[]; duplicatesRemoved: number[]; unusable: boolean } }>("/api/group-photos", {
           method: "POST",
