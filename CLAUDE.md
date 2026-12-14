@@ -452,3 +452,7 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Server batches get `needsWork` / `toList` from `markNeedsWork` (jobs/summary.ts) in `GET /api/jobs`. `?batchId=` swaps each job's stale `result.thumbnail` for the draft's current `thumbnail_url` (eBay picture after photo cleanup -- the "?" pictures).
 - Opening an in-app batch: `/batch-upload?session=<id>` (`GET /api/batch-session/[id]`). It replaces the phone's own copy unless that copy still has photos that never uploaded (then it stays and says so).
 - Home "Continue last batch" also counts a batch left on the item check before analysis.
+
+### Dec 14, 2026: items finished on the server come back as normal cards (Sel's card)
+- The analyze job's done result now carries `card` (`analysis`, `pricing`, `photoOrder`, `cost`, `storeCategory`). While batch-upload follows a hand-off, `handoffCard` (src/lib/handoff-card.ts) turns each finished item back into a normal review card: draft id first (ref + state, so nothing saves a second draft), the server's photo order (only when every photo maps back), price/floor/SKU/cost as saved, template shelf or the free keyword match. No second AI or pricing call.
+- Older jobs without `card`, and items the server is auto-listing, keep the "Done on the server · Open it" line.

@@ -262,6 +262,16 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       price: payload.suggestedPrice,
       floor: payload.bestOfferFloor,
       sku: skuNote ? null : sku ?? null,
+      // The batch page turns a handed-off item back into a normal card from
+      // this (Sel, Dec 14): the AI answer, its pricing, the photo order and
+      // what the draft was saved with.
+      card: {
+        analysis,
+        pricing: r.pricing ?? null,
+        photoOrder,
+        cost: payload.costBasis ?? null,
+        storeCategory: payload.storeCategoryId ? { id: payload.storeCategoryId, name: payload.storeCategoryName ?? "" } : null,
+      },
       ready: conf.ready,
       reasons: [...(groupCheck ? [groupCheck] : []), ...(skuNote ? [skuNote] : []), ...(skuNoteIn ? [skuNoteIn] : []), ...conf.reasons.filter((x) => x.blocking).map((x) => x.message)].slice(0, 5),
       timings: r.timings,

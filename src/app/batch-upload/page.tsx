@@ -80,6 +80,7 @@ import { useAiUsageWarning } from "@/lib/use-ai-usage-warning";
 import { getListingReadiness } from "@/lib/listing-readiness";
 import { parseEbayFieldErrors, problemAspectNames } from "@/lib/listing-problems";
 import { isCardLocked, sameGroups, statusAfterEdit, statusAfterListFailure } from "@/lib/batch-card-state";
+import { handoffCard, type HandoffCard } from "@/lib/handoff-card";
 import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery, type DraftServerStatus } from "@/lib/batch-recovery";
 import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
@@ -4238,12 +4239,48 @@ export default function BatchUploadPage() {
       if (stop || !d?.jobs) return;
       const failed: Array<{ i: number; error: string }> = [];
       const done: Record<number, { draftId: string; title?: string }> = {};
+      const cards: Array<{ i: number; c: HandoffCard }> = [];
       for (const j of d.jobs) {
         if (j.kind !== "analyze" || !/^\d{4}$/.test(j.item_key)) continue;
         const i = Number(j.item_key);
         if (!handedOff.current.has(i)) continue;
+        // Finished with everything a card needs: back as a normal card (Sel, Dec 14).
+        const c = j.status === "done" ? handoffCard(j, groupsRef.current[i] ?? [], (idx) => uploadedPhotoUrls.current[idx] ?? photosForRetry.current[idx]?.url) : null;
+        if (c) { cards.push({ i, c }); continue; }
         if (j.status === "done" && j.draft_id) done[i] = { draftId: j.draft_id, ...(j.result?.title ? { title: j.result.title } : {}) };
         else if (j.status === "dead" || j.status === "canceled") failed.push({ i, error: looksOutOfCredit(j.error) ? OUT_OF_CREDIT_MESSAGE : (j.error || "The server couldn't finish this item.") });
+      }
+      if (cards.length) {
+        // The draft id goes in first (ref, then state) so nothing saves a second draft.
+        for (const { i, c } of cards) { draftIdRef.current[i] = c.draftId; handedOff.current.delete(i); }
+        setDraftIds((prev) => ({ ...prev, ...Object.fromEntries(cards.map(({ i, c }) => [i, c.draftId])) }));
+        setGroups((prev) => {
+          if (!cards.some(({ c }) => c.order)) return prev;
+          const next = prev.map((g, gi) => cards.find((x) => x.i === gi && x.c.order)?.c.order ?? g);
+          groupsRef.current = next;
+          return next;
+        });
+        for (const { i, c } of cards) if (c.order) coverChosen.current.add(i);
+        setResults((prev) => {
+          const next = [...prev];
+          for (const { i, c } of cards) next[i] = c.result;
+          resultsRef.current = next;
+          return next;
+        });
+        const pick = (key: "price" | "floor" | "sku" | "cost") => Object.fromEntries(cards.filter(({ c }) => c[key]).map(({ i, c }) => [i, c[key] as string]));
+        const prices = pick("price"), floors = pick("floor"), skus = pick("sku"), costsIn = pick("cost");
+        if (Object.keys(prices).length) setCustomPrices((prev) => ({ ...prev, ...prices }));
+        if (Object.keys(floors).length) setCustomFloors((prev) => ({ ...prev, ...floors }));
+        if (Object.keys(skus).length) setCustomSkus((prev) => ({ ...skus, ...prev }));
+        if (Object.keys(costsIn).length) setCosts((prev) => ({ ...costsIn, ...prev }));
+        setHeavyItems((prev) => ({ ...prev, ...Object.fromEntries(cards.map(({ i, c }) => [i, estimateShipping(c.result.itemType, c.result.size, c.result.material).isHeavy])) }));
+        const shelves = cards.filter(({ c }) => c.storeCategory);
+        if (shelves.length) setStoreCategoryChoice((prev) => ({ ...prev, ...Object.fromEntries(shelves.map(({ i, c }) => [i, { id: c.storeCategory!.id, name: c.storeCategory!.name, path: c.storeCategory!.name }])) }));
+        // No template shelf: the free keyword match, same as an item finished here.
+        const noShelf: AiResult[] = [];
+        for (const { i, c } of cards) if (!c.storeCategory) noShelf[i] = c.result;
+        if (noShelf.some(Boolean)) keywordSuggestAll(noShelf);
+        setServerHandoff((prev) => (prev && handedOff.current.size ? { ...prev, count: handedOff.current.size } : null));
       }
       if (Object.keys(done).length) {
         setHandoffDone((prev) => (Object.keys(done).every((k) => prev[Number(k)]?.draftId === done[Number(k)].draftId) ? prev : { ...prev, ...done }));
@@ -4264,6 +4301,7 @@ export default function BatchUploadPage() {
     document.addEventListener("visibilitychange", onVis);
     void tick();
     return () => { stop = true; window.clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keywordSuggestAll only reads the store categories; re-polling on each render isn't wanted
   }, [serverHandoff]);
 
   // Speed plan P2: server-side publishing status, polled while the page is open.
