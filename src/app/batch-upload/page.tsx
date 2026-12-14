@@ -68,7 +68,7 @@ import { DRAFTS_WAITING_KEY, formatScheduled } from "@/lib/schedule-time";
 import BatchDoneCard from "@/components/BatchDoneCard";
 import { batchDoneSummary } from "@/lib/batch-done";
 import { getPriceSuggestion, Condition, PriceSuggestion } from "@/lib/pricing";
-import { dataUrlToBlob, uploadThumbnail } from "@/lib/storage";
+import { dataUrlToBlob, holdPhotoUploads, uploadThumbnail } from "@/lib/storage";
 import { apiFetch } from "@/lib/api";
 import { AiResult as BaseAiResult, formatMeasurements, storedSpecificsFrom, currentConfidence, isMixedResult } from "@/lib/ai-result";
 import SpecificsEditor from "@/components/SpecificsEditor";
@@ -81,7 +81,7 @@ import { getListingReadiness } from "@/lib/listing-readiness";
 import { parseEbayFieldErrors, problemAspectNames } from "@/lib/listing-problems";
 import { isCardLocked, sameGroups, statusAfterEdit, statusAfterListFailure } from "@/lib/batch-card-state";
 import { handoffCard, type HandoffCard } from "@/lib/handoff-card";
-import { joinLookChunks, lookChunks } from "@/lib/look-split";
+import { joinLookAnswers, lookChunkKey, lookChunks, retryableLookError, type LookAnswer, type LookResult } from "@/lib/look-split";
 import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery, type DraftServerStatus } from "@/lib/batch-recovery";
 import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
@@ -2018,22 +2018,53 @@ export default function BatchUploadPage() {
   // item). Look-alike split of one stretch of photos (no SKU photos inside it).
   // Chunks run 4 at a time: each chunk also gets the photo just before it,
   // so the AI can tell whether its first photos continue that item.
-  async function lookGroupPhotos(indices: number[], onProgress?: (done: number, total: number) => void): Promise<number[][]> {
-    const chunks = lookChunks(indices, GROUPING_CHUNK_SIZE - 1);
-    let done = 0;
-    onProgress?.(0, chunks.length);
-    const answers = await mapLimit(chunks, 4, async (chunk) => {
-      const images = await mapLimit(chunk.photos, COMPRESS_CONCURRENCY, (idx) => makeThumb(idx));
-      const data = await apiFetch<{ groups?: number[][]; error?: string }>("/api/group-photos", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ images }),
+  // Parts that already came back (kept across taps: a retry only re-sends
+  // the parts that failed). Weak signal on Sel's phone (Dec 14) made one
+  // part fail and threw the whole split away.
+  const lookAnswers = useRef(new Map<string, LookAnswer>());
+  async function lookGroupPhotos(indices: number[], onProgress?: (done: number, total: number) => void): Promise<LookResult> {
+    const chunks = lookChunks(indices);
+    let done = chunks.filter((c) => lookAnswers.current.has(lookChunkKey(c))).length;
+    onProgress?.(done, chunks.length);
+    // Photo uploads wait while the split sends its photos (one weak signal).
+    const release = holdPhotoUploads();
+    let failed = 0;
+    try {
+      await mapLimit(chunks, 2, async (chunk) => {
+        const key = lookChunkKey(chunk);
+        if (lookAnswers.current.has(key)) return;
+        const images = await mapLimit(chunk.photos, COMPRESS_CONCURRENCY, (idx) => makeThumb(idx));
+        for (let attempt = 1; ; attempt++) {
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), 30_000);
+          try {
+            const data = await apiFetch<LookAnswer & { error?: string }>("/api/group-photos", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ images, mode: "look", context: chunk.context }),
+              signal: ctl.signal,
+            });
+            if (!Array.isArray(data.starts)) throw new Error(data.error || "Grouping by look failed");
+            lookAnswers.current.set(key, { starts: data.starts, unsure: data.unsure ?? [], kinds: data.kinds ?? [] });
+            onProgress?.(++done, chunks.length);
+            return;
+          } catch (e) {
+            if (attempt >= 4 || !retryableLookError(e)) { failed++; return; }
+            await new Promise((r) => setTimeout(r, [1000, 3000, 8000][attempt - 1] + Math.random() * 500));
+          } finally {
+            clearTimeout(timer);
+          }
+        }
       });
-      if (!data.groups) throw new Error(data.error || "Grouping by look failed");
-      onProgress?.(++done, chunks.length);
-      return data.groups;
-    });
-    return joinLookChunks(chunks, answers);
+    } finally {
+      release();
+    }
+    if (failed > 0) {
+      throw new Error(
+        `The signal dropped: ${done} of ${chunks.length} parts are done and kept. Tap Split by look again and it sends only the ${chunks.length - done} missing.`
+      );
+    }
+    return joinLookAnswers(chunks, chunks.map((c) => lookAnswers.current.get(lookChunkKey(c))!));
   }
 
   // One tap on a big item: split it by look (no SKU photos inside it).
@@ -2052,7 +2083,8 @@ export default function BatchUploadPage() {
     setLookNote(null);
     setError(null);
     try {
-      const parts = await lookGroupPhotos(cur, (done, total) => setLookProgress({ done, total }));
+      const look = await lookGroupPhotos(cur, (done, total) => setLookProgress({ done, total }));
+      const parts = look.items;
       if (parts.length < 2) { setLookNote({ photos: cur, text: "The AI thinks these photos are all one item, so nothing changed. Use Move to, or the scissors on a photo, to split it by hand." }); return; }
       // Find the item again by its photos (it may have moved or been re-sorted meanwhile).
       const key = [...cur].sort((x, y) => x - y).join(",");
@@ -2072,7 +2104,17 @@ export default function BatchUploadPage() {
       setGroups(next);
       setSplitSuspects((prev) => prev.filter((sp) => sp.group !== at).map((sp) => (sp.group > at ? { ...sp, group: sp.group + extra } : sp)));
       countGroupFix();
-      setLookNote({ photos: parts[0], text: `Split into ${parts.length} items (Items ${at + 1}–${at + parts.length}). Check them, then type each one's SKU.` });
+      const why = { few: "very few photos", many: "a lot of photos", no_full: "no full view" } as const;
+      const odd = look.odd.map((o) => `Item ${at + o.item + 1} (${why[o.why]})`);
+      const doubt = look.unsure.length;
+      setLookNote({
+        photos: parts[0],
+        text:
+          `Split into ${parts.length} items (Items ${at + 1}–${at + parts.length}). Check them, then type each one's SKU.` +
+          (odd.length ? ` Look closely at ${odd.join(", ")}.` : "") +
+          (doubt ? ` The AI wasn't sure at ${doubt} spot${doubt === 1 ? "" : "s"}; use Move to if a photo is on the wrong jacket.` : ""),
+        bad: odd.length > 0 || doubt > 0,
+      });
     } catch (e) {
       setLookNote({ photos: cur, text: (e as Error).message || "Couldn't split that item by look. Try again.", bad: true });
     } finally {
@@ -2263,7 +2305,7 @@ export default function BatchUploadPage() {
             if (!g || g.length < LOOK_SPLIT_MIN) continue;
             if (opts.auto) setGroupingProgress("Some photos have no SKU photo: grouping those by look…");
             try {
-              const parts = await lookGroupPhotos(g);
+              const parts = (await lookGroupPhotos(g)).items;
               if (parts.length < 2) continue;
               gs = [...gs.slice(0, gi), ...parts, ...gs.slice(gi + 1)];
               codes = [...codes.slice(0, gi), ...parts.map(() => undefined), ...codes.slice(gi + 1)];
