@@ -1,6 +1,6 @@
 // No work lost (Dec 2026): the batch's server copy routes.
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { memoryDb } from "@/test/memory-db";
 
 const { state } = vi.hoisted(() => ({ state: { db: null as unknown, user: "u1" } }));
@@ -9,7 +9,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 import { GET } from "./route";
-import { PUT, DELETE } from "./[id]/route";
+import { PUT, DELETE, GET as GET_ONE } from "./[id]/route";
 
 const S1 = "11111111-1111-4111-8111-111111111111";
 const S2 = "22222222-2222-4222-8222-222222222222";
@@ -21,9 +21,19 @@ beforeEach(() => {
 });
 const put = async (id: string, body: unknown) => (await PUT(new Request(`http://x/api/batch-session/${id}`, { method: "PUT", body: JSON.stringify(body) }) as never, { params: Promise.resolve({ id }) })).json();
 const del = async (id: string) => (await DELETE(new Request(`http://x/api/batch-session/${id}`, { method: "DELETE" }) as never, { params: Promise.resolve({ id }) })).json();
-const get = async () => (await GET()).json();
+const get = async () => (await GET(new NextRequest("http://x/api/batch-session"))).json();
+const getOne = async (id: string) => (await GET_ONE(new NextRequest(`http://x/api/batch-session/${id}`), { params: Promise.resolve({ id }) })).json();
 
 describe("batch server copy", () => {
+  it("one batch by id (opening it from the Batches list): own and open only", async () => {
+    await put(S1, { state: { step: "review", photos: [], groups: [[0]], results: [] } });
+    expect((await getOne(S1)).session.state.step).toBe("review");
+    state.user = "u2";
+    expect((await getOne(S1)).session).toBeNull();
+    state.user = "u1";
+    await del(S1);
+    expect((await getOne(S1)).session).toBeNull();
+  });
   it("first save creates it, later saves update it, the latest open one comes back", async () => {
     expect(await put(S1, { state: { step: "results", photos: [], groups: [], results: [] }, doneKeys: [], step: "results", itemCount: 0, savedAt: 1000 })).toMatchObject({ ok: true });
     expect(await put(S1, { state: { step: "results", photos: [], groups: [[0]], results: [{}] }, doneKeys: ["0000"], savedAt: 2000 })).toMatchObject({ ok: true });

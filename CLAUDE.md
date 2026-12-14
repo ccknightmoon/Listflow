@@ -446,3 +446,9 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 ### Dec 14, 2026: stretches with no SKU photos are split by look
 - Sel's leather jackets had no SKU photos between them; strict grouping made one 86-photo item. Now a "huge" item (`strictSuspects`) that the closer look finds no marker in is split by look (`lookGroupPhotos`: /api/group-photos on just those photos, groups kept in shot order), SKUs left blank, a notice says so, and nothing starts by itself.
 - Any item with `LOOK_SPLIT_MIN` (16)+ photos has a "Split by look" button on the group review (`splitGroupByLook`).
+
+### Dec 14, 2026: Batches list keeps every batch; finished ones fold into Completed
+- /batches without `?batch` is now a list: **Needs work** (in-app batches still open + server batches with something running, stopped, or a draft not listed/scheduled) and a folded **Completed (N)**. In-app batches come from `GET /api/batch-session?list=1` (`sessionCard` in batch-session.ts; reads only the jsonb parts it needs; drafts checked for listed/scheduled/lot/deleted). A batch fully handed to the server shows only as its server batch. X = close that batch's server copy (drafts stay).
+- Server batches get `needsWork` / `toList` from `markNeedsWork` (jobs/summary.ts) in `GET /api/jobs`. `?batchId=` swaps each job's stale `result.thumbnail` for the draft's current `thumbnail_url` (eBay picture after photo cleanup -- the "?" pictures).
+- Opening an in-app batch: `/batch-upload?session=<id>` (`GET /api/batch-session/[id]`). It replaces the phone's own copy unless that copy still has photos that never uploaded (then it stays and says so).
+- Home "Continue last batch" also counts a batch left on the item check before analysis.

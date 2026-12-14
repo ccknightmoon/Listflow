@@ -13,7 +13,10 @@ import { forgetParkedBatch, readParkedBatch } from "@/lib/parked-batch";
 
 export function unfinishedInSnapshot(s: Partial<SessionSnapshot> | null | undefined): number {
   if (!s || (s.step !== "results" && s.step !== "review")) return 0;
-  return unfinishedCount(Array.isArray(s.results) ? s.results : [], s.listedUrls ?? {});
+  const results = Array.isArray(s.results) ? s.results : [];
+  // Grouped but not analysed yet (left on the item check): every item is still to do.
+  if (results.length === 0) return Array.isArray(s.groups) ? s.groups.length : 0;
+  return unfinishedCount(results, s.listedUrls ?? {});
 }
 
 export default function ContinueBatchCard() {

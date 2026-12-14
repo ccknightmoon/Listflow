@@ -3,7 +3,7 @@
 // (see batch-session.ts). Writes are throttled (at most one every few
 // seconds, never later than that after a change), a failed write is simply
 // retried by the next one, and nothing here ever blocks the page.
-import { SESSION_MAX_BYTES, type SessionSnapshot } from "@/lib/batch-session";
+import { SESSION_MAX_BYTES, type SessionCard, type SessionSnapshot } from "@/lib/batch-session";
 
 export interface ServerSession {
   id: string;
@@ -24,6 +24,28 @@ export async function fetchLatestSession(): Promise<ServerSession | null> {
   } catch {
     return null;
   }
+}
+
+/** One saved batch by id (opening it from the Batches list). null = closed, gone or offline. */
+export async function fetchSessionById(id: string): Promise<ServerSession | null> {
+  try {
+    const res = await fetch(`/api/batch-session/${encodeURIComponent(id)}`, { cache: "no-store" });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { session?: ServerSession | null };
+    const s = json.session;
+    if (!s || !s.state || typeof s.state !== "object") return null;
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+/** Every unfinished in-app batch of the last few days, as cards. */
+export async function fetchSessionCards(): Promise<SessionCard[]> {
+  const res = await fetch("/api/batch-session?list=1", { cache: "no-store" });
+  if (!res.ok) throw new Error("Couldn't load your batches right now.");
+  const json = (await res.json()) as { sessions?: SessionCard[] };
+  return Array.isArray(json.sessions) ? json.sessions : [];
 }
 
 export interface SessionPayload {

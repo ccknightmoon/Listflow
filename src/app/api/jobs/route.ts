@@ -1,7 +1,36 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { queueAvailable, QUEUE_UNAVAILABLE, UUID_RE } from "@/lib/jobs/server";
-import { summarizeBatches, type JobRowLite } from "@/lib/jobs/summary";
+import { markNeedsWork, summarizeBatches, type DraftState, type JobRowLite } from "@/lib/jobs/summary";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+type DraftLite = { id: string; thumbnail_url: string | null; ebay_listing_id: string | null; ebay_scheduled_for: string | null; lot_parent_id?: string | null };
+
+/** The batch's drafts as they are now (RLS: the seller's own). null = couldn't read them. */
+async function readDrafts(supabase: SupabaseClient, ids: string[]): Promise<Map<string, DraftLite> | null> {
+  const out = new Map<string, DraftLite>();
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 200) {
+    const { data, error } = await supabase
+      .from("drafts")
+      .select("id, thumbnail_url, ebay_listing_id, ebay_scheduled_for, lot_parent_id")
+      .in("id", unique.slice(i, i + 200));
+    if (error) return null;
+    for (const d of (data ?? []) as DraftLite[]) out.set(d.id, d);
+  }
+  return out;
+}
+
+/** Listed, scheduled, part of a lot or deleted = nothing left to do for it. */
+function draftStates(ids: string[], drafts: Map<string, DraftLite> | null): Map<string, DraftState> {
+  const out = new Map<string, DraftState>();
+  if (!drafts) return out; // unknown: every draft counts as still to list
+  for (const id of ids) {
+    const d = drafts.get(id);
+    out.set(id, !d || d.ebay_listing_id || d.ebay_scheduled_for || d.lot_parent_id ? "done" : "open");
+  }
+  return out;
+}
 
 export const runtime = "nodejs";
 
@@ -26,17 +55,30 @@ export async function GET(req: NextRequest) {
       .order("item_key")
       .limit(2000);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    return NextResponse.json({ available: true, jobs: data ?? [], batches: summarizeBatches((data ?? []) as JobRowLite[]) });
+    const rows = (data ?? []) as (JobRowLite & { result?: Record<string, unknown> | null })[];
+    // The job keeps the thumbnail it had when it finished; after listing, the
+    // app's own photo copies are cleaned up (storage plan) and the draft
+    // points at eBay's pictures instead. Show the draft's current one.
+    const ids = rows.map((r) => r.draft_id).filter((x): x is string => !!x);
+    const drafts = ids.length ? await readDrafts(auth.supabase, ids) : new Map<string, DraftLite>();
+    const jobs = rows.map((r) => {
+      const thumb = r.draft_id ? drafts?.get(r.draft_id)?.thumbnail_url : null;
+      return thumb && r.result && r.kind === "analyze" ? { ...r, result: { ...r.result, thumbnail: thumb } } : r;
+    });
+    return NextResponse.json({ available: true, jobs, batches: markNeedsWork(summarizeBatches(rows), rows, draftStates(ids, drafts)) });
   }
 
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
   const { data, error } = await auth.supabase
     .from("listing_jobs")
-    .select("batch_id, kind, status, created_at")
+    .select("batch_id, kind, status, created_at, draft_id")
     .gte("created_at", since)
     .is("input->backstop", null)
     .order("created_at", { ascending: false })
     .limit(5000);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ available: true, batches: summarizeBatches((data ?? []) as JobRowLite[]) });
+  const rows = (data ?? []) as JobRowLite[];
+  const ids = rows.filter((r) => r.kind === "analyze" && r.status === "done" && r.draft_id).map((r) => r.draft_id as string);
+  const drafts = ids.length ? await readDrafts(auth.supabase, ids) : new Map<string, DraftLite>();
+  return NextResponse.json({ available: true, batches: markNeedsWork(summarizeBatches(rows), rows, draftStates(ids, drafts)) });
 }

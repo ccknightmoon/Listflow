@@ -73,4 +73,8 @@ export interface BatchProgress {
   createdAt: string;
   total: number;
   byKind: Record<JobKind, { total: number; done: number; dead: number; active: number }>;
+  /** Still needs the seller: running, stopped with a problem, or drafts not listed yet. */
+  needsWork?: boolean;
+  /** Drafts from this batch still waiting to be listed (not listed, not scheduled). */
+  toList?: number;
 }

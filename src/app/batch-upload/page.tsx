@@ -30,7 +30,7 @@ import { fallbackToServerCopy, repairDeadPhotos } from "@/lib/photo-blob-check";
 import { withTimeout, isNetworkFailure } from "@/lib/with-timeout";
 import { completeRequired } from "@/lib/complete-required";
 import { doneKeysOf, fromServerSnapshot, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
-import { closeSession, createSessionSync, fetchLatestSession, type SessionPayload } from "@/lib/batch-session-client";
+import { closeSession, createSessionSync, fetchLatestSession, fetchSessionById, type SessionPayload } from "@/lib/batch-session-client";
 import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
 import { splitHaulCost } from "@/lib/hauls";
 import { cardFor, finishedGroups, groupKey } from "@/lib/camera-session";
@@ -835,13 +835,30 @@ export default function BatchUploadPage() {
     // The phone's copy and the server's copy (no work lost, Dec 2026): the
     // newer one opens. The server copy is what brings a batch back after a
     // dead phone, a cleared browser or on another device.
+    // Opened from the Batches list (?session=<id>): that batch, not the latest.
+    const wanted = (() => {
+      const v = new URLSearchParams(window.location.search).get("session");
+      return v && /^[0-9a-f-]{36}$/i.test(v) ? v : null;
+    })();
     void Promise.all([
       loadBatchRecovery().catch(() => null),
-      fetchLatestSession(),
+      wanted ? fetchSessionById(wanted).then((s) => s ?? fetchLatestSession()) : fetchLatestSession(),
     ]).then(async ([local, server]) => {
       if (cancelled) return;
+      if (wanted) window.history.replaceState(window.history.state, "", "/batch-upload");
       const serverSnap = server ? ({ ...(server.state as SessionSnapshot), sessionId: server.id, savedAt: (server.state as SessionSnapshot).savedAt ?? (server.savedAt ? Date.parse(server.savedAt) : 0) }) : null;
-      const chosen = pickNewer<SessionSnapshot | null>(local as SessionSnapshot | null, serverSnap);
+      const localSnap = local as SessionSnapshot | null;
+      const localOther = !!localSnap?.photos?.length && localSnap.sessionId !== server?.id;
+      // Photos on this phone that never reached the server would be lost by
+      // switching batches: keep the phone's batch open instead.
+      const localUnsent = localOther && (localSnap!.photos as { url?: string }[]).some((p) => !p.url);
+      if (wanted && server?.id === wanted && localSnap?.sessionId !== wanted && localUnsent) {
+        setError("Your batch on this phone still has photos uploading. Finish or wait for it, then open the other batch from Batches.");
+      }
+      const opening = !!wanted && server?.id === wanted && localSnap?.sessionId !== wanted;
+      const chosen = opening
+        ? (localUnsent ? { pick: localSnap, from: "local" as const } : { pick: serverSnap, from: "server" as const })
+        : pickNewer<SessionSnapshot | null>(localSnap, serverSnap);
       let raw = chosen.pick;
       if (raw && chosen.from === "server") {
         const { snapshot, missingPhotos } = fromServerSnapshot(raw);
