@@ -328,6 +328,33 @@ describe("background pipeline (mocked AI + eBay)", () => {
       expect(store.jobs.every((j) => j.status === "done")).toBe(true);
     });
 
+    it("empty photo files (failed uploads) are left out of the look split and the AI read, never failing the job", async () => {
+      const { store, deps, drain } = setup();
+      const bad = new Set([photo(20), photo(21)]);
+      deps.emptyPhotos = async (_u, urls) => new Set(urls.filter((u) => bad.has(u)));
+      deps.lookChunk = async (_k, parts, context) => {
+        if (parts.some((p) => bad.has(p.image_url.url))) throw new Error("OpenAI error 400: Failed to download file. File downloaded contains no data.");
+        const nums = parts.map((p) => Number(p.image_url.url.match(/p(\d+)\.jpg/)![1]));
+        const starts = nums.map((n, i) => ({ n, i })).filter(({ n, i }) => i === 0 || (i >= context && n % 10 === 0)).map(({ i }) => i);
+        return { starts, unsure: [], kinds: nums.map(() => "full" as const) };
+      };
+      const sentToAi: string[] = [];
+      const analyze = deps.analyze;
+      deps.analyze = (async (k: string, images: { url?: string }[], ...rest: unknown[]) => {
+        sentToAi.push(...images.map((i) => i.url as string));
+        return (analyze as (...a: unknown[]) => unknown)(k, images, ...rest);
+      }) as never;
+      await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "g0004-look", kind: "group", input: { photoUrls: Array.from({ length: 40 }, (_, i) => photo(i)), look: true, keyPrefix: "g0004r" } }]);
+      await drain();
+      const look = store.jobs.find((j) => j.item_key === "g0004-look")!;
+      expect(look.status).toBe("done");
+      const items = store.jobs.filter((j) => j.kind === "analyze");
+      const kept = items.flatMap((j) => j.input.photoUrls as string[]);
+      expect(kept).toHaveLength(38);
+      for (const u of bad) { expect(kept).not.toContain(u); expect(sentToAi).not.toContain(u); }
+      expect(items.every((j) => j.status === "done")).toBe(true);
+    });
+
     it("photos the card search couldn't read hold their item; no cards at all falls back to the look-alike grouping", async () => {
       const a = setup();
       cardsDeps(a.deps, { failChunkWith: 16 }); // second chunk (15-19) fails

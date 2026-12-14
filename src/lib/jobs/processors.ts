@@ -3,7 +3,7 @@
 // with mocked AI / eBay / database.
 import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE, OUT_OF_CREDIT_WAITING } from "@/lib/ai-credit";
 import { isPrivatePhotoRef } from "@/lib/private-photos";
-import { externalPhotoUrls, OPENAI_URL_TTL_S, resolveImagesForOpenAI } from "@/lib/private-photos-server";
+import { emptyPrivatePhotos, externalPhotoUrls, OPENAI_URL_TTL_S, resolveImagesForOpenAI } from "@/lib/private-photos-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AiResult } from "@/lib/ai-result";
 import { currentConfidence, isMixedResult } from "@/lib/ai-result";
@@ -75,6 +75,8 @@ export interface ProcessorDeps {
   detectCards?(apiKey: string, imageUrls: string[]): Promise<CardDetectResult>;
   /** Split by look for a stretch with no SKU photos (Dec 14). Optional = big items are held whole. */
   lookChunk?(apiKey: string, parts: GroupImagePart[], context: number): Promise<LookChunkResult>;
+  /** Photos whose stored file is empty/missing (OpenAI refuses them). Optional = none. */
+  emptyPhotos?(userId: string, urls: string[]): Promise<Set<string>>;
   /** Which of these SKUs other drafts already hold. Optional = none. */
   usedSkus?(userId: string, codes: string[]): Promise<Set<string>>;
   /** "Learn my fixes" rules for a seller ([] when off). Optional. */
@@ -157,9 +159,13 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
     await deps.takeOverBackstop?.(job).catch(() => {});
   }
 
-  const urls = photoUrlsOf(job.input);
-  if (urls.length === 0) return { type: "dead", error: "No uploaded photos for this item." };
+  const allUrls = photoUrlsOf(job.input);
+  if (allUrls.length === 0) return { type: "dead", error: "No uploaded photos for this item." };
   if (!deps.apiKey) return { type: "dead", error: "OPENAI_API_KEY is not configured on the server." };
+  // Empty photo files (a failed upload) are left out: OpenAI refuses the whole
+  // read for one, and eBay would show a broken picture.
+  const empty = deps.emptyPhotos ? await deps.emptyPhotos(job.user_id, allUrls).catch(() => new Set<string>()) : new Set<string>();
+  const urls = empty.size && empty.size < allUrls.length ? allUrls.filter((u) => !empty.has(u)) : allUrls;
 
   const r: Record<string, unknown> = { ...(job.result ?? {}) };
   if (!r.analysis) {
@@ -460,7 +466,7 @@ async function processCardGroup(job: Job, ctx: ProcessorContext, deps: Processor
   return { type: "done", result: { items: plan.items.length, cards: scan.markers.length, held, lookSplits, fixedSkus: plan.fixedSkus, unread: scan.unread.length } };
 }
 
-interface LookJobState { answers: (LookAnswer | null)[] }
+interface LookJobState { answers: (LookAnswer | null)[]; skipped?: string[] }
 
 /**
  * A stretch of photos with no SKU photo inside (more photos than one item
@@ -469,11 +475,20 @@ interface LookJobState { answers: (LookAnswer | null)[] }
  * Each garment becomes its own analysis, held with a note to check it.
  * Only the last garment keeps the stretch's SKU (its SKU photo closed it).
  */
-async function processLookGroup(job: Job, ctx: ProcessorContext, deps: ProcessorDeps, urls: string[]): Promise<Outcome> {
+async function processLookGroup(job: Job, ctx: ProcessorContext, deps: ProcessorDeps, allUrls: string[]): Promise<Outcome> {
+  const saved = job.result?.look as LookJobState | undefined;
+  // Empty photo files are found once, before the first part, and left out
+  // (saved, so a resumed job splits the same photos).
+  let skipped: string[] = saved?.skipped ?? [];
+  if (!saved && deps.emptyPhotos) {
+    const empty = await deps.emptyPhotos(job.user_id, allUrls).catch(() => new Set<string>());
+    if (empty.size < allUrls.length) skipped = allUrls.filter((u) => empty.has(u));
+  }
+  const skip = new Set(skipped);
+  const urls = allUrls.filter((u) => !skip.has(u));
   const indices = urls.map((_, i) => i);
   const chunks = lookChunks(indices);
-  const saved = job.result?.look as LookJobState | undefined;
-  const state: LookJobState = { answers: saved?.answers?.length === chunks.length ? [...saved.answers] : chunks.map(() => null) };
+  const state: LookJobState = { answers: saved?.answers?.length === chunks.length ? [...saved.answers] : chunks.map(() => null), ...(skipped.length ? { skipped } : {}) };
   for (let c = 0; c < chunks.length; c++) {
     if (state.answers[c]) continue;
     if (!deps.lookChunk) break;
@@ -522,7 +537,7 @@ async function processLookGroup(job: Job, ctx: ProcessorContext, deps: Processor
     };
   });
   await deps.store.enqueue(items);
-  return { type: "done", result: { items: items.length, photos: urls.length, unsure: joined.unsure.length, odd: joined.odd.length } };
+  return { type: "done", result: { items: items.length, photos: urls.length, unsure: joined.unsure.length, odd: joined.odd.length, ...(skipped.length ? { emptyPhotos: skipped.length } : {}) } };
 }
 
 export function makeProcessors(deps: ProcessorDeps): Record<JobKind, Processor> {
@@ -584,6 +599,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     checkAiUsage: checkAndConsumeAiUsage,
     analyze: analyzeAndEnrich,
     resolveImages: (images, userId) => resolveImagesForOpenAI(images, userId),
+    emptyPhotos: (userId, urls) => emptyPrivatePhotos(urls, userId),
     price: computePriceSuggestion,
     fetchImageBase64: fetchOwnPhotoBase64,
     ebayConnection: (userId) => ebayConnectionForUser(db, userId),

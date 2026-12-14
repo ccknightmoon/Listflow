@@ -110,3 +110,41 @@ export async function ebayPhotoUrls(urls: string[], userId: string, opts: { env?
   }
   return out;
 }
+
+/**
+ * Private photos whose stored file is empty or missing (Dec 14, 2026: a weak
+ * phone signal left 0-byte files, and OpenAI then refused the whole request
+ * with "File downloaded contains no data"). One storage list per batch
+ * prefix (`<folder>/<batch>-<n>.jpg`). Fails open: any storage error = none.
+ */
+export async function emptyPrivatePhotos(urls: string[], userId: string, lister?: (folder: string, prefix: string) => Promise<Map<string, number> | null>): Promise<Set<string>> {
+  const list = lister ?? (async (folder: string, prefix: string) => {
+    const { data, error } = await getServiceClient().storage.from(PRIVATE_BUCKET).list(folder, { search: prefix, limit: 1000 });
+    if (error || !data) return null;
+    return new Map(data.map((o) => [o.name, Number((o.metadata as { size?: unknown } | null)?.size ?? -1)]));
+  });
+  const me = userId.toLowerCase();
+  const groups = new Map<string, { folder: string; prefix: string; items: { url: string; name: string }[] }>();
+  for (const url of urls) {
+    const ref = parsePrivatePhotoRef(url);
+    if (!ref || ref.userId !== me) continue;
+    const slash = ref.path.lastIndexOf("/");
+    const folder = slash >= 0 ? ref.path.slice(0, slash) : "";
+    const name = ref.path.slice(slash + 1);
+    const dash = name.lastIndexOf("-");
+    const prefix = dash > 0 ? name.slice(0, dash + 1) : name;
+    const key = `${folder}/${prefix}`;
+    if (!groups.has(key)) groups.set(key, { folder, prefix, items: [] });
+    groups.get(key)!.items.push({ url, name });
+  }
+  const out = new Set<string>();
+  for (const g of groups.values()) {
+    const sizes = await list(g.folder, g.prefix).catch(() => null);
+    if (!sizes) continue;
+    for (const it of g.items) {
+      const size = sizes.get(it.name);
+      if (size === undefined || size === 0) out.add(it.url);
+    }
+  }
+  return out;
+}

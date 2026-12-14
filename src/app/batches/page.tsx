@@ -226,7 +226,14 @@ function BatchesInner() {
             </p>
           )}
           {lookSplitting > 0 && <p className="text-sm" style={{ color: "var(--text-secondary)" }}>Splitting {lookSplitting === 1 ? "a long stretch" : `${lookSplitting} long stretches`} with no SKU photo into items by look…</p>}
-          {group?.status === "dead" && <p className="text-sm" style={{ color: "var(--danger)" }}>Grouping stopped: {group.error}</p>}
+          {group?.status === "dead" && (
+            <div className="flex items-start gap-2">
+              <p className="text-sm flex-1" style={{ color: "var(--danger)" }}>Grouping stopped. {plainGroupError(group.error)}</p>
+              <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => void run(`retry-${group.id}`, () => retryJob(group.id))}>
+                <RotateCw className="w-3.5 h-3.5" /> Retry
+              </button>
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -447,4 +454,13 @@ export default function BatchesPage() {
       <BatchesInner />
     </Suspense>
   );
+}
+
+/** The server's raw error (often an OpenAI message) in plain words. */
+function plainGroupError(error: unknown): string {
+  const m = typeof error === "string" ? error : "";
+  if (/download|no data|invalid image|image_url/i.test(m)) return "One of the photos couldn't be read. Tap Retry; if it stops again, re-add that photo from your camera roll.";
+  if (/credit|quota|billing/i.test(m)) return "The AI is out of credit. Add credit, then tap Retry.";
+  if (/rate|429|too many/i.test(m)) return "The AI is busy. Tap Retry in a minute.";
+  return "Tap Retry. If it stops again, tell me and I'll look.";
 }

@@ -40,3 +40,19 @@ describe("externalPhotoUrls", () => {
     expect(await resolveImagesForOpenAI(imgs, U, signer)).toBe(imgs);
   });
 });
+
+describe("emptyPrivatePhotos", () => {
+  it("finds empty and missing files with one list per batch prefix", async () => {
+    const { emptyPrivatePhotos } = await import("@/lib/private-photos-server");
+    const u = "6c0e7bd3-3668-4990-b8a4-70d9f6a1ac61";
+    const ref = (n: string) => `/api/photos/${u}/${n}`;
+    const calls: string[] = [];
+    const out = await emptyPrivatePhotos([ref("aa-1.jpg"), ref("aa-2.jpg"), ref("aa-3.jpg"), ref("bb-1.jpg"), "https://x/y.jpg"], u, async (folder, prefix) => {
+      calls.push(`${folder}|${prefix}`);
+      if (prefix === "bb-") return null; // list failed: fail open
+      return new Map([["aa-1.jpg", 1000], ["aa-2.jpg", 0]]);
+    });
+    expect(calls).toEqual([`${u}|aa-`, `${u}|bb-`]);
+    expect([...out].sort()).toEqual([ref("aa-2.jpg"), ref("aa-3.jpg")]);
+  });
+});
