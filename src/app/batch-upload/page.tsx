@@ -81,6 +81,7 @@ import { getListingReadiness } from "@/lib/listing-readiness";
 import { parseEbayFieldErrors, problemAspectNames } from "@/lib/listing-problems";
 import { isCardLocked, sameGroups, statusAfterEdit, statusAfterListFailure } from "@/lib/batch-card-state";
 import { handoffCard, type HandoffCard } from "@/lib/handoff-card";
+import { joinLookChunks, lookChunks } from "@/lib/look-split";
 import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery, type DraftServerStatus } from "@/lib/batch-recovery";
 import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
@@ -2012,71 +2013,71 @@ export default function BatchUploadPage() {
     return { data: dataUrl.split(",")[1], mediaType };
   }
 
-  // Look-alike grouping of a list of photos (only the photos given), in
-  // shot order. Used for a stretch of a SKU batch that has no SKU photos at
-  // all (Dec 14: Sel's leather jackets had none, and strict grouping made
-  // one 86-photo item). Each group comes back in shot order.
-  async function lookGroupPhotos(indices: number[]): Promise<number[][]> {
-    const out: number[][] = [];
-    let pending: number[] = [];
-    let cursor = 0;
-    while (cursor < indices.length) {
-      const take = Math.max(GROUPING_CHUNK_SIZE - pending.length, 1);
-      const fresh = indices.slice(cursor, cursor + take);
-      const chunk = [...pending, ...fresh];
-      const images = await mapLimit(chunk, COMPRESS_CONCURRENCY, (idx) => makeThumb(idx));
+  // Used for a stretch of a SKU batch that has no SKU photos at all (Dec 14:
+  // Sel's leather jackets had none, and strict grouping made one 86-photo
+  // item). Look-alike split of one stretch of photos (no SKU photos inside it).
+  // Chunks run 4 at a time: each chunk also gets the photo just before it,
+  // so the AI can tell whether its first photos continue that item.
+  async function lookGroupPhotos(indices: number[], onProgress?: (done: number, total: number) => void): Promise<number[][]> {
+    const chunks = lookChunks(indices, GROUPING_CHUNK_SIZE - 1);
+    let done = 0;
+    onProgress?.(0, chunks.length);
+    const answers = await mapLimit(chunks, 4, async (chunk) => {
+      const images = await mapLimit(chunk.photos, COMPRESS_CONCURRENCY, (idx) => makeThumb(idx));
       const data = await apiFetch<{ groups?: number[][]; error?: string }>("/api/group-photos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ images }),
       });
       if (!data.groups) throw new Error(data.error || "Grouping by look failed");
-      const remapped = data.groups.map((g) => g.map((k) => chunk[k]).filter((x) => x !== undefined));
-      // Anything the AI left out stays with the photo shot just before it.
-      const placed = new Set(remapped.flat());
-      for (const idx of chunk) if (!placed.has(idx)) {
-        const prevIdx = chunk[chunk.indexOf(idx) - 1];
-        const home = remapped.find((g) => prevIdx !== undefined && g.includes(prevIdx)) ?? remapped[remapped.length - 1];
-        if (home) home.push(idx); else remapped.push([idx]);
-      }
-      cursor += fresh.length;
-      const nonEmpty = remapped.filter((g) => g.length).map((g) => [...g].sort((a, b) => a - b)).sort((a, b) => a[0] - b[0]);
-      if (cursor >= indices.length) { out.push(...nonEmpty); pending = []; }
-      else { out.push(...nonEmpty.slice(0, -1)); pending = nonEmpty[nonEmpty.length - 1] ?? []; await delay(DELAY_BETWEEN_CHUNKS_MS); }
-    }
-    return out.filter((g) => g.length);
+      onProgress?.(++done, chunks.length);
+      return data.groups;
+    });
+    return joinLookChunks(chunks, answers);
   }
 
   // One tap on a big item: split it by look (no SKU photos inside it).
   const [lookBusy, setLookBusy] = useState<number | null>(null);
+  const [lookProgress, setLookProgress] = useState<{ done: number; total: number } | null>(null);
+  // What happened, shown on that item's own card (the top of the page is far away).
+  const [lookNote, setLookNote] = useState<{ photos: number[]; text: string; bad?: boolean } | null>(null);
+  // Items with more photos than one item ever needs: the Analyze button
+  // first shows them (one extra tap) instead of analyzing a 100-photo mix.
+  const [hugeAck, setHugeAck] = useState(false);
+  const hugeItems = groups.map((g, i) => (g.length > MAX_ANALYSIS_PHOTOS ? i : -1)).filter((i) => i >= 0);
   async function splitGroupByLook(gIdx: number) {
-    const cur = groups[gIdx];
+    const cur = groupsRef.current[gIdx] ?? groups[gIdx];
     if (!cur || cur.length < 2 || lookBusy !== null) return;
     setLookBusy(gIdx);
+    setLookNote(null);
     setError(null);
     try {
-      const parts = await lookGroupPhotos(cur);
-      if (parts.length < 2) { setGroupingNotices((n) => [...n, `Item ${gIdx + 1} looks like one item to the AI, so it was left as it is.`]); return; }
+      const parts = await lookGroupPhotos(cur, (done, total) => setLookProgress({ done, total }));
+      if (parts.length < 2) { setLookNote({ photos: cur, text: "The AI thinks these photos are all one item, so nothing changed. Use Move to, or the scissors on a photo, to split it by hand." }); return; }
+      // Find the item again by its photos (it may have moved or been re-sorted meanwhile).
+      const key = [...cur].sort((x, y) => x - y).join(",");
+      const now = groupsRef.current;
+      const at = now.findIndex((g) => [...g].sort((x, y) => x - y).join(",") === key);
+      if (at < 0) { setLookNote({ photos: cur, text: "This item changed while it was being split, so nothing was changed. Tap Split by look again.", bad: true }); return; }
       const extra = parts.length - 1;
       for (const p of cur) delete skuByPhoto.current[p];
       setCustomSkus((prev) => {
         const next: Record<number, string> = {};
-        for (const [k, v] of Object.entries(prev)) { const n = Number(k); if (n !== gIdx) next[n > gIdx ? n + extra : n] = v; }
+        for (const [k, v] of Object.entries(prev)) { const n = Number(k); if (n !== at) next[n > at ? n + extra : n] = v; }
         return next;
       });
-      setGroups((prev) => {
-        if (prev[gIdx] !== cur) return prev; // changed meanwhile
-        const next = prev.map((g) => [...g]);
-        next.splice(gIdx, 1, ...withCovers(parts, photos));
-        return next;
-      });
-      setSplitSuspects((prev) => prev.filter((sp) => sp.group !== gIdx));
+      const next = now.map((g) => [...g]);
+      next.splice(at, 1, ...withCovers(parts, photos));
+      groupsRef.current = next;
+      setGroups(next);
+      setSplitSuspects((prev) => prev.filter((sp) => sp.group !== at).map((sp) => (sp.group > at ? { ...sp, group: sp.group + extra } : sp)));
       countGroupFix();
-      setGroupingNotices((n) => [...n, `Item ${gIdx + 1} had no SKU photos inside, so it was split by look into ${parts.length} items (Items ${gIdx + 1}–${gIdx + parts.length}). Check them, then type each one's SKU.`]);
+      setLookNote({ photos: parts[0], text: `Split into ${parts.length} items (Items ${at + 1}–${at + parts.length}). Check them, then type each one's SKU.` });
     } catch (e) {
-      setError((e as Error).message || "Couldn't split that item by look. Try again.");
+      setLookNote({ photos: cur, text: (e as Error).message || "Couldn't split that item by look. Try again.", bad: true });
     } finally {
       setLookBusy(null);
+      setLookProgress(null);
     }
   }
 
@@ -2520,6 +2521,9 @@ export default function BatchUploadPage() {
   // group right before it and drops the now-empty group.
   function mergeGroupUp(gIdx: number) {
     if (gIdx <= 0) return;
+    setUndoGroups(groups.map((g) => [...g]));
+    setUndoLabel(`Items ${gIdx} and ${gIdx + 1} joined`);
+    undoSkus.current = customSkus;
     setCustomSkus((prev) => {
       const next: Record<number, string> = {};
       for (const [k, v] of Object.entries(prev)) { const n = Number(k); if (n !== gIdx && n !== gIdx - 1) next[n > gIdx ? n - 1 : n] = v; }
@@ -2528,6 +2532,14 @@ export default function BatchUploadPage() {
       return next;
     });
     if (step === "review") countGroupFix();
+    const merged = [...(groups[gIdx - 1] ?? []), ...(groups[gIdx] ?? [])];
+    if (merged.length > MAX_ANALYSIS_PHOTOS) {
+      setLookNote({
+        photos: merged,
+        text: `These two items are now one item with ${merged.length} photos. If that was a mistake, tap Undo.`,
+        bad: true,
+      });
+    }
     setGroups((prev) => {
       const next = prev.map((g) => [...g]);
       next[gIdx - 1] = [...next[gIdx - 1], ...next[gIdx]];
@@ -4926,7 +4938,7 @@ export default function BatchUploadPage() {
                         title="This item has no SKU photos inside: split it into items by how they look"
                       >
                         {lookBusy === gIdx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Scissors className="w-3.5 h-3.5" />}
-                        {lookBusy === gIdx ? "Splitting…" : "Split by look"}
+                        {lookBusy === gIdx ? `Splitting… ${lookProgress ? `${lookProgress.done}/${lookProgress.total}` : ""}` : "Split by look"}
                       </button>
                     )}
                     {gIdx > 0 && (
@@ -4947,6 +4959,26 @@ export default function BatchUploadPage() {
                     </button>
                   </div>
                 </div>
+                {lookNote && lookNote.photos.some((p) => group.includes(p)) ? (
+                  <p
+                    className="text-xs mb-2 rounded-md px-2 py-1.5"
+                    data-testid="look-note"
+                    style={{
+                      color: lookNote.bad ? "var(--danger)" : "var(--text-secondary)",
+                      background: lookNote.bad ? "var(--warning-bg)" : "var(--bg-page)",
+                    }}
+                  >
+                    {lookNote.text}
+                  </p>
+                ) : group.length > MAX_ANALYSIS_PHOTOS ? (
+                  <p
+                    className="text-xs mb-2 rounded-md px-2 py-1.5"
+                    data-testid="too-many-photos"
+                    style={{ color: "var(--danger)", background: "var(--warning-bg)" }}
+                  >
+                    {group.length} photos is almost always more than one item. Tap Split by look, or use the scissors under a photo to cut it by hand.
+                  </p>
+                ) : null}
                 <div className="flex flex-wrap gap-2 min-h-[64px]">
                   {group.map((photoIdx, posInGroup) => {
                     const isFirstOverall = gIdx === 0 && posInGroup === 0;
@@ -5067,9 +5099,26 @@ export default function BatchUploadPage() {
             Add empty group
           </button>
 
-          <button onClick={() => void handleAnalyzeBatch()} className="btn btn-primary w-full" disabled={!!handoff}>
+          {hugeItems.length > 0 && (
+            <p className="text-xs mb-2" data-testid="huge-items-warning" style={{ color: "var(--danger)" }}>
+              {hugeItems.length === 1 ? `Item ${hugeItems[0] + 1} has` : `Items ${hugeItems.map((i) => i + 1).join(", ")} have`} more than {MAX_ANALYSIS_PHOTOS} photos. That is
+              almost always several items stuck together. Split {hugeItems.length === 1 ? "it" : "them"} first so each one gets the right title and price.
+            </p>
+          )}
+          <button
+            onClick={() => {
+              if (hugeItems.length > 0 && !hugeAck) {
+                setHugeAck(true);
+                document.getElementById(`group-card-${hugeItems[0]}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                return;
+              }
+              void handleAnalyzeBatch();
+            }}
+            className="btn btn-primary w-full"
+            disabled={!!handoff}
+          >
             <Sparkles className="w-4 h-4" />
-            Analyze & price all items
+            {hugeItems.length > 0 && hugeAck ? "Analyze anyway" : hugeItems.length > 0 ? "Show the big item" : "Analyze & price all items"}
           </button>
           {bgAvailable && (
             <BackgroundHandoff
