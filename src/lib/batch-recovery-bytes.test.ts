@@ -75,3 +75,20 @@ describe("phone copy stays cheap (Dec 14: 149 photos froze the phone)", () => {
     expect(back[1].blob).toBeUndefined();
   });
 });
+
+import { keepKnownUrls } from "./batch-session";
+describe("photos already uploaded are never sent twice (Dec 14: reopen re-uploaded 149)", () => {
+  it("fills links the stored copy has, by hash, and reports them", () => {
+    const stored = [{ hash: "a", url: "/api/photos/x/a.jpg" }, { hash: "b" }];
+    const incoming = [{ hash: "a" }, { hash: "b" }, { hash: "c", url: "/c.jpg" }];
+    const { photos, filled } = keepKnownUrls(incoming, stored);
+    expect(filled).toEqual({ a: "/api/photos/x/a.jpg" });
+    expect((photos[0] as { url?: string }).url).toBe("/api/photos/x/a.jpg");
+    expect(photos[1]).toBe(incoming[1]);
+    expect(photos[2]).toBe(incoming[2]);
+  });
+  it("changes nothing when the stored copy has no links", () => {
+    const incoming = [{ hash: "a" }];
+    expect(keepKnownUrls(incoming, [{ hash: "a" }]).photos).toBe(incoming);
+  });
+});

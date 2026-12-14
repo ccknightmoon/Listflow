@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
-import { SESSION_MAX_BYTES } from "@/lib/batch-session";
+import { SESSION_MAX_BYTES, keepKnownUrls } from "@/lib/batch-session";
 import { UUID_RE } from "@/lib/jobs/server";
 
 export const runtime = "nodejs";
@@ -46,7 +46,26 @@ export async function PUT(req: NextRequest, { params }: Params) {
   const patch: Record<string, unknown> = { heartbeat_at: now, updated_at: now };
   if (doneKeys) patch.done_keys = doneKeys;
   const hasState = body.state && typeof body.state === "object" && !Array.isArray(body.state);
+  let filled: Record<string, string> = {};
   if (hasState) {
+    // Photos the stored copy already has upload links for keep them (and the
+    // phone is told, so it skips uploading them again).
+    const state = body.state as { photos?: unknown };
+    const incoming = Array.isArray(state.photos) ? state.photos : [];
+    if (incoming.some((p) => p && typeof p === "object" && !(p as { url?: unknown }).url)) {
+      const { data: prev } = await auth.supabase
+        .from("batch_sessions")
+        .select("photos:state->photos")
+        .eq("id", id)
+        .eq("user_id", auth.user.id)
+        .maybeSingle();
+      const stored = (prev as { photos?: unknown } | null)?.photos;
+      if (Array.isArray(stored)) {
+        const kept = keepKnownUrls(incoming, stored);
+        filled = kept.filled;
+        if (Object.keys(filled).length) body.state = { ...(body.state as object), photos: kept.photos };
+      }
+    }
     patch.state = body.state;
     if (typeof body.step === "string") patch.step = body.step.slice(0, 20);
     if (typeof body.itemCount === "number" && Number.isFinite(body.itemCount)) patch.item_count = Math.max(0, Math.floor(body.itemCount));
@@ -62,7 +81,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
     .is("closed_at", null)
     .select("id");
   if (uErr) return NextResponse.json({ error: uErr.message }, { status: 500 });
-  if (updated?.length) return NextResponse.json({ ok: true });
+  if (updated?.length) return NextResponse.json(Object.keys(filled).length ? { ok: true, filled } : { ok: true });
   if (!hasState) return NextResponse.json({ ok: false, missing: true });
 
   const { error: iErr } = await auth.supabase
