@@ -80,15 +80,17 @@ describe("photos straight to eBay", () => {
     expect([...m.keys()]).toEqual([`${USER}/fresh.jpg`]);
   });
 
-  it("publish gives eBay its own copy where there is one, our short link otherwise, same order", async () => {
+  it("never mixes eBay's own pictures with our links (eBay error 20004): eBay copies only when every photo has one", async () => {
     const env = { SUPABASE_SERVICE_ROLE_KEY: "k", VERCEL_PROJECT_PRODUCTION_URL: "listflow-two.vercel.app" };
-    const refs = [`/api/photos/${USER}/a.jpg`, `/api/photos/${USER}/b.jpg`, "https://i.ebayimg.com/old.jpg"];
-    const urls = await ebayPhotoUrls(refs, USER, { env, nowMs: NOW, copies: async () => new Map([[`${USER}/a.jpg`, EPS]]) });
-    expect(urls[0]).toBe(EPS);
-    expect(urls[1]).toMatch(/^https:\/\/listflow-two\.vercel\.app\/api\/ep\//);
-    expect(urls[2]).toBe("https://i.ebayimg.com/old.jpg");
-    // No app address: eBay copy still used; the rest are signed links.
+    const refs = [`/api/photos/${USER}/a.jpg`, `/api/photos/${USER}/b.jpg`];
+    // One copy missing: both go as our short links.
+    const some = await ebayPhotoUrls(refs, USER, { env, nowMs: NOW, copies: async () => new Map([[`${USER}/a.jpg`, EPS]]) });
+    expect(some.every((u) => /^https:\/\/listflow-two\.vercel\.app\/api\/ep\//.test(u))).toBe(true);
+    // Every photo has a copy: all eBay copies, same order.
+    const all = await ebayPhotoUrls(refs, USER, { env, nowMs: NOW, copies: async () => new Map([[`${USER}/a.jpg`, EPS], [`${USER}/b.jpg`, EPS + "?b"]]) });
+    expect(all).toEqual([EPS, EPS + "?b"]);
+    // No app address: same rule, signed links for all.
     const noBase = await ebayPhotoUrls(refs, USER, { env: {}, nowMs: NOW, copies: async () => new Map([[`${USER}/a.jpg`, EPS]]), signer: async (p) => p.map((x) => `https://sb/${x}?token=t`) });
-    expect(noBase).toEqual([EPS, `https://sb/${USER}/b.jpg?token=t`, "https://i.ebayimg.com/old.jpg"]);
+    expect(noBase).toEqual([`https://sb/${USER}/a.jpg?token=t`, `https://sb/${USER}/b.jpg?token=t`]);
   });
 });
