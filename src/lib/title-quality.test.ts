@@ -63,7 +63,7 @@ describe("subject-led titles", () => {
   it("'Tour' and 'Vintage' only when supported", () => {
     const t = seoTitle({ ...DMB_ASPECTS, Brand: ["Hanes"] }, { subject: titleSubject({ printedText: "PEARL JAM VS TOUR 1993" }), vintage: true, era: "90s", singleStitch: true });
     // 85 chars with "Hanes" -> the blank brand is what gets dropped
-    expect(t).toBe("Pearl Jam vs Tour 1993 Vintage 90s Tie Dye Single Stitch T-Shirt Men's Medium");
+    expect(t).toBe("Vintage 90s Pearl Jam vs Tour 1993 Tie Dye Single Stitch T-Shirt Men's Medium");
   });
   it("blank brand is the first thing dropped when space is tight", () => {
     const t = seoTitle({ ...DMB_ASPECTS, Brand: ["Port & Company"], Size: ["XL"] }, { subject: "Tennessee Volunteers SEC Champions 1998 Orange Bowl" });
@@ -109,7 +109,7 @@ describe("title quality check", () => {
   });
   it("brandFirst never moves a blank brand to the front", () => {
     expect(brandFirst("Dave Matthews Band Tee Fruit of the Loom", "Fruit of the Loom")).toBe("Dave Matthews Band Tee Fruit of the Loom");
-    expect(brandFirst("Vintage 90s Carhartt Jacket", "Carhartt")).toBe("Carhartt Vintage 90s Jacket");
+    expect(brandFirst("Vintage 90s Carhartt Jacket", "Carhartt")).toBe("Vintage 90s Carhartt Jacket");
   });
   it("evidence carries the subject; a title edited without it shows a Title tip on the card", () => {
     const ev = tagEvidence(DMB_VISION);

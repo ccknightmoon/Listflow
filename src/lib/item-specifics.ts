@@ -583,14 +583,15 @@ export interface TitleParts {
 }
 
 /**
- * Title in eBay search order: Brand + Vintage/Era + Item type + key details
+ * Title in eBay search order: Vintage/Era + Brand + Item type + key details
  * + Size + Color, filled up to 80 chars; lowest-priority details drop first.
  */
 export function composeTitle(p: TitleParts): string {
+  // Era first (Dec 15, 2026, Sel), brand right after it.
   const head = [
-    ok(p.brand) && !/^unbranded$/i.test(p.brand!) ? p.brand : null,
     p.vintage ? "Vintage" : null,
     ok(p.era) ? p.era : null,
+    ok(p.brand) && !/^unbranded$/i.test(p.brand!) ? p.brand : null,
   ].filter(Boolean) as string[];
   const dept = ok(p.department) ? (/^wom/i.test(p.department!) ? "Women's" : /^men/i.test(p.department!) ? "Men's" : /unisex/i.test(p.department!) ? "Unisex" : null) : null;
   const type = ok(p.itemType) ? p.itemType! : "";

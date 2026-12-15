@@ -1,6 +1,6 @@
 // SEO title from VALIDATED specifics (so it never contradicts them), in
 // eBay buyer-search order:
-//   Brand · Vintage/era (only if evidenced) · key descriptors (team/player/#,
+//   Vintage/era (only if evidenced) · Brand · key descriptors (team/player/#,
 //   character, model/line, single stitch, graphic) · Men's/Women's · item
 //   type (buyer term) · notable features · Size · Color
 // ≤ 80 chars, no ALL CAPS, no filler/repeats, nothing unverified.
@@ -48,6 +48,45 @@ export interface TitleEvidence {
 }
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+// An era word on its own: Vintage, Y2K, 80s, '90s, 1980s, 2000s. A plain year
+// ("Mardi Gras '93", "Open 2003") is part of what's printed and stays put.
+const ERA_TOKEN = /^(vintage|y2k|'?[2-9]0'?s|(19[2-9]0|20[01]0)'?s)$/i;
+const VINTAGE_LOOK = /^(wash(ed)?|style|inspired|look|finish|clothing|havana|collection|series|reproduction|repro)$/i;
+
+/**
+ * Era first (Dec 15, 2026, Sel: "the era ... should be the first thing in
+ * the listing title"). Moves the era words already in the title (they're
+ * only there with evidence) to the front, "Vintage" first, the rest of the
+ * title (brand next) in its own order. Never adds an era; same length.
+ *   "Harley-Davidson Ft. Lauderdale Vintage 2000s T-Shirt"
+ *   → "Vintage 2000s Harley-Davidson Ft. Lauderdale T-Shirt"
+ */
+export function eraFirst(title: string, brand?: string | null): string {
+  const words = title.split(/\s+/).filter(Boolean);
+  // Words of the brand stay where they are ("Levi's Vintage Clothing").
+  const keep = new Set<number>();
+  const bw = (brand ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (bw.length) {
+    for (let i = 0; i + bw.length <= words.length; i++) {
+      if (bw.every((b, j) => words[i + j].toLowerCase() === b)) for (let j = 0; j < bw.length; j++) keep.add(i + j);
+    }
+  }
+  const era: string[] = [];
+  const rest: string[] = [];
+  words.forEach((w, i) => {
+    // Only a bare word moves (no comma/slash stuck to it); never a size
+    // ("Size 40s") or a look that isn't an age ("Vintage Wash", "Vintage Style").
+    const isEra = ERA_TOKEN.test(w) && !keep.has(i)
+      && !(i > 0 && /^size$/i.test(words[i - 1]))
+      && !(/^vintage$/i.test(w) && VINTAGE_LOOK.test(words[i + 1] ?? ""));
+    if (!isEra) rest.push(w);
+    else if (!era.some((e) => e.toLowerCase() === w.toLowerCase())) era.push(w);
+  });
+  if (!era.length) return title;
+  era.sort((x, y) => Number(/^vintage$/i.test(y)) - Number(/^vintage$/i.test(x)));
+  return [...era, ...rest].join(" ");
+}
 
 /** Keywords whose words aren't all in the title already (no repeats, no spam). */
 export function newKeywords(title: string, keywords: unknown): string[] {
@@ -113,8 +152,8 @@ function subjectTitle(a: Aspects, ev: TitleEvidence, subject: string): string {
   add(subj, 1, 0);
   add(term, 7, 0);
   add(size ? sizeWords(size) : null, 9, 0);
-  add(ev.vintage ? "Vintage" : null, 2, 2);
-  add(era, 3, 2);
+  add(ev.vintage ? "Vintage" : null, -2, 2);
+  add(era, -1, 2);
   add(tieDye, 5, 3);
   add(deptWord, 8, 4);
   add(ev.singleStitch ? "Single Stitch" : null, 5.1, 5);
@@ -136,7 +175,7 @@ function subjectTitle(a: Aspects, ev: TitleEvidence, subject: string): string {
   for (const p of all.filter((x) => x.prio > 0).sort((x, y) => x.prio - y.prio)) {
     if (render([...chosen, p]).length <= TITLE_MAX) chosen.push(p);
   }
-  return fitTitle(deCaps(render(chosen)));
+  return eraFirst(fitTitle(deCaps(render(chosen))), brandRaw);
 }
 
 export function seoTitle(a: Aspects, ev: TitleEvidence = {}): string {
@@ -164,7 +203,7 @@ export function seoTitle(a: Aspects, ev: TitleEvidence = {}): string {
   const size = first(a, "Size", "US Shoe Size");
   const color = first(a, "Color");
 
-  const head = [brand && !/^unbranded$/i.test(brand) ? brand : null, ev.vintage ? "Vintage" : null, era].filter(Boolean) as string[];
+  const head = [ev.vintage ? "Vintage" : null, era, brand && !/^unbranded$/i.test(brand) ? brand : null].filter(Boolean) as string[];
   // If a descriptor already names the type ("Detroit Jacket"), don't repeat
   // it; the department then goes with the size ("Men's Size XL").
   const redundant = !!term && descriptors.some((d) => d.toLowerCase().includes(term.toLowerCase()));
@@ -183,7 +222,7 @@ export function seoTitle(a: Aspects, ev: TitleEvidence = {}): string {
   for (const k of newKeywords([...head, ...parts, ...core, ...featureParts, ...tail].join(" "), ev.keywords)) {
     if ([...head, ...parts, ...core, ...featureParts, k, ...tail].join(" ").length <= TITLE_MAX) featureParts.push(k);
   }
-  return fitTitle(deCaps([...head, ...parts, ...core, ...featureParts, ...tail].join(" ")));
+  return eraFirst(fitTitle(deCaps([...head, ...parts, ...core, ...featureParts, ...tail].join(" "))), brand);
 }
 
 /** Does the title agree with the specifics? Returns problems (empty = good). */
@@ -211,8 +250,8 @@ export function titleIssues(title: string, a: Aspects, opts: { subject?: string 
  */
 export function ensureSubjectInTitle(title: string, subject: string | null | undefined, brand?: string | null): string {
   const subj = (subject ?? "").trim();
-  if (!subj || titleHasSubject(title, subj)) return title;
+  if (!subj || titleHasSubject(title, subj)) return eraFirst(title, brand);
   let rest = title;
   if (brand && isBlankBrand(brand)) rest = rest.replace(new RegExp(brand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig"), " ");
-  return fitTitle(deCaps(`${subj} ${rest}`.replace(/\s+/g, " ").trim()));
+  return eraFirst(fitTitle(deCaps(`${subj} ${rest}`.replace(/\s+/g, " ").trim())), brand);
 }

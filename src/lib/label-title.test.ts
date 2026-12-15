@@ -50,7 +50,7 @@ describe("titles from labels", () => {
     const t = r.suggestedTitle;
     expect(t.length).toBeLessThanOrEqual(80);
     expect(t.length).toBeGreaterThanOrEqual(65);
-    expect(t.startsWith("US Military Vintage 70s M-65 Field Jacket")).toBe(true);
+    expect(t.startsWith("Vintage 70s US Military M-65 Field Jacket")).toBe(true);
     expect(t).toContain("Medium Regular");
     expect(t).toContain("Army");
     expect(t).not.toMatch(/Small/);

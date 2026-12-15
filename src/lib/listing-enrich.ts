@@ -13,7 +13,7 @@ import { openAIPost } from "@/lib/openai-request";
 import { historyHintText, type HistoryLookup } from "@/lib/seller-history";
 import { textModel } from "@/lib/ai-models";
 import { buildAspectSchema, parseSchemaAnswer } from "@/lib/aspect-schema";
-import { ensureSubjectInTitle, seoTitle, titleIssues } from "@/lib/seo-title";
+import { ensureSubjectInTitle, eraFirst, seoTitle, titleIssues } from "@/lib/seo-title";
 import { isBlankBrand, isSizeLikeBrand, titleSubject } from "@/lib/title-subject";
 import { tightenSummary } from "@/lib/description-tighten";
 import { readTapeMeasurements, measurementFlagIssues, type MeasurementFlag, type TapeResult } from "@/lib/tape-measurements";
@@ -136,14 +136,17 @@ function visionSpecifics(v: Vision): Aspects {
   return out;
 }
 
-/** eBay search order starts with the brand: "Vintage 90s Carhartt Jacket" → "Carhartt Vintage 90s Jacket". */
+/**
+ * Brand right after the era: "Jacket Carhartt Vintage 90s" → "Vintage 90s
+ * Carhartt Jacket" (era first since Dec 15, 2026; see eraFirst).
+ */
 export function brandFirst(title: string, brand: string | null | undefined): string {
   const b = (brand ?? "").trim();
   // Blank-tee makers (Gildan, Fruit of the Loom...) never lead: the print is what buyers search.
-  if (!b || /^unbranded$/i.test(b) || isBlankBrand(b) || !title) return title;
+  if (!b || /^unbranded$/i.test(b) || isBlankBrand(b) || !title) return eraFirst(title, b || null);
   const i = title.toLowerCase().indexOf(b.toLowerCase());
-  if (i <= 0) return title;
-  return fitTitle(`${title.slice(i, i + b.length)} ${title.slice(0, i)}${title.slice(i + b.length)}`);
+  if (i <= 0) return eraFirst(title, b);
+  return eraFirst(fitTitle(`${title.slice(i, i + b.length)} ${title.slice(0, i)}${title.slice(i + b.length)}`), b);
 }
 
 /** Title: the AI's own if it's sensible, else composed from the facts in eBay order. */
@@ -361,7 +364,7 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
   const titled = ensureSubjectInTitle(composed.split(" ").length >= 4 ? composed : chooseTitle(v, merged.aspects), subject, merged.aspects["Brand"]?.[0]);
   // Free check (Dec 13, 2026): long sleeve in the title, graphic != Solid, no "Organic" fabric, brand spelling, filler words.
   const checked = harmonizeListing({ title: titled, aspects: merged.aspects });
-  const finalTitle = checked.title;
+  const finalTitle = eraFirst(checked.title, merged.aspects["Brand"]?.[0]);
   merged.aspects = checked.aspects;
   merged.missingRequired = missingRequiredAspects(merged.aspects, defs);
   return {
