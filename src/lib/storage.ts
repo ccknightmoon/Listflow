@@ -87,6 +87,10 @@ function whenUploadsAllowed(): Promise<void> {
 export async function uploadThumbnail(src: string | Blob, opts: { key?: string } = {}): Promise<string> {
   await whenUploadsAllowed();
   const blob = typeof src === "string" ? dataUrlToBlob(src) : src;
+  // Dec 14, 2026: a phone photo whose data was lost (weak signal, iPhone
+  // dropping it) uploaded as an EMPTY file and broke the AI later. Never
+  // store one: the caller keeps the photo as "not uploaded" and retries.
+  if (!blob || blob.size === 0) throw new Error("This photo's data is empty. It will be tried again.");
   const stable = !!opts.key && /^[A-Za-z0-9_-]{6,80}$/.test(opts.key);
 
   // Photos live under a per-user folder (storage RLS requires the first

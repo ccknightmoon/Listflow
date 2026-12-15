@@ -38,11 +38,18 @@ export async function GET(req: NextRequest) {
   // Safety net: server jobs that are waiting (e.g. a batch handed off when
   // the phone lost signal before the worker was started) get a worker start
   // every hour even if nobody opens the app. Fire-and-forget.
-  const { count: waitingJobs } = await db
-    .from("listing_jobs")
-    .select("id", { count: "exact", head: true })
-    .or(`and(status.eq.queued,run_after.lte.${new Date().toISOString()}),and(status.eq.running,locked_until.lt.${new Date().toISOString()})`);
-  if ((waitingJobs ?? 0) > 0) await triggerWorker(req.nextUrl.origin).catch(() => false);
+  // Two plain counts (an .or() with timestamps broke PostgREST's parser, so
+  // the count was always empty), and the worker is called on the app's own
+  // address: the cron runs on the protected deployment URL, where a POST is
+  // turned away before it reaches the worker.
+  const nowIso = new Date().toISOString();
+  const [due, stalled] = await Promise.all([
+    db.from("listing_jobs").select("id", { count: "exact", head: true }).eq("status", "queued").lte("run_after", nowIso),
+    db.from("listing_jobs").select("id", { count: "exact", head: true }).eq("status", "running").lt("locked_until", nowIso),
+  ]);
+  const waitingJobs = (due.count ?? 0) + (stalled.count ?? 0);
+  const workerOrigin = process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin;
+  const kicked = waitingJobs > 0 ? await triggerWorker(workerOrigin).catch(() => false) : false;
   const { data: rows, error } = await db.from("ebay_connections").select("user_id");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const users = (rows ?? []).map((r) => r.user_id as string);
@@ -91,5 +98,5 @@ export async function GET(req: NextRequest) {
   }
   // Storage / download warning for admins (at most once a day per level).
   const usage = await maybeWarnUsage(db).catch(() => null);
-  return NextResponse.json({ sellers: users.length, waitingJobs: waitingJobs ?? 0, results, cleanup, usage: usage ? { storage: usage.storage.level, downloads: usage.downloads.level } : null });
+  return NextResponse.json({ sellers: users.length, waitingJobs, kicked, results, cleanup, usage: usage ? { storage: usage.storage.level, downloads: usage.downloads.level } : null });
 }

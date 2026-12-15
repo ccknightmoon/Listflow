@@ -492,3 +492,9 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 ### Dec 14, 2026: server SKU grouping never drops photos
 - Sel's jacket batch (149 photos, server group job): the leather jackets had no SKU photos between them, so strict marker grouping made one 86-photo item, and the server cut it to the first 24 photos (`slice(0, MAX_ANALYSIS_PHOTOS)`): 62 photos and several jackets silently vanished.
 - `processCardGroup` now passes every photo with its item. An item over `MAX_ANALYSIS_PHOTOS` becomes its own `group` job (`input.look`, item_key `gNNNN-look`) that splits it by look with `lookSplitCore` (`lookChunks` parts, one per step, checkpointed in `result.look`), then one analyze job per garment (`gNNNN-00`…). Only the last garment keeps the stretch's SKU (`lastSku`); the others get a "add its SKU" note; odd sizes / unsure spots are held (`checkPhotos`). /batches shows "Splitting … by look…" while it runs.
+
+### Dec 14, 2026: empty photo files never stop a batch
+- Sel's afternoon jacket upload (weak signal) left 145 EMPTY (0-byte) files in photos-private; the server group job had 4 of them, and OpenAI refused the whole look-split part ("Failed to download file. File downloaded contains no data"), killing the job.
+- `uploadThumbnail` (storage.ts) refuses an empty Blob (throws, so the photo stays "not uploaded" and is retried from the phone copy).
+- Server: `emptyPrivatePhotos` (private-photos-server.ts; one storage list per `<batch>-` prefix, fails open) as `deps.emptyPhotos`. `processLookGroup` leaves empty files out once, before the first part (saved in `result.look.skipped`); `processAnalyze` leaves them out of the AI read and the draft.
+- /batches: a stopped grouping shows plain words (`plainGroupError`) and a Retry button, never the raw OpenAI text.
