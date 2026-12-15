@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Bell, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Layers, Loader2, RotateCw, Send, X, XCircle } from "lucide-react";
+import { ArrowLeft, Bell, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Images, Layers, Loader2, RotateCw, Send, X, XCircle } from "lucide-react";
 import { cancelBatch, fetchBatches, kickJobs, publishReady, retryJob, undoAutoListJob, type JobRow } from "@/lib/jobs/client";
 import { isBatchActive, progressLine } from "@/lib/jobs/summary";
 import type { BatchProgress } from "@/lib/jobs/types";
@@ -13,6 +13,7 @@ import { confirmAction } from "@/lib/confirm";
 import { goBack } from "@/lib/back-nav";
 import { isAutoListJob, itemsFromJobs, statusOf } from "@/lib/jobs/items";
 import ReviewQueue from "@/components/ReviewQueue";
+import CheckPhotosSheet from "@/components/CheckPhotosSheet";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import { draftIdsToList, loadDecisions, reviewItemsFromJobs, saveDecisions, type Decisions } from "@/lib/review-queue";
 
@@ -95,6 +96,9 @@ function BatchesInner() {
   const [skus, setSkus] = useState<Record<string, string | null>>({});
   const reviewItems = reviewItemsFromJobs(jobs).map((it) => (it.draftId in skus ? { ...it, sku: skus[it.draftId] } : it));
   const [reviewOpen, setReviewOpen] = useState(false);
+  // Check photos (Dec 15): move photos between the batch's items before listing.
+  const [checkOpen, setCheckOpen] = useState(false);
+  const [checkNote, setCheckNote] = useState<string | null>(null);
   // Back from the editor (?review=<draftId>): reopen the review on that item.
   const reviewParam = params.get("review");
   const [startAt, setStartAt] = useState<string | null>(null);
@@ -249,6 +253,9 @@ function BatchesInner() {
             <button type="button" className="btn text-sm" disabled={!reviewItems.length || !!busy} onClick={() => setReviewOpen(true)}>
               <Layers className="w-4 h-4" /> Review one by one ({reviewItems.length})
             </button>
+            <button type="button" className="btn text-sm" disabled={!reviewItems.length || !!busy} onClick={() => setCheckOpen(true)} data-testid="check-photos">
+              <Images className="w-4 h-4" /> Check photos
+            </button>
             {notifyState === "default" && (
               <button type="button" className="btn text-sm" onClick={async () => {
                   await Notification.requestPermission();
@@ -273,7 +280,22 @@ function BatchesInner() {
           </div>
           {notifyState === "denied" && <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Notifications are blocked for this site in your browser settings.</p>}
           {error && <p className="text-sm" style={{ color: "var(--danger)" }}>{error}</p>}
+          {checkNote && <p className="text-sm" style={{ color: "var(--success)" }} role="status">{checkNote}</p>}
         </div>
+      )}
+
+      {current && (
+        <CheckPhotosSheet
+          open={checkOpen}
+          batchId={current.batchId}
+          onClose={() => setCheckOpen(false)}
+          onSaved={(m) => {
+            setCheckNote(m);
+            setSkus({});
+            window.dispatchEvent(new Event("listflow:jobs-started"));
+            setPollKick((k) => k + 1);
+          }}
+        />
       )}
 
       {current && (

@@ -36,7 +36,7 @@ vi.mock("@/lib/ebay-aspects", async (orig) => {
 
 import { analyzeAndEnrich } from "@/lib/analyze-core";
 import { MemoryJobStore } from "./memory-store";
-import { makeProcessors, type DraftWriter, type ProcessorDeps } from "./processors";
+import { makeProcessors, REREAD_KEEP, type DraftWriter, type ProcessorDeps } from "./processors";
 import { runWorker } from "./worker";
 
 const HOST = "https://proj.supabase.co";
@@ -90,6 +90,14 @@ function memoryDrafts() {
       const id = `draft-${rows.size + 1}`;
       rows.set(id, { ...row, source_job_id: jobId });
       return id;
+    },
+    async replace(_userId, draftId, row) {
+      const cur = rows.get(draftId);
+      if (!cur || cur.ebay_listing_id) return false;
+      const patch = { ...row };
+      for (const k of REREAD_KEEP) delete patch[k];
+      rows.set(draftId, { ...cur, ...patch });
+      return true;
     },
   };
   return writer;
@@ -353,6 +361,44 @@ describe("background pipeline (mocked AI + eBay)", () => {
       expect(kept).toHaveLength(38);
       for (const u of bad) { expect(kept).not.toContain(u); expect(sentToAi).not.toContain(u); }
       expect(items.every((j) => j.status === "done")).toBe(true);
+    });
+
+    it("Check photos re-read rewrites the same draft in place: SKU and cost kept, hold cleared, seller's order kept, never auto-lists", async () => {
+      const { store, drafts, drain } = setup();
+      drafts.rows.set("draft-9", { user_id: USER, title: "Old title", custom_sku: "1771", cost_basis: 3, photo_urls: [photo(1)], item_specifics: { categoryId: null, aspects: {}, measurements: [], rereading: true } });
+      await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "g0004r-02", kind: "analyze", input: { photoUrls: [photo(5), photo(4), photo(6)], replaceDraftId: "draft-9", skuCards: true } }]);
+      await drain();
+      const j = store.jobs[0];
+      expect(j.status).toBe("done");
+      expect(j.draft_id).toBe("draft-9");
+      expect(drafts.rows.size).toBe(1); // no second draft
+      const row = drafts.rows.get("draft-9")!;
+      expect(row.title).not.toBe("Old title");
+      expect(row).toMatchObject({ custom_sku: "1771", cost_basis: 3, photo_urls: [photo(5), photo(4), photo(6)] });
+      expect((row.item_specifics as { rereading?: boolean } | null)?.rereading).toBeUndefined();
+      expect(store.jobs.filter((x) => x.kind === "publish")).toHaveLength(0);
+      // A listed (or deleted) draft is never overwritten.
+      drafts.rows.set("draft-8", { user_id: USER, title: "Live", ebay_listing_id: "123" });
+      await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "g0004r-03", kind: "analyze", input: { photoUrls: [photo(7)], replaceDraftId: "draft-8" } }]);
+      await drain();
+      expect(store.jobs[1].status).toBe("dead");
+      expect(drafts.rows.get("draft-8")!.title).toBe("Live");
+    });
+
+    it("a look split marks the photos it wasn't sure about on the item (amber ring on Check photos)", async () => {
+      const { store, drafts, deps, drain } = setup();
+      deps.lookChunk = async (_k, parts, context) => {
+        const nums = parts.map((p) => Number(p.image_url.url.match(/p(\d+)\.jpg/)![1]));
+        const starts = nums.map((n, i) => ({ n, i })).filter(({ n, i }) => i === 0 || (i >= context && n % 10 === 0)).map(({ i }) => i);
+        const unsure = nums.map((n, i) => ({ n, i })).filter(({ n, i }) => i >= context && n === 10).map(({ i }) => i);
+        return { starts, unsure, kinds: nums.map(() => "full" as const) };
+      };
+      await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "g0004-look", kind: "group", input: { photoUrls: Array.from({ length: 20 }, (_, i) => photo(i)), look: true, keyPrefix: "g0004r" } }]);
+      await drain();
+      const items = store.jobs.filter((j) => j.kind === "analyze");
+      expect(items[1].input.unsurePhotos).toEqual([photo(10)]);
+      const row = drafts.rows.get(items[1].draft_id!)!;
+      expect((row.item_specifics as { unsurePhotos?: string[] }).unsurePhotos).toEqual([photo(10)]);
     });
 
     it("photos the card search couldn't read hold their item; no cards at all falls back to the look-alike grouping", async () => {

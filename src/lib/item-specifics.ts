@@ -720,11 +720,18 @@ export interface StoredSpecificsShape {
   noTag?: boolean;
   /** The AI saw more than one item in the photos (Dec 12): listing waits for the seller. */
   mixedPhotos?: boolean;
+  /** Photos where a split by look wasn't sure an item starts (Dec 15): ringed on Check photos. */
+  unsurePhotos?: string[];
+  /** Photos moved on Check photos; the AI is reading the item again (Dec 15). Holds listing. */
+  rereading?: boolean;
 }
 
 /** The draft's photos looked like more than one item and the seller hasn't cleared it. */
 export function draftPhotosMixed(itemSpecifics: unknown): boolean {
-  return !!itemSpecifics && typeof itemSpecifics === "object" && (itemSpecifics as { mixedPhotos?: unknown }).mixedPhotos === true;
+  if (!itemSpecifics || typeof itemSpecifics !== "object") return false;
+  const s = itemSpecifics as { mixedPhotos?: unknown; rereading?: unknown };
+  // A re-read after Check photos holds the item too: its text may not match its photos yet.
+  return s.mixedPhotos === true || s.rereading === true;
 }
 
 /** Validate drafts.item_specifics input from the browser (bounded, typed). Null if unusable. */
@@ -746,7 +753,13 @@ export function sanitizeStoredSpecifics(raw: unknown): StoredSpecificsShape | nu
         .slice(0, 12)
     : [];
   const categoryPath = typeof r.categoryPath === "string" ? r.categoryPath.slice(0, 300) : null;
-  return { categoryId, categoryPath, categoryNeedsReview: r.categoryNeedsReview === true, aspects, measurements, ...(r.noTag === true ? { noTag: true } : {}), ...(r.mixedPhotos === true ? { mixedPhotos: true } : {}) };
+  return { categoryId, categoryPath, categoryNeedsReview: r.categoryNeedsReview === true, aspects, measurements, ...(r.noTag === true ? { noTag: true } : {}), ...(r.mixedPhotos === true ? { mixedPhotos: true } : {}), ...unsureOf(r.unsurePhotos), ...(r.rereading === true ? { rereading: true } : {}) };
+}
+
+function unsureOf(raw: unknown): { unsurePhotos?: string[] } {
+  if (!Array.isArray(raw)) return {};
+  const list = raw.filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 1000).slice(0, 40);
+  return list.length ? { unsurePhotos: list } : {};
 }
 
 /** Supabase/PostgREST error for a column that doesn't exist yet (migration not applied). */

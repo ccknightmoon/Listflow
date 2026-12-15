@@ -52,6 +52,8 @@ export async function GET(req: NextRequest) {
       .eq("batch_id", batchId)
       // Analysis backstops the page hasn't needed (no work lost, Dec 2026) stay out of sight.
       .is("input->backstop", null)
+      // Items joined into another on Check photos (their draft is in the bin).
+      .is("result->joined", null)
       .order("item_key")
       .limit(2000);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -74,6 +76,8 @@ export async function GET(req: NextRequest) {
     .select("batch_id, kind, status, created_at, draft_id")
     .gte("created_at", since)
     .is("input->backstop", null)
+      // Items joined into another on Check photos (their draft is in the bin).
+      .is("result->joined", null)
     .order("created_at", { ascending: false })
     .limit(5000);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

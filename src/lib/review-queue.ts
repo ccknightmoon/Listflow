@@ -35,7 +35,7 @@ export interface ReviewItem {
 export function reviewItemsFromJobs(jobs: JobRow[]): ReviewItem[] {
   const published = new Set(jobs.filter((j) => j.kind === "publish" && j.status !== "canceled").map((j) => j.item_key));
   return jobs
-    .filter((j) => j.kind === "analyze" && j.status === "done" && j.draft_id && !published.has(j.draft_id))
+    .filter((j) => j.kind === "analyze" && j.status === "done" && j.draft_id && !published.has(j.draft_id) && !(j.result as { joined?: unknown } | null)?.joined)
     .sort((a, b) => a.item_key.localeCompare(b.item_key))
     .map((j) => ({
       draftId: j.draft_id as string,
