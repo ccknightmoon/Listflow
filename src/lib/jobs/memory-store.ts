@@ -33,7 +33,7 @@ export class MemoryJobStore implements JobStore {
         result: null,
         draft_id: null,
         error: null,
-        created_at: t,
+        created_at: n.created_at ?? t,
         updated_at: t,
         finished_at: null,
       });

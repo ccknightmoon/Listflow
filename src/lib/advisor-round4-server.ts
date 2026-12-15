@@ -26,6 +26,8 @@ import { openAIPost } from "@/lib/openai-request";
 import { visionModel } from "@/lib/ai-models";
 import { jobStore } from "@/lib/jobs/server";
 import { summarizeFulfillmentPolicies, chooseCalculatedPolicy, type RawFulfillmentPolicy } from "@/lib/calculated-policy";
+import { inSkuOrder, stampInOrder } from "@/lib/sku-order";
+import type { NewJob } from "@/lib/jobs/types";
 import {
   planListDrafts, listDraftsLines, COVER_PHOTOS_PER_DAY, COVER_MIN_AGE_DAYS, COVER_PICK_PROMPT, parseCoverPick, reorderPictures, coverLines,
   lastChanceCandidates, lastChanceLines, LAST_CHANCE_AUCTION_DAYS, type DraftCandidate,
@@ -81,10 +83,10 @@ export async function proposeListDrafts(db: SupabaseClient, userId: string, conn
 async function execListDrafts(db: SupabaseClient, userId: string, items: Claimed[]): Promise<ExecResult> {
   const out: ExecResult = { done: [], failed: [], stale: [] };
   const ids = items.map((i) => i.draft_id).filter((x): x is string => !!x);
-  const { data } = ids.length ? await db.from("drafts").select("id, title, ebay_listing_id, lot_parent_id, sold_at").eq("user_id", userId).in("id", ids) : { data: [] };
+  const { data } = ids.length ? await db.from("drafts").select("id, title, ebay_listing_id, lot_parent_id, sold_at, custom_sku").eq("user_id", userId).in("id", ids) : { data: [] };
   const byId = new Map((data ?? []).map((d) => [String(d.id), d]));
   const batchId = randomUUID();
-  const jobs = [];
+  const jobs: NewJob[] = [];
   for (const it of items) {
     const d = it.draft_id ? byId.get(it.draft_id) : null;
     if (!d || d.ebay_listing_id || d.lot_parent_id || d.sold_at) { out.stale.push(it.id); continue; }
@@ -92,7 +94,10 @@ async function execListDrafts(db: SupabaseClient, userId: string, items: Claimed
     out.done.push(it.id);
   }
   if (jobs.length) {
-    try { await jobStore().enqueue(jobs); }
+    // Lowest SKU first, so the store reads in shelf order (Dec 15).
+    const skuOf = (id: unknown) => (byId.get(String(id))?.custom_sku as string | null | undefined) ?? null;
+    const ordered = stampInOrder(inSkuOrder(jobs.map((_, i) => i), (i) => skuOf(jobs[i].input.draftId)).map((i) => jobs[i]));
+    try { await jobStore().enqueue(ordered); }
     catch (e) { return { done: [], failed: out.done.map((id) => ({ id, error: (e as Error).message })), stale: out.stale }; }
   }
   return out;

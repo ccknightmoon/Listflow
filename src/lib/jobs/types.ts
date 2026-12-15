@@ -34,6 +34,8 @@ export interface NewJob {
   max_attempts?: number;
   /** Not before this time (ISO). Speed plan: auto-list waits out its Undo window. */
   run_after?: string;
+  /** Queue order (the queue takes oldest first). Default: insert time. */
+  created_at?: string;
 }
 
 /** What a processor tells the worker to do with the job. */
