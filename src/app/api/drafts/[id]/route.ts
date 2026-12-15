@@ -9,6 +9,7 @@ import { sanitizeStoredSpecifics } from "@/lib/item-specifics";
 import { isValidCostBasis } from "@/lib/profit";
 import { withoutMissingColumn, packageOverrideError, packageOverrideValue, photoExtrasError, photoOriginalsValue } from "@/lib/draft-row";
 import { storedFloorError } from "@/lib/offer-floor";
+import { skuHolder, skuTakenMessage } from "@/lib/sku-holder";
 
 // Same guard as POST /api/drafts -- see that file for why isHeavy/
 // shippingCost are persisted here now instead of living only in
@@ -175,8 +176,38 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     ({ data, error } = await run(values));
   }
 
+  // SKU already on another draft: name it, and move it here when the
+  // seller asked to (takeSku) and that draft isn't listed/scheduled/in a lot.
+  const skuClash = (e: typeof error) => !!e && e.code === "23505" && e.message.toLowerCase().includes("custom_sku");
+  const wantedSku = typeof patch.custom_sku === "string" ? patch.custom_sku : null;
+  if (skuClash(error) && wantedSku) {
+    const { data: other } = await auth.supabase
+      .from("drafts")
+      .select("id, title, ebay_listing_id, ebay_scheduled_for, lot_parent_id")
+      .eq("user_id", auth.user.id)
+      .eq("custom_sku", wantedSku)
+      .neq("id", id)
+      .maybeSingle();
+    const holder = other ? skuHolder(other) : null;
+    if (holder?.canTake && body.takeSku === true) {
+      const { data: freed } = await auth.supabase
+        .from("drafts")
+        .update({ custom_sku: null })
+        .eq("id", holder.id)
+        .eq("user_id", auth.user.id)
+        .eq("custom_sku", wantedSku)
+        .is("ebay_listing_id", null)
+        .is("ebay_scheduled_for", null)
+        .is("lot_parent_id", null)
+        .select("id");
+      if (freed?.length) ({ data, error } = await run(values));
+    }
+    if (skuClash(error)) {
+      return NextResponse.json({ error: skuTakenMessage(wantedSku, holder), skuHolder: holder }, { status: 409 });
+    }
+  }
   if (error) {
-    if (error.code === "23505" && error.message.toLowerCase().includes("custom_sku")) {
+    if (skuClash(error)) {
       return NextResponse.json({ error: "That SKU is already used by another draft. Choose a different SKU." }, { status: 409 });
     }
     return NextResponse.json({ error: error.message }, { status: 500 });
