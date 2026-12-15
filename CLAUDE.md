@@ -515,3 +515,6 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 
 ### Dec 15, 2026: every photo eBay-hosted at publish (eBay app edits)
 - Sel's jacket went live with all photos as our `/api/ep` links (no eBay copies on weak signal); editing it in the eBay app then failed with 20004, because the app saves the photos it touches on eBay's picture service. Now `publishDraft` (not verifyOnly) and the Refresh/Update path call `fillEbayCopies` (src/lib/ebay-photo-fill.ts) first: photos with no fresh eBay copy are downloaded from photos-private and sent to the Media API from the server (4 at a time, 30 s budget, stops on the first failure), so the all-or-nothing rule in `ebayPhotoUrls` lands on all-eBay. Any failure = old behaviour (all our links), never blocks listing.
+
+### Dec 15, 2026: era first in titles (Sel)
+- Titles start with the era when it's evidenced ("Vintage 90s Harley-Davidson …"), brand right after. `eraFirst(title, brand)` (seo-title.ts) moves Vintage/Y2K/80s/1980s/2000s words already in the title to the front (Vintage first); never adds one, keeps length. Plain years in the print ("Mardi Gras '93", "Open 2003"), "Size 40s", "Vintage Wash/Style/Inspired" and words of the brand stay put. Applied in seoTitle, ensureSubjectInTitle, brandFirst, composeTitle and the final enrich title; the vision prompt asks for the same order.

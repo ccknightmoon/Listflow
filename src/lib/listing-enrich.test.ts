@@ -113,13 +113,13 @@ describe("helpers", () => {
     expect(visionMeasurements({ pitToPit: "20", waist: "approx 32" })).toEqual([{ key: "pitToPit", inches: 20, approx: false }, { key: "waist", inches: 32, approx: true }]);
   });
   it("moves the brand to the front of the AI's title", () => {
-    expect(brandFirst("Vintage 90s Carhartt Detroit Jacket J97 Men's XL Brown", "Carhartt")).toBe("Carhartt Vintage 90s Detroit Jacket J97 Men's XL Brown");
+    expect(brandFirst("Vintage 90s Carhartt Detroit Jacket J97 Men's XL Brown", "Carhartt")).toBe("Vintage 90s Carhartt Detroit Jacket J97 Men's XL Brown");
     expect(brandFirst("Carhartt Jacket", "Carhartt")).toBe("Carhartt Jacket");
     expect(brandFirst("Vintage Jacket", "Unbranded")).toBe("Vintage Jacket");
   });
   it("composes a title when the AI's is missing or too short", () => {
     const t = chooseTitle({ suggestedTitle: "Jersey", itemType: "Jersey" }, { Brand: ["Mitchell & Ness"], Department: ["Men"], Team: ["Dallas Cowboys"], Player: ["Michael Irvin"], Size: ["52"], Color: ["Blue"], Vintage: ["Yes"] });
-    expect(t).toBe("Mitchell & Ness Vintage Men's Jersey Dallas Cowboys Michael Irvin Size 52 Blue");
+    expect(t).toBe("Vintage Mitchell & Ness Men's Jersey Dallas Cowboys Michael Irvin Size 52 Blue");
   });
 });
 
@@ -146,7 +146,7 @@ describe("Pass A evidence (tag OCR) wins", () => {
     ai.mockImplementation(async (_k: string, body: unknown) => (await import("@/test/pass-b")).passBAnswer(body, {}));
     const r = await enrichListing("k", { ...CARHARTT, tag: { brand: "Carhartt", size: "XL" } });
     expect(r.confidence.status).toBe("ready");
-    expect(r.suggestedTitle).toMatch(/^Carhartt/);
+    expect(r.suggestedTitle).toMatch(/^Vintage 90s Carhartt/);
     expect(r.suggestedTitle).toMatch(/Size XL/);
     expect(r.suggestedTitle.length).toBeLessThanOrEqual(80);
   });

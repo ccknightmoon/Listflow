@@ -122,7 +122,7 @@ describe("title", () => {
   });
   it("composes in eBay order and fills the space without exceeding it", () => {
     const t = composeTitle({ brand: "Carhartt", vintage: true, era: "90s", department: "Men", itemType: "Detroit Jacket", details: ["J97", "Blanket Lined", "Duck Canvas", "Workwear", "Chore Coat Extra Long Words Here"], size: "XL", color: "Brown" });
-    expect(t).toBe("Carhartt Vintage 90s Men's Detroit Jacket J97 Blanket Lined Size XL Brown");
+    expect(t).toBe("Vintage 90s Carhartt Men's Detroit Jacket J97 Blanket Lined Size XL Brown");
     expect(t.length).toBeLessThanOrEqual(TITLE_MAX); // details that would pass 80 are skipped
     expect(composeTitle({ brand: "Unbranded", itemType: "T-Shirt", size: "M" })).toBe("T-Shirt Size M");
   });

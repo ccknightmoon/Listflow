@@ -10,7 +10,7 @@ describe("SEO titles from validated specifics", () => {
   it("vintage/era only when evidenced; graphic tee buyer term; single stitch", () => {
     const a = { Brand: ["Hanes"], Type: ["T-Shirt"], Pattern: ["Graphic Print"], Department: ["Men"], Size: ["L"], Color: ["Black"], Theme: ["Music"] };
     expect(seoTitle(a)).toBe("Hanes Men's Graphic Tee Music Size L Black");
-    expect(seoTitle(a, { vintage: true, era: "90s", singleStitch: true })).toBe("Hanes Vintage 90s Single Stitch Men's Graphic Tee Music Size L Black");
+    expect(seoTitle(a, { vintage: true, era: "90s", singleStitch: true })).toBe("Vintage 90s Hanes Single Stitch Men's Graphic Tee Music Size L Black");
   });
   it("Carhartt jacket with model line, never over 80, no caps-lock", () => {
     const t = seoTitle({ Brand: ["CARHARTT"], Type: ["Jacket"], "Product Line": ["Detroit Jacket"], Model: ["J97"], Department: ["Men"], Size: ["XL"], Color: ["Brown"], Features: ["Blanket Lined", "Corduroy Collar", "Pockets"] });
