@@ -39,6 +39,7 @@ import { loadOwnSales, type OwnSaleX } from "@/lib/own-sales-server";
 import { createTtlDedupeCache } from "@/lib/ttl-cache";
 import { invalidateListingsAround } from "@/lib/ebay-listings";
 import type { EbayConnectionContext } from "@/lib/ebay-request-context";
+import { defaultFillDeps, fillEbayCopies } from "@/lib/ebay-photo-fill";
 import {
   OFF_BY_DEFAULT, REFRESH_READ_PROMPT, REFRESH_TAG_PROMPT, checkChanges, fixNeeds, parseTagRead, composeDraft, draftPatch, fillMeasurements, isEbayRateLimit, isImported,
   looksPrinted, measurementText, nothingToSend, packageText, parsePrintRead, refreshListing, refreshReadImages, reviseFields,
@@ -326,6 +327,11 @@ export async function applyRefresh(
     const { storeFooter, descPrefs } = await loadDescriptionSettings(ctx.supabase, ctx.userId);
     const composed = composeDraft(draft, c) as Row;
     // eBay needs readable photo links (private photos → signed URLs, in memory only).
+    if (c.photos) {
+      // All eBay-hosted when we can (error 20004 when the eBay app edits it later).
+      const fill = defaultFillDeps(ctx.userId);
+      if (fill) await fillEbayCopies(c.photos.urls, ctx.userId, fill).catch(() => null);
+    }
     const forBuild = c.photos ? { ...composed, photo_urls: await ebayPhotoUrls(c.photos.urls, ctx.userId) } : composed;
     const categoryId = c.category?.id ?? categoryIdFor(draft, live);
     const built = await buildItemForDraft(forBuild as Row, { categoryId, sku: String(draft.custom_sku ?? ""), storeFooter, descPrefs });

@@ -27,6 +27,7 @@ import { chooseCalculatedPolicy, summarizeFulfillmentPolicies, type FulfillmentP
 import { createTtlDedupeCache } from "@/lib/ttl-cache";
 import { setListingStoreCategory } from "@/lib/ebay-store-categories";
 import { assignSequentialSku } from "@/lib/sku-assign";
+import { defaultFillDeps, fillEbayCopies } from "@/lib/ebay-photo-fill";
 import { sanitizeStoredSpecifics } from "@/lib/item-specifics";
 import { classifyGarment, categoryFits } from "@/lib/garment";
 import { publishApi } from "@/lib/trading-listing";
@@ -209,6 +210,13 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
     if ([...(draft.photo_urls ?? []), draft.thumbnail_url].some((u) => isPrivatePhotoRef(u))) {
       // Short links (Dec 12): signed storage URLs are ~400 characters and
       // 9+ of them broke eBay's picture-link limit (error 20002).
+      // Every photo on eBay's own picture service (Dec 15): a listing with
+      // our links can't be edited in the eBay app (it mixes in eBay-hosted
+      // photos -> error 20004). Best effort; never blocks the listing.
+      if (!verifyOnly) {
+        const fill = defaultFillDeps(userId);
+        if (fill) await fillEbayCopies([...(draft.photo_urls ?? []), draft.thumbnail_url ?? ""], userId, fill).catch(() => null);
+      }
       draft.photo_urls = await ebayPhotoUrls(draft.photo_urls ?? [], userId);
       if (isPrivatePhotoRef(draft.thumbnail_url)) {
         draft.thumbnail_url = (await ebayPhotoUrls([draft.thumbnail_url], userId))[0] ?? null;

@@ -512,3 +512,6 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 ### Dec 15, 2026: SKU already on a leftover draft
 - Sel's 1772 was held by the old pre-split jacket draft, so the right item couldn't take it. PATCH /api/drafts/[id] now names the draft holding the SKU (`skuHolder`, src/lib/sku-holder.ts) and returns it as `skuHolder` with the 409. With `takeSku: true` and a holder that isn't listed, scheduled or in a lot, it clears the SKU off that draft (guarded update) and saves it here.
 - Review queue SKU line shows "Use 1772 here (takes it off that draft)" for that case; listed/scheduled holders keep their SKU.
+
+### Dec 15, 2026: every photo eBay-hosted at publish (eBay app edits)
+- Sel's jacket went live with all photos as our `/api/ep` links (no eBay copies on weak signal); editing it in the eBay app then failed with 20004, because the app saves the photos it touches on eBay's picture service. Now `publishDraft` (not verifyOnly) and the Refresh/Update path call `fillEbayCopies` (src/lib/ebay-photo-fill.ts) first: photos with no fresh eBay copy are downloaded from photos-private and sent to the Media API from the server (4 at a time, 30 s budget, stops on the first failure), so the all-or-nothing rule in `ebayPhotoUrls` lands on all-eBay. Any failure = old behaviour (all our links), never blocks listing.
