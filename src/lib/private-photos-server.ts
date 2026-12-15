@@ -87,7 +87,11 @@ const defaultCopyLookup: CopyLookup = async (userId, paths) => {
 export async function ebayPhotoUrls(urls: string[], userId: string, opts: { env?: Record<string, string | undefined>; signer?: Signer; nowMs?: number; copies?: CopyLookup } = {}): Promise<string[]> {
   const me = userId.toLowerCase();
   const mine = urls.map((u) => parsePrivatePhotoRef(u)).filter((r): r is { userId: string; path: string } => !!r && r.userId === me);
-  const copies = mine.length ? await (opts.copies ?? defaultCopyLookup)(userId, mine.map((r) => r.path)) : new Map<string, string>();
+  const found = mine.length ? await (opts.copies ?? defaultCopyLookup)(userId, mine.map((r) => r.path)) : new Map<string, string>();
+  // eBay refuses a listing that mixes its own pictures with pictures on
+  // another site (error 20004, Sel Dec 15). Use eBay's copies only when
+  // EVERY private photo has one; otherwise every photo goes as our own link.
+  const copies = mine.every((r) => found.has(r.path)) ? found : new Map<string, string>();
   const base = photoLinkBase(opts.env);
   const secret = photoLinkSecret(opts.env);
   if (!base || !secret) {
