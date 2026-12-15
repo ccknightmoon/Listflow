@@ -508,3 +508,7 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 
 ### Dec 15, 2026: eBay error 20004 (mixed picture hosts)
 - eBay refuses a listing whose pictures mix eBay-hosted (EPS, from `photo_ebay_copies`) and self-hosted links ("A mixture of Self Hosted and EPS pictures are not allowed", code 20004). `ebayPhotoUrls` now uses eBay copies only when EVERY private photo of the item has a fresh one; otherwise every photo goes as our short `/api/ep` link. Copies can be missing when an upload to eBay failed or a photo moved items.
+
+### Dec 15, 2026: SKU already on a leftover draft
+- Sel's 1772 was held by the old pre-split jacket draft, so the right item couldn't take it. PATCH /api/drafts/[id] now names the draft holding the SKU (`skuHolder`, src/lib/sku-holder.ts) and returns it as `skuHolder` with the 409. With `takeSku: true` and a holder that isn't listed, scheduled or in a lot, it clears the SKU off that draft (guarded update) and saves it here.
+- Review queue SKU line shows "Use 1772 here (takes it off that draft)" for that case; listed/scheduled holders keep their SKU.

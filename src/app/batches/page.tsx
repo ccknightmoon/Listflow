@@ -12,7 +12,7 @@ import { closeSession, fetchSessionCards } from "@/lib/batch-session-client";
 import { confirmAction } from "@/lib/confirm";
 import { goBack } from "@/lib/back-nav";
 import { isAutoListJob, itemsFromJobs, statusOf } from "@/lib/jobs/items";
-import ReviewQueue from "@/components/ReviewQueue";
+import ReviewQueue, { type SkuSaveResult } from "@/components/ReviewQueue";
 import CheckPhotosSheet from "@/components/CheckPhotosSheet";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import { draftIdsToList, loadDecisions, reviewItemsFromJobs, saveDecisions, type Decisions } from "@/lib/review-queue";
@@ -130,10 +130,14 @@ function BatchesInner() {
     })();
     return () => { stopped = true; };
   }, [missingSkuIds]);
-  const saveSku = async (draftId: string, sku: string): Promise<string | null> => {
+  const saveSku = async (draftId: string, sku: string, take?: boolean): Promise<SkuSaveResult> => {
     try {
-      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ customSku: sku || null }) });
-      if (!res.ok) return ((await res.json().catch(() => ({}))) as { error?: string }).error || "Couldn't save the SKU.";
+      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ customSku: sku || null, ...(take && { takeSku: true }) }) });
+      if (!res.ok) {
+        const j = (await res.json().catch(() => ({}))) as { error?: string; skuHolder?: { canTake?: boolean } | null };
+        const msg = j.error || "Couldn't save the SKU.";
+        return j.skuHolder?.canTake && !take ? { error: msg, canTake: true } : msg;
+      }
       setSkus((p) => ({ ...p, [draftId]: sku || null }));
       return null;
     } catch {

@@ -61,8 +61,26 @@ describe("ReviewQueue", () => {
     });
     const save = [...host.querySelectorAll("button")].find((b) => b.textContent === "Save")!;
     await act(async () => { save.click(); });
-    expect(onSaveSku).toHaveBeenCalledWith("x", "1756");
+    expect(onSaveSku).toHaveBeenCalledWith("x", "1756", undefined);
     expect(host.querySelector('[data-testid="review-sku"]')!.textContent).toContain("SKU 1756");
+  });
+
+  it("SKU on a leftover unlisted draft: one tap moves it here", async () => {
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    const onSaveSku = vi.fn(async (_id: string, _sku: string, take?: boolean) => (take ? null : { error: 'SKU 1772 is on another draft that isn\'t listed: "Old jacket".', canTake: true }));
+    render([{ ...item("x"), sku: null }], {}, { onSaveSku });
+    await act(async () => { (host.querySelector('[data-testid="review-sku"]') as HTMLButtonElement).click(); });
+    const input = host.querySelector('[data-testid="review-sku-edit"] input') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "1772");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { [...host.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click(); });
+    const take = host.querySelector('[data-testid="review-sku-take"]') as HTMLButtonElement;
+    expect(take.textContent).toContain("Use 1772 here");
+    await act(async () => { take.click(); });
+    expect(onSaveSku).toHaveBeenLastCalledWith("x", "1772", true);
+    expect(host.querySelector('[data-testid="review-sku"]')!.textContent).toContain("SKU 1772");
   });
 
   it("flags a missing SKU and opens on startAt", () => {

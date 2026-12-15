@@ -40,7 +40,7 @@ interface Props {
   /** Background "Check with eBay" (nothing listed) for the card on screen and the next. */
   checkWithEbay?: (draftId: string) => Promise<EbayCheck | null>;
   /** Saves a new SKU ("" = none); returns an error message or null. */
-  onSaveSku?: (draftId: string, sku: string) => Promise<string | null>;
+  onSaveSku?: (draftId: string, sku: string, take?: boolean) => Promise<SkuSaveResult>;
   /** Open on this item (e.g. coming back from the editor). */
   startAt?: string | null;
   /** Where "Fix other fields in the editor" goes (default /drafts/<id>). */
@@ -48,6 +48,9 @@ interface Props {
   listing: boolean;
   onClose: () => void;
 }
+
+/** A SKU save: null = saved; text = error; canTake = it's on an unlisted draft and can be moved here. */
+export type SkuSaveResult = string | null | { error: string; canTake: boolean };
 
 export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, checkWithEbay, onSaveSku, startAt, editHref, listing, onClose }: Props) {
   const hrefFor = (id: string) => (editHref ? editHref(id) : `/drafts/${id}`);
@@ -269,7 +272,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             )}
             <p className="font-semibold leading-snug">{item.title}</p>
             <TitleCounter title={item.title} className="!text-left" />
-            <SkuLine key={item.draftId} sku={item.sku} onSave={onSaveSku ? (v) => onSaveSku(item.draftId, v) : undefined} />
+            <SkuLine key={item.draftId} sku={item.sku} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
             <div className="flex items-center gap-2 mt-1 text-sm">
               <span className="font-semibold">{priceCheck.price != null ? formatMoney(priceCheck.price) : "—"}</span>
               {priceCheck.floor != null && <span className="text-xs" style={{ color: "var(--text-secondary)" }}>offers from {formatMoney(priceCheck.floor)}</span>}
@@ -439,26 +442,33 @@ function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, o
 }
 
 /** "SKU 1755 ✎" under the title: confirm at a glance, fix in place. */
-function SkuLine({ sku, onSave }: { sku: string | null | undefined; onSave?: (sku: string) => Promise<string | null> }) {
+function SkuLine({ sku, onSave }: { sku: string | null | undefined; onSave?: (sku: string, take?: boolean) => Promise<SkuSaveResult> }) {
   const [shown, setShown] = useState<string | null | undefined>(sku);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // The SKU is on another draft that isn't listed: offer to move it here.
+  const [canTake, setCanTake] = useState(false);
   const [prevSku, setPrevSku] = useState(sku);
   if (prevSku !== sku) { setPrevSku(sku); if (!editing) setShown(sku); }
   if (shown === undefined && !onSave) return null;
-  const save = async () => {
+  const save = async (take?: boolean) => {
     const v = text.trim();
     if (v && !/^[A-Za-z0-9]{1,50}$/.test(v)) { setErr("Letters and numbers only."); return; }
     if (!onSave) return;
     setSaving(true);
-    const e = await onSave(v);
+    const e = await onSave(v, take);
     setSaving(false);
-    if (e) { setErr(e); return; }
+    if (e) {
+      if (typeof e === "string") { setErr(e); setCanTake(false); }
+      else { setErr(e.error); setCanTake(e.canTake); }
+      return;
+    }
     setShown(v || null);
     setEditing(false);
     setErr(null);
+    setCanTake(false);
   };
   if (editing) {
     return (
@@ -467,16 +477,21 @@ function SkuLine({ sku, onSave }: { sku: string | null | undefined; onSave?: (sk
           <span className="text-sm font-semibold">SKU</span>
           <input
             autoFocus inputMode="numeric" value={text} disabled={saving} aria-label="SKU"
-            onChange={(e) => { setText(e.target.value); setErr(null); }}
+            onChange={(e) => { setText(e.target.value); setErr(null); setCanTake(false); }}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void save(); } if (e.key === "Escape") { e.preventDefault(); setEditing(false); } }}
             className="input flex-1 min-w-0 text-base py-2"
           />
           <button type="button" className="btn btn-primary min-h-[44px] px-3" disabled={saving} onClick={() => void save()}>
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save"}
           </button>
-          <button type="button" className="btn min-h-[44px] px-3" disabled={saving} onClick={() => { setEditing(false); setErr(null); }}>Cancel</button>
+          <button type="button" className="btn min-h-[44px] px-3" disabled={saving} onClick={() => { setEditing(false); setErr(null); setCanTake(false); }}>Cancel</button>
         </div>
-        {err && <span className="text-xs mt-1 block" style={{ color: "var(--danger)" }} role="alert">{err}</span>}
+        {err && <span className="text-xs mt-1 block" style={{ color: canTake ? "var(--warning-text)" : "var(--danger)" }} role="alert">{err}</span>}
+        {canTake && (
+          <button type="button" data-testid="review-sku-take" className="btn btn-primary w-full min-h-[44px] mt-2" disabled={saving} onClick={() => void save(true)}>
+            Use {text.trim()} here (takes it off that draft)
+          </button>
+        )}
       </div>
     );
   }
