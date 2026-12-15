@@ -56,7 +56,16 @@ export interface DraftWriter {
   findBySourceJob(jobId: string, userId: string): Promise<string | null>;
   /** Inserts the row with source_job_id = jobId; returns the id (existing one on a duplicate). */
   insert(jobId: string, row: Record<string, unknown>): Promise<string>;
+  /**
+   * Check photos re-read (Dec 15): writes a fresh AI read over an existing
+   * draft. Keeps its SKU, cost and store shelf; only while it's not listed or
+   * scheduled. False = the draft is gone or went live meanwhile.
+   */
+  replace?(userId: string, draftId: string, row: Record<string, unknown>): Promise<boolean>;
 }
+
+/** Fields a re-read never overwrites (the seller's own choices and ids). */
+export const REREAD_KEEP = ["user_id", "custom_sku", "cost_basis", "store_category_id", "store_category_name", "source_job_id", "ebay_listing_id", "lot_parent_id", "lot_items"] as const;
 
 export interface ProcessorDeps {
   apiKey: string | undefined;
@@ -145,7 +154,9 @@ export function outOfCreditOutcome(job: Job, deps: Pick<ProcessorDeps, "creditAl
 export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: ProcessorDeps): Promise<Outcome> {
   const userId = job.user_id;
   // Idempotent: a draft made by an earlier (interrupted) run is reused.
-  const existing = job.draft_id ?? (await deps.drafts.findBySourceJob(job.id, userId));
+  // Check photos re-read: the draft already exists and is rewritten in place.
+  const replaceId = typeof job.input.replaceDraftId === "string" && job.input.replaceDraftId ? job.input.replaceDraftId : null;
+  const existing = replaceId ? null : job.draft_id ?? (await deps.drafts.findBySourceJob(job.id, userId));
   if (existing) return { type: "done", draftId: existing, result: { ...(job.result ?? {}), analysis: undefined } };
 
   // No work lost (Dec 2026): a backstop waits while the batch page is alive
@@ -227,7 +238,8 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
   const speed = deps.speedSettings ? await deps.speedSettings(userId).catch(() => parseSpeedSettings(null)) : null;
   const tpl = speed ? templateFor(speed, analysis.itemType) : null;
   // AI's first-photo pick (biggest graphic side first, Sel Dec 10).
-  const photoOrder = withCoverFirst(urls, aiCoverIndex((analysis as { coverPhoto?: unknown }).coverPhoto, Math.min(urls.length, MAX_ANALYSIS_PHOTOS), (analysis as { tapePhotos?: unknown }).tapePhotos));
+  // A re-read keeps the order the seller just arranged on Check photos.
+  const photoOrder = replaceId ? urls : withCoverFirst(urls, aiCoverIndex((analysis as { coverPhoto?: unknown }).coverPhoto, Math.min(urls.length, MAX_ANALYSIS_PHOTOS), (analysis as { tapePhotos?: unknown }).tapePhotos));
   const built = buildDraftPayload(applyTemplateSpecifics(analysis, tpl), r.pricing as PriceSuggestion | null, photoOrder, presets);
   // Speed plan: SKU from the item's card, default cost for its type, floor at
   // Settings % of the price (never under cost). Without speed settings
@@ -241,8 +253,39 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
         ...(tpl?.storeCategoryId ? { storeCategoryId: tpl.storeCategoryId, storeCategoryName: tpl.storeCategoryName ?? null } : {}),
       }
     : { ...built, ...(sku ? { customSku: sku } : {}) };
+  // Photos the split by look wasn't sure about are ringed on Check photos.
+  const unsureIn = Array.isArray(job.input.unsurePhotos) ? (job.input.unsurePhotos as unknown[]).filter((u): u is string => typeof u === "string" && urls.includes(u)) : [];
+  if (unsureIn.length) {
+    const base = (payload as { itemSpecifics?: Record<string, unknown> | null }).itemSpecifics ?? { categoryId: null, aspects: {}, measurements: [] };
+    (payload as { itemSpecifics?: Record<string, unknown> | null }).itemSpecifics = { ...base, unsurePhotos: unsureIn };
+  }
   let draftId: string;
   let skuNote: string | null = null;
+  if (replaceId) {
+    if (!deps.drafts.replace) return { type: "dead", error: "Re-reading isn't available here." };
+    try {
+      const ok = await deps.drafts.replace(userId, replaceId, draftRowFromBody(userId, payload));
+      if (!ok) return { type: "dead", error: "That item was listed or deleted meanwhile, so it wasn't read again." };
+    } catch (e) {
+      return { type: "retry", error: `Saving the draft failed: ${errMsg(e)}` };
+    }
+    // Never auto-lists: the seller just reorganised this batch by hand.
+    const conf = currentConfidence(analysis, urls.length);
+    return {
+      type: "done",
+      draftId: replaceId,
+      result: {
+        title: analysis.suggestedTitle ?? "",
+        thumbnail: photoOrder[0],
+        price: payload.suggestedPrice,
+        floor: payload.bestOfferFloor,
+        reread: true,
+        ready: conf.ready,
+        reasons: [...(skuNoteIn ? [skuNoteIn] : []), ...conf.reasons.filter((x) => x.blocking).map((x) => x.message)].slice(0, 5),
+        timings: r.timings,
+      },
+    };
+  }
   try {
     const row = draftRowFromBody(userId, payload);
     try {
@@ -533,6 +576,7 @@ async function processLookGroup(job: Job, ctx: ProcessorContext, deps: Processor
         skuCards: true,
         ...(lastSku && i === joined.items.length - 1 ? { sku: lastSku } : { skuNote: "No SKU photo for this item (split by look): add its SKU." }),
         ...(check ? { checkPhotos: check } : {}),
+        ...(photos.some((p) => unsure.has(p)) ? { unsurePhotos: photos.filter((p) => unsure.has(p)).map((p) => urls[p]) } : {}),
       },
     };
   });
@@ -573,6 +617,20 @@ export function supabaseDraftWriter(db: SupabaseClient): DraftWriter {
       }
       if (error) throw new Error(error.message);
       return data![0].id as string;
+    },
+    async replace(userId, draftId, row) {
+      let patch: Record<string, unknown> = { ...row, updated_at: new Date().toISOString() };
+      for (const k of REREAD_KEEP) delete patch[k];
+      const run = (p: Record<string, unknown>) => db.from("drafts").update(p).eq("id", draftId).eq("user_id", userId).is("ebay_listing_id", null).is("ebay_scheduled_for", null).select("id");
+      let { data, error } = await run(patch);
+      for (let tries = 0; error && tries < 3; tries++) {
+        const rest = withoutMissingColumn(patch, error);
+        if (!rest) break;
+        patch = rest;
+        ({ data, error } = await run(patch));
+      }
+      if (error) throw new Error(error.message);
+      return (data ?? []).length > 0;
     },
   };
 }

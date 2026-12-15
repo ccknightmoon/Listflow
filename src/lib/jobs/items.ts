@@ -10,7 +10,7 @@ export function itemsFromJobs(jobs: JobRow[]) {
     if (!publishByDraft.has(key) || !j.item_key.startsWith("auto-")) publishByDraft.set(key, j);
   }
   return jobs
-    .filter((j) => j.kind === "analyze")
+    .filter((j) => j.kind === "analyze" && !(j.result as { joined?: unknown } | null)?.joined)
     .map((a) => ({ analyze: a, publish: a.draft_id ? publishByDraft.get(a.draft_id) ?? null : null }));
 }
 

@@ -386,7 +386,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     title, brand, color, size, condition, flaws, price, floor, cost, customSku,
     itemType, style, material, theme, sleeveLength, neckline, fit, pattern,
     description, vintage, character, characterFamily, yearManufactured, season,
-    storeCategoryId, storeCategoryName, shippingMode, isHeavy, shippingCost, pkg, mixedPhotos: specifics?.mixedPhotos === true,
+    storeCategoryId, storeCategoryName, shippingMode, isHeavy, shippingCost, pkg, mixedPhotos: specifics?.mixedPhotos === true || specifics?.rereading === true,
   });
 
   // The last form state the server confirmed (no backup needed for it).
@@ -594,7 +594,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       categoryNeedsReview: specifics?.categoryNeedsReview,
       categoryIssues,
       brand: brand || null, description, subject: character || null, authenticityChecked: authChecked,
-      mixedPhotos: specifics?.mixedPhotos === true,
+      mixedPhotos: specifics?.mixedPhotos === true || specifics?.rereading === true,
     });
     if (!readiness.ready) {
       setError(`Before listing: ${readiness.blockers.join(" • ")}`);
@@ -1380,6 +1380,17 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               </button>
             )}
           </div>
+          {specifics?.rereading && !specifics?.mixedPhotos && (
+            <p className="text-xs mb-2 p-2 rounded-lg" data-testid="rereading" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
+              <strong>Being read again:</strong> photos were moved on Check photos, so the AI is rewriting this item&apos;s details to match. It won&apos;t be listed until that&apos;s done (about a minute) or you tap below.
+              <span className="flex gap-2 mt-1.5">
+                <button type="button" className="btn text-xs min-h-[36px] px-3" onClick={() => {
+                  specificsTouched.current = true;
+                  setSpecifics((prev) => (prev ? { ...prev, rereading: undefined } : prev));
+                }}>The details are right</button>
+              </span>
+            </p>
+          )}
           {specifics?.mixedPhotos && (
             <p className="text-xs mb-2 p-2 rounded-lg" data-testid="mixed-items" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
               <strong>Check the photos:</strong> they looked like more than one item. Remove any photo of another item. It won&apos;t be listed until you do or tap below.
