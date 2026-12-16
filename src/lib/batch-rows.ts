@@ -214,13 +214,15 @@ export function buildBatchRows(jobs: RowJob[], drafts: Map<string, RowDraft>, se
     let listed = 0, scheduled = 0, listing = 0, held = 0;
     const open: string[] = [];
     const skus: Array<string | null> = [];
-    let cover = a.cover;
+    // Picture: the lowest SKU's draft picture (eBay's copy once listed). The
+    // phone batch's own cover can point at a photo already cleaned up.
+    const pics: Array<{ sku: string | null; url: string }> = [];
     for (const id of a.drafts) {
       const st = draftState(id, drafts, listingNow);
       if (st === "gone") continue;
       const d = drafts.get(id)!;
       skus.push(d.sku);
-      cover ??= d.thumbnail ?? null;
+      if (d.thumbnail) pics.push({ sku: d.sku, url: d.thumbnail });
       if (st === "listed") listed++;
       else if (st === "scheduled") scheduled++;
       else if (st === "listing") listing++;
@@ -229,6 +231,7 @@ export function buildBatchRows(jobs: RowJob[], drafts: Map<string, RowDraft>, se
     }
     const toList = open.length;
     const openSkus = inSkuOrder(open.map((_, i) => i), (i) => drafts.get(open[i])?.sku).map((i) => drafts.get(open[i])?.sku ?? "").filter(Boolean);
+    const cover = inSkuOrder(pics.map((_, i) => i), (i) => pics[i].sku).map((i) => pics[i].url)[0] ?? a.cover;
     const items = listed + scheduled + listing + held + toList + a.stopped + a.unmade;
     const needs = a.running || listing > 0 || toList > 0 || held > 0 || a.stopped > 0 || a.unmade > 0;
     return {
