@@ -1,11 +1,14 @@
 "use client";
 // A batch's items on the Batches screen, lowest SKU first (Dec 16): SKU,
-// title, picture, and Listed (with the eBay link) / Scheduled / Draft.
+// title, picture, and Listed (with the eBay link) / Scheduled / Sold / Ended /
+// Draft. Listed items come back as they are on eBay right now.
 import { useEffect, useLayoutEffect, useState } from "react";
 import { loadSnapshot, saveSnapshot } from "@/lib/persisted-snapshot";
 import Link from "next/link";
 import { ExternalLink, Loader2 } from "lucide-react";
 import type { BatchItem } from "@/lib/batch-items";
+
+const STATUS_TEXT: Record<BatchItem["status"], string> = { listed: "Listed", scheduled: "Scheduled", sold: "Sold", ended: "Ended, not sold", draft: "Draft, not listed" };
 
 // The last few opened batches' items, kept on the device for an instant paint.
 const SNAP = "batch-items";
@@ -57,9 +60,9 @@ export default function BatchItemsList({ batchId, sessionId, from }: { batchId?:
             )}
             <div className="flex-1 min-w-0">
               <p className="text-sm font-semibold line-clamp-2">{it.title}</p>
-              <p className="text-xs" style={{ color: it.status === "draft" ? "var(--warning-text)" : "var(--success)" }}>
+              <p className="text-xs" style={{ color: it.status === "draft" ? "var(--warning-text)" : it.status === "ended" ? "var(--text-secondary)" : "var(--success)" }}>
                 <span style={{ color: "var(--text-secondary)" }}>{it.sku ? `SKU ${it.sku}` : "No SKU"} · </span>
-                {it.status === "listed" ? "Listed" : it.status === "scheduled" ? "Scheduled" : "Draft, not listed"}
+                {STATUS_TEXT[it.status] ?? "Draft, not listed"}
               </p>
             </div>
             <div className="flex items-center gap-1 shrink-0">

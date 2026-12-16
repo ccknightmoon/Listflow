@@ -408,7 +408,7 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
         if (r.ok) {
           // New fingerprint = in sync again (migration 034; no-op before).
           const after = await getLiveItem(String(draft.ebay_listing_id)).catch(() => null);
-          if (after && !("error" in after)) await markSynced(supabase, userId, draftId, liveItemHash(after));
+          if (after && !("error" in after)) await markSynced(supabase, userId, draftId, liveItemHash(after), after);
           return NextResponse.json({
             success: true,
             revised: true,

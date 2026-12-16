@@ -374,7 +374,7 @@ export async function applyRefresh(
     }
     let hash: string | undefined;
     const after = await getLiveItem(String(draft.ebay_listing_id)).catch(() => null);
-    if (after && !("error" in after)) { hash = liveItemHash(after); await markSynced(ctx.supabase, ctx.userId, String(draft.id), hash); }
+    if (after && !("error" in after)) { hash = liveItemHash(after); await markSynced(ctx.supabase, ctx.userId, String(draft.id), hash, after); }
     const applied = (Object.keys(c) as ChangeKey[]).filter((k) => c[k] !== undefined);
     return { ok: true, ...(nothingToSend(reviseFields(c, parts, live), live) ? { unchanged: true } : {}), applied, ...(skipped.length ? { skipped } : {}), ...(warning ? { warning } : {}), ...(hash ? { hash } : {}) };
   } finally {
