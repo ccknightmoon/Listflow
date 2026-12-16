@@ -20,8 +20,27 @@ export interface ImportResult {
 }
 
 /** Stores the sync bookkeeping (migration 034); harmless no-op before it's applied. */
-export async function markSynced(db: SupabaseClient, userId: string, draftId: string, hash: string): Promise<void> {
+export async function markSynced(db: SupabaseClient, userId: string, draftId: string, hash: string, live?: LiveItem): Promise<void> {
   await db.from("drafts").update({ ebay_revision_hash: hash, ebay_synced_at: new Date().toISOString() }).eq("id", draftId).eq("user_id", userId);
+  // eBay's version at this sync (migration 076): later syncs merge field by field against it.
+  if (live) await saveBase(db, userId, draftId, baseFromLive(live));
+}
+
+/** The fields Listflow takes from eBay, as eBay had them (same shape as ebay-sync's fieldsFromEbay). */
+export function baseFromLive(live: LiveItem): Record<string, unknown> {
+  const f = draftFieldsFromLiveItem(live);
+  return {
+    title: f.title, brand: f.brand, color: f.color, size: f.size, condition: f.condition, flaws: f.flaws,
+    suggested_price: f.suggested_price, description: f.description, photo_urls: f.photo_urls, thumbnail_url: f.thumbnail_url,
+    store_category_id: f.store_category_id, item_specifics: f.item_specifics, quantity: f.quantity,
+  };
+}
+
+/** Best effort; harmless before migration 076. */
+export async function saveBase(db: SupabaseClient, userId: string, draftId: string, base: Record<string, unknown>): Promise<void> {
+  try {
+    await db.from("drafts").update({ ebay_base: base }).eq("id", draftId).eq("user_id", userId);
+  } catch { /* column missing */ }
 }
 
 const missingColumn = (msg: string | undefined) => /column|schema cache|imported_from_ebay_at|quantity/i.test(msg ?? "");
@@ -52,6 +71,6 @@ export async function importLiveItem(db: SupabaseClient, userId: string, itemId:
     ({ data, error } = await db.from("drafts").insert([{ ...row, custom_sku: null }]).select("id").single());
   }
   if (error || !data?.id) return { error: error?.message ?? "Couldn't open this listing in Listflow." };
-  await markSynced(db, userId, data.id as string, hash);
+  await markSynced(db, userId, data.id as string, hash, live);
   return { draftId: data.id as string, created: true, hash };
 }

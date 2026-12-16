@@ -1,7 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { UUID_RE } from "@/lib/jobs/server";
-import { batchItems, sessionDraftIds, type BatchItemRow } from "@/lib/batch-items";
+import { batchItems, sessionDraftIds, withLive, type BatchItem, type BatchItemRow } from "@/lib/batch-items";
+import { requireEbayConnection } from "@/lib/ebay-connection";
+import { ebayContext } from "@/lib/ebay-request-context";
+import { getLiveItem } from "@/lib/ebay-item";
+import { syncDraftWithEbay } from "@/lib/ebay-sync";
+
+// Listed items are read from eBay on every open, so the list shows the
+// listing as it is now (eBay-app edits included), and the draft is synced.
+const LIVE_MAX = 40;
+const LIVE_CONCURRENCY = 5;
+const LIVE_BUDGET_MS = 12_000;
 
 export const runtime = "nodejs";
 
@@ -39,5 +49,30 @@ export async function GET(req: NextRequest) {
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     rows.push(...((data ?? []) as BatchItemRow[]));
   }
-  return NextResponse.json({ items: batchItems(rows), gone: ids.length - rows.length }, { headers: { "Cache-Control": "no-store" } });
+  const items = batchItems(rows);
+  const listed = new Map(rows.filter((r) => r.ebay_listing_id).map((r) => [r.id, String(r.ebay_listing_id)]));
+  if (listed.size) {
+    const connection = await requireEbayConnection(auth).catch(() => null);
+    if (connection) {
+      const todo = items.filter((it) => listed.has(it.draftId)).slice(0, LIVE_MAX);
+      const stopAt = Date.now() + LIVE_BUDGET_MS;
+      const byId = new Map<string, BatchItem>();
+      let next = 0;
+      await ebayContext.run(connection, async () => {
+        const worker = async () => {
+          while (next < todo.length && Date.now() < stopAt) {
+            const it = todo[next++];
+            const live = await getLiveItem(listed.get(it.draftId)!).catch(() => null);
+            if (!live || "error" in live) continue; // keep Listflow's copy
+            byId.set(it.draftId, withLive(it, live));
+            // Bring the draft in step too (field by field; never blocks the answer on failure).
+            await syncDraftWithEbay(auth.supabase, userId, it.draftId, { live }).catch(() => null);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(LIVE_CONCURRENCY, todo.length) }, worker));
+      });
+      for (let i = 0; i < items.length; i++) items[i] = byId.get(items[i].draftId) ?? items[i];
+    }
+  }
+  return NextResponse.json({ items, gone: ids.length - rows.length }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -45,3 +45,16 @@ describe("last worked on", () => {
     expect(b.createdAt).toBe("2026-12-16T00:55:00Z");
   });
 });
+
+describe("withLive (Dec 16: shown as it is on eBay now)", async () => {
+  const { withLive } = await import("@/lib/batch-items");
+  const it0 = { draftId: "d", sku: "1780", title: "Old", thumbnail: "old.jpg", status: "listed" as const, url: "https://www.ebay.com/itm/1" };
+  it("takes eBay's title and first photo", () => {
+    expect(withLive(it0, { title: "New", pictures: ["new.jpg", "b.jpg"], status: "Active", quantitySold: 0, startTime: null })).toMatchObject({ title: "New", thumbnail: "new.jpg", status: "listed", live: true });
+  });
+  it("sold / ended / not started yet", () => {
+    expect(withLive(it0, { title: "T", pictures: [], status: "Completed", quantitySold: 1, startTime: null }).status).toBe("sold");
+    expect(withLive(it0, { title: "T", pictures: [], status: "Ended", quantitySold: 0, startTime: null }).status).toBe("ended");
+    expect(withLive(it0, { title: "T", pictures: [], status: "Active", quantitySold: 0, startTime: "2099-01-01T00:00:00Z" }).status).toBe("scheduled");
+  });
+});
