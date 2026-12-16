@@ -8,8 +8,8 @@ import { ArrowLeft, Bell, CheckCircle2, ChevronDown, ChevronRight, ExternalLink,
 import { cancelBatch, fetchBatches, kickJobs, publishReady, retryJob, undoAutoListJob, type JobRow } from "@/lib/jobs/client";
 import { isBatchActive, progressLine } from "@/lib/jobs/summary";
 import type { BatchProgress } from "@/lib/jobs/types";
-import type { SessionCard } from "@/lib/batch-session";
-import { closeSession, fetchSessionCards } from "@/lib/batch-session-client";
+import { closeSession } from "@/lib/batch-session-client";
+import type { BatchRow } from "@/lib/batch-rows";
 import { confirmAction } from "@/lib/confirm";
 import { goBack } from "@/lib/back-nav";
 import { isAutoListJob, itemsFromJobs, statusOf } from "@/lib/jobs/items";
@@ -21,9 +21,10 @@ import { draftIdsToList, loadDecisions, reviewItemsFromJobs, saveDecisions, type
 
 const TONE: Record<string, string> = { busy: "var(--accent)", ok: "var(--success)", warn: "var(--warning-text)", bad: "var(--danger)", muted: "var(--text-secondary)" };
 
-const LIST_SNAP = "batches-list";
+// v2 (Dec 16): rows built from the drafts (src/lib/batch-rows.ts).
+const LIST_SNAP = "batches-overview";
 const DETAIL_SNAP = "batches-last-opened";
-interface ListSnap { batches: BatchProgress[]; sessions: SessionCard[] | null }
+interface ListSnap { rows: BatchRow[] }
 interface DetailSnap { id: string; jobs: JobRow[]; batch: BatchProgress | null }
 
 function BatchesInner() {
@@ -47,10 +48,16 @@ function BatchesInner() {
   const selected = params.get("batch");
   // ?session = a batch made on the photo screen, opened to its items (Dec 16).
   const sessionView = selected ? null : params.get("session");
+  // ?run=a,b = a batch rebuilt from its listing runs (its phone copy is gone).
+  const runView = selected || sessionView ? null : params.get("run");
   const current = selected ? batches.find((b) => b.batchId === selected) ?? null : null;
-  // In-app batches (made on the photo screen), saved on the server.
-  const [sessions, setSessions] = useState<SessionCard[] | null>(null);
+  // The list: one row per photo batch, numbers from what its drafts are now.
+  const [rows, setRows] = useState<BatchRow[] | null>(null);
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
   const [showDone, setShowDone] = useState(false);
+  const [showNotStarted, setShowNotStarted] = useState(false);
+  // The open batch's row (same words as on the list).
+  const openRow = rows?.find((r) => (selected && r.batchIds.includes(selected)) || (sessionView && r.sessionId === sessionView) || (runView && r.batchIds.join(",") === runView)) ?? null;
 
   // Instant open (Sel, Dec 16: "visually as fast as possible"): the last list
   // and the last opened batch saved on this device paint right away; the
@@ -61,10 +68,10 @@ function BatchesInner() {
     const detail = id ? loadSnapshot<DetailSnap>(DETAIL_SNAP, 3 * 86_400_000) : null;
     if (!list && !(detail && detail.value.id === id)) return;
     /* eslint-disable react-hooks/set-state-in-effect -- restores the device's saved copy before first paint (localStorage can't be read during server rendering) */
-    if (list?.value && Array.isArray(list.value.batches)) {
-      setBatches(list.value.batches);
-      if (Array.isArray(list.value.sessions)) setSessions((prev) => prev ?? list.value.sessions);
-      setAvailable((prev) => prev ?? true);
+    if (list?.value && Array.isArray(list.value.rows)) {
+      setRows((prev) => prev ?? list.value.rows);
+      setCheckedAt((prev) => prev ?? list.savedAt ?? null);
+      if (!id) setAvailable((prev) => prev ?? true);
     }
     if (detail && detail.value.id === id && Array.isArray(detail.value.jobs)) {
       setJobs(detail.value.jobs);
@@ -87,13 +94,14 @@ function BatchesInner() {
       if (detail.available) saveSnapshot<DetailSnap>(DETAIL_SNAP, { id, jobs: detail.jobs ?? [], batch: mine[0] ?? null }, null);
       return mine.some(isBatchActive);
     }
-    const [list, cards] = await Promise.all([fetchBatches(), fetchSessionCards().catch(() => null)]);
-    setAvailable(list.available);
-    setMessage(list.message ?? "");
-    setBatches(list.batches);
-    if (cards) setSessions(cards);
-    if (list.available) saveSnapshot<ListSnap>(LIST_SNAP, { batches: list.batches, sessions: cards }, null);
-    return list.batches.some(isBatchActive);
+    const res = await fetch("/api/batches/overview", { cache: "no-store" });
+    const j = (await res.json().catch(() => ({}))) as { rows?: BatchRow[]; error?: string };
+    if (!res.ok || !Array.isArray(j.rows)) throw new Error(j.error || "Couldn't load your batches right now.");
+    setAvailable(true);
+    setRows(j.rows);
+    setCheckedAt(Date.now());
+    saveSnapshot<ListSnap>(LIST_SNAP, { rows: j.rows }, null);
+    return j.rows.some((r) => r.running || r.listing > 0);
   }, [params]);
 
   // Bumped after an action (e.g. List all Ready) so polling restarts on a batch that was idle.
@@ -248,25 +256,30 @@ function BatchesInner() {
 
       {sessionView && (
         <div className="flex flex-col gap-3">
-          {(() => {
-            const s = sessions?.find((x) => x.id === sessionView);
-            return s ? <div className="card p-4 font-semibold flex items-center gap-2"><CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} />{when(s.createdAt)} · {s.line}</div> : null;
-          })()}
+          {openRow && <RowHeading r={openRow} />}
           <BatchItemsList sessionId={sessionView} from={`/batches?session=${sessionView}`} />
         </div>
       )}
 
-      {!selected && !sessionView && (
+      {runView && (
+        <div className="flex flex-col gap-3">
+          {openRow && <RowHeading r={openRow} />}
+          <BatchItemsList batchId={runView} from={`/batches?run=${runView}`} />
+        </div>
+      )}
+
+      {!selected && !sessionView && !runView && (
         <BatchList
-          batches={batches}
-          sessions={sessions}
-          loading={available === null || sessions === null}
+          rows={rows}
+          checkedAt={checkedAt}
           showDone={showDone}
           onToggleDone={() => setShowDone((v) => !v)}
+          showNotStarted={showNotStarted}
+          onToggleNotStarted={() => setShowNotStarted((v) => !v)}
           onRemove={async (id) => {
             if (!(await confirmAction({ title: "Take this batch off the list?", message: "Drafts it already made stay in Drafts. Items not made into drafts yet won't be finished.", confirmLabel: "Take it off", destructive: true }))) return;
             closeSession(id, { hide: true });
-            setSessions((prev) => (prev ?? []).filter((x) => x.id !== id));
+            setRows((prev) => (prev ?? []).filter((x) => x.sessionId !== id));
           }}
         />
       )}
@@ -275,7 +288,8 @@ function BatchesInner() {
         <div className="card p-4 flex flex-col gap-3">
           <div className="flex items-center gap-2 font-semibold">
             {isBatchActive(current) ? <Loader2 className="w-4 h-4 animate-spin" style={{ color: "var(--accent)" }} /> : <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} />}
-            {progressLine(current)}
+            {/* Same words as the list once it's finished (Dec 16: counts must agree). */}
+            {!isBatchActive(current) && openRow ? `${openRow.skuRange ? `${openRow.skuRange} · ` : ""}${openRow.line}` : progressLine(current)}
           </div>
           {isBatchActive(current) && (
             <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
@@ -374,9 +388,11 @@ function BatchesInner() {
 
       {/* A batch with no analysis on the server (a listing run, or one made on
           the photo screen): its items straight from the drafts, in SKU order. */}
-      {selected && current && current.byKind.analyze.total === 0 && <BatchItemsList batchId={selected} from={`/batches?batch=${selected}`} />}
+      {/* Finished batches too: the drafts are the truth (a listing that failed
+          once and went up later shows as listed, deleted items drop out). */}
+      {selected && current && (current.byKind.analyze.total === 0 || (openRow?.section === "done" && !isBatchActive(current))) && <BatchItemsList batchId={selected} from={`/batches?batch=${selected}`} />}
 
-      {selected && <ul className="flex flex-col gap-2">
+      {selected && !(current && openRow?.section === "done" && !isBatchActive(current)) && <ul className="flex flex-col gap-2">
         {items.map((it) => {
           const s = statusOf(it);
           const a = it.analyze;
@@ -428,106 +444,97 @@ function BatchesInner() {
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-type Entry =
-  | { kind: "session"; at: string; s: SessionCard }
-  | { kind: "server"; at: string; b: BatchProgress };
-
-function serverLine(b: BatchProgress): string {
-  const base = progressLine(b);
-  return b.toList && !isBatchActive(b) ? `${b.toList} to list · ${base}` : base;
+function RowHeading({ r }: { r: BatchRow }) {
+  return (
+    <div className="card p-4 flex flex-col gap-1">
+      <p className="font-semibold flex items-center gap-2">
+        {r.section === "done" ? <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} /> : <Layers className="w-4 h-4" style={{ color: "var(--accent)" }} />}
+        {rowTitle(r)}
+      </p>
+      <p className="text-sm" style={{ color: "var(--text-secondary)" }}>{r.line}</p>
+    </div>
+  );
 }
 
-function EntryRow({ e, onRemove }: { e: Entry; onRemove: (id: string) => void }) {
+/** "SKU 1778-1787 · Dec 15" (date alone when no item has a SKU yet). */
+function rowTitle(r: BatchRow): string {
+  const day = new Date(r.createdAt).toLocaleDateString([], { month: "short", day: "numeric" });
+  if (r.section === "notStarted") return `${when(r.createdAt)} · not started`;
+  return r.skuRange ? `${r.skuRange} · ${day}` : `${when(r.createdAt)} · ${r.items} item${r.items === 1 ? "" : "s"}`;
+}
+
+function Row({ r, onRemove }: { r: BatchRow; onRemove: (id: string) => void }) {
   const [imgOk, setImgOk] = useState(true);
-  if (e.kind === "server") {
-    const b = e.b;
-    return (
-      <li>
-        <Link href={`/batches?batch=${b.batchId}`} className="card p-3 flex gap-3 items-center" data-testid="batch-row">
-          <div className="w-12 h-12 rounded-lg shrink-0 flex items-center justify-center" style={{ background: "var(--glass)" }}>
-            {isBatchActive(b) ? <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--accent)" }} /> : <Layers className="w-5 h-5" style={{ color: "var(--accent)" }} />}
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold">{when(b.createdAt)} · {b.byKind.analyze.total === 0 && b.byKind.publish.total > 0 ? "Listing run · " : ""}{b.byKind.analyze.total || b.total} item{(b.byKind.analyze.total || b.total) === 1 ? "" : "s"}</p>
-            <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>{serverLine(b)}</p>
-          </div>
-          <ChevronRight className="w-4 h-4 shrink-0" />
-        </Link>
-      </li>
-    );
-  }
-  const s = e.s;
-  // Still on the photo screen = continue there; closed or finished = its item list.
-  const open = s.status === "needs" && !s.closed;
-  const needs = s.status === "needs";
-  const inner = (
-    <>
-      {s.cover && imgOk && open ? (
-        // eslint-disable-next-line @next/next/no-img-element -- the seller's own photo, small
-        <img src={s.cover} alt="" loading="lazy" decoding="async" onError={() => setImgOk(false)} className="w-12 h-12 rounded-lg object-cover shrink-0" />
-      ) : (
-        <div className="w-12 h-12 rounded-lg shrink-0 flex items-center justify-center" style={{ background: "var(--glass)" }}>
-          {needs ? <Layers className="w-5 h-5" style={{ color: "var(--accent)" }} /> : <CheckCircle2 className="w-5 h-5" style={{ color: "var(--success)" }} />}
-        </div>
-      )}
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-semibold">{when(s.createdAt)} · {s.itemCount ? `${s.itemCount} item${s.itemCount === 1 ? "" : "s"}` : `${s.photoCount} photo${s.photoCount === 1 ? "" : "s"}`}</p>
-        <p className="text-xs truncate" style={{ color: needs ? "var(--warning-text)" : "var(--text-secondary)" }}>{s.line}</p>
-      </div>
-    </>
-  );
+  const tone = r.section === "needs" ? "var(--warning-text)" : "var(--text-secondary)";
   return (
     <li className="flex items-stretch gap-1">
-      {open ? (
-        <Link href={`/batch-upload?session=${s.id}`} className="card p-3 flex gap-3 items-center flex-1 min-w-0" data-testid="session-row">
-          {inner}
-          <ChevronRight className="w-4 h-4 shrink-0" />
-        </Link>
-      ) : (
-        <Link href={`/batches?session=${s.id}`} className="card p-3 flex gap-3 items-center flex-1 min-w-0" data-testid="session-row">
-          {inner}
-          <ChevronRight className="w-4 h-4 shrink-0" />
-        </Link>
+      <Link href={r.href} className="card p-3 flex gap-3 items-center flex-1 min-w-0" data-testid="batch-row">
+        {r.cover && imgOk ? (
+          // eslint-disable-next-line @next/next/no-img-element -- the seller's own photo, small
+          <img src={r.cover} alt="" loading="lazy" decoding="async" onError={() => setImgOk(false)} className="w-12 h-12 rounded-lg object-cover shrink-0" />
+        ) : (
+          <div className="w-12 h-12 rounded-lg shrink-0 flex items-center justify-center" style={{ background: "var(--glass)" }}>
+            {r.running || r.listing ? <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--accent)" }} /> : r.section === "done" ? <CheckCircle2 className="w-5 h-5" style={{ color: "var(--success)" }} /> : <Layers className="w-5 h-5" style={{ color: "var(--accent)" }} />}
+          </div>
+        )}
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold truncate">{rowTitle(r)}</p>
+          <p className="text-xs" style={{ color: tone }}>{r.line}</p>
+        </div>
+        <ChevronRight className="w-4 h-4 shrink-0" />
+      </Link>
+      {r.sessionId && r.section !== "done" && (
+        <button type="button" className="btn px-2" aria-label="Take off the list" onClick={() => onRemove(r.sessionId!)}><X className="w-4 h-4" /></button>
       )}
-      <button type="button" className="btn px-2" aria-label="Take off the list" onClick={() => onRemove(s.id)}><X className="w-4 h-4" /></button>
     </li>
   );
 }
 
-function BatchList({ batches, sessions, loading, showDone, onToggleDone, onRemove }: {
-  batches: BatchProgress[];
-  sessions: SessionCard[] | null;
-  loading: boolean;
+function Fold({ label, n, open, onToggle, testId, children }: { label: string; n: number; open: boolean; onToggle: () => void; testId: string; children: React.ReactNode }) {
+  if (n === 0) return null;
+  return (
+    <>
+      <button type="button" className="flex items-center gap-1 text-sm font-semibold self-start min-h-[44px]" onClick={onToggle} aria-expanded={open} data-testid={testId}>
+        {open ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />} {label} ({n})
+      </button>
+      {open && children}
+    </>
+  );
+}
+
+function BatchList({ rows, checkedAt, showDone, onToggleDone, showNotStarted, onToggleNotStarted, onRemove }: {
+  rows: BatchRow[] | null;
+  checkedAt: number | null;
   showDone: boolean;
   onToggleDone: () => void;
+  showNotStarted: boolean;
+  onToggleNotStarted: () => void;
   onRemove: (id: string) => void;
 }) {
-  const all: Entry[] = [
-    // Last worked on first (Sel, Dec 16).
-    ...(sessions ?? []).filter((s) => s.status !== "server").map((s): Entry => ({ kind: "session", at: s.updatedAt || s.createdAt, s })),
-    ...batches.map((b): Entry => ({ kind: "server", at: b.lastAt ?? b.createdAt, b })),
-  ].sort((a, b) => b.at.localeCompare(a.at));
-  const needs = all.filter((e) => (e.kind === "session" ? e.s.status === "needs" : e.b.needsWork !== false));
-  const done = all.filter((e) => !needs.includes(e));
-  if (loading && all.length === 0) return <Loader2 className="w-5 h-5 animate-spin" />;
+  if (!rows) return <Loader2 className="w-5 h-5 animate-spin" />;
+  // Newest batch first, by when it was made (never moves when opened).
+  const needs = rows.filter((r) => r.section === "needs");
+  const notStarted = rows.filter((r) => r.section === "notStarted");
+  const done = rows.filter((r) => r.section === "done");
+  const list = (rs: BatchRow[]) => <ul className="flex flex-col gap-2">{rs.map((r) => <Row key={r.key} r={r} onRemove={onRemove} />)}</ul>;
   return (
     <div className="flex flex-col gap-3">
-      <h2 className="text-sm font-semibold">Needs work {needs.length ? `(${needs.length})` : ""}</h2>
-      {needs.length === 0 ? (
-        <div className="card p-4 text-sm">Nothing waiting. Every batch from the last few days is listed or done.</div>
-      ) : (
-        <ul className="flex flex-col gap-2">{needs.map((e) => <EntryRow key={e.kind === "server" ? e.b.batchId : e.s.id} e={e} onRemove={onRemove} />)}</ul>
-      )}
-      {done.length > 0 && (
-        <>
-          <button type="button" className="flex items-center gap-1 text-sm font-semibold self-start min-h-[44px]" onClick={onToggleDone} aria-expanded={showDone} data-testid="completed-toggle">
-            {showDone ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />} Completed ({done.length})
-          </button>
-          {showDone && <ul className="flex flex-col gap-2">{done.map((e) => <EntryRow key={e.kind === "server" ? e.b.batchId : e.s.id} e={e} onRemove={onRemove} />)}</ul>}
-        </>
-      )}
+      <div className="flex items-baseline gap-2">
+        <h2 className="text-sm font-semibold">Needs work {needs.length ? `(${needs.length})` : ""}</h2>
+        {checkedAt && <span className="text-xs ml-auto" style={{ color: "var(--text-secondary)" }}>Updated {ago(checkedAt)}</span>}
+      </div>
+      {needs.length === 0 ? <div className="card p-4 text-sm">Nothing waiting. Every batch from the last two weeks is listed.</div> : list(needs)}
+      <Fold label="Not started" n={notStarted.length} open={showNotStarted} onToggle={onToggleNotStarted} testId="not-started-toggle">{list(notStarted)}</Fold>
+      <Fold label="Completed" n={done.length} open={showDone} onToggle={onToggleDone} testId="completed-toggle">{list(done)}</Fold>
     </div>
   );
+}
+
+function ago(at: number): string {
+  const m = Math.round((Date.now() - at) / 60_000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
 export default function BatchesPage() {
