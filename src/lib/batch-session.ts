@@ -180,9 +180,24 @@ export interface SessionCard {
   status: "needs" | "done" | "server";
   /** Plain words for the card, e.g. "5 items to check". */
   line: string;
+  /** Closed on the phone (finished or set aside): it opens to its item list, not the photo screen. */
+  closed?: boolean;
 }
 
-type SessionStateLite = Partial<Pick<SessionSnapshot, "groups" | "results" | "draftIds" | "listedUrls" | "handedOff" | "serverBatchId">> & { photos?: { url?: string; previewUrl?: string }[] };
+type SessionStateLite = Partial<Pick<SessionSnapshot, "groups" | "results" | "draftIds" | "listedUrls" | "handedOff" | "serverBatchId">> & { photos?: { url?: string; previewUrl?: string }[]; cover?: string | null; closed?: boolean };
+
+/**
+ * What a closed batch keeps (Dec 16: a finished batch vanished from Batches
+ * because closing wiped its copy). Only which drafts it made, which were
+ * listed, how many items and a cover -- no photos, no AI results.
+ */
+export function slimClosedState(prev: { groups?: unknown; draftIds?: unknown; listedUrls?: unknown; cover?: unknown }): Record<string, unknown> {
+  const groups = Array.isArray(prev.groups) ? prev.groups.map((g) => (Array.isArray(g) ? g.slice(0, 1) : [])) : [];
+  const draftIds = prev.draftIds && typeof prev.draftIds === "object" && !Array.isArray(prev.draftIds) ? prev.draftIds : {};
+  const listedUrls = prev.listedUrls && typeof prev.listedUrls === "object" && !Array.isArray(prev.listedUrls) ? prev.listedUrls : {};
+  if (groups.length === 0 && Object.keys(draftIds).length === 0) return {};
+  return { closed: true, groups, draftIds, listedUrls, cover: typeof prev.cover === "string" ? prev.cover : null };
+}
 
 /**
  * Where an in-app batch stands. `draftDone` says, per draft id, whether that
@@ -202,8 +217,9 @@ export function sessionCard(
   const handed = new Set(Array.isArray(state.handedOff) ? state.handedOff : []);
   const step = row.step || "upload";
   const coverIdx = groups[0]?.[0] ?? 0;
-  const cover = photos[coverIdx]?.url || photos[0]?.url || null;
-  const base = { id: row.id, createdAt: row.created_at, updatedAt: row.updated_at, step, photoCount: photos.length, itemCount: groups.length, cover, serverBatchId: state.serverBatchId ?? null };
+  const cover = photos[coverIdx]?.url || photos[0]?.url || state.cover || null;
+  const closed = state.closed === true;
+  const base = { id: row.id, createdAt: row.created_at, updatedAt: row.updated_at, step, photoCount: photos.length, itemCount: groups.length, cover, serverBatchId: state.serverBatchId ?? null, ...(closed ? { closed: true } : {}) };
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
   if (groups.length === 0) {

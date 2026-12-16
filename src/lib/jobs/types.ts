@@ -73,6 +73,8 @@ export interface JobStore {
 export interface BatchProgress {
   batchId: string;
   createdAt: string;
+  /** Last time any job in it changed (the list puts the last worked on first). */
+  lastAt?: string;
   total: number;
   byKind: Record<JobKind, { total: number; done: number; dead: number; active: number }>;
   /** Still needs the seller: running, stopped with a problem, or drafts not listed yet. */

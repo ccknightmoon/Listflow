@@ -88,8 +88,9 @@ async function put(id: string, body: unknown, keepalive = false, onFilled?: (f: 
   }
 }
 
-export function closeSession(id: string): void {
-  void fetch(`/api/batch-session/${id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+/** Closes a batch. `hide` = taken off the Batches list (else it stays under Completed). */
+export function closeSession(id: string, opts: { hide?: boolean } = {}): void {
+  void fetch(`/api/batch-session/${id}${opts.hide ? "?hide=1" : ""}`, { method: "DELETE", keepalive: true }).catch(() => {});
 }
 
 /** Throttled writer for one batch. */

@@ -62,6 +62,14 @@ describe("batch server copy", () => {
     expect(m.tables.batch_sessions).toHaveLength(1);
     expect(m.tables.batch_sessions[0].closed_at).toBeTruthy();
   });
+  it("closing keeps a slim copy for Batches → Completed; the X keeps nothing", async () => {
+    await put(S1, { state: { step: "results", photos: [{ url: "c.jpg" }, { url: "d.jpg" }], groups: [[0, 1]], draftIds: { 0: "d1" }, listedUrls: { 0: "u" }, results: [{ big: "x" }] } });
+    await del(S1);
+    expect(m.tables.batch_sessions[0].state).toEqual({ closed: true, groups: [[0]], draftIds: { 0: "d1" }, listedUrls: { 0: "u" }, cover: "c.jpg" });
+    await put(S2, { state: { step: "results", groups: [[0]], draftIds: { 0: "d2" } } });
+    await DELETE(new Request(`http://x/api/batch-session/${S2}?hide=1`, { method: "DELETE" }) as never, { params: Promise.resolve({ id: S2 }) });
+    expect(m.tables.batch_sessions.find((r) => r.id === S2)?.state).toEqual({});
+  });
   it("another seller's copy is never touched or shown", async () => {
     await put(S2, { state: { step: "upload" } });
     state.user = "u2";

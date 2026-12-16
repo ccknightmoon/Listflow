@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aheadInLine, inSkuOrder, MAX_TURN_WAIT_MS, stampInOrder, staggeredTimes } from "./sku-order";
+import { aheadInLine, inSkuOrder, MAX_TURN_WAIT_MS, stampInOrder, staggeredTimes, waitingFor } from "./sku-order";
 
 describe("list all in SKU order", () => {
   it("numbers as numbers, no SKU last in batch order", () => {
@@ -30,5 +30,16 @@ describe("wait your turn: a batch lists lowest SKU first (Dec 15)", () => {
   it("one go gets one time each, in order", () => {
     expect(stampInOrder([{ a: 1 }, { a: 2 }], Date.parse("2026-12-15T00:00:00.000Z")).map((j) => j.created_at))
       .toEqual(["2026-12-15T00:00:00.000Z", "2026-12-15T00:00:00.001Z"]);
+  });
+});
+
+describe("waitingFor", () => {
+  it("names the lowest open SKU below, numbers as numbers", () => {
+    expect(waitingFor("1784", ["1786", "1780", "999", null])).toBe("999");
+    expect(waitingFor("1784", ["1785", "1790"])).toBeNull();
+  });
+  it("never holds an item without a SKU", () => {
+    expect(waitingFor("", ["1"])).toBeNull();
+    expect(waitingFor(undefined, ["1"])).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
-import { SESSION_MAX_BYTES, keepKnownUrls } from "@/lib/batch-session";
+import { SESSION_MAX_BYTES, keepKnownUrls, slimClosedState } from "@/lib/batch-session";
 import { UUID_RE } from "@/lib/jobs/server";
 
 export const runtime = "nodejs";
@@ -92,16 +92,31 @@ export async function PUT(req: NextRequest, { params }: Params) {
   return NextResponse.json({ ok: !iErr });
 }
 
-// Closes the batch: it is never offered again, and waiting backstops stand down.
-export async function DELETE(_req: NextRequest, { params }: Params) {
+// Closes the batch: it is never offered to continue again, and waiting
+// backstops stand down. A slim copy (which drafts it made, which are listed,
+// its cover) stays so the finished batch is still on Batches → Completed and
+// opens to its items (Dec 16). ?hide=1 (the X on Batches) keeps nothing.
+export async function DELETE(req: NextRequest, { params }: Params) {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
   const { id } = await params;
   if (!UUID_RE.test(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 });
   const now = new Date().toISOString();
+  let state: Record<string, unknown> = {};
+  if (new URL(req.url).searchParams.get("hide") !== "1") {
+    const { data: prev } = await auth.supabase
+      .from("batch_sessions")
+      .select("state")
+      .eq("id", id)
+      .eq("user_id", auth.user.id)
+      .is("closed_at", null)
+      .maybeSingle();
+    const st = (prev?.state ?? null) as { groups?: unknown; draftIds?: unknown; listedUrls?: unknown; photos?: Array<{ url?: unknown }> } | null;
+    if (st) state = slimClosedState({ ...st, cover: Array.isArray(st.photos) ? st.photos[0]?.url : undefined });
+  }
   const { error } = await auth.supabase
     .from("batch_sessions")
-    .update({ closed_at: now, updated_at: now, state: {} })
+    .update({ closed_at: now, updated_at: now, state })
     .eq("id", id)
     .eq("user_id", auth.user.id)
     .is("closed_at", null);

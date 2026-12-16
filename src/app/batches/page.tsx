@@ -1,6 +1,7 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { loadSnapshot, saveSnapshot } from "@/lib/persisted-snapshot";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Bell, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Images, Layers, Loader2, RotateCw, Send, X, XCircle } from "lucide-react";
@@ -14,10 +15,16 @@ import { goBack } from "@/lib/back-nav";
 import { isAutoListJob, itemsFromJobs, statusOf } from "@/lib/jobs/items";
 import ReviewQueue, { type SkuSaveResult } from "@/components/ReviewQueue";
 import CheckPhotosSheet from "@/components/CheckPhotosSheet";
+import BatchItemsList from "@/components/BatchItemsList";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import { draftIdsToList, loadDecisions, reviewItemsFromJobs, saveDecisions, type Decisions } from "@/lib/review-queue";
 
 const TONE: Record<string, string> = { busy: "var(--accent)", ok: "var(--success)", warn: "var(--warning-text)", bad: "var(--danger)", muted: "var(--text-secondary)" };
+
+const LIST_SNAP = "batches-list";
+const DETAIL_SNAP = "batches-last-opened";
+interface ListSnap { batches: BatchProgress[]; sessions: SessionCard[] | null }
+interface DetailSnap { id: string; jobs: JobRow[]; batch: BatchProgress | null }
 
 function BatchesInner() {
   const params = useSearchParams();
@@ -38,25 +45,54 @@ function BatchesInner() {
   );
   // No ?batch = the list of every batch (Needs work / Completed).
   const selected = params.get("batch");
+  // ?session = a batch made on the photo screen, opened to its items (Dec 16).
+  const sessionView = selected ? null : params.get("session");
   const current = selected ? batches.find((b) => b.batchId === selected) ?? null : null;
   // In-app batches (made on the photo screen), saved on the server.
   const [sessions, setSessions] = useState<SessionCard[] | null>(null);
   const [showDone, setShowDone] = useState(false);
 
+  // Instant open (Sel, Dec 16: "visually as fast as possible"): the last list
+  // and the last opened batch saved on this device paint right away; the
+  // live load below then replaces them.
+  useLayoutEffect(() => {
+    const id = params.get("batch");
+    const list = loadSnapshot<ListSnap>(LIST_SNAP, 3 * 86_400_000);
+    const detail = id ? loadSnapshot<DetailSnap>(DETAIL_SNAP, 3 * 86_400_000) : null;
+    if (!list && !(detail && detail.value.id === id)) return;
+    /* eslint-disable react-hooks/set-state-in-effect -- restores the device's saved copy before first paint (localStorage can't be read during server rendering) */
+    if (list?.value && Array.isArray(list.value.batches)) {
+      setBatches(list.value.batches);
+      if (Array.isArray(list.value.sessions)) setSessions((prev) => prev ?? list.value.sessions);
+      setAvailable((prev) => prev ?? true);
+    }
+    if (detail && detail.value.id === id && Array.isArray(detail.value.jobs)) {
+      setJobs(detail.value.jobs);
+      if (detail.value.batch) setBatches((prev) => [...prev.filter((b) => b.batchId !== id), detail.value.batch!]);
+      setAvailable((prev) => prev ?? true);
+    }
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [params]);
+
   const load = useCallback(async () => {
     const id = params.get("batch");
-    const [list, cards] = await Promise.all([
-      fetchBatches(),
-      id ? Promise.resolve(null) : fetchSessionCards().catch(() => null),
-    ]);
+    if (id) {
+      // One batch open: read only that batch (the 7-day list isn't needed here).
+      const detail = await fetchBatches(id);
+      setAvailable(detail.available);
+      setMessage(detail.message ?? "");
+      const mine = (detail.batches ?? []).filter((b) => b.batchId === id);
+      setBatches((prev) => [...prev.filter((b) => b.batchId !== id), ...mine]);
+      setJobs(detail.jobs ?? []);
+      if (detail.available) saveSnapshot<DetailSnap>(DETAIL_SNAP, { id, jobs: detail.jobs ?? [], batch: mine[0] ?? null }, null);
+      return mine.some(isBatchActive);
+    }
+    const [list, cards] = await Promise.all([fetchBatches(), fetchSessionCards().catch(() => null)]);
     setAvailable(list.available);
     setMessage(list.message ?? "");
     setBatches(list.batches);
     if (cards) setSessions(cards);
-    if (id) {
-      const detail = await fetchBatches(id);
-      setJobs(detail.jobs ?? []);
-    }
+    if (list.available) saveSnapshot<ListSnap>(LIST_SNAP, { batches: list.batches, sessions: cards }, null);
     return list.batches.some(isBatchActive);
   }, [params]);
 
@@ -80,7 +116,10 @@ function BatchesInner() {
       }
       if (!stopped && active) timer = window.setTimeout(loop, failures ? 10_000 : 5000);
     };
-    void kickJobs().then(loop);
+    // The sweep runs alongside the first load, not before it (it used to hold
+    // the whole screen back by a round trip).
+    void loop();
+    void kickJobs();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
@@ -193,7 +232,7 @@ function BatchesInner() {
       <div className="flex items-center gap-2">
         <button type="button" onClick={() => goBack(router)} className="w-11 h-11 -ml-2 flex items-center justify-center" aria-label="Back"><ArrowLeft className="w-5 h-5" /></button>
         <h1 className="text-xl font-bold">Batches</h1>
-        {selected && (
+        {(selected || sessionView) && (
           <button type="button" className="btn text-xs ml-auto" onClick={() => router.replace("/batches")}>All batches</button>
         )}
       </div>
@@ -207,7 +246,17 @@ function BatchesInner() {
       {available === false && <div className="card p-4 text-sm">{message || "Background processing isn't switched on yet."}</div>}
       {available === null && !loadError && <Loader2 className="w-5 h-5 animate-spin" />}
 
-      {!selected && (
+      {sessionView && (
+        <div className="flex flex-col gap-3">
+          {(() => {
+            const s = sessions?.find((x) => x.id === sessionView);
+            return s ? <div className="card p-4 font-semibold flex items-center gap-2"><CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} />{when(s.createdAt)} · {s.line}</div> : null;
+          })()}
+          <BatchItemsList sessionId={sessionView} from={`/batches?session=${sessionView}`} />
+        </div>
+      )}
+
+      {!selected && !sessionView && (
         <BatchList
           batches={batches}
           sessions={sessions}
@@ -216,7 +265,7 @@ function BatchesInner() {
           onToggleDone={() => setShowDone((v) => !v)}
           onRemove={async (id) => {
             if (!(await confirmAction({ title: "Take this batch off the list?", message: "Drafts it already made stay in Drafts. Items not made into drafts yet won't be finished.", confirmLabel: "Take it off", destructive: true }))) return;
-            closeSession(id);
+            closeSession(id, { hide: true });
             setSessions((prev) => (prev ?? []).filter((x) => x.id !== id));
           }}
         />
@@ -323,6 +372,10 @@ function BatchesInner() {
         />
       )}
 
+      {/* A batch with no analysis on the server (a listing run, or one made on
+          the photo screen): its items straight from the drafts, in SKU order. */}
+      {selected && current && current.byKind.analyze.total === 0 && <BatchItemsList batchId={selected} from={`/batches?batch=${selected}`} />}
+
       {selected && <ul className="flex flex-col gap-2">
         {items.map((it) => {
           const s = statusOf(it);
@@ -395,7 +448,7 @@ function EntryRow({ e, onRemove }: { e: Entry; onRemove: (id: string) => void })
             {isBatchActive(b) ? <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--accent)" }} /> : <Layers className="w-5 h-5" style={{ color: "var(--accent)" }} />}
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold">{when(b.createdAt)} · {b.byKind.analyze.total || b.total} item{(b.byKind.analyze.total || b.total) === 1 ? "" : "s"}</p>
+            <p className="text-sm font-semibold">{when(b.createdAt)} · {b.byKind.analyze.total === 0 && b.byKind.publish.total > 0 ? "Listing run · " : ""}{b.byKind.analyze.total || b.total} item{(b.byKind.analyze.total || b.total) === 1 ? "" : "s"}</p>
             <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>{serverLine(b)}</p>
           </div>
           <ChevronRight className="w-4 h-4 shrink-0" />
@@ -404,7 +457,9 @@ function EntryRow({ e, onRemove }: { e: Entry; onRemove: (id: string) => void })
     );
   }
   const s = e.s;
-  const open = s.status === "needs";
+  // Still on the photo screen = continue there; closed or finished = its item list.
+  const open = s.status === "needs" && !s.closed;
+  const needs = s.status === "needs";
   const inner = (
     <>
       {s.cover && imgOk && open ? (
@@ -412,12 +467,12 @@ function EntryRow({ e, onRemove }: { e: Entry; onRemove: (id: string) => void })
         <img src={s.cover} alt="" loading="lazy" decoding="async" onError={() => setImgOk(false)} className="w-12 h-12 rounded-lg object-cover shrink-0" />
       ) : (
         <div className="w-12 h-12 rounded-lg shrink-0 flex items-center justify-center" style={{ background: "var(--glass)" }}>
-          {open ? <Layers className="w-5 h-5" style={{ color: "var(--accent)" }} /> : <CheckCircle2 className="w-5 h-5" style={{ color: "var(--success)" }} />}
+          {needs ? <Layers className="w-5 h-5" style={{ color: "var(--accent)" }} /> : <CheckCircle2 className="w-5 h-5" style={{ color: "var(--success)" }} />}
         </div>
       )}
       <div className="flex-1 min-w-0">
         <p className="text-sm font-semibold">{when(s.createdAt)} · {s.itemCount ? `${s.itemCount} item${s.itemCount === 1 ? "" : "s"}` : `${s.photoCount} photo${s.photoCount === 1 ? "" : "s"}`}</p>
-        <p className="text-xs truncate" style={{ color: open ? "var(--warning-text)" : "var(--text-secondary)" }}>{s.line}</p>
+        <p className="text-xs truncate" style={{ color: needs ? "var(--warning-text)" : "var(--text-secondary)" }}>{s.line}</p>
       </div>
     </>
   );
@@ -429,7 +484,7 @@ function EntryRow({ e, onRemove }: { e: Entry; onRemove: (id: string) => void })
           <ChevronRight className="w-4 h-4 shrink-0" />
         </Link>
       ) : (
-        <Link href="/inventory?status=live" className="card p-3 flex gap-3 items-center flex-1 min-w-0" data-testid="session-row">
+        <Link href={`/batches?session=${s.id}`} className="card p-3 flex gap-3 items-center flex-1 min-w-0" data-testid="session-row">
           {inner}
           <ChevronRight className="w-4 h-4 shrink-0" />
         </Link>
@@ -448,8 +503,9 @@ function BatchList({ batches, sessions, loading, showDone, onToggleDone, onRemov
   onRemove: (id: string) => void;
 }) {
   const all: Entry[] = [
-    ...(sessions ?? []).filter((s) => s.status !== "server").map((s): Entry => ({ kind: "session", at: s.createdAt, s })),
-    ...batches.map((b): Entry => ({ kind: "server", at: b.createdAt, b })),
+    // Last worked on first (Sel, Dec 16).
+    ...(sessions ?? []).filter((s) => s.status !== "server").map((s): Entry => ({ kind: "session", at: s.updatedAt || s.createdAt, s })),
+    ...batches.map((b): Entry => ({ kind: "server", at: b.lastAt ?? b.createdAt, b })),
   ].sort((a, b) => b.at.localeCompare(a.at));
   const needs = all.filter((e) => (e.kind === "session" ? e.s.status === "needs" : e.b.needsWork !== false));
   const done = all.filter((e) => !needs.includes(e));

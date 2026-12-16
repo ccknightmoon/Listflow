@@ -6,6 +6,7 @@ export interface JobRowLite {
   kind: JobKind;
   status: JobStatus;
   created_at: string;
+  updated_at?: string;
   draft_id?: string | null;
 }
 
@@ -20,6 +21,8 @@ export function summarizeBatches(rows: JobRowLite[]): BatchProgress[] {
       map.set(r.batch_id, b);
     }
     if (r.created_at < b.createdAt) b.createdAt = r.created_at;
+    const touched = r.updated_at ?? r.created_at;
+    if (!b.lastAt || touched > b.lastAt) b.lastAt = touched;
     b.total++;
     const k = b.byKind[r.kind];
     k.total++;

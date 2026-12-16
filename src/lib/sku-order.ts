@@ -55,3 +55,11 @@ export function aheadInLine(selfSku: string | null | undefined, others: LineEntr
   const waitMs = Math.min(60_000, Math.max(3_000, soonest - now + 2_000));
   return { ahead: before.length, first: sorted[0].sku!.trim(), waitMs };
 }
+
+// One List tap in the batch screen waits its turn (Sel, Dec 16): the lowest
+// SKU still open below this one, or null = list now. An item without a SKU
+// never waits (it goes last only in "List all").
+export function waitingFor(selfSku: string | null | undefined, openSkus: Array<string | null | undefined>): string | null {
+  if (!(selfSku ?? "").trim()) return null;
+  return aheadInLine(selfSku, openSkus.map((sku) => ({ sku: sku ?? null, dueAt: 0 })), 0).first;
+}
