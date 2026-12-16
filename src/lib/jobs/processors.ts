@@ -50,6 +50,7 @@ import { createPriceBatcher, keepAutoAcceptShare, reviseListingFloor } from "@/l
 import { invalidateListings } from "@/lib/ebay-listings";
 import { loadSellingWordsPrompt } from "@/lib/selling-words-server";
 import { backstopDecision, BACKSTOP_RECHECK_MS, type SessionStatus } from "@/lib/batch-session";
+import { aheadInLine, MAX_TURN_WAIT_MS, type LineEntry } from "@/lib/sku-order";
 
 export interface DraftWriter {
   /** Draft already made by this job (idempotency), or null. */
@@ -108,6 +109,12 @@ export interface ProcessorDeps {
   houseSummary?(userId: string, q: { title: string; brand: string; itemType: string; size: string; condition?: string }): Promise<HouseInput | null>;
   /** Speed plan: anything in Listflow that looks like this item (duplicate catcher). Optional = none. */
   duplicates?(userId: string, q: { title: string | null; brand: string | null; size: string | null }, excludeId: string): Promise<number>;
+  /**
+   * Wait your turn (Dec 15): this publish's SKU and the batch's other items
+   * still on their way (publish jobs; for auto-list also items still being
+   * read). Optional = no waiting.
+   */
+  publishLine?(job: Job, draftId: string): Promise<{ selfSku: string | null; others: LineEntry[] }>;
   /** Speed plan: the draft as it is now (auto-list re-checks before publishing). Optional. */
   draftState?(userId: string, draftId: string): Promise<{ updatedAt: string | null; listed: boolean } | null>;
   /** Bulk price changes (Dec 2026). Optional = price jobs go to "needs a look". */
@@ -343,6 +350,14 @@ export async function processPublish(job: Job, _ctx: ProcessorContext, deps: Pro
     if (why) return { type: "done", draftId, result: { skipped: why } };
     // No separate eBay check first: publishing runs eBay's own check before
     // it lists anything, so a failed check still stops it (one call saved).
+  }
+  // A batch goes on eBay lowest SKU first (Sel, Dec 15): wait while a lower
+  // SKU of the same batch is still on its way. Never longer than
+  // MAX_TURN_WAIT_MS after this was queued; a check that fails doesn't hold it up.
+  if (deps.publishLine && Date.now() - Date.parse(job.created_at) < MAX_TURN_WAIT_MS) {
+    const line = await deps.publishLine(job, draftId).catch(() => null);
+    const turn = line ? aheadInLine(line.selfSku, line.others, Date.now()) : null;
+    if (turn && turn.ahead > 0) return { type: "later", ms: turn.waitMs, error: `Waiting for SKU ${turn.first} to list first (lists in SKU order)` };
   }
   let res: { status: number; json: Record<string, unknown> };
   try {
@@ -675,6 +690,24 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     async publish(ctx, draftId, opts) {
       const res = await publishDraft({ ...ctx, supabase: db }, { draftId, ...(opts?.verifyOnly ? { verifyOnly: true } : {}), ...(opts?.scheduleAt ? { scheduleAt: opts.scheduleAt } : {}) });
       return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+    },
+    async publishLine(job, draftId) {
+      const kinds = job.input.auto === true ? ["publish", "analyze"] : ["publish"];
+      const { data, error } = await db.from("listing_jobs").select("id, kind, status, input, run_after")
+        .eq("user_id", job.user_id).eq("batch_id", job.batch_id).in("kind", kinds).in("status", ["queued", "running"]).neq("id", job.id).limit(500);
+      if (error) throw new Error(error.message);
+      const rows = (data ?? []) as Array<{ kind: string; status: string; input: Record<string, unknown> | null; run_after: string }>;
+      const draftOf = (r: { input: Record<string, unknown> | null }) => (typeof r.input?.draftId === "string" ? r.input.draftId : null);
+      const ids = [...new Set([draftId, ...rows.filter((r) => r.kind === "publish").map(draftOf).filter((x): x is string => !!x)])];
+      const { data: ds, error: dErr } = await db.from("drafts").select("id, custom_sku").eq("user_id", job.user_id).in("id", ids);
+      if (dErr) throw new Error(dErr.message);
+      const skuOf = new Map(((ds ?? []) as Array<{ id: string; custom_sku: string | null }>).map((d) => [d.id, d.custom_sku ?? null]));
+      const now = Date.now();
+      const others: LineEntry[] = rows.map((r) => ({
+        sku: r.kind === "publish" ? skuOf.get(draftOf(r) ?? "") ?? null : typeof r.input?.sku === "string" ? r.input.sku : null,
+        dueAt: r.status === "running" ? now : Date.parse(r.run_after) || now,
+      }));
+      return { selfSku: skuOf.get(draftId) ?? null, others };
     },
     groupChunk: groupPhotosCore,
     lookChunk: lookSplitCore,

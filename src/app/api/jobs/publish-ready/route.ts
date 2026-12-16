@@ -5,6 +5,7 @@ import { jobStore, kickWorkerAfterResponse, queueAvailable, QUEUE_UNAVAILABLE, U
 import { AUTO_LIST_DELAY_MS, parseSpeedSettings } from "@/lib/speed-settings";
 import { autoListLive } from "@/lib/jobs/processors";
 import { scheduleAtForPublish } from "@/lib/schedule-time";
+import { inSkuOrder, stampInOrder, staggeredTimes } from "@/lib/sku-order";
 
 export const runtime = "nodejs";
 
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest) {
   // Only this seller's drafts that aren't on eBay yet.
   const { data: drafts, error: dErr } = await auth.supabase
     .from("drafts")
-    .select("id, title")
+    .select("id, title, custom_sku")
     .in("id", draftIds)
     .eq("user_id", userId)
     .is("ebay_listing_id", null)
@@ -72,14 +73,20 @@ export async function POST(req: NextRequest) {
   const { data: stamps } = auto ? await auth.supabase.from("drafts").select("id, updated_at").in("id", (drafts ?? []).map((d) => d.id as string)).eq("user_id", userId) : { data: [] as Array<{ id: string; updated_at: string }> };
   const stampOf = new Map((stamps ?? []).map((r) => [r.id as string, r.updated_at as string]));
   const runAfter = new Date(Date.now() + AUTO_LIST_DELAY_MS).toISOString();
-  const jobs: NewJob[] = (drafts ?? []).map((d) => ({
+  // Lowest SKU first (no SKU last): the queue takes them in this order, and
+  // a scheduled batch starts one minute apart in this order, so the eBay
+  // store reads in shelf order (Sel, Dec 15).
+  const list = drafts ?? [];
+  const ordered = inSkuOrder(list.map((_, i) => i), (i) => list[i].custom_sku as string | null).map((i) => list[i]);
+  const times = scheduleAt ? staggeredTimes(scheduleAt, ordered.length) : [];
+  const jobs: NewJob[] = stampInOrder(ordered.map((d, k) => ({
     user_id: userId,
     batch_id: batchId,
     item_key: auto ? `auto-${d.id as string}` : (d.id as string),
     kind: "publish",
-    input: auto ? { draftId: d.id, title: d.title ?? "", auto: true, draftUpdatedAt: stampOf.get(d.id as string) ?? null } : { draftId: d.id, title: d.title ?? "", ...(scheduleAt ? { scheduleAt } : {}) },
+    input: auto ? { draftId: d.id, title: d.title ?? "", auto: true, draftUpdatedAt: stampOf.get(d.id as string) ?? null } : { draftId: d.id, title: d.title ?? "", ...(scheduleAt ? { scheduleAt: times[k] } : {}) },
     ...(auto ? { run_after: runAfter } : {}),
-  }));
+  })));
   try {
     const { inserted } = await jobStore().enqueue(jobs);
     kickWorkerAfterResponse(req.nextUrl.origin);

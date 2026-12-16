@@ -246,3 +246,39 @@ describe("publish: eBay's call limit waits instead of failing (Dec 8 review)", (
   });
 });
 
+
+describe("a batch goes on eBay in SKU order (Dec 15)", () => {
+  it("handed over out of order, even with an earlier one on a retry wait: lists 20, 21, 22, 23, then no SKU", async () => {
+    let clock = Date.parse("2026-12-15T20:00:00Z");
+    const store = new MemoryJobStore(() => clock);
+    const sku: Record<string, string | null> = { d20: "20", d21: "21", d22: "22", d23: "23", dx: null };
+    const order = ["d22", "dx", "d20", "d23", "d21"];
+    await store.enqueue(order.map((id) => ({ user_id: USER, batch_id: "b1", item_key: id, kind: "publish" as const, input: { draftId: id } })));
+    const jobs = (store as unknown as { jobs: Job[] }).jobs;
+    // 20 is still waiting out a retry when the run starts.
+    jobs.find((j) => j.item_key === "d20")!.run_after = new Date(clock + 15_000).toISOString();
+    const listed: string[] = [];
+    let failedOnce = false;
+    const d = deps(store, {
+      publish: vi.fn(async (_c, draftId: string) => {
+        if (draftId === "d21" && !failedOnce) { failedOnce = true; throw new Error("Network blip"); }
+        listed.push(draftId);
+        return { status: 200, json: { success: true, listingId: draftId } };
+      }),
+      publishLine: async (job, draftId) => ({
+        selfSku: sku[draftId],
+        others: jobs.filter((j) => j.id !== job.id && j.batch_id === job.batch_id && (j.status === "queued" || j.status === "running"))
+          .map((j) => ({ sku: sku[j.input.draftId as string], dueAt: j.status === "running" ? clock : Date.parse(j.run_after) })),
+      }),
+    });
+    const realNow = Date.now;
+    Date.now = () => clock;
+    try {
+      for (let round = 0; round < 40 && listed.length < 5; round++) {
+        await runWorker({ store, processors: { publish: (j: Job, c: never) => processPublish(j, c, d) } as never, now: () => clock, sleep: async (ms) => { clock += ms; }, budgetMs: 45_000, minRoundMs: 1 });
+        clock += 5_000;
+      }
+    } finally { Date.now = realNow; }
+    expect(listed).toEqual(["d20", "d21", "d22", "d23", "dx"]);
+  });
+});

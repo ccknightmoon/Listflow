@@ -101,7 +101,7 @@ import { type Fingerprint } from "@/lib/photo-fingerprint";
 import { suspectText, type Suspect } from "@/lib/split-check";
 import { missingCode, NO_MARKERS_MESSAGE, openTail, splitAtFoundMarker, strictSuspects } from "@/lib/strict-marker-grouping";
 import { solveSkuRun, shiftFrom } from "@/lib/sku-run";
-import { inSkuOrder, staggeredTimes } from "@/lib/sku-order";
+import { inSkuOrder, staggeredTimes, waitingFor } from "@/lib/sku-order";
 import { applyTemplateSpecifics, defaultCostFor, floorPercentFor, parseSpeedSettings, SPEED_DEFAULTS, templateFor, type SpeedSettings } from "@/lib/speed-settings";
 import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
 import { attentionFields, autoListGate, countdown } from "@/lib/auto-list";
@@ -465,6 +465,10 @@ export default function BatchUploadPage() {
   const [draftIds, setDraftIds] = useState<Record<number, string>>({});
   const [listStatus, setListStatus] = useState<Record<number, "idle" | "saving" | "listing" | "listed" | "error">>({});
   const [listErrors, setListErrors] = useState<Record<number, string>>({});
+  // One List tap waits for the lower SKUs still open in this batch (Sel, Dec 16):
+  // index -> the SKU it waits for. "List now anyway" skips the wait.
+  const [heldInOrder, setHeldInOrder] = useState<Record<number, string>>({});
+  const releasingInOrder = useRef(new Set<number>());
   // Duplicate catcher (release/v3): possible matches already in Listflow, per card; "List anyway" dismisses.
   const [dupMatches, setDupMatches] = useState<Record<number, DupMatch[]>>({});
   const [dupDismissed, setDupDismissed] = useState<Record<number, boolean>>({});
@@ -4296,10 +4300,49 @@ export default function BatchUploadPage() {
       queueMicrotask(() => setAutoListAt((prev) => { const n = { ...prev }; delete n[i]; return n; }));
       if (!autoListOn || autoUndone.current.has(i)) continue;
       if (autoListServer.current[i]) { setListStatus((prev) => ({ ...prev, [i]: "listing" })); continue; } // the server lists it
-      if (gateFor(i)?.gate.ok) void handleListOnEbay(i);
+      if (gateFor(i)?.gate.ok) listInTurn(i);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on each tick
   }, [nowTick]);
+
+  // ---- SKU order for single taps (Sel, Dec 16) ----
+  // Done with, for the order: listed, scheduled, failed, gone or in a lot.
+  function settledForOrder(j: number): boolean {
+    const r = results[j];
+    return !r || !!r.error || listStatus[j] === "listed" || listStatus[j] === "error" || !!scheduledFor[j] || !!removedRef.current[j] || !!lotOf[j];
+  }
+  function lowerOpenSku(i: number): string | null {
+    const open = results.map((_, j) => j).filter((j) => j !== i && !settledForOrder(j)).map((j) => skuForItem(j) ?? null);
+    return waitingFor(skuForItem(i), open);
+  }
+  function listInTurn(i: number) {
+    const first = lowerOpenSku(i);
+    if (!first) { void handleListOnEbay(i); return; }
+    setHeldInOrder((prev) => ({ ...prev, [i]: first }));
+  }
+  function listNowAnyway(i: number) {
+    setHeldInOrder((prev) => { const n = { ...prev }; delete n[i]; return n; });
+    void handleListOnEbay(i);
+  }
+  // Release held items lowest SKU first, once nothing lower is still open.
+  useEffect(() => {
+    const keys = Object.keys(heldInOrder).map(Number);
+    if (!keys.length) return;
+    for (const i of inSkuOrder(keys, (k) => skuForItem(k))) {
+      if (releasingInOrder.current.has(i)) continue;
+      const busyOrGone = settledForOrder(i) || listStatus[i] === "saving" || listStatus[i] === "listing";
+      const first = busyOrGone ? null : lowerOpenSku(i);
+      if (first) {
+        if (first !== heldInOrder[i]) queueMicrotask(() => setHeldInOrder((p) => (i in p ? { ...p, [i]: first } : p)));
+        continue;
+      }
+      queueMicrotask(() => setHeldInOrder((p) => { const n = { ...p }; delete n[i]; return n; }));
+      if (busyOrGone) continue;
+      releasingInOrder.current.add(i);
+      queueMicrotask(() => { void handleListOnEbay(i).finally(() => releasingInOrder.current.delete(i)); });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads this render's state
+  }, [heldInOrder, listStatus, scheduledFor, results, lotOf, customSkus]);
 
   // Haul cost in one tap: spread over every item not yet listed, by price
   // (a $40 jacket carries more of the bag than a $12 tee), to the cent.
@@ -4333,6 +4376,7 @@ export default function BatchUploadPage() {
     const startAt = scheduleAt ? staggeredTimes(scheduleAt, indices.length) : [];
 
     if (indices.length === 0) return;
+    setHeldInOrder((prev) => { const n = { ...prev }; for (const i of indices) delete n[i]; return n; });
     if (!only && !(await confirmAction({
       title: `List ${indices.length}${onlyReady ? " ready" : ""} item${indices.length === 1 ? "" : "s"} on eBay?`,
       message: "They publish in the background — keep working or leave this page; progress shows in the tray.",
@@ -5927,6 +5971,9 @@ export default function BatchUploadPage() {
                   {skuNotes[i] && !customSkus[i] && (
                     <p className="text-xs mt-1" style={{ color: "var(--warning-text, var(--danger))" }} data-testid="sku-note">SKU {skuNotes[i].match(/SKU (\S+)/)?.[1]} was already used, so this was saved without one. Tap Open to type it.</p>
                   )}
+                  {heldInOrder[i] && (
+                    <p className="text-xs font-medium mt-1" data-testid="held-in-order">Approved · lists after SKU {heldInOrder[i]} (keeps your store in SKU order)</p>
+                  )}
                   {waitMs !== null && (
                     <p className="text-xs font-medium mt-1" data-testid="auto-list-wait">Listing by itself in <AutoListCountdown at={waitMs} /></p>
                   )}
@@ -5937,8 +5984,10 @@ export default function BatchUploadPage() {
                     <button type="button" className="text-xs underline" onClick={() => openCard(i)}>Open</button>
                     {waitMs !== null ? (
                       <button type="button" className="btn min-h-[44px] w-24 text-sm" onClick={() => undoAutoList(i)}>Undo</button>
+                    ) : heldInOrder[i] ? (
+                      <button type="button" className="btn min-h-[44px] w-24 text-xs" onClick={() => listNowAnyway(i)} data-testid="list-now-anyway">List now anyway</button>
                     ) : (
-                      <button type="button" className="btn btn-primary min-h-[44px] w-24 text-sm" disabled={busy || editing || !itemReady} onClick={() => void handleListOnEbay(i)}>
+                      <button type="button" className="btn btn-primary min-h-[44px] w-24 text-sm" disabled={busy || editing || !itemReady} onClick={() => listInTurn(i)}>
                         {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : "List"}
                       </button>
                     )}
@@ -6507,9 +6556,15 @@ export default function BatchUploadPage() {
                       {checkStatus[i].state === "checking" ? "Checking with eBay (nothing is listed)…" : checkStatus[i].message}
                     </p>
                   )}
+                  {heldInOrder[i] && (
+                    <p className="text-xs mb-2 font-medium" role="status">
+                      Approved · lists after SKU {heldInOrder[i]} (keeps your store in SKU order).{" "}
+                      <button type="button" className="underline" onClick={() => listNowAnyway(i)}>List now anyway</button>
+                    </p>
+                  )}
                   <div className="flex gap-2">
                     <button
-                      onClick={() => handleListOnEbay(i)}
+                      onClick={() => listInTurn(i)}
                       disabled={listStatus[i] === "saving" || listStatus[i] === "listing" || listingAll}
                       className="btn btn-primary flex-1 min-h-[48px]"
                     >

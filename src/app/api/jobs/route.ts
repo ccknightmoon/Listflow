@@ -73,7 +73,7 @@ export async function GET(req: NextRequest) {
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
   const { data, error } = await auth.supabase
     .from("listing_jobs")
-    .select("batch_id, kind, status, created_at, draft_id")
+    .select("batch_id, kind, status, created_at, updated_at, draft_id")
     .gte("created_at", since)
     .is("input->backstop", null)
       // Items joined into another on Check photos (their draft is in the bin).
