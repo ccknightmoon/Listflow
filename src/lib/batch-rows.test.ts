@@ -73,6 +73,16 @@ describe("buildBatchRows on Sel's real batches", () => {
     expect(byKey("s:S14b").section).toBe("notStarted");
   });
 
+  it("a row's picture is its lowest SKU's draft picture, not the phone batch's old cover", () => {
+    const { jobs, drafts, sessions } = realData();
+    drafts.set("w0", { ...drafts.get("w0")!, thumbnail: "https://i.ebayimg.com/1762.jpg" });
+    drafts.set("w3", { ...drafts.get("w3")!, thumbnail: "https://i.ebayimg.com/1765.jpg" });
+    const s13 = sessions.find((s) => s.id === "S13")!;
+    s13.cover = "/api/photos/cleaned-up.jpg";
+    const r = buildBatchRows(jobs, drafts, sessions).find((x) => x.key === "b:B13")!;
+    expect(r.cover).toBe("https://i.ebayimg.com/1762.jpg");
+  });
+
   it("every row's parts add up to its item count", () => {
     for (const r of rows) expect(r.listed + r.scheduled + r.listing + r.toList + r.held + r.stopped + r.unmade).toBe(r.items);
   });
