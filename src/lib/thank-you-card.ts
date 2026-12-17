@@ -27,7 +27,10 @@ export interface LogoSettings {
   darkness: number;
   removeBg: boolean;
   invert: boolean;
+  /** Nearest preset to `height` (kept for older saves). */
   size: LogoSize;
+  /** Logo height in printer dots on the 812x1218 card (LOGO_MIN..LOGO_MAX). */
+  height: number;
 }
 
 export interface ThankYouCardSettings {
@@ -46,6 +49,20 @@ export interface ThankYouCardSettings {
   careMode: CareMode;
   /** The picked tip when careMode is "pick". */
   careTip: string;
+  /** Letter size for the note and small lines (1 = normal, TEXT_SCALE_MIN..MAX). */
+  textScale: number;
+  /** Headline size (1 = normal). */
+  headlineScale: number;
+  /** Bolder letters (thin strokes can break up on thermal paper). */
+  boldText: boolean;
+  /** Own headline; blank = "Thank you, {name}!" / "Thank you!". */
+  headline: string;
+  /** Line above everything else (e.g. a tagline). */
+  topLine: string;
+  /** Line under the note (e.g. "xo, Sel"). */
+  signOff: string;
+  /** Pattern repeated as a line between the note and the coupon ("" = none). */
+  divider: string;
 }
 
 export const NOTE_MAX = 160;
@@ -53,6 +70,18 @@ export const SHOP_MAX = 40;
 export const LOGO_MAX_SIDE = 700;
 /** Data URL size cap (characters) for the stored logo. */
 export const LOGO_MAX_CHARS = 700_000;
+export const HEADLINE_MAX = 32;
+export const LINE_MAX = 40;
+export const DIVIDER_MAX = 8;
+export const TEXT_SCALE_MIN = 0.8;
+export const TEXT_SCALE_MAX = 1.8;
+export const LOGO_MIN = 80;
+export const LOGO_MAX = 520;
+/** Logo size presets (printer dots tall). */
+export const LOGO_PRESETS: Record<LogoSize, number> = { s: 150, m: 230, l: 320 };
+/** Symbols offered on the card screen: all print in one colour (none has an emoji form). */
+export const CARD_SYMBOLS = ["★", "☆", "✦", "✧", "✿", "❀", "♡", "♢", "♪", "♫", "☾", "✶", "❦", "⚘", "✓", "→", "•", "·", "—", "~", "°", "※", "✕", "♤"] as const;
+export const DIVIDER_PRESETS = ["✦ ✦ ✦", "~ ~ ~", "❀ · ❀", "★ ☆ ★", "— ✿ —"] as const;
 export const HELP_LINE = "Something not right? Message us on eBay first. We'll make it right.";
 
 // ---------------------------------------------------------------- suggestions
@@ -142,7 +171,39 @@ export const DEFAULT_CARD: ThankYouCardSettings = {
   showHelp: true,
   careMode: "match",
   careTip: CARE_TIPS[0],
+  textScale: 1,
+  headlineScale: 1,
+  boldText: false,
+  headline: "",
+  topLine: "",
+  signOff: "",
+  divider: "",
 };
+
+/** Nearest preset name for a logo height. */
+export function logoSizeFor(height: number): LogoSize {
+  return height < (LOGO_PRESETS.s + LOGO_PRESETS.m) / 2 ? "s" : height < (LOGO_PRESETS.m + LOGO_PRESETS.l) / 2 ? "m" : "l";
+}
+
+export function clampScale(v: unknown): number {
+  const n = typeof v === "number" && Number.isFinite(v) ? v : 1;
+  return Math.round(Math.max(TEXT_SCALE_MIN, Math.min(TEXT_SCALE_MAX, n)) * 100) / 100;
+}
+
+export function clampLogoHeight(v: unknown, fallback: number): number {
+  const n = typeof v === "number" && Number.isFinite(v) ? v : fallback;
+  return Math.round(Math.max(LOGO_MIN, Math.min(LOGO_MAX, n)));
+}
+
+/** Characters that print as black blobs (colour emoji) or empty boxes. */
+const NO_PRINT = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}\u{1F1E6}-\u{1F1FF}\u{E000}-\u{F8FF}\u{1D400}-\u{1D7FF}\p{Cc}]/u;
+
+/** "Emoji ... print as black blobs" when the text has a character that won't print well. */
+export function printProblem(text: string): string | null {
+  const t = text.replace(/\n/g, " ");
+  const m = t.match(NO_PRINT);
+  return m ? `\u201c${m[0]}\u201d won't print well (emoji print as black blobs). Use the symbols below instead.` : null;
+}
 
 // ---------------------------------------------------------------- eBay-safe check
 
@@ -160,8 +221,12 @@ const BLOCKS: Array<[RegExp, string]> = [
 
 /** Words in a card text that eBay doesn't allow on package inserts.
  *  Returns plain-English reasons with the words that matched; [] = OK. */
-export function blockedReasons(text: string): Array<{ reason: string; words: string }> {
+export function blockedReasons(raw: string): Array<{ reason: string; words: string }> {
   const out: Array<{ reason: string; words: string }> = [];
+  // Look-alike letters ("＠shop", "site．com", fancy-text alphabets) read as plain ones.
+  const text = raw.normalize("NFKC");
+  const stars = text.match(/([★☆✦✧✶*]\s*){4,}/);
+  if (stars) out.push({ reason: "rows of stars (they read as asking for a rating)", words: stars[0].trim() });
   for (const [re, reason] of BLOCKS) {
     const m = text.match(re);
     if (m) out.push({ reason, words: m[0].trim() });
@@ -213,7 +278,9 @@ function parseLogo(v: unknown): LogoSettings | null {
   const o = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
   if (!o || typeof o.src !== "string" || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(o.src) || o.src.length > LOGO_MAX_CHARS) return null;
   const d = typeof o.darkness === "number" && Number.isFinite(o.darkness) ? Math.max(-50, Math.min(50, Math.round(o.darkness))) : 0;
-  return { src: o.src, style: pick(o.style, ["solid", "dots"], "solid"), darkness: d, removeBg: bool(o.removeBg, true), invert: bool(o.invert, false), size: pick(o.size, SIZES, "m") };
+  const size = pick(o.size, SIZES, "m");
+  const height = clampLogoHeight(o.height, LOGO_PRESETS[size]);
+  return { src: o.src, style: pick(o.style, ["solid", "dots"], "solid"), darkness: d, removeBg: bool(o.removeBg, true), invert: bool(o.invert, false), size: logoSizeFor(height), height };
 }
 
 /** Stored value -> settings, filling anything missing with the defaults. */
@@ -231,7 +298,23 @@ export function cardFromRow(v: unknown): ThankYouCardSettings {
     showHelp: bool(o.showHelp, DEFAULT_CARD.showHelp),
     careMode: pick(o.careMode, CARE, DEFAULT_CARD.careMode),
     careTip: typeof o.careTip === "string" && o.careTip.trim() ? o.careTip.slice(0, 60) : DEFAULT_CARD.careTip,
+    textScale: clampScale(o.textScale),
+    headlineScale: clampScale(o.headlineScale),
+    boldText: bool(o.boldText, DEFAULT_CARD.boldText),
+    headline: str(o.headline, HEADLINE_MAX),
+    topLine: str(o.topLine, LINE_MAX),
+    signOff: str(o.signOff, LINE_MAX),
+    divider: str(o.divider, DIVIDER_MAX),
   };
+}
+
+function str(v: unknown, max: number): string {
+  return typeof v === "string" ? [...v.replace(/[\r\n]+/g, " ")].slice(0, max).join("") : "";
+}
+
+/** The card's own words, by label, for the eBay and print checks. */
+export function cardTexts(s: ThankYouCardSettings): Array<[string, string]> {
+  return [["note", s.note], ["shop name", s.shopName], ["headline", s.headline], ["top line", s.topLine], ["sign-off", s.signOff], ["divider", s.divider], ["care tip", s.careMode === "pick" ? s.careTip : ""]];
 }
 
 /** Validates a save. Returns the cleaned settings or a plain error. */
@@ -240,11 +323,16 @@ export function parseCardBody(v: unknown): { value: ThankYouCardSettings } | { e
   if (!o) return { error: "Nothing to save." };
   if (typeof o.note === "string" && o.note.length > NOTE_MAX) return { error: `Keep the note to ${NOTE_MAX} characters.` };
   if (typeof o.shopName === "string" && o.shopName.length > SHOP_MAX) return { error: `Keep the shop name to ${SHOP_MAX} characters.` };
+  for (const [k, max, label] of [["headline", HEADLINE_MAX, "headline"], ["topLine", LINE_MAX, "top line"], ["signOff", LINE_MAX, "sign-off"], ["divider", DIVIDER_MAX, "divider"]] as const) {
+    if (typeof o[k] === "string" && [...(o[k] as string)].length > max) return { error: `Keep the ${label} to ${max} characters.` };
+  }
   if (o.logo != null && !parseLogo(o.logo)) return { error: "That logo couldn't be saved. Try a smaller PNG or JPG." };
   const value = cardFromRow(o);
-  for (const [label, text] of [["note", value.note], ["shop name", value.shopName], ["care tip", value.careMode === "pick" ? value.careTip : ""]] as const) {
+  for (const [label, text] of cardTexts(value)) {
     const bad = blockedReasons(text);
     if (bad.length) return { error: `eBay doesn't allow ${bad.map((b) => b.reason).join(", ")} on package inserts. Take out \u201c${bad[0].words}\u201d from the ${label}.` };
+    const np = printProblem(text);
+    if (np) return { error: `In the ${label}: ${np}` };
   }
   return { value };
 }
@@ -263,6 +351,11 @@ export interface CardOrder {
 
 export interface CardContent {
   headline: string;
+  /** true when the headline is the built-in one (layouts may restyle it). */
+  defaultHeadline?: boolean;
+  topLine?: string | null;
+  signOff?: string | null;
+  divider?: string | null;
   note: string;
   coupon: CardCoupon | null;
   help: string | null;
@@ -272,8 +365,13 @@ export interface CardContent {
 export function cardContent(s: ThankYouCardSettings, order: CardOrder, coupon: CardCoupon | null): CardContent {
   const name = s.showName ? firstName(order.buyerName) : "";
   const care = s.careMode === "off" ? null : s.careMode === "pick" ? s.careTip : careTipFor(order.kind ?? null, order.titles?.[0]);
+  const own = (s.headline ?? "").trim();
   return {
-    headline: name ? `Thank you, ${name}!` : "Thank you!",
+    headline: own ? fillNote(own, name, s.shopName) : name ? `Thank you, ${name}!` : "Thank you!",
+    defaultHeadline: !own,
+    topLine: s.topLine?.trim() ? fillNote(s.topLine, name, s.shopName) : null,
+    signOff: s.signOff?.trim() ? fillNote(s.signOff, name, s.shopName) : null,
+    divider: s.divider?.trim() || null,
     note: fillNote(s.note, name, s.shopName),
     coupon: s.showCoupon ? coupon : null,
     help: s.showHelp ? HELP_LINE : null,
