@@ -6,9 +6,11 @@ import type { RepeatCoupon } from "@/lib/repeat-coupon";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { goBack } from "@/lib/back-nav";
-import { AlertTriangle, ArrowLeft, ExternalLink, FileText, ListChecks, Loader2, Package, Printer, RefreshCw, Shirt, Truck, Upload } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ExternalLink, FileText, Heart, ListChecks, Loader2, Package, Printer, RefreshCw, Shirt, Truck, Upload } from "lucide-react";
 import { TrackingForm } from "@/components/ship/TrackingForm";
 import { PackingSlips } from "@/components/ship/PackingSlips";
+import ThankYouPrintSheet from "@/components/ship/ThankYouPrintSheet";
+import { cardOrders, type CardOrder } from "@/lib/thank-you-card";
 import { shipByStatus, sortForShipping } from "@/lib/ship-by";
 import { parseTrackingCsv } from "@/lib/ship-tracking";
 import { confirmAction } from "@/lib/confirm";
@@ -99,6 +101,8 @@ export default function ShipPage() {
   const [slipsMode, setSlipsMode] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  // Thank-you cards to print (null = sheet closed).
+  const [cardsFor, setCardsFor] = useState<CardOrder[] | null>(null);
   // Cancellation requests never go on the pick list or slips (plan item 19).
   const toShip = items.filter((i) => !i.cancelRequested);
   const cancelRequests = items.filter((i) => i.cancelRequested);
@@ -254,6 +258,12 @@ export default function ShipPage() {
             {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />} Tracking file
             <input type="file" accept=".csv,text/csv" className="hidden" disabled={importing} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importTrackingFile(f); }} />
           </label>
+          {toShip.length > 0 && (
+            <button type="button" onClick={() => setCardsFor(cardOrders(toShip, rowKey))} className="btn text-xs py-1.5 px-2.5 min-h-[36px]" data-testid="ty-cards-all"
+              title="4x6 thank-you cards for every order, in this order">
+              <Heart className="w-3.5 h-3.5" /> Thank-you cards
+            </button>
+          )}
           {(pickMode || slipsMode) && (
             <button type="button" onClick={() => window.print()} className="btn text-xs py-1.5 px-2.5 min-h-[36px]">
               <Printer className="w-3.5 h-3.5" /> Print
@@ -434,6 +444,18 @@ export default function ShipPage() {
                   {item.cancelRequested ? "Answer on eBay" : "Print label"}
                   <ExternalLink className="w-3 h-3" />
                 </a>}
+                {!item.cancelRequested && (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setCardsFor(cardOrders(toShip.filter((r) => (item.orderId ? r.orderId === item.orderId : rowKey(r) === key)), rowKey)); }}
+                    className="flex items-center gap-1 min-h-[44px] px-3 text-xs font-semibold rounded-lg flex-shrink-0 print:hidden"
+                    style={{ background: "var(--glass)", border: "1px solid var(--glass-line)", color: "var(--text-secondary)" }}
+                    aria-label={`Print a thank-you card for ${item.title || "this order"}`}
+                    title="4x6 thank-you card: print it right after the label"
+                  >
+                    <Heart className="w-3.5 h-3.5" /> Card
+                  </button>
+                )}
                 {!item.cancelRequested && item.orderId && (
                   trackingFor === key ? (
                     <div className="basis-full">
@@ -456,6 +478,7 @@ export default function ShipPage() {
           })}
         </div>
       )}
+      <ThankYouPrintSheet orders={cardsFor} onClose={() => setCardsFor(null)} />
     </main>
   );
 }

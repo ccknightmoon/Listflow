@@ -32,6 +32,7 @@ import {
   Activity,
   ChevronRight,
   AlertTriangle,
+  Heart,
 } from "lucide-react";
 import AutomationSettings from "@/components/AutomationSettings";
 import SpeedSettingsCard, { QuickSwitches } from "@/components/SpeedSettings";
@@ -57,6 +58,7 @@ import ShortcutCard from "@/components/ShortcutCard";
 import { TopRatedPlusCard, OverseasBuyersCard } from "@/components/PolicyCheckCards";
 import StorePlanCard from "@/components/StorePlanCard";
 import RepeatCouponCard from "@/components/RepeatCouponCard";
+import ThankYouCardSettings from "@/components/ThankYouCardSettings";
 
 // Converts between the server's stored UTC hour (app_settings.
 // notification_email_hour_utc, an integer 0-23) and an <input type="time">
@@ -1168,6 +1170,10 @@ export default function SettingsPage() {
         <OverseasBuyersCard />
       </SettingsSection>
 
+      <SettingsSection delay="d8" group="shipping" title="Thank-you card" description="A 4x6 card with your logo, a note and your coupon. Print it right after the shipping label from To ship." icon={Heart}>
+        <ThankYouCardSettings />
+      </SettingsSection>
+
       <SettingsSection delay="d8" group="shipping" title="Storage & pick list" description="Where your items live, so To-ship can tell you where to grab each one. Off by default." icon={Package}>
         <StorageSettingsCard />
       </SettingsSection>
@@ -1257,7 +1263,7 @@ const GROUPS: { id: GroupId; title: string; summary: string; icon: React.Element
   { id: "ebay", title: "eBay", summary: "Connection, policies, imports", icon: Store },
   { id: "listing", title: "Listing", summary: "SKU cards, lowest offer, descriptions, categories", icon: ScanLine },
   { id: "photos", title: "Photos", summary: "Auto-fix, editing layout, storage", icon: Images },
-  { id: "shipping", title: "Shipping & storage", summary: "Weight presets, pick list", icon: Truck },
+  { id: "shipping", title: "Shipping & storage", summary: "Weight presets, pick list, thank-you card", icon: Truck },
   { id: "automation", title: "Automation", summary: "Offers, price drops, relisting, multi-buy", icon: Sparkles },
   { id: "alerts", title: "Notifications", summary: "Phone alerts, daily roundup, weekly summary", icon: Mail },
   { id: "appearance", title: "Appearance", summary: "Accent color, light or dark", icon: Palette },
