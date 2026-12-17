@@ -171,3 +171,26 @@ export function skuMaps(layout: ReviewLayout): { customSkus: Record<number, stri
   });
   return { customSkus, skuByPhoto };
 }
+
+/**
+ * Moves the picked photos one place earlier / later inside their item (they
+ * keep their own order). Stops at the item's edge: Item before / after moves
+ * photos between items.
+ */
+export function moveWithin(layout: ReviewLayout, g: number, picked: number[], dir: "earlier" | "later"): ReviewLayout {
+  const group = layout.groups[g];
+  if (!group) return layout;
+  const set = new Set(picked);
+  if (!group.some((p) => set.has(p))) return layout;
+  const arr = [...group];
+  if (dir === "earlier") {
+    if (set.has(arr[0])) return layout;
+    for (let i = 1; i < arr.length; i++) if (set.has(arr[i])) [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]];
+  } else {
+    if (set.has(arr[arr.length - 1])) return layout;
+    for (let i = arr.length - 2; i >= 0; i--) if (set.has(arr[i])) [arr[i], arr[i + 1]] = [arr[i + 1], arr[i]];
+  }
+  const next = clone(layout);
+  next.groups[g] = arr;
+  return next;
+}

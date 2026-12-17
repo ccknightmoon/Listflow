@@ -64,6 +64,7 @@ import {
   Download,
   CalendarClock,
   RefreshCw,
+  MoreHorizontal,
 } from "lucide-react";
 import { DRAFTS_WAITING_KEY, formatScheduled } from "@/lib/schedule-time";
 import BatchDoneCard from "@/components/BatchDoneCard";
@@ -84,7 +85,7 @@ import { isCardLocked, sameGroups, statusAfterEdit, statusAfterListFailure } fro
 import { handoffCard, type HandoffCard } from "@/lib/handoff-card";
 import { joinLookAnswers, lookChunkKey, lookChunks, retryableLookError, type LookAnswer, type LookResult } from "@/lib/look-split";
 import { Z } from "@/lib/z-layers";
-import { makeCover, moveTo, newItemFrom, pickRange, pickRest, putBack, skuMaps, splitBefore, takeOff, type ReviewLayout } from "@/lib/review-select";
+import { makeCover, moveTo, moveWithin, newItemFrom, pickRange, pickRest, putBack, skuMaps, splitBefore, takeOff, type ReviewLayout } from "@/lib/review-select";
 import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery, type DraftServerStatus } from "@/lib/batch-recovery";
 import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
@@ -1285,6 +1286,9 @@ export default function BatchUploadPage() {
   // Select mode: one item at a time; picked photos in tap order.
   const [selectItem, setSelectItem] = useState<number | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
+  const [selectMore, setSelectMore] = useState(false);
+  // The ⋯ menu on an item's header (Split by look, Join, Delete).
+  const [itemMenu, setItemMenu] = useState<number | null>(null);
   const pickAnchor = useRef<number | null>(null);
   const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
   useEffect(() => {
@@ -2723,6 +2727,7 @@ export default function BatchUploadPage() {
   }
 
   function exitSelect() {
+    setSelectMore(false);
     setSelectItem(null);
     setPicked([]);
     pickAnchor.current = null;
@@ -2738,8 +2743,8 @@ export default function BatchUploadPage() {
     };
   }
 
-  function applyLayout(before: ReviewLayout, next: ReviewLayout, label: string) {
-    exitSelect();
+  function applyLayout(before: ReviewLayout, next: ReviewLayout, label: string, keepSelect = false) {
+    if (!keepSelect) exitSelect();
     if (next === before) return;
     pushUndo(label);
     const maps = skuMaps(next);
@@ -2749,28 +2754,26 @@ export default function BatchUploadPage() {
     setGroups(next.groups);
     setTakenOff(next.takenOff);
     countGroupFix();
-    const touched = new Set(picked);
+    const touched = new Set(keepSelect ? [] : picked);
     if (touched.size) setAutoPlacedPhotos((prev) => new Set([...prev].filter((p) => !touched.has(p))));
   }
 
-  function selectAction(kind: "new" | "prev" | "next" | "cover" | "off" | number) {
+  function selectAction(kind: "new" | "split" | "earlier" | "later" | "join" | "prev" | "next" | "cover" | "off" | number) {
     const g = selectItem;
-    if (g === null || !picked.length) return;
+    if (g === null || (!picked.length && kind !== "join")) return;
     const pos = cardPosRef.current;
     const cur = reviewLayout();
     const n = picked.length;
     const ph = n === 1 ? "1 photo" : `${n} photos`;
-    if (kind === "new") applyLayout(cur, newItemFrom(cur, g, picked, pos), `${ph} made into a new item`);
+    if (kind === "earlier" || kind === "later") { applyLayout(cur, moveWithin(cur, g, picked, kind), `${ph} moved ${kind}`, true); return; }
+    if (kind === "join") { exitSelect(); mergeGroupUp(g + 1); return; }
+    if (kind === "split") applyLayout(cur, splitBefore(cur, g, picked[0], pos), `Item ${g + 1} split in two`);
+    else if (kind === "new") applyLayout(cur, newItemFrom(cur, g, picked, pos), `${ph} made into a new item`);
     else if (kind === "prev") applyLayout(cur, moveTo(cur, g, picked, g - 1), `${ph} moved to Item ${g}`);
     else if (kind === "next") applyLayout(cur, moveTo(cur, g, picked, g + 1), `${ph} moved to Item ${g + 2}`);
     else if (kind === "cover") applyLayout(cur, makeCover(cur, g, picked[0]), `New main photo on Item ${g + 1}`);
     else if (kind === "off") applyLayout(cur, takeOff(cur, g, picked), `${ph} taken off`);
     else applyLayout(cur, moveTo(cur, g, picked, kind), `${ph} moved to Item ${kind + 1}`);
-  }
-
-  function splitHere(gIdx: number, photoIdx: number) {
-    const cur = reviewLayout();
-    applyLayout(cur, splitBefore(cur, gIdx, photoIdx, cardPosRef.current), `Item ${gIdx + 1} split in two`);
   }
 
   function putPhotoBack(photoIdx: number | "all") {
@@ -5208,8 +5211,8 @@ export default function BatchUploadPage() {
           <BatchTimingsPanel timings={timingsSnap} upload={uploadProgress} />
           <ul className="text-sm text-[var(--text-secondary)] mb-4 flex flex-col gap-1.5" data-testid="group-hints">
             <li><b>Photos in the wrong item?</b> Tap <b>Select</b> on the item, tap the photos (or tap one and press and hold another to pick everything between), then <b>New item</b>, <b>Move to</b> or <b>Take off</b>.</li>
-            <li><b>One item split in two?</b> Tap <ArrowUpToLine className="inline w-3.5 h-3.5 -mt-0.5" /> on the second group.</li>
-            <li><b>Two items in one group?</b> Tap <b>Split</b> on the first photo of the second item: that photo and every photo after it become a new item. Every change has <b>Undo</b>.</li>
+            <li><b>One item split in two?</b> Tap <b>⋯</b> on the second one, then Join.</li>
+            <li><b>Two items in one?</b> Tap <b>Select</b>, pick the first photo of the second item, then <b>New item from here</b>. Every change has <b>Undo</b>.</li>
             <li className="text-xs" style={{ color: "var(--text-tertiary)" }}>Up to {MAX_ANALYSIS_PHOTOS} photos per item are read; tags at full detail.</li>
           </ul>
 
@@ -5295,7 +5298,7 @@ export default function BatchUploadPage() {
                     {group.length > MAX_ANALYSIS_PHOTOS && (
                       <span style={{ color: "var(--danger)" }}>
                         {" "}
-                        (only first {MAX_ANALYSIS_PHOTOS} will be analyzed. More than one item? Tap Split under the first photo of the next one.)
+                        (only first {MAX_ANALYSIS_PHOTOS} will be analyzed)
                       </span>
                     )}
                   </p>
@@ -5312,35 +5315,48 @@ export default function BatchUploadPage() {
                         {selectItem === gIdx ? "Done" : "Select"}
                       </button>
                     )}
-                    {group.length >= LOOK_SPLIT_MIN && (
+                    {lookBusy === gIdx && (
+                      <span className="text-xs flex items-center gap-1" style={{ color: "var(--text-secondary)" }}>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Splitting… {lookProgress ? `${lookProgress.done}/${lookProgress.total}` : ""}
+                      </span>
+                    )}
+                    <div className="relative">
                       <button
                         type="button"
-                        onClick={() => void splitGroupByLook(gIdx)}
-                        disabled={lookBusy !== null}
-                        className="btn text-xs min-h-[36px] px-2.5"
-                        data-testid="split-by-look"
-                        title="This item has no SKU photos inside: split it into items by how they look"
+                        onClick={() => setItemMenu((m) => (m === gIdx ? null : gIdx))}
+                        className="btn text-sm min-h-[36px] min-w-[40px] px-2"
+                        aria-label={`More for Item ${gIdx + 1}`}
+                        aria-expanded={itemMenu === gIdx}
+                        data-testid="item-menu"
                       >
-                        {lookBusy === gIdx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Scissors className="w-3.5 h-3.5" />}
-                        {lookBusy === gIdx ? `Splitting… ${lookProgress ? `${lookProgress.done}/${lookProgress.total}` : ""}` : "Split by look"}
+                        <MoreHorizontal className="w-4 h-4" />
                       </button>
-                    )}
-                    {gIdx > 0 && (
-                      <button
-                        onClick={() => mergeGroupUp(gIdx)}
-                        className="tap p-1 rounded hover:bg-[var(--bg-page)]"
-                        title={`Merge into Item ${gIdx} — use if the AI split one item into two groups`}
-                      >
-                        <ArrowUpToLine className="w-3.5 h-3.5 text-[var(--text-tertiary)]" />
-                      </button>
-                    )}
-                    <button
-                      onClick={() => removeGroup(gIdx)}
-                      className="tap p-1 rounded hover:bg-[var(--bg-page)]"
-                      title="Delete group"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-[var(--text-tertiary)]" />
-                    </button>
+                      {itemMenu === gIdx && (
+                        <>
+                          <div className="fixed inset-0" style={{ zIndex: Z.popover }} onClick={() => setItemMenu(null)} aria-hidden />
+                          <div
+                            className="absolute right-0 top-full mt-1 card p-1 flex flex-col min-w-[210px]"
+                            style={{ zIndex: Z.popover + 1, boxShadow: "0 6px 20px rgba(0,0,0,0.25)" }}
+                            role="menu"
+                          >
+                            {group.length >= 2 && (
+                              <button type="button" role="menuitem" className="tap text-left text-sm px-3 py-2.5 rounded-md flex items-center gap-2 disabled:opacity-40" disabled={lookBusy !== null} onClick={() => { setItemMenu(null); void splitGroupByLook(gIdx); }} data-testid="split-by-look">
+                                <Scissors className="w-4 h-4" />Split by look
+                              </button>
+                            )}
+                            {gIdx > 0 && (
+                              <button type="button" role="menuitem" className="tap text-left text-sm px-3 py-2.5 rounded-md flex items-center gap-2" onClick={() => { setItemMenu(null); mergeGroupUp(gIdx); }}>
+                                <ArrowUpToLine className="w-4 h-4" />Join with Item {gIdx}
+                              </button>
+                            )}
+                            <button type="button" role="menuitem" className="tap text-left text-sm px-3 py-2.5 rounded-md flex items-center gap-2" style={{ color: "var(--danger)" }} onClick={() => { setItemMenu(null); removeGroup(gIdx); }}>
+                              <Trash2 className="w-4 h-4" />Delete item
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
                 {lookNote && lookNote.photos.some((p) => group.includes(p)) ? (
@@ -5360,7 +5376,9 @@ export default function BatchUploadPage() {
                     data-testid="too-many-photos"
                     style={{ color: "var(--danger)", background: "var(--warning-bg)" }}
                   >
-                    {group.length} photos is almost always more than one item. Tap Split by look, or use the scissors under a photo to cut it by hand.
+                    {group.length} photos is almost always more than one item.{" "}
+                    <button type="button" className="underline font-semibold" disabled={lookBusy !== null} onClick={() => void splitGroupByLook(gIdx)}>Split by look</button>
+                    {" "}or tap Select, pick the first photo of the next item, then New item from here.
                   </p>
                 ) : null}
                 {selectItem === gIdx && (
@@ -5431,20 +5449,6 @@ export default function BatchUploadPage() {
                             Check
                           </span>
                         )}
-                        {posInGroup > 0 && !selecting && (
-                          <button
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); splitHere(gIdx, photoIdx); }}
-                            title="New item starts here (split)"
-                            aria-label={`Photo ${photoIdx + 1}: start a new item here`}
-                            className="tap absolute bottom-1 left-1 h-7 px-1.5 rounded-md flex items-center gap-0.5 text-[10px] font-semibold"
-                            style={{ background: "rgba(255,255,255,0.9)", border: "1px solid var(--glass-line)", color: "#333" }}
-                          >
-                            {/* Dec 17 (Sel): a bare icon wasn't found; it says what it does. */}
-                            <Scissors className="w-3 h-3" />
-                            Split
-                          </button>
-                        )}
                       </div>
                     );
                   })}
@@ -5492,53 +5496,84 @@ export default function BatchUploadPage() {
 
           {selectItem !== null && groups[selectItem] && (
             <>
-              <div className="h-36" aria-hidden />
+              <div className={selectMore ? "h-52" : "h-40"} aria-hidden />
               <div
                 className="fixed left-0 right-0 bottom-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
                 style={{ zIndex: Z.actionBar, background: "var(--bg-surface)", borderTop: "1px solid var(--glass-line)", boxShadow: "0 -4px 16px rgba(0,0,0,0.12)" }}
                 data-testid="select-bar"
               >
-                <div className="max-w-2xl mx-auto">
-                  <div className="flex items-center gap-2 mb-2 text-sm">
-                    <span className="font-semibold flex-1">
-                      Item {selectItem + 1}: {picked.length ? `${picked.length} picked` : "tap photos to pick"}
-                    </span>
-                    {picked.length > 0 && (
-                      <button type="button" className="btn text-xs min-h-[36px] px-2.5" onClick={() => setPicked(pickRest(groups[selectItem], picked))}>Pick rest of item</button>
-                    )}
-                    {picked.length > 0 && (
-                      <button type="button" className="btn text-xs min-h-[36px] px-2.5" onClick={() => { setPicked([]); pickAnchor.current = null; }}>Clear</button>
-                    )}
-                    <button type="button" className="btn btn-primary text-xs min-h-[36px] px-3" onClick={exitSelect}>Done</button>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <button type="button" className="btn text-xs min-h-[40px] px-1" disabled={!picked.length || picked.length === groups[selectItem].length} onClick={() => selectAction("new")}>
-                      <SquarePlus className="w-3.5 h-3.5" />New item
-                    </button>
+                {(() => {
+                  const g = selectItem;
+                  const group = groups[g];
+                  const n = picked.length;
+                  const one = n === 1;
+                  const idxIn = one ? group.indexOf(picked[0]) : -1;
+                  const atStart = n > 0 && group.length > 0 && picked.includes(group[0]);
+                  const atEnd = n > 0 && group.length > 0 && picked.includes(group[group.length - 1]);
+                  const b = "btn text-xs min-h-[42px] px-1";
+                  const moveSelect = (
                     <select
                       value=""
-                      disabled={!picked.length || groups.length < 2}
+                      disabled={!n || groups.length < 2}
                       onChange={(e) => { if (e.target.value !== "") selectAction(Number(e.target.value)); }}
                       aria-label="Move the picked photos to another item"
-                      className="btn text-xs min-h-[40px] px-1"
+                      className={b}
                     >
                       <option value="">Move to…</option>
-                      {groups.map((_, t) => t !== selectItem && <option key={t} value={t}>Item {t + 1}{customSkus[t] ? ` (SKU ${customSkus[t]})` : ""}</option>)}
+                      {groups.map((_, t) => t !== g && <option key={t} value={t}>Item {t + 1}{customSkus[t] ? ` (SKU ${customSkus[t]})` : ""}</option>)}
                     </select>
-                    <button type="button" className="btn text-xs min-h-[40px] px-1" disabled={!picked.length} onClick={() => selectAction("off")}>
-                      <Trash2 className="w-3.5 h-3.5" />Take off
-                    </button>
-                    <button type="button" className="btn text-xs min-h-[40px] px-1" disabled={!picked.length || selectItem === 0} onClick={() => selectAction("prev")}>
-                      <ChevronLeft className="w-3.5 h-3.5" />Item before
-                    </button>
-                    <button type="button" className="btn text-xs min-h-[40px] px-1" disabled={!picked.length || selectItem === groups.length - 1} onClick={() => selectAction("next")}>
-                      Item after<ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                    <button type="button" className="btn text-xs min-h-[40px] px-1" disabled={picked.length !== 1 || groups[selectItem][0] === picked[0]} onClick={() => selectAction("cover")}>
-                      Make main photo
-                    </button>
-                  </div>
-                </div>
+                  );
+                  return (
+                    <div className="max-w-2xl mx-auto">
+                      <div className="flex items-center gap-2 mb-2 text-sm">
+                        <span className="font-semibold flex-1 min-w-0 truncate">
+                          Item {g + 1}: {n ? `${n} picked` : "tap photos to pick"}
+                        </span>
+                        {undoStack.length > 0 && (
+                          <button type="button" className="text-xs font-semibold px-2 min-h-[36px]" style={{ color: "var(--accent)" }} onClick={handleUndoRemove}>Undo</button>
+                        )}
+                        {n > 0 && (
+                          <button type="button" className="btn text-xs min-h-[36px] px-2.5" onClick={() => { setPicked([]); pickAnchor.current = null; }}>Clear</button>
+                        )}
+                        <button type="button" className="btn btn-primary text-xs min-h-[36px] px-3" onClick={exitSelect}>Done</button>
+                      </div>
+                      {one ? (
+                        <div className="grid grid-cols-4 gap-1.5" data-testid="select-one">
+                          <button type="button" className={b} disabled={idxIn === 0} onClick={() => selectAction("cover")}>Make main</button>
+                          <button type="button" className={b} disabled={idxIn <= 0} onClick={() => selectAction("split")} title="This photo and every photo after it become a new item">
+                            <SquarePlus className="w-3.5 h-3.5" />New item from here
+                          </button>
+                          {moveSelect}
+                          <button type="button" className={b} onClick={() => selectAction("off")}><Trash2 className="w-3.5 h-3.5" />Take off</button>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-3 gap-1.5" data-testid="select-many">
+                          <button type="button" className={b} disabled={!n || n === group.length} onClick={() => selectAction("new")}>
+                            <SquarePlus className="w-3.5 h-3.5" />New item
+                          </button>
+                          {moveSelect}
+                          <button type="button" className={b} disabled={!n} onClick={() => selectAction("off")}><Trash2 className="w-3.5 h-3.5" />Take off</button>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-3 gap-1.5 mt-1.5">
+                        <button type="button" className={b} disabled={!n || atStart} onClick={() => selectAction("earlier")}><ChevronLeft className="w-3.5 h-3.5" />Move earlier</button>
+                        <button type="button" className={b} disabled={!n || atEnd} onClick={() => selectAction("later")}>Move later<ChevronRight className="w-3.5 h-3.5" /></button>
+                        <button type="button" className={b} aria-expanded={selectMore} onClick={() => setSelectMore((v) => !v)}>
+                          <MoreHorizontal className="w-3.5 h-3.5" />{selectMore ? "Less" : "More"}
+                        </button>
+                      </div>
+                      {selectMore && (
+                        <div className="grid grid-cols-3 gap-1.5 mt-1.5" data-testid="select-more">
+                          <button type="button" className={b} disabled={n === group.length} onClick={() => setPicked([...group])}>Select all</button>
+                          <button type="button" className={b} disabled={!n} onClick={() => setPicked(pickRest(group, picked))}>Pick rest of item</button>
+                          <button type="button" className={b} disabled={g === groups.length - 1} onClick={() => selectAction("join")}>Join with next item</button>
+                          <button type="button" className={b} disabled={!n || g === 0} onClick={() => selectAction("prev")}><ChevronLeft className="w-3.5 h-3.5" />To item before</button>
+                          <button type="button" className={b} disabled={!n || g === groups.length - 1} onClick={() => selectAction("next")}>To item after<ChevronRight className="w-3.5 h-3.5" /></button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </>
           )}

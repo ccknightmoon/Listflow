@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeCover, moveTo, newItemFrom, pickRange, pickRest, putBack, skuMaps, splitBefore, takeOff, type ReviewLayout } from "./review-select";
+import { makeCover, moveTo, moveWithin, newItemFrom, pickRange, pickRest, putBack, skuMaps, splitBefore, takeOff, type ReviewLayout } from "./review-select";
 
 const L = (groups: number[][], skus: Array<string | undefined>, takenOff: number[] = []): ReviewLayout => ({ groups, skus, takenOff });
 const allPhotos = (l: ReviewLayout) => [...l.groups.flat(), ...l.takenOff].sort((a, b) => a - b);
@@ -97,5 +97,14 @@ describe("review select", () => {
     expect(customSkus).toEqual({ 0: "1794", 2: "1795", 3: "1796" });
     expect(skuByPhoto[10]).toBeUndefined();
     expect(skuByPhoto[19]).toBe("1795");
+  });
+
+  it("move earlier / later keeps the picks' order and stops at the edge", () => {
+    const l = L([[1, 2, 3, 4, 5]], ["9"]);
+    expect(moveWithin(l, 0, [3, 4], "earlier").groups[0]).toEqual([1, 3, 4, 2, 5]);
+    expect(moveWithin(l, 0, [2, 4], "later").groups[0]).toEqual([1, 3, 2, 5, 4]);
+    expect(moveWithin(l, 0, [1], "earlier")).toBe(l);
+    expect(moveWithin(l, 0, [5], "later")).toBe(l);
+    expect(moveWithin(l, 0, [8], "later")).toBe(l);
   });
 });
