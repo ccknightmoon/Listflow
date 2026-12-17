@@ -12,6 +12,7 @@
   "dependencies": {
     "@sentry/nextjs": "^10.78.0",
     "@supabase/ssr": "^0.12.7",
+    "@supabase/storage-js": "^2.119.0",
     "@supabase/supabase-js": "^2.119.0",
     "@upstash/ratelimit": "^2.2.1",
     "@upstash/redis": "^1.41.0",

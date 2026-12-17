@@ -1,6 +1,8 @@
 import { createBrowserClient } from "@supabase/ssr";
 import { isAlreadyExists, photoFileName } from "@/lib/photo-pipeline";
 import { privatePhotosEnabled, privatePhotoRef, PRIVATE_BUCKET } from "@/lib/private-photos";
+import { StorageClient } from "@supabase/storage-js";
+import { timedAuthFetch } from "@/lib/upload-timeout";
 
 // Uses the same cookie-based browser client as login/BottomNav (not the bare
 // anon singleton from "./supabase") so the upload actually carries the
@@ -9,6 +11,20 @@ import { privatePhotosEnabled, privatePhotoRef, PRIVATE_BUCKET } from "@/lib/pri
 const supabase = createBrowserClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!
+);
+
+// Photo uploads go through their own Storage client whose requests give up
+// after PHOTO_UPLOAD_TIMEOUT_MS (src/lib/upload-timeout.ts). The shared
+// browser client is a singleton, so it can't be given its own fetch, and
+// supabase-js uploads take no abort signal.
+const uploadStorage = new StorageClient(
+  `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1`,
+  { apikey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY! },
+  timedAuthFetch(
+    (input, init) => fetch(input, init),
+    async () => (await supabase.auth.getSession()).data.session?.access_token,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+  ),
 );
 
 // A batch-upload session can call uploadThumbnail() 100+ times (several
@@ -106,7 +122,7 @@ export async function uploadThumbnail(src: string | Blob, opts: { key?: string }
     photoUploadsActive++;
     let pErr: { message: string } | null = null;
     try {
-      ({ error: pErr } = await supabase.storage
+      ({ error: pErr } = await uploadStorage
         .from(PRIVATE_BUCKET)
         .upload(filename, blob, { contentType: "image/jpeg", upsert: false }));
     } finally {
@@ -121,7 +137,7 @@ export async function uploadThumbnail(src: string | Blob, opts: { key?: string }
     return privatePhotoRef(filename);
   }
 
-  const { error } = await supabase.storage
+  const { error } = await uploadStorage
     .from("photos")
     .upload(filename, blob, { contentType: "image/jpeg", upsert: false });
 

@@ -279,8 +279,6 @@ const DIVIDER_CHUNK_TIMEOUT_MS = 75_000;
 const DIVIDER_CHUNK_ATTEMPTS = 3;
 /** A sharper copy for the card search that takes longer than this uses the small one. */
 const MARKER_THUMB_TIMEOUT_MS = 8_000;
-/** A card-search part waits this long for its photos' uploads, then sends the pictures itself. */
-const UPLOAD_WAIT_FOR_SEARCH_MS = 45_000;
 // An item this big (or bigger than the first-24 analysis cap) offers "Split by look".
 const LOOK_SPLIT_MIN = 16;
 /** Card search image size: big enough to read a SKU written on a poly bag (Dec 13). */
@@ -2312,13 +2310,10 @@ export default function BatchUploadPage() {
             if (stopped()) throw new Error(STOPPED);
             const c = detectCursor++;
             const chunk = chunks[c];
-            // A part whose photos are still uploading waits for those uploads
-            // (up to 45 s) instead of sending the same pictures a second time.
-            const pendingUploads = Array.from({ length: chunk.count }, (_, k) => uploadPromises.current[chunk.start + k]).filter(Boolean);
-            if (pendingUploads.length && !Array.from({ length: chunk.count }, (_, k) => linkOf(chunk.start + k)).every(Boolean)) {
-              await Promise.race([Promise.allSettled(pendingUploads), new Promise((r) => setTimeout(r, UPLOAD_WAIT_FOR_SEARCH_MS))]);
-              if (stopped()) throw new Error(STOPPED);
-            }
+            // Dec 17 (Sel's 159-photo batch): a part never waits for the full
+            // ~1 MB uploads. Photos already uploaded go as links; otherwise the
+            // phone sends its small 512 px copies (~50 KB, what the AI reads at
+            // low detail anyway) right away, and the uploads carry on later.
             const links = Array.from({ length: chunk.count }, (_, k) => linkOf(chunk.start + k));
             const payload = links.every((u): u is string => !!u && u.startsWith("/api/photos/"))
               ? (prepared += chunk.count, { urls: links as string[] })
@@ -2355,9 +2350,16 @@ export default function BatchUploadPage() {
         }
         if (!cachedMarkers) {
           showProgress();
-          await Promise.all(
-            Array.from({ length: Math.min(DIVIDER_DETECT_CONCURRENCY, chunks.length) }, () => detectWorker())
-          );
+          // The full photo uploads pause while the search sends its small
+          // copies (uploads already going finish; auto-resumes after 3 min).
+          const releaseUploads = holdPhotoUploads();
+          try {
+            await Promise.all(
+              Array.from({ length: Math.min(DIVIDER_DETECT_CONCURRENCY, chunks.length) }, () => detectWorker())
+            );
+          } finally {
+            releaseUploads();
+          }
           if (stopped()) throw new Error(STOPPED);
           // App health line: how long the search took and what it couldn't check.
           reportClientError(
