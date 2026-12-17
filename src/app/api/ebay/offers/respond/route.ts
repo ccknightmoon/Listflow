@@ -37,6 +37,8 @@ interface RespondBody {
   action?: string;
   counterPrice?: number;
   quantity?: number;
+  /** What the offer advisor showed when the seller answered (logged, never trusted for the eBay call). */
+  advice?: Record<string, unknown>;
 }
 
 export async function POST(req: Request) {
@@ -88,7 +90,8 @@ export async function POST(req: Request) {
 
       if (respBody.includes("<Ack>Success</Ack>") || respBody.includes("<Ack>Warning</Ack>")) {
         invalidateDashboardSummary(auth.user.id);
-    return NextResponse.json({ success: true });
+        await logOfferAnswer(auth.supabase, auth.user.id, { itemId, bestOfferId, action, counterPrice: action === "counter" ? counterPrice : undefined, advice: body.advice });
+        return NextResponse.json({ success: true });
       }
 
       const errMsg = xmlFind(respBody, "LongMessage") || xmlFind(respBody, "ShortMessage") || "eBay rejected the request.";
@@ -97,4 +100,19 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: (err as Error).message }, { status: 500 });
     }
   });
+}
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+const str = (v: unknown, max = 20): string | null => (typeof v === "string" && v.length <= max ? v : null);
+
+/** Saves the answer and what the advisor suggested (migration 077). Best effort, never blocks. */
+async function logOfferAnswer(db: { from: (t: string) => { insert: (row: Record<string, unknown>) => PromiseLike<unknown> } }, userId: string, a: { itemId: string; bestOfferId: string; action: RespondAction; counterPrice?: number; advice?: Record<string, unknown> }) {
+  const v = a.advice && typeof a.advice === "object" ? a.advice : {};
+  try {
+    await db.from("offer_answers").insert({
+      user_id: userId, best_offer_id: a.bestOfferId, item_id: a.itemId, action: a.action, counter_price: num(a.counterPrice),
+      offer: num(v.offer), asking: num(v.asking), suggested_action: str(v.suggestedAction), suggested_counter: num(v.suggestedCounter), verdict: str(v.verdict),
+      comps_tier: str(v.compsTier), comps_confidence: str(v.compsConfidence), comps_median: num(v.compsMedian), comps_count: typeof v.compsCount === "number" && Number.isInteger(v.compsCount) ? v.compsCount : null,
+    });
+  } catch { /* table not there yet */ }
 }

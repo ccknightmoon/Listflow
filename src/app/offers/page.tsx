@@ -5,7 +5,10 @@ import { goBack } from "@/lib/back-nav";
 import CurrencyInput from "@/components/CurrencyInput";
 import { formatMoney } from "@/lib/format";
 import { counterPresets } from "@/lib/counter-presets";
-import { suggestOfferAnswer, suggestionLabel, type OfferAction, type OfferSuggestion } from "@/lib/offer-suggest";
+import { suggestOfferAnswer, suggestionLabel, judgeOffer, type OfferSuggestion, type OfferJudgement } from "@/lib/offer-suggest";
+import { applyExclusions, compsLite, answerAllPlan } from "@/lib/offer-advice";
+import type { OfferComps } from "@/lib/offer-comps";
+import { VerdictPill, PastSalesLine, PriceBar, PastSalesSheet } from "@/components/offers/OfferAdvice";
 import { ListSkeleton } from "@/components/ui";
 import { confirmAction } from "@/lib/confirm";
 import { useEffect, useRef, useState } from "react";
@@ -58,6 +61,13 @@ function pctOfAsking(offerPrice: number | null, askingPrice: number | null): str
 // See src/lib/page-cache.ts — shows the last-loaded offers list instantly
 // on revisit while load() quietly refreshes it in the background.
 const OFFERS_CACHE_KEY = "offers:list";
+const EXCLUDED_KEY = "offers:not-like-this";
+
+interface OfferHint { floor: number | null; listedAt: string | null; cost?: number | null; watchers?: number | null; comps?: OfferComps | null }
+
+function readExcluded(): Record<string, string[]> {
+  try { return JSON.parse(localStorage.getItem(EXCLUDED_KEY) || "{}") as Record<string, string[]>; } catch { return {}; }
+}
 
 export default function OffersPage() {
   const router = useRouter();
@@ -74,7 +84,11 @@ export default function OffersPage() {
   const [counterOpenKey, setCounterOpenKey] = useState<string | null>(null);
   const [counterPrices, setCounterPrices] = useState<Record<string, string>>({});
   // Round 5: own floor + listing date per item, for the suggested answer.
-  const [hints, setHints] = useState<Record<string, { floor: number | null; listedAt: string | null }>>({});
+  const [hints, setHints] = useState<Record<string, OfferHint>>({});
+  const [feePercent, setFeePercent] = useState<number | null>(null);
+  // Past sales the seller marked "Not like this one", per offer item (this device).
+  const [excluded, setExcluded] = useState<Record<string, string[]>>({});
+  const [salesSheetItem, setSalesSheetItem] = useState<string | null>(null);
   const [answeringAll, setAnsweringAll] = useState(false);
 
   // Guards against out-of-order responses: the silent load fired on mount
@@ -88,20 +102,61 @@ export default function OffersPage() {
 
   useEffect(() => {
     load({ silent: getPageCache<PendingOffer[]>(OFFERS_CACHE_KEY) !== undefined });
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage exists only in the browser
+    setExcluded(readExcluded());
   }, []);
+
+  // Opened from a single-offer alert (/offers#offer-<id>): bring that card into view once.
+  const scrolledRef = useRef(false);
+  useEffect(() => {
+    if (scrolledRef.current || !offers.length || typeof window === "undefined") return;
+    const id = window.location.hash.slice(1);
+    if (!id.startsWith("offer-")) return;
+    const el = document.getElementById(id);
+    if (el) { scrolledRef.current = true; el.scrollIntoView({ block: "start", behavior: "smooth" }); }
+  }, [offers]);
+
+  function setItemExcluded(itemId: string, ids: string[]) {
+    setExcluded((prev) => {
+      const next = { ...prev, [itemId]: ids };
+      if (!ids.length) delete next[itemId];
+      try { localStorage.setItem(EXCLUDED_KEY, JSON.stringify(next)); } catch { /* private mode */ }
+      return next;
+    });
+  }
 
   useEffect(() => {
     const ids = [...new Set(offers.map((o) => o.itemId))].filter((id) => !(id in hints));
     if (!ids.length) return;
-    apiFetch<{ hints?: Record<string, { floor: number | null; listedAt: string | null }> }>("/api/ebay/offers/hints", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ itemIds: ids }),
-    }).then((r) => setHints((h) => ({ ...h, ...Object.fromEntries(ids.map((id) => [id, r.hints?.[id] ?? { floor: null, listedAt: null }])) })), () => {});
+    const titles = Object.fromEntries(offers.filter((o) => ids.includes(o.itemId)).map((o) => [o.itemId, o.title]));
+    apiFetch<{ hints?: Record<string, OfferHint>; feePercent?: number | null }>("/api/ebay/offers/hints", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ itemIds: ids, titles }),
+      timeoutMs: 45_000,
+    }).then((r) => {
+      if (r.feePercent != null) setFeePercent(r.feePercent);
+      setHints((h) => ({ ...h, ...Object.fromEntries(ids.map((id) => [id, r.hints?.[id] ?? { floor: null, listedAt: null }])) }));
+    }, () => setHints((h) => ({ ...h, ...Object.fromEntries(ids.map((id) => [id, { floor: null, listedAt: null }])) })));
   }, [offers, hints]);
 
-  function suggestionFor(o: PendingOffer): OfferSuggestion | null {
+  function compsFor(o: PendingOffer): OfferComps | null {
+    return applyExclusions(hints[o.itemId]?.comps ?? null, excluded[o.itemId]);
+  }
+
+  function adviceInput(o: PendingOffer) {
     const h = hints[o.itemId];
     const age = h?.listedAt ? (Date.now() - Date.parse(h.listedAt)) / 86_400_000 : null;
-    return suggestOfferAnswer({ asking: o.askingPrice, offer: o.offerPrice, floor: h?.floor ?? null, ageDays: age != null && Number.isFinite(age) ? age : null });
+    return {
+      asking: o.askingPrice, offer: o.offerPrice, floor: h?.floor ?? null, ageDays: age != null && Number.isFinite(age) ? age : null,
+      comps: compsLite(compsFor(o)), cost: h?.cost ?? null, feePercent, watchers: h?.watchers ?? null,
+    };
+  }
+
+  function suggestionFor(o: PendingOffer): OfferSuggestion | null {
+    return suggestOfferAnswer(adviceInput(o));
+  }
+
+  function judgementFor(o: PendingOffer): OfferJudgement | null {
+    return judgeOffer(adviceInput(o));
   }
 
   async function doSuggestion(o: PendingOffer, sug: OfferSuggestion) {
@@ -112,14 +167,21 @@ export default function OffersPage() {
   }
 
   async function answerAll() {
-    const list = offers.map((o) => ({ o, sug: suggestionFor(o) })).filter((x): x is { o: PendingOffer; sug: OfferSuggestion } => !!x.sug);
-    if (!list.length || answeringAll) return;
-    const n = (a: OfferAction) => list.filter((x) => x.sug.action === a).length;
-    const parts = [n("accept") ? `accept ${n("accept")}` : "", n("counter") ? `counter ${n("counter")}` : "", n("decline") ? `decline ${n("decline")}` : ""].filter(Boolean).join(", ");
-    if (!(await confirmAction({ title: `Answer ${list.length} offer${list.length === 1 ? "" : "s"}?`, message: `Sends the suggested answer for each: ${parts}. Buyers see it right away; this can't be undone.`, confirmLabel: "Send all" }))) return;
+    if (answeringAll) return;
+    const entries = offers.flatMap((o) => {
+      const sug = suggestionFor(o);
+      if (!sug) return [];
+      const j = judgementFor(o);
+      return [{ item: o, sug, verdict: j?.verdict ?? null, pct: j?.pct ?? null, sure: compsLite(compsFor(o))?.confidence === "sure" }];
+    });
+    const { send, left } = answerAllPlan(entries);
+    if (!send.length) { setError("Every offer here needs a look from you first (too low, or an accept without solid past sales)."); return; }
+    const n = (a: string) => send.filter((x) => x.sug.action === a).length;
+    const parts = [n("accept") ? `${n("accept")} accept${n("accept") === 1 ? "" : "s"}` : "", n("counter") ? `${n("counter")} counter${n("counter") === 1 ? "" : "s"}` : "", n("decline") ? `${n("decline")} decline${n("decline") === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
+    if (!(await confirmAction({ title: `Answer ${send.length} offer${send.length === 1 ? "" : "s"}?`, message: `Sending ${send.length}: ${parts}.${left.length ? ` ${left.length} left for you.` : ""} Buyers see it right away; this can't be undone.`, confirmLabel: "Send all" }))) return;
     setAnsweringAll(true);
     try {
-      for (const { o, sug } of list) await respond(o, sug.action, sug.counterPrice);
+      for (const { item: o, sug } of send) await respond(o, sug.action, sug.counterPrice);
     } finally {
       setAnsweringAll(false);
     }
@@ -175,6 +237,15 @@ export default function OffersPage() {
     }
   }
 
+  // What the advisor showed when the seller answered, saved with the answer for checking later.
+  function adviceLog(o: PendingOffer) {
+    const sug = suggestionFor(o), j = judgementFor(o), c = compsFor(o);
+    return {
+      offer: o.offerPrice, asking: o.askingPrice, suggestedAction: sug?.action ?? null, suggestedCounter: sug?.counterPrice ?? null, verdict: j?.verdict ?? null,
+      compsTier: c?.tier ?? null, compsConfidence: c?.confidence ?? null, compsMedian: c?.summary?.median ?? null, compsCount: c?.summary?.count ?? null,
+    };
+  }
+
   async function respond(offer: PendingOffer, action: "accept" | "decline" | "counter", counterPriceNum?: number) {
     const key = offerKey(offer);
     setResponding((prev) => new Set(prev).add(key));
@@ -188,6 +259,7 @@ export default function OffersPage() {
           bestOfferId: offer.bestOfferId,
           action,
           ...(action === "counter" ? { counterPrice: counterPriceNum, quantity: offer.quantity } : {}),
+          advice: adviceLog(offer),
         }),
       });
       if (data.error) throw new Error(data.error);
@@ -342,7 +414,20 @@ export default function OffersPage() {
             const counterOpen = counterOpenKey === key;
 
             return (
-              <div key={key} className={`card stagger p-3 ${i < 6 ? `d${i + 1}` : ""}`}>
+              <div key={key} id={`offer-${offer.bestOfferId}`} className={`card stagger p-3 ${i < 6 ? `d${i + 1}` : ""}`} style={{ scrollMarginTop: 16 }}>
+                {(() => {
+                  const j = judgementFor(offer);
+                  if (!j || !(offer.itemId in hints)) return null;
+                  return (
+                    <div className="mb-2" data-testid="offer-judgement">
+                      <div className="flex items-center gap-2">
+                        <VerdictPill verdict={j.verdict} />
+                        <span className="text-lg font-semibold">{offer.offerPrice != null ? `$${offer.offerPrice.toFixed(2)}` : ""} offer</span>
+                      </div>
+                      <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>{j.reason}</p>
+                    </div>
+                  );
+                })()}
                 <div className="flex items-start gap-3">
                   {offer.thumbnail ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -376,7 +461,7 @@ export default function OffersPage() {
                       )}
                     </div>
                     {expiration && (
-                      <p className="text-[11px] mt-0.5" style={{ color: expiration === "Expired" ? "var(--danger)" : "var(--text-tertiary)" }}>
+                      <p className="text-[11px] mt-0.5" style={{ color: expiration === "Expired" ? "var(--danger)" : offer.expirationTime && Date.parse(offer.expirationTime) - Date.now() < 6 * 3_600_000 ? "var(--warning-border)" : "var(--text-tertiary)" }}>
                         {expiration}
                       </p>
                     )}
@@ -386,9 +471,26 @@ export default function OffersPage() {
                   </div>
                 </div>
 
+                {offer.itemId in hints && (() => {
+                  const j = judgementFor(offer), comps = compsFor(offer), h = hints[offer.itemId];
+                  return (
+                    <div className="mt-2">
+                      {j && offer.offerPrice != null && (
+                        <p className="text-xs" data-testid="offer-keep">
+                          You&apos;d keep about <span className="font-semibold">${j.keep.toFixed(2)}</span> after eBay fees{h?.cost ? " and your cost" : ""}
+                        </p>
+                      )}
+                      <PastSalesLine comps={comps} onOpen={() => setSalesSheetItem(offer.itemId)} />
+                      <PriceBar comps={comps} floor={h?.floor ?? null} asking={offer.askingPrice} offer={offer.offerPrice} />
+                    </div>
+                  );
+                })()}
+
+                {!(offer.itemId in hints) && <p className="text-[11px] mt-2 flex items-center gap-1" style={{ color: "var(--text-tertiary)" }}><Loader2 className="w-3 h-3 animate-spin" /> Checking your past sales…</p>}
+
                 {(() => {
                   const sug = suggestionFor(offer);
-                  if (!sug) return null;
+                  if (!sug || !(offer.itemId in hints)) return null;
                   return (
                     <div className="mt-2 rounded-xl px-3 py-2 flex items-center gap-2 text-xs" style={{ background: "var(--accent-tint)" }} data-testid="offer-suggestion">
                       <div className="flex-1 min-w-0">
@@ -407,7 +509,7 @@ export default function OffersPage() {
                     className="flex-1 flex items-center justify-center gap-1 text-sm font-medium min-h-[44px] tap rounded-xl"
                     style={{ background: "color-mix(in srgb, var(--success) 16%, var(--bg-surface))", color: "var(--success)" }}
                   >
-                    <Check className="w-3.5 h-3.5" /> Accept
+                    <Check className="w-3.5 h-3.5" /> Accept{offer.offerPrice != null ? ` $${offer.offerPrice.toFixed(2)}` : ""}
                   </button>
                   <button
                     onClick={() => setCounterOpenKey(counterOpen ? null : key)}
@@ -482,6 +584,20 @@ export default function OffersPage() {
           })}
         </div>
       )}
+
+      {(() => {
+        const o = offers.find((x) => x.itemId === salesSheetItem);
+        return (
+          <PastSalesSheet
+            open={!!o}
+            onClose={() => setSalesSheetItem(null)}
+            comps={o ? compsFor(o) : null}
+            excluded={o ? excluded[o.itemId] ?? [] : []}
+            onExclude={(lid) => o && setItemExcluded(o.itemId, [...(excluded[o.itemId] ?? []), lid])}
+            onRestore={() => o && setItemExcluded(o.itemId, [])}
+          />
+        );
+      })()}
     </main>
   );
 }
