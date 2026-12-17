@@ -6,6 +6,7 @@
 // the file); this card is printed right after it.
 //
 import { garmentKind } from "@/lib/house-prices";
+import { NO_BACKGROUND, parseBackground, type CardBackground } from "@/lib/card-patterns";
 
 // eBay rules the card keeps to (advisor check): nothing tied to feedback,
 // no links / handles / emails / phone numbers (off-eBay contact), coupon
@@ -63,6 +64,8 @@ export interface ThankYouCardSettings {
   signOff: string;
   /** Pattern repeated as a line between the note and the coupon ("" = none). */
   divider: string;
+  /** Background art (pattern "none" = off). */
+  background: CardBackground;
 }
 
 export const NOTE_MAX = 160;
@@ -178,6 +181,7 @@ export const DEFAULT_CARD: ThankYouCardSettings = {
   topLine: "",
   signOff: "",
   divider: "",
+  background: NO_BACKGROUND,
 };
 
 /** Nearest preset name for a logo height. */
@@ -305,6 +309,7 @@ export function cardFromRow(v: unknown): ThankYouCardSettings {
     topLine: str(o.topLine, LINE_MAX),
     signOff: str(o.signOff, LINE_MAX),
     divider: str(o.divider, DIVIDER_MAX),
+    background: parseBackground(o.background),
   };
 }
 

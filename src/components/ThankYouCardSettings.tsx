@@ -19,6 +19,8 @@ import { fileToLogoSrc, loadImage, paintBits } from "@/lib/thank-you-card-render
 import { canShareFiles, cardsFile, loadCardSetup, makeCards, saveCards, shareCards } from "@/lib/thank-you-card-client";
 import type { RepeatCoupon } from "@/lib/repeat-coupon";
 import ThankYouCouponSection from "@/components/ThankYouCouponSection";
+import CardBackgroundSection from "@/components/CardBackgroundSection";
+import type { BitPage } from "@/lib/pdf-1bit";
 
 const SAMPLE = { buyerName: "Alex Rivera", titles: ["Vintage Levi's 501 Jeans"], kind: "jeans" };
 const SAMPLE_NAME = "Alex";
@@ -121,6 +123,7 @@ export default function ThankYouCardSettings() {
   const [testFile, setTestFile] = useState<File | null>(null);
   const [fitInfo, setFitInfo] = useState<{ fit: number; logoShrunk: boolean; overflow: boolean }>({ fit: 1, logoShrunk: false, overflow: false });
   const [wordsOpen, setWordsOpen] = useState(false);
+  const [lastCard, setLastCard] = useState<BitPage | null>(null);
   const [field, setField] = useState<WordField>("note");
   const [customDivider, setCustomDivider] = useState(false);
   const [rendering, setRendering] = useState(false);
@@ -164,6 +167,7 @@ export default function ThankYouCardSettings() {
         const cards = await makeCards(s, coupon, [SAMPLE]);
         if (off) return;
         if (previewRef.current) paintBits(previewRef.current, cards[0]);
+        setLastCard(cards[0]);
         setFitInfo({ fit: cards[0].fit, logoShrunk: cards[0].logoShrunk, overflow: cards[0].overflow });
         setTestFile(cardsFile(cards, s, "thank-you-card-test"));
       } finally {
@@ -460,6 +464,8 @@ export default function ThankYouCardSettings() {
               </div>
             )}
           </div>
+
+          <CardBackgroundSection value={s.background} onChange={(v) => set("background", v)} card={lastCard} couponOn={s.showCoupon && !!coupon} photoLogo={s.logo?.style === "dots"} />
 
           <ThankYouCouponSection showCoupon={s.showCoupon} onShowCoupon={(v) => set("showCoupon", v)} onCoupon={setCoupon} />
 

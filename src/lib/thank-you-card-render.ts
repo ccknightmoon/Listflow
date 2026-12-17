@@ -5,6 +5,7 @@
 import { toBlackWhite, trimWhite, type BwResult } from "@/lib/logo-bw";
 import { buildBitPdf, type BitPage, type PaperSize } from "@/lib/pdf-1bit";
 import type { CardContent, CardFont, CardLayout, LogoSettings } from "@/lib/thank-you-card";
+import { applyBackground, contentPad, hasBackground, KNOCKOUT_PAD, type Box, type CardBackground } from "@/lib/card-patterns";
 
 /** " of $25+" style minimum-spend words for the coupon box ("" when there is no minimum). */
 function minLabel(minSpend: number, lead: string): string {
@@ -13,8 +14,10 @@ function minLabel(minSpend: number, lead: string): string {
 
 export const CARD_W = 812;
 export const CARD_H = 1218;
-const PAD = 40;
-const INNER = CARD_W - PAD * 2;
+const BASE_PAD = 40;
+// Set by renderCard for each card: a border pattern takes room from every edge.
+let PAD = BASE_PAD;
+let INNER = CARD_W - PAD * 2;
 
 const FONTS: Record<CardFont, string> = {
   clean: '"Helvetica Neue", Helvetica, Arial, sans-serif',
@@ -130,11 +133,14 @@ export interface RenderInput {
   headlineScale?: number;
   /** Bolder note and small lines. */
   bold?: boolean;
+  /** Background art (none when missing). */
+  background?: CardBackground | null;
 }
 
 /** Logo box for a layout (callers make logoBits with this). `height` in printer dots. */
-export function logoBox(layout: CardLayout, height: number): { w: number; h: number } {
+export function logoBox(layout: CardLayout, height: number, background?: CardBackground | null): { w: number; h: number } {
   const h = height;
+  const INNER = CARD_W - contentPad(background, BASE_PAD) * 2;
   if (layout === "bigCoupon") return { w: Math.round(INNER * 0.45), h: Math.round(h * 0.8) };
   if (layout === "minimal") return { w: INNER, h: Math.round(h * 0.75) };
   return { w: INNER, h };
@@ -249,6 +255,9 @@ function scaleBits(bits: BwResult, k: number): BwResult {
 
 /** Draws the card and returns its black dots (CARD_W x CARD_H). */
 export function renderCard(r: RenderInput): RenderedCard {
+  PAD = contentPad(r.background, BASE_PAD);
+  INNER = CARD_W - PAD * 2;
+  const bgOn = hasBackground(r.background);
   const c = canvas(CARD_W, CARD_H);
   const ctx = c.getContext("2d")!;
   ctx.fillStyle = "#fff";
@@ -288,15 +297,21 @@ export function renderCard(r: RenderInput): RenderedCard {
   const overflow = total(layout) > room + 1;
 
   const logos: Array<{ bits: BwResult; x: number; y: number }> = [];
+  // Spaces the background keeps clear (words never sit on a pattern).
+  const clear: Box[] = [];
+  const keepClear = (x: number, y: number, w: number, h: number, pad = KNOCKOUT_PAD) => clear.push({ x: x - pad, y: y - pad, w: w + pad * 2, h: h + pad * 2 });
   const draw = (b: Block, y: number): number => {
     if ("gap" in b) y += b.gap;
     if (b.k === "logo") {
-      logos.push({ bits: b.bits, x: Math.round((CARD_W - b.bits.width) / 2), y });
+      const lx = Math.round((CARD_W - b.bits.width) / 2);
+      logos.push({ bits: b.bits, x: lx, y });
+      keepClear(lx, y, b.bits.width, b.bits.height);
       return y + b.bits.height;
     }
     if (b.k === "row") {
       const lw = b.bits && b.bits.width ? b.bits.width : 0;
       const h = measure(ctx, r, b);
+      keepClear(PAD, y, INNER, h);
       if (b.bits && lw) logos.push({ bits: b.bits, x: PAD, y: y + Math.round((h - b.bits.height) / 2) });
       ctx.font = fontFor(r, b.size, true);
       ctx.textAlign = lw ? "left" : "center";
@@ -308,6 +323,7 @@ export function renderCard(r: RenderInput): RenderedCard {
     }
     if (b.k === "coupon") {
       const h = measure(ctx, r, b);
+      keepClear(PAD, y, INNER, h, KNOCKOUT_PAD + 4);
       ctx.textAlign = "center";
       if (b.big) {
         ctx.lineWidth = 8;
@@ -322,7 +338,8 @@ export function renderCard(r: RenderInput): RenderedCard {
         ctx.fillText(`your next order${minLabel(b.minSpend, " of ")} from our eBay store`, CARD_W / 2, y + 30 + 124 + 78);
       } else {
         ctx.lineWidth = 4;
-        ctx.setLineDash([14, 10]);
+        // A dashed box gets lost in a pattern: solid when background art is on.
+        ctx.setLineDash(bgOn ? [] : [14, 10]);
         ctx.strokeRect(PAD + 2, y + 2, INNER - 4, h - 4);
         ctx.setLineDash([]);
         ctx.font = fontFor(r, 32, true);
@@ -338,7 +355,13 @@ export function renderCard(r: RenderInput): RenderedCard {
     ctx.font = fontFor(r, b.size, b.bold);
     ctx.textAlign = "center";
     let ty = y;
-    for (const l of wrap(ctx, b.text, INNER)) { ctx.fillText(l, CARD_W / 2, ty); ty += b.size * 1.25; }
+    let widest = 0;
+    for (const l of wrap(ctx, b.text, INNER)) {
+      ctx.fillText(l, CARD_W / 2, ty);
+      widest = Math.max(widest, Math.min(INNER, ctx.measureText(l).width));
+      ty += b.size * 1.25;
+    }
+    keepClear(CARD_W / 2 - widest / 2, y, widest, ty - y);
     return ty;
   };
 
@@ -358,7 +381,29 @@ export function renderCard(r: RenderInput): RenderedCard {
     black[i] = lum < 150 ? 1 : 0;
   }
   for (const l of logos) putBits(black, l.bits, l.x, l.y);
+  if (bgOn && r.background) applyBackground(black, CARD_W, CARD_H, r.background, mergeClear(clear));
   return { black, width: CARD_W, height: CARD_H, shrunk: f < 1, fit: f, logoShrunk, overflow };
+}
+
+/** Joins clear spaces that nearly touch into one calm panel (no thin slivers of pattern between lines). */
+function mergeClear(boxes: Box[]): Box[] {
+  const out = [...boxes].sort((p, q) => p.y - q.y).map((b) => ({ ...b }));
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (let i = 0; i < out.length && !changed; i++)
+      for (let j = i + 1; j < out.length && !changed; j++) {
+        const p = out[i], q = out[j];
+        const gapY = Math.max(p.y, q.y) - Math.min(p.y + p.h, q.y + q.h);
+        const gapX = Math.max(p.x, q.x) - Math.min(p.x + p.w, q.x + q.w);
+        if (gapY < 48 && gapX < 48) {
+          const x = Math.min(p.x, q.x), y = Math.min(p.y, q.y);
+          out[i] = { x, y, w: Math.max(p.x + p.w, q.x + q.w) - x, h: Math.max(p.y + p.h, q.y + q.h) - y };
+          out.splice(j, 1);
+          changed = true;
+        }
+      }
+  }
+  return out;
 }
 
 function fitSize(ctx: CanvasRenderingContext2D, r: RenderInput, text: string, size: number, maxW: number): number {
