@@ -4321,6 +4321,20 @@ export default function BatchUploadPage() {
   // over this batch's saved drafts. Approve / hold back, fix a price on the
   // card, then List — the same listing path as "List all".
   const [queueOpen, setQueueOpen] = useState(false);
+  // Opening Review & list checks the phone copies first: iPhone can drop
+  // them while the batch sits open (Dec 17: every picture "?"). Dead ones
+  // switch to their server copy everywhere on the page.
+  useEffect(() => {
+    if (!queueOpen) return;
+    let stop = false;
+    void repairDeadPhotos(photosForRetry.current.map((p, i) => (p && !p.url && uploadedPhotoUrls.current[i] ? { ...p, url: uploadedPhotoUrls.current[i] } : p)).filter(Boolean) as SlotImage[]).then(({ fixes }) => {
+      if (stop || !fixes.size) return;
+      const byHashOrUrl = new Map<string, SlotImage>();
+      for (const [from, to] of fixes) byHashOrUrl.set(from.previewUrl, to);
+      setPhotos((cur) => cur.map((p) => byHashOrUrl.get(p.previewUrl) ?? p));
+    });
+    return () => { stop = true; };
+  }, [queueOpen]);
   // "Fix other fields" from the queue opens the card here; this brings you back.
   const [backToReview, setBackToReview] = useState(false);
   const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({});
