@@ -22,6 +22,7 @@ import {
   type Decision, type Decisions, type ReviewItem,
 } from "@/lib/review-queue";
 import TitleCounter from "@/components/TitleCounter";
+import { nextSourceOnError, sourceChain, warmImages } from "@/lib/img-fallback";
 import type { EbayCheck } from "@/lib/ebay-check-client";
 
 interface Props {
@@ -116,6 +117,17 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
   // time). A price saved from the card re-checks that item.
   const checkingNow = useRef(false);
   const nextId = item ? items[items.findIndex((i) => i.draftId === item.draftId) + 1]?.draftId ?? null : null;
+  // Pictures load before you get to them: this card's photos and the next
+  // two cards' (Dec 17: the strip used to start loading only when shown).
+  const warmKey = open && item ? item.draftId : "";
+  useEffect(() => {
+    if (!warmKey) return;
+    const at = items.findIndex((i) => i.draftId === warmKey);
+    if (at < 0) return;
+    const ahead = items.slice(at, at + 3);
+    warmImages(ahead.flatMap((i) => [i.thumbnail, ...(i.photos ?? [])]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per card, not per items render
+  }, [warmKey]);
   useEffect(() => {
     if (!open || !checkWithEbay || checkingNow.current) return;
     const todo = [item?.draftId, nextId].find((id): id is string => !!id && !(id in ebayChecks));
@@ -245,7 +257,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
           >
             {item.thumbnail ? (
               // eslint-disable-next-line @next/next/no-img-element -- storage URL
-              <img src={item.thumbnail} alt="" draggable={false} className="w-full aspect-square max-h-[34vh] object-contain rounded-xl mb-3" style={{ background: "var(--glass)" }} />
+              <img key={item.draftId} src={item.thumbnail} onError={nextSourceOnError(sourceChain(item.thumbnail, item.thumbnailAlts))} alt="" draggable={false} decoding="async" fetchPriority="high" className="w-full aspect-square max-h-[34vh] object-contain rounded-xl mb-3" style={{ background: "var(--glass)" }} />
             ) : (
               <div className="w-full aspect-square max-h-[34vh] rounded-xl mb-3" style={{ background: "var(--glass)" }} />
             )}
@@ -258,7 +270,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
                     className="shrink-0 rounded-md overflow-hidden"
                     style={{ outline: k === 0 ? "2px solid var(--accent)" : undefined }}>
                     {/* eslint-disable-next-line @next/next/no-img-element -- local preview */}
-                    <img src={u} alt="" draggable={false} className="w-12 h-12 object-cover" />
+                    <img src={u} onError={nextSourceOnError(sourceChain(u, item.photoAlts?.[k]))} alt="" draggable={false} decoding="async" className="w-12 h-12 object-cover" />
                   </button>
                 ))}
               </div>

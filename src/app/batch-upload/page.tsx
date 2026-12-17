@@ -4321,6 +4321,20 @@ export default function BatchUploadPage() {
   // over this batch's saved drafts. Approve / hold back, fix a price on the
   // card, then List — the same listing path as "List all".
   const [queueOpen, setQueueOpen] = useState(false);
+  // Opening Review & list checks the phone copies first: iPhone can drop
+  // them while the batch sits open (Dec 17: every picture "?"). Dead ones
+  // switch to their server copy everywhere on the page.
+  useEffect(() => {
+    if (!queueOpen) return;
+    let stop = false;
+    void repairDeadPhotos(photosForRetry.current.map((p, i) => (p && !p.url && uploadedPhotoUrls.current[i] ? { ...p, url: uploadedPhotoUrls.current[i] } : p)).filter(Boolean) as SlotImage[]).then(({ fixes }) => {
+      if (stop || !fixes.size) return;
+      const byHashOrUrl = new Map<string, SlotImage>();
+      for (const [from, to] of fixes) byHashOrUrl.set(from.previewUrl, to);
+      setPhotos((cur) => cur.map((p) => byHashOrUrl.get(p.previewUrl) ?? p));
+    });
+    return () => { stop = true; };
+  }, [queueOpen]);
   // "Fix other fields" from the queue opens the card here; this brings you back.
   const [backToReview, setBackToReview] = useState(false);
   const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({});
@@ -4382,12 +4396,17 @@ export default function BatchUploadPage() {
       const draftId = draftIds[i] ?? draftIdRef.current[i];
       if (!draftId || r.error || r.pending || listStatus[i] === "listed" || listStatus[i] === "listing" || removedRef.current[i] || lotOf[i]) return;
       const group = groups[i] ?? [];
+      const shown = group.filter((idx) => photos[idx]?.thumbUrl || photos[idx]?.previewUrl);
       const g = gateFor(i);
       out.push({
         draftId,
         title: r.suggestedTitle || `Item ${i + 1}`,
         thumbnail: group.map((idx) => photos[idx]?.previewUrl).find(Boolean) ?? null,
-        photos: group.map((idx) => photos[idx]?.thumbUrl ?? photos[idx]?.previewUrl).filter((u): u is string => !!u),
+        // A phone copy that won't load (iPhone dead Blob, Dec 17 "?" strip)
+        // falls back to the full phone copy, then the server copy.
+        thumbnailAlts: group.filter((idx) => photos[idx]?.previewUrl).slice(0, 1).map((idx) => photos[idx]?.url ?? uploadedPhotoUrls.current[idx]).filter((u): u is string => !!u),
+        photos: shown.map((idx) => photos[idx]?.thumbUrl ?? photos[idx]?.previewUrl) as string[],
+        photoAlts: shown.map((idx) => [photos[idx]?.previewUrl, photos[idx]?.url ?? uploadedPhotoUrls.current[idx]].filter((u): u is string => !!u)),
         size: r.size || null,
         condition: r.condition || null,
         brand: r.brand || null,
