@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { assignSequentialSku, highestNumericSku, type ClaimResult } from "./sku-assign";
+import { assignSequentialSku, highestNumericSku, skuRequired, type ClaimResult } from "./sku-assign";
 
 // Tiny in-memory stand-in for the drafts table with the same rules the real
 // DB enforces: UNIQUE (user_id, custom_sku) and "claim only if null".
@@ -94,5 +94,20 @@ describe("assignSequentialSku", () => {
       sleep: async () => {},
     });
     expect(out).toEqual({ ok: false, reason: "error", message: "permission denied" });
+  });
+});
+
+describe("skuRequired", () => {
+  it("is on for sellers whose cards are first or last", () => {
+    expect(skuRequired("last")).toBe(true);
+    expect(skuRequired("first")).toBe(true);
+  });
+  it("auto mode needs a SKU only when the batch had cards", () => {
+    expect(skuRequired("auto")).toBe(false);
+    expect(skuRequired("auto", true)).toBe(true);
+  });
+  it("never when cards are off", () => {
+    expect(skuRequired("off", true)).toBe(false);
+    expect(skuRequired(null)).toBe(false);
   });
 });

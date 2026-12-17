@@ -73,3 +73,17 @@ export async function assignSequentialSku(deps: SkuAssignDeps): Promise<SkuAssig
   }
   return { ok: false, reason: "exhausted", message: "Could not assign a unique SKU. Please try again." };
 }
+
+// Never invent a SKU for a seller who numbers items with SKU cards (Dec 17,
+// 2026). Sel's jacket (card 1792) was listed as 13337: its card read didn't
+// reach the draft, so publish gave it "highest SKU + 1", and the highest
+// was an old one-off 13334 -- 13335, 13336 and 13337 all came from that.
+// A made-up number is never the one on the shelf, so for these sellers an
+// item with no SKU stops before listing and says so.
+export const NO_SKU_MESSAGE = "This item has no SKU. Type the number from its SKU card, then list it.";
+
+/** True when this seller's items carry their own SKU (cards first/last, or a batch where cards were found). */
+export function skuRequired(cardMode: string | null | undefined, cardsFoundInBatch = false): boolean {
+  if (cardMode === "off") return false;
+  return cardMode === "first" || cardMode === "last" || cardsFoundInBatch;
+}

@@ -106,6 +106,7 @@ import { suspectText, type Suspect } from "@/lib/split-check";
 import { missingCode, NO_MARKERS_MESSAGE, openTail, splitAtFoundMarker, strictSuspects } from "@/lib/strict-marker-grouping";
 import { solveSkuRun, shiftFrom } from "@/lib/sku-run";
 import { inSkuOrder, staggeredTimes, waitingFor } from "@/lib/sku-order";
+import { NO_SKU_MESSAGE, skuRequired } from "@/lib/sku-assign";
 import { applyTemplateSpecifics, defaultCostFor, floorPercentFor, parseSpeedSettings, SPEED_DEFAULTS, templateFor, type SpeedSettings } from "@/lib/speed-settings";
 import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
 import { attentionFields, autoListGate, countdown } from "@/lib/auto-list";
@@ -4159,6 +4160,14 @@ export default function BatchUploadPage() {
       setListStatus((prev) => ({ ...prev, [index]: "error" }));
       setListErrors((prev) => ({ ...prev, [index]: `Before listing: ${readiness.blockers.join(" • ")}` }));
       setListFieldErrors((prev) => ({ ...prev, [index]: [...(result.invalidSpecifics ?? []).map((x) => x.name.toLowerCase()), ...(result.missingRequired ?? []).map((x) => x.toLowerCase())] }));
+      return false;
+    }
+    // The SKU on the listing must be the item's own (its card), never a
+    // number made up at publish (Sel's 1792 jacket went up as 13337).
+    if (skuCardsOn && skuRequired(speed.skuCardMode, Object.keys(skuCardInfo).length > 0) && !(customSkus[index] ?? "").trim()) {
+      setListStatus((prev) => ({ ...prev, [index]: "error" }));
+      setListErrors((prev) => ({ ...prev, [index]: NO_SKU_MESSAGE }));
+      setExpandedCards((prev) => ({ ...prev, [index]: true }));
       return false;
     }
     setListFieldErrors((prev) => ({ ...prev, [index]: [] }));
