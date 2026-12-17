@@ -10,8 +10,10 @@ import { fetchOpenReturns } from "@/lib/ebay-returns";
 import { pushConfigured } from "@/lib/push";
 import { loadAlertContext, notify, type SellerAlertContext } from "@/lib/notify-server";
 import type { AlertType } from "@/lib/notifications";
+import { loadStoredCompSales } from "@/lib/offer-comps-server";
+import { offerComps } from "@/lib/offer-comps";
 
-interface NewThing { key: string; title: string; expiresInHours?: number | null }
+interface NewThing { key: string; title: string; expiresInHours?: number | null; url?: string }
 
 const money = (n: number | null | undefined) => (typeof n === "number" ? `$${n.toFixed(2)}` : "");
 
@@ -23,9 +25,36 @@ async function unseen(db: SupabaseClient, userId: string, keys: string[]): Promi
   return new Set(keys.filter((k) => !seen.has(k)));
 }
 
+/** "$42 offer · Carhartt jacket · 84% of asking · Near your past sales · ends in 2h". */
+export function offerAlertLine(o: { offerPrice: number | null; askingPrice: number | null; title: string }, nearPast: boolean, expiresInHours?: number | null): string {
+  const pct = o.offerPrice != null && o.askingPrice ? `${Math.round((o.offerPrice / o.askingPrice) * 100)}% of asking` : "";
+  const ends = expiresInHours != null && Number.isFinite(expiresInHours) && expiresInHours > 0 && expiresInHours < 6 ? `ends in ${Math.max(1, Math.round(expiresInHours))}h` : "";
+  return [o.offerPrice != null ? `${money(o.offerPrice)} offer` : "", o.title.slice(0, 60), pct, nearPast ? "Near your past sales" : "", ends].filter(Boolean).join(" · ");
+}
+
+/**
+ * Offers at or above 90% of the middle of "sure" own past sales, from sales
+ * already saved in Listflow (no eBay calls). Only "sure" comparisons count.
+ */
+async function nearPastSales(db: SupabaseClient, userId: string, offers: Array<{ bestOfferId: string; itemId: string; title: string; offerPrice: number | null }>, now: number): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!offers.length) return out;
+  const sales = await loadStoredCompSales(db, userId, { now });
+  if (!sales.length) return out;
+  const { data } = await db.from("drafts").select("ebay_listing_id, title, brand, item_type, size, condition").eq("user_id", userId).in("ebay_listing_id", offers.map((o) => o.itemId).slice(0, 200));
+  const rows = new Map((data ?? []).map((r) => [String((r as { ebay_listing_id: string }).ebay_listing_id), r as Record<string, string | null>]));
+  for (const o of offers) {
+    const r = rows.get(o.itemId);
+    const c = offerComps({ itemId: o.itemId, title: r?.title ?? o.title, brand: r?.brand ?? null, itemType: r?.item_type ?? null, size: r?.size ?? null, condition: r?.condition ?? null }, sales, now);
+    if (c.confidence === "sure" && c.summary && o.offerPrice != null && o.offerPrice >= c.summary.median * 0.9) out.add(o.bestOfferId);
+  }
+  return out;
+}
+
 export function buyerAlertMessage(type: "offers" | "questions" | "returns", things: NewThing[]): { title: string; body: string; url: string } {
   const n = things.length;
-  if (type === "offers") return { title: n === 1 ? "New Best Offer" : `${n} new Best Offers`, body: things.slice(0, 3).map((t) => t.title).join(" · "), url: "/offers" };
+  // One offer opens straight to its card; never an Accept button on the alert (answers can't be taken back).
+  if (type === "offers") return { title: n === 1 ? "New Best Offer" : `${n} new Best Offers`, body: things.slice(0, 3).map((t) => t.title).join(n === 1 ? "" : " | "), url: n === 1 && things[0].url ? things[0].url : "/offers" };
   if (type === "questions") return { title: n === 1 ? "Buyer question" : `${n} buyer questions`, body: things.slice(0, 3).map((t) => t.title).join(" · "), url: "/messages" };
   return { title: n === 1 ? "Return opened" : `${n} returns opened`, body: things.slice(0, 3).map((t) => t.title).join(" · "), url: "/returns" };
 }
@@ -51,9 +80,10 @@ export async function maybeBuyerAlerts(db: SupabaseClient, userId: string, now =
   if (ctx.prefs.types.offers !== "off") {
     const r = await fetchPendingOffers().catch(() => null);
     if (r && !("error" in r)) {
+      const near = await nearPastSales(db, userId, r.offers, now).catch(() => new Set<string>());
       const things = r.offers.map((o) => {
         const exp = o.expirationTime ? (Date.parse(o.expirationTime) - now) / 3_600_000 : null;
-        return { key: `offer:${o.bestOfferId}`, title: `${money(o.offerPrice)} on ${o.title}`.trim(), expiresInHours: exp != null && Number.isFinite(exp) ? exp : null };
+        return { key: `offer:${o.bestOfferId}`, title: offerAlertLine(o, near.has(o.bestOfferId), exp), expiresInHours: exp != null && Number.isFinite(exp) ? exp : null, url: `/offers#offer-${o.bestOfferId}` };
       });
       out.offers = await send(db, userId, ctx, "offers", things, now);
     }
