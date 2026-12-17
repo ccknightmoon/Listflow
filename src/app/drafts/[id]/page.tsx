@@ -31,7 +31,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { safeReturnPath } from "@/lib/back-nav";
 import Link from "next/link";
 import { bootlegWatch, highRiskBrand } from "@/lib/brand-watch";
-import { ArrowLeft, Loader2, Trash2, Upload, ExternalLink, Sparkles, BadgeCheck, Camera, X, RefreshCw, Copy, ChevronLeft, ChevronRight, GripVertical, ShieldCheck, Smartphone, MoreHorizontal } from "lucide-react";
+import { ArrowLeft, Loader2, Trash2, Upload, ExternalLink, Sparkles, BadgeCheck, Camera, X, RefreshCw, Copy, ChevronLeft, ChevronRight, GripVertical, ShieldCheck, Smartphone, MoreHorizontal, Crop } from "lucide-react";
+import CropSheet from "@/components/CropSheet";
 import { estimateShipping, type ShippingMode } from "@/lib/shipping";
 import { apiFetch } from "@/lib/api";
 import { backupAction, clearEditBackup, readEditBackup, writeEditBackup } from "@/lib/edit-backup";
@@ -947,6 +948,54 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     }
   }
 
+  // Crop screen (Sel, Dec 17): trim the wall / floor around the item. The
+  // cropped copy replaces the photo; the photo before it stays as the
+  // original ("Use original"); Undo works as for any photo change.
+  const [cropEdit, setCropEdit] = useState<{ index: number; url: string; source: Blob } | null>(null);
+  const [cropOpening, setCropOpening] = useState<number | null>(null);
+  async function openPhotoCrop(index: number) {
+    const url = photoUrls[index];
+    if (!url) return;
+    setCropOpening(index);
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("load");
+      setCropEdit({ index, url, source: await res.blob() });
+    } catch {
+      setError("Couldn't open that photo to crop. Check your signal and try again.");
+    } finally {
+      setCropOpening(null);
+    }
+  }
+  async function saveCroppedPhoto(out: { blob: Blob }) {
+    const t = cropEdit;
+    if (!t) return;
+    const newUrl = await uploadThumbnail(out.blob);
+    const previous = photoUrls;
+    const index = previous.indexOf(t.url);
+    if (index < 0) throw new Error("That photo was moved or removed. Close and try again.");
+    const next = previous.map((u, i) => (i === index ? newUrl : u));
+    // Keep only photos still on the item (the server takes 24 at most).
+    const originals = Object.fromEntries(
+      Object.entries({ ...(draft?.photo_originals ?? {}), [newUrl]: draft?.photo_originals?.[t.url] ?? t.url }).filter(([k]) => next.includes(k)),
+    );
+    setPhotoUndo(previous);
+    setPhotoUrls(next);
+    setDraft((prev) => (prev ? { ...prev, photo_urls: next, thumbnail_url: next[0] ?? null, photo_originals: originals } : prev));
+    try {
+      await apiFetch(`/api/drafts/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ photoUrls: next, thumbnailUrl: next[0] ?? null, photoOriginals: originals }),
+      });
+    } catch (err) {
+      setPhotoUrls(previous);
+      setDraft((prev) => (prev ? { ...prev, photo_urls: previous, thumbnail_url: previous[0] ?? null } : prev));
+      throw err;
+    }
+    setCropEdit(null);
+  }
+
   // Auto photo fix: swap a fixed photo back to its untouched original (Undo works as for any photo change).
   async function swapToOriginalPhoto(index: number) {
     const orig = draft?.photo_originals?.[photoUrls[index]];
@@ -1402,6 +1451,9 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               </span>
             </p>
           )}
+          {cropEdit && (
+            <CropSheet source={cropEdit.source} onCancel={() => setCropEdit(null)} onDone={saveCroppedPhoto} />
+          )}
           <div
             ref={photoScrollerRef}
             className={photoEditorLayout === "grid"
@@ -1436,6 +1488,18 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
                   <span className="text-white text-[10px]">{i + 1}/{photoUrls.length}</span>
                 </div>
               )}
+              <button
+                type="button"
+                aria-label={`Crop photo ${i + 1}`}
+                data-testid={`crop-photo-${i}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => { e.stopPropagation(); void openPhotoCrop(i); }}
+                disabled={cropOpening !== null}
+                className="absolute top-11 left-1 rounded bg-black/60 px-2 py-1.5 text-[11px] text-white flex items-center gap-1"
+                title="Trim the wall or floor around the item"
+              >
+                {cropOpening === i ? <Loader2 className="w-3 h-3 animate-spin" /> : <Crop className="w-3 h-3" />}Crop
+              </button>
               {draft?.photo_originals?.[url] && (
                 <button
                   type="button"

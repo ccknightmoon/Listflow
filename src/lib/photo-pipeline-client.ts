@@ -128,13 +128,31 @@ export function blobToBase64(blob: Blob): Promise<string> {
 export async function cropPhotoBlob(
   blob: Blob,
   pick: (width: number, height: number) => { x: number; y: number; w: number; h: number } | null,
-  opts: { quality?: number; thumbDim?: number } = {},
+  opts: { quality?: number; thumbDim?: number; quarterTurns?: number } = {},
 ): Promise<{ blob: Blob; thumb: Blob | null; width: number; height: number } | null> {
   let d: Awaited<ReturnType<typeof decode>> | null = null;
   const canvases: HTMLCanvasElement[] = [];
   try {
     d = await decode(blob);
-    const r = pick(d.width, d.height);
+    const turns = (((opts.quarterTurns ?? 0) % 4) + 4) % 4;
+    let src: CanvasImageSource = d.src;
+    let sw = d.width, sh = d.height;
+    if (turns) {
+      // Turn the whole photo first (clockwise); the frame is in turned pixels.
+      const t = document.createElement("canvas");
+      canvases.push(t);
+      t.width = turns % 2 ? d.height : d.width;
+      t.height = turns % 2 ? d.width : d.height;
+      const tx = t.getContext("2d");
+      if (!tx) return null;
+      tx.translate(t.width / 2, t.height / 2);
+      tx.rotate((turns * Math.PI) / 2);
+      tx.drawImage(d.src, -d.width / 2, -d.height / 2);
+      src = t;
+      sw = t.width;
+      sh = t.height;
+    }
+    const r = pick(sw, sh);
     if (!r) return null;
     const c = document.createElement("canvas");
     canvases.push(c);
@@ -142,7 +160,7 @@ export async function cropPhotoBlob(
     c.height = r.h;
     const ctx = c.getContext("2d");
     if (!ctx) return null;
-    ctx.drawImage(d.src, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    ctx.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
     const [out, thumb] = await Promise.all([
       toBlob(c, opts.quality ?? LISTING_JPEG_QUALITY),
       opts.thumbDim ? smallCopy(c, r.w, r.h, opts.thumbDim, canvases) : null,
