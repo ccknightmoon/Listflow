@@ -1,6 +1,5 @@
 -- Dec 17, 2026: offer advisor (thread "Add an offer advisor to Listflow").
--- Additive. NOT APPLIED YET (needs Sel's OK). Rollback: drop both tables.
--- The app works without it: history and answer logging just stay off.
+-- APPLIED to live 2026-12-17 with Sel's OK (Supabase MCP; additive). Rollback: drop both tables.
 --
 -- own_sale_history: the seller's OWN past sales (real sold prices) kept past
 -- eBay's 90-day GetSellerTransactions window, so offers can be compared with
