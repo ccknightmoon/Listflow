@@ -5127,7 +5127,7 @@ export default function BatchUploadPage() {
           <ul className="text-sm text-[var(--text-secondary)] mb-4 flex flex-col gap-1.5" data-testid="group-hints">
             <li><b>Photo in the wrong item?</b> Tap &ldquo;Move to&rdquo; under it.</li>
             <li><b>One item split in two?</b> Tap <ArrowUpToLine className="inline w-3.5 h-3.5 -mt-0.5" /> on the second group.</li>
-            <li><b>Two items in one group?</b> Tap <SquarePlus className="inline w-3.5 h-3.5 -mt-0.5" /> on the photo where the second starts.</li>
+            <li><b>Two items in one group?</b> Tap <b>Split</b> under the first photo of the second item: that photo and every photo after it become a new item.</li>
             <li className="text-xs" style={{ color: "var(--text-tertiary)" }}>Up to {MAX_ANALYSIS_PHOTOS} photos per item are read; tags at full detail.</li>
           </ul>
 
@@ -5228,7 +5228,7 @@ export default function BatchUploadPage() {
                     {group.length > MAX_ANALYSIS_PHOTOS && (
                       <span style={{ color: "var(--danger)" }}>
                         {" "}
-                        (only first {MAX_ANALYSIS_PHOTOS} will be analyzed)
+                        (only first {MAX_ANALYSIS_PHOTOS} will be analyzed. More than one item? Tap Split under the first photo of the next one.)
                       </span>
                     )}
                   </p>
@@ -5352,10 +5352,12 @@ export default function BatchUploadPage() {
                             disabled={posInGroup === 0}
                             title={posInGroup === 0 ? "Already the start of this item" : "New item starts here (split)"}
                             aria-label={`Photo ${photoIdx + 1}: start a new item here`}
-                            className="tap w-8 h-8 rounded-lg flex items-center justify-center disabled:opacity-25"
-                            style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
+                            className="tap h-8 px-1.5 rounded-lg flex items-center justify-center gap-0.5 text-[11px] font-semibold disabled:opacity-25"
+                            style={{ background: "var(--glass)", border: "1px solid var(--glass-line)", color: "var(--text-secondary)" }}
                           >
-                            <SquarePlus className="w-4 h-4" style={{ color: "var(--text-secondary)" }} />
+                            {/* Dec 17 (Sel): the bare icon wasn't found; it says what it does now. */}
+                            <SquarePlus className="w-3.5 h-3.5" />
+                            Split
                           </button>
                           <button
                             type="button"
