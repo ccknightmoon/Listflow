@@ -546,3 +546,10 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Card search parts no longer wait for uploads (`UPLOAD_WAIT_FOR_SEARCH_MS` removed): uploaded photos go as links, others as the phone's 512 px copies right away; full uploads pause during the search (`holdPhotoUploads`, auto-release 3 min).
 - Unchecked photos stop the search BEFORE marker grouping (it used to run only when no card was found, so a part-read batch split the unchecked stretch "by look"). Make drafts again re-sends only the parts with unchecked photos (`partial` / `chunkDone`, same page only).
 - Group review: the per-photo split button now reads "Split" (was a bare ⊞ icon Sel couldn't find); items over 24 photos say "More than one item? Tap Split under the first photo of the next one."
+
+### Dec 17, 2026: photo Select on the group review (Sel chose "Full version")
+- Each item has **Select**: tap photos to pick (numbered), press-and-hold another to pick everything between (shift-click on desktop), "Pick rest of item". Bottom bar (`select-bar`): New item, Move to…, Take off, Item before / after, Make main photo, Done.
+- Rules in `src/lib/review-select.ts` (tested): picks keep item order; a new item goes after its item (before it when the picks hold the first photo but not the last); moving to a later item = its start, earlier = its end. SKU stays with the photo next to the SKU card (`cardPosRef`, "last" for Sel); photos moved in take the target's SKU; a SKU is never on two items (`skuMaps` rebuilds customSkus + skuByPhoto).
+- Taken-off photos go to a "Taken off (N)" tray with Put back (next to their nearest shot). Not saved in the recovery copy (they just stay off, like the old delete).
+- Every review change (select actions, Split, join, remove item, spot fixes, Split by look) pushes onto a multi-step undo stack (30 deep) with a 10 s Undo toast and an "Undo (n)" card.
+- Photo grid is 4 across (6 on wider screens); per-photo ‹ › / Move to / X are gone; each photo but the first has a labelled "Split" button; the first shows "Main".

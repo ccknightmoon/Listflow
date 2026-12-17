@@ -47,7 +47,6 @@ import {
   Sparkles,
   Plus,
   Upload,
-  GripVertical,
   RotateCw,
   Check,
   X,
@@ -84,6 +83,8 @@ import { parseEbayFieldErrors, problemAspectNames } from "@/lib/listing-problems
 import { isCardLocked, sameGroups, statusAfterEdit, statusAfterListFailure } from "@/lib/batch-card-state";
 import { handoffCard, type HandoffCard } from "@/lib/handoff-card";
 import { joinLookAnswers, lookChunkKey, lookChunks, retryableLookError, type LookAnswer, type LookResult } from "@/lib/look-split";
+import { Z } from "@/lib/z-layers";
+import { makeCover, moveTo, newItemFrom, pickRange, pickRest, putBack, skuMaps, splitBefore, takeOff, type ReviewLayout } from "@/lib/review-select";
 import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery, type DraftServerStatus } from "@/lib/batch-recovery";
 import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
@@ -432,7 +433,6 @@ export default function BatchUploadPage() {
   const skuByPhoto = useRef<Record<number, string>>({});
   // Which end of an item its SKU card was on (decides who keeps the SKU when an item is split).
   const cardPosRef = useRef<"first" | "last">("last");
-  const undoSkus = useRef<Record<number, string> | null>(null);
   // Last SKU-card search (which photos, what it found), so a second Group tap doesn't repeat it.
   const markerSearch = useRef<{ key: string; markers: { index: number; code: string }[]; prints: Array<Fingerprint | null>; unread: number[] } | null>(null);
   // SKU card per card photo: what was read, what the run says it should be (advisor plan, Dec 12).
@@ -1275,8 +1275,23 @@ export default function BatchUploadPage() {
   // or a single photo) — snapshot the groups layout right before the
   // destructive edit so an accidental tap has a way back. Only ever
   // holds the most recent removal; a second delete just replaces it.
-  const [undoGroups, setUndoGroups] = useState<number[][] | null>(null);
-  const [undoLabel, setUndoLabel] = useState("");
+  // Dec 17 (Sel, full Select): every change on the review can be undone, many
+  // steps back. Each entry is the layout right before a change.
+  type UndoEntry = { groups: number[][]; customSkus: Record<number, string>; skuByPhoto: Record<number, string>; takenOff: number[]; label: string };
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [undoToastAt, setUndoToastAt] = useState(0);
+  // Photos taken off their item (the "Taken off" tray; Put back returns them).
+  const [takenOff, setTakenOff] = useState<number[]>([]);
+  // Select mode: one item at a time; picked photos in tap order.
+  const [selectItem, setSelectItem] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
+  const pickAnchor = useRef<number | null>(null);
+  const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
+  useEffect(() => {
+    if (!undoToastAt) return;
+    const t = setTimeout(() => setUndoToastAt(0), 10_000);
+    return () => clearTimeout(t);
+  }, [undoToastAt]);
 
   // This page doesn't render <BottomNav />, which is where the same
   // 75%-of-cap warning normally lives -- show it directly here instead,
@@ -2027,6 +2042,8 @@ export default function BatchUploadPage() {
   function applySuspectFix(id: number) {
     const s = splitSuspects.find((x) => x.id === id);
     if (!s?.fix) return;
+    pushUndo("Spot fixed");
+    exitSelect();
     const groupOf = (photo: number) => groups.findIndex((g) => g.includes(photo));
     if (s.fix.splitAt !== undefined) {
       const g = groupOf(s.fix.splitAt);
@@ -2155,6 +2172,8 @@ export default function BatchUploadPage() {
       const at = now.findIndex((g) => [...g].sort((x, y) => x - y).join(",") === key);
       if (at < 0) { setLookNote({ photos: cur, text: "This item changed while it was being split, so nothing was changed. Tap Split by look again.", bad: true }); return; }
       const extra = parts.length - 1;
+      pushUndo(`Item ${at + 1} split by look`);
+      exitSelect();
       for (const p of cur) delete skuByPhoto.current[p];
       setCustomSkus((prev) => {
         const next: Record<number, string> = {};
@@ -2211,6 +2230,9 @@ export default function BatchUploadPage() {
     }
 
     setStep("grouping");
+    setUndoStack([]);
+    setTakenOff([]);
+    exitSelect();
     const groupingStart = Date.now();
     // "Stop" on the grouping screen (Dec 14: Sel's 149-photo batch sat on
     // "Finding SKU cards" for 40+ minutes with no way out).
@@ -2690,30 +2712,87 @@ export default function BatchUploadPage() {
     }
   }
 
-  // "Move to item…" picker under each photo (phone and desktop): any item,
-  // or a brand-new item right after this one.
-  function movePhotoToItem(photoIndex: number, fromGroup: number, target: string) {
-    countGroupFix();
-    if (target === "new") {
-      setGroups((prev) => {
-        const next = prev.map((g) => g.filter((i) => i !== photoIndex));
-        next.splice(fromGroup + 1, 0, [photoIndex]);
-        return next.filter((g) => g.length > 0);
-      });
-    } else {
-      movePhoto(photoIndex, fromGroup, Number(target));
-    }
-    setAutoPlacedPhotos((prev) => { const n = new Set(prev); n.delete(photoIndex); return n; });
-  }
-
   function addNewGroup() {
     setGroups((prev) => [...prev, []]);
   }
 
+  function pushUndo(label: string) {
+    const entry: UndoEntry = { groups: groupsRef.current.map((g) => [...g]), customSkus: { ...customSkus }, skuByPhoto: { ...skuByPhoto.current }, takenOff: [...takenOff], label };
+    setUndoStack((prev) => [...prev.slice(-29), entry]);
+    setUndoToastAt(Date.now());
+  }
+
+  function exitSelect() {
+    setSelectItem(null);
+    setPicked([]);
+    pickAnchor.current = null;
+  }
+
+  // The review as a ReviewLayout (src/lib/review-select.ts): each item's SKU is
+  // what it would list with (typed SKU, else the SKU photo's code).
+  function reviewLayout(): ReviewLayout {
+    return {
+      groups,
+      skus: groups.map((g, i) => customSkus[i] || g.map((p) => skuByPhoto.current[p]).find(Boolean) || undefined),
+      takenOff,
+    };
+  }
+
+  function applyLayout(before: ReviewLayout, next: ReviewLayout, label: string) {
+    exitSelect();
+    if (next === before) return;
+    pushUndo(label);
+    const maps = skuMaps(next);
+    skuByPhoto.current = maps.skuByPhoto;
+    setCustomSkus(maps.customSkus);
+    groupsRef.current = next.groups;
+    setGroups(next.groups);
+    setTakenOff(next.takenOff);
+    countGroupFix();
+    const touched = new Set(picked);
+    if (touched.size) setAutoPlacedPhotos((prev) => new Set([...prev].filter((p) => !touched.has(p))));
+  }
+
+  function selectAction(kind: "new" | "prev" | "next" | "cover" | "off" | number) {
+    const g = selectItem;
+    if (g === null || !picked.length) return;
+    const pos = cardPosRef.current;
+    const cur = reviewLayout();
+    const n = picked.length;
+    const ph = n === 1 ? "1 photo" : `${n} photos`;
+    if (kind === "new") applyLayout(cur, newItemFrom(cur, g, picked, pos), `${ph} made into a new item`);
+    else if (kind === "prev") applyLayout(cur, moveTo(cur, g, picked, g - 1), `${ph} moved to Item ${g}`);
+    else if (kind === "next") applyLayout(cur, moveTo(cur, g, picked, g + 1), `${ph} moved to Item ${g + 2}`);
+    else if (kind === "cover") applyLayout(cur, makeCover(cur, g, picked[0]), `New main photo on Item ${g + 1}`);
+    else if (kind === "off") applyLayout(cur, takeOff(cur, g, picked), `${ph} taken off`);
+    else applyLayout(cur, moveTo(cur, g, picked, kind), `${ph} moved to Item ${kind + 1}`);
+  }
+
+  function splitHere(gIdx: number, photoIdx: number) {
+    const cur = reviewLayout();
+    applyLayout(cur, splitBefore(cur, gIdx, photoIdx, cardPosRef.current), `Item ${gIdx + 1} split in two`);
+  }
+
+  function putPhotoBack(photoIdx: number | "all") {
+    let cur = reviewLayout();
+    const before = cur;
+    for (const p of photoIdx === "all" ? takenOff : [photoIdx]) cur = putBack(cur, p);
+    applyLayout(before, cur, photoIdx === "all" ? "Photos put back" : "Photo put back");
+  }
+
+  function tapPick(gIdx: number, photoIdx: number, range: boolean) {
+    const group = groups[gIdx] ?? [];
+    if (range && pickAnchor.current !== null && group.includes(pickAnchor.current)) {
+      const span = pickRange(group, pickAnchor.current, photoIdx);
+      setPicked((prev) => [...prev, ...span.filter((p) => !prev.includes(p))]);
+      return;
+    }
+    pickAnchor.current = photoIdx;
+    setPicked((prev) => (prev.includes(photoIdx) ? prev.filter((p) => p !== photoIdx) : [...prev, photoIdx]));
+  }
+
   function removePhoto(photoIndex: number, fromGroup: number) {
-    setUndoGroups(groups.map((g) => [...g]));
-    setUndoLabel("Photo removed");
-    undoSkus.current = null;
+    pushUndo("Photo removed");
     setGroups((prev) => {
       const next = prev.map((g) => [...g]);
       next[fromGroup] = next[fromGroup].filter((i) => i !== photoIndex);
@@ -2722,9 +2801,8 @@ export default function BatchUploadPage() {
   }
 
   function removeGroup(gIdx: number) {
-    setUndoGroups(groups.map((g) => [...g]));
-    setUndoLabel("Item removed");
-    undoSkus.current = customSkus;
+    pushUndo(`Item ${gIdx + 1} removed`);
+    exitSelect();
     setCustomSkus((prev) => {
       const next: Record<number, string> = {};
       for (const [k, v] of Object.entries(prev)) { const n = Number(k); if (n !== gIdx) next[n > gIdx ? n - 1 : n] = v; }
@@ -2739,12 +2817,16 @@ export default function BatchUploadPage() {
   // last photo in a group also drops that whole group and shifts every
   // index after it.
   function handleUndoRemove() {
-    if (!undoGroups) return;
-    if (undoSkus.current) setCustomSkus(undoSkus.current);
-    undoSkus.current = null;
-    setGroups(undoGroups);
-    setUndoGroups(null);
-    setUndoLabel("");
+    const last = undoStack[undoStack.length - 1];
+    if (!last) return;
+    exitSelect();
+    setUndoStack((prev) => prev.slice(0, -1));
+    setUndoToastAt(0);
+    skuByPhoto.current = last.skuByPhoto;
+    setCustomSkus(last.customSkus);
+    groupsRef.current = last.groups;
+    setGroups(last.groups);
+    setTakenOff(last.takenOff);
   }
 
   // Fixes the AI's most common mistake in one tap instead of moving every
@@ -2753,9 +2835,8 @@ export default function BatchUploadPage() {
   // group right before it and drops the now-empty group.
   function mergeGroupUp(gIdx: number) {
     if (gIdx <= 0) return;
-    setUndoGroups(groups.map((g) => [...g]));
-    setUndoLabel(`Items ${gIdx} and ${gIdx + 1} joined`);
-    undoSkus.current = customSkus;
+    pushUndo(`Items ${gIdx} and ${gIdx + 1} joined`);
+    exitSelect();
     setCustomSkus((prev) => {
       const next: Record<number, string> = {};
       for (const [k, v] of Object.entries(prev)) { const n = Number(k); if (n !== gIdx && n !== gIdx - 1) next[n > gIdx ? n - 1 : n] = v; }
@@ -3321,7 +3402,8 @@ export default function BatchUploadPage() {
     setResults(groups.map(() => ({ ...pendingResult })));
     resultsRef.current = groups.map(() => ({ ...pendingResult }));
     setStep("results");
-    setUndoGroups(null);
+    setUndoStack([]);
+    exitSelect();
     // No work lost: if the phone dies mid-analysis, the server finishes the rest.
     // A fresh queue batch per analysis run (old backstops would carry old groups).
     if (serverBatchId.current && backstopKeys.current.size && handedOff.current.size === 0) void cancelServerBatch(serverBatchId.current).catch(() => {});
@@ -5125,9 +5207,9 @@ export default function BatchUploadPage() {
         <>
           <BatchTimingsPanel timings={timingsSnap} upload={uploadProgress} />
           <ul className="text-sm text-[var(--text-secondary)] mb-4 flex flex-col gap-1.5" data-testid="group-hints">
-            <li><b>Photo in the wrong item?</b> Tap &ldquo;Move to&rdquo; under it.</li>
+            <li><b>Photos in the wrong item?</b> Tap <b>Select</b> on the item, tap the photos (or tap one and press and hold another to pick everything between), then <b>New item</b>, <b>Move to</b> or <b>Take off</b>.</li>
             <li><b>One item split in two?</b> Tap <ArrowUpToLine className="inline w-3.5 h-3.5 -mt-0.5" /> on the second group.</li>
-            <li><b>Two items in one group?</b> Tap <b>Split</b> under the first photo of the second item: that photo and every photo after it become a new item.</li>
+            <li><b>Two items in one group?</b> Tap <b>Split</b> on the first photo of the second item: that photo and every photo after it become a new item. Every change has <b>Undo</b>.</li>
             <li className="text-xs" style={{ color: "var(--text-tertiary)" }}>Up to {MAX_ANALYSIS_PHOTOS} photos per item are read; tags at full detail.</li>
           </ul>
 
@@ -5174,7 +5256,7 @@ export default function BatchUploadPage() {
               <div className="flex-1 min-w-0 text-sm">
                 <p className="font-semibold mb-0.5">Quick check</p>
                 {groupingNotices.map((n) => <p key={n}>{n}</p>)}
-                <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>Photos marked &ldquo;Check&rdquo; below were placed automatically. Use &ldquo;Move to&rdquo; under a photo if it&apos;s in the wrong item.</p>
+                <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>Photos marked &ldquo;Check&rdquo; below were placed automatically. If one is in the wrong item, tap Select on that item.</p>
               </div>
               <button type="button" onClick={() => setGroupingNotices([])} aria-label="Dismiss" className="tap p-2 -m-1.5 flex-none">
                 <X className="w-3.5 h-3.5" style={{ color: "var(--text-tertiary)" }} />
@@ -5182,27 +5264,12 @@ export default function BatchUploadPage() {
             </div>
           )}
 
-          {undoGroups && (
-            <div className="card p-3 mb-4 flex items-center justify-between gap-3">
-              <p className="text-sm">{undoLabel}</p>
-              <div className="flex items-center gap-3 flex-shrink-0">
-                <button
-                  type="button"
-                  onClick={handleUndoRemove}
-                  className="text-sm font-semibold"
-                  style={{ color: "var(--accent)" }}
-                >
-                  Undo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUndoGroups(null)}
-                  aria-label="Dismiss"
-                  className="tap p-2 -m-1.5"
-                >
-                  <X className="w-3.5 h-3.5" style={{ color: "var(--text-tertiary)" }} />
-                </button>
-              </div>
+          {undoStack.length > 0 && (
+            <div className="card p-3 mb-4 flex items-center justify-between gap-3" data-testid="review-undo">
+              <p className="text-sm min-w-0 truncate">Last change: {undoStack[undoStack.length - 1].label}</p>
+              <button type="button" onClick={handleUndoRemove} className="btn text-sm min-h-[40px] px-3 flex-shrink-0 font-semibold" style={{ color: "var(--accent)" }}>
+                Undo{undoStack.length > 1 ? ` (${undoStack.length})` : ""}
+              </button>
             </div>
           )}
 
@@ -5233,6 +5300,18 @@ export default function BatchUploadPage() {
                     )}
                   </p>
                   <div className="flex items-center gap-1">
+                    {group.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => { if (selectItem === gIdx) exitSelect(); else { setSelectItem(gIdx); setPicked([]); pickAnchor.current = null; } }}
+                        className={`btn text-xs min-h-[36px] px-2.5 ${selectItem === gIdx ? "btn-primary" : ""}`}
+                        data-testid="select-photos"
+                        aria-pressed={selectItem === gIdx}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5" />
+                        {selectItem === gIdx ? "Done" : "Select"}
+                      </button>
+                    )}
                     {group.length >= LOOK_SPLIT_MIN && (
                       <button
                         type="button"
@@ -5284,103 +5363,88 @@ export default function BatchUploadPage() {
                     {group.length} photos is almost always more than one item. Tap Split by look, or use the scissors under a photo to cut it by hand.
                   </p>
                 ) : null}
-                <div className="flex flex-wrap gap-2 min-h-[64px]">
+                {selectItem === gIdx && (
+                  <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>
+                    Tap photos to pick them. Press and hold a photo to pick everything from your last tap to it.
+                  </p>
+                )}
+                <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 min-h-[64px]">
                   {group.map((photoIdx, posInGroup) => {
-                    const isFirstOverall = gIdx === 0 && posInGroup === 0;
-                    const isLastOverall = gIdx === groups.length - 1 && posInGroup === group.length - 1;
+                    const selecting = selectItem === gIdx;
+                    const pickNo = selecting ? picked.indexOf(photoIdx) + 1 : 0;
                     return (
-                      <div key={photoIdx} className="flex flex-col items-center gap-1">
-                        <div
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData(
-                              "text/plain",
-                              JSON.stringify({ photoIndex: photoIdx, fromGroup: gIdx })
-                            );
+                      <div
+                        key={photoIdx}
+                        draggable={!selecting}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData("text/plain", JSON.stringify({ photoIndex: photoIdx, fromGroup: gIdx }));
+                        }}
+                        className="relative aspect-square"
+                        style={{ WebkitTouchCallout: "none" } as React.CSSProperties}
+                        onContextMenu={(e) => { if (selecting) e.preventDefault(); }}
+                        onPointerDown={() => {
+                          if (!selecting) return;
+                          longPress.current.fired = false;
+                          if (longPress.current.timer) clearTimeout(longPress.current.timer);
+                          longPress.current.timer = setTimeout(() => {
+                            longPress.current.fired = true;
+                            tapPick(gIdx, photoIdx, true);
+                            if (typeof navigator !== "undefined" && "vibrate" in navigator) navigator.vibrate?.(20);
+                          }, 500);
+                        }}
+                        onPointerUp={() => { if (longPress.current.timer) clearTimeout(longPress.current.timer); }}
+                        onPointerLeave={() => { if (longPress.current.timer) clearTimeout(longPress.current.timer); }}
+                        onPointerCancel={() => { if (longPress.current.timer) clearTimeout(longPress.current.timer); }}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={photos[photoIdx].thumbUrl ?? photos[photoIdx].previewUrl}
+                          alt={`Photo ${photoIdx + 1}`}
+                          onError={fallbackToServerCopy(photos[photoIdx].url ?? uploadedPhotoUrls.current[photoIdx])}
+                          loading="lazy"
+                          decoding="async"
+                          draggable={false}
+                          className={`w-full h-full object-cover rounded-md select-none ${selecting ? "cursor-pointer" : "cursor-zoom-in"}`}
+                          style={pickNo ? { outline: "3px solid var(--accent)", outlineOffset: "-3px", opacity: 0.85 } : undefined}
+                          onClick={(e) => {
+                            if (!selecting) {
+                              openViewer(group.map((idx) => photos[idx]?.previewUrl).filter(Boolean) as string[], posInGroup);
+                              return;
+                            }
+                            if (longPress.current.fired) { longPress.current.fired = false; return; }
+                            tapPick(gIdx, photoIdx, e.shiftKey);
                           }}
-                          className="relative cursor-grab"
-                        >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={photos[photoIdx].thumbUrl ?? photos[photoIdx].previewUrl}
-                            alt={`Photo ${photoIdx + 1}`}
-                            onError={fallbackToServerCopy(photos[photoIdx].url ?? uploadedPhotoUrls.current[photoIdx])}
-                            loading="lazy"
-                            decoding="async"
-                            className="w-[100px] h-[100px] object-cover rounded-md cursor-zoom-in"
-                            // Click/tap = view; dragging still moves it between items.
-                            onClick={() => openViewer(group.map((idx) => photos[idx]?.previewUrl).filter(Boolean) as string[], posInGroup)}
-                          />
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              removePhoto(photoIdx, gIdx);
-                            }}
-                            className="tap absolute -top-2 -left-2 w-8 h-8 rounded-full flex items-center justify-center"
-                            style={{ background: "var(--bg-surface)", border: "1px solid var(--glass-line)" }}
+                        />
+                        {selecting && (
+                          <span
+                            className="absolute top-1 right-1 w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold pointer-events-none"
+                            style={pickNo ? { background: "var(--accent)", color: "#fff" } : { background: "rgba(255,255,255,0.85)", border: "1px solid var(--glass-line)" }}
                           >
-                            <X className="w-4 h-4" style={{ color: "var(--text-secondary)" }} />
-                          </button>
-                          <GripVertical
-                            className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-white rounded-full p-0.5"
-                            style={{ color: "var(--text-tertiary)" }}
-                          />
-                          {autoPlacedPhotos.has(photoIdx) && (
-                            <span className="absolute bottom-0.5 left-0.5 right-0.5 text-center rounded text-[9px] font-bold" style={{ background: "var(--warning-bg)", color: "var(--danger)", border: "1px solid var(--warning-border)" }}>
-                              Check
-                            </span>
-                          )}
-                        </div>
-                        {/* Tap-to-move controls — drag-and-drop above needs a mouse and
-                            doesn't work on a phone. At either end of a group these spill
-                            the photo into the previous/next item instead of just reordering,
-                            so a mis-grouped photo can be fixed with a tap. */}
-                        <div className="flex items-center gap-0.5">
+                            {pickNo || ""}
+                          </span>
+                        )}
+                        {posInGroup === 0 && !selecting && (
+                          <span className="absolute top-1 left-1 rounded px-1 text-[9px] font-bold pointer-events-none" style={{ background: "rgba(0,0,0,0.55)", color: "#fff" }}>Main</span>
+                        )}
+                        {autoPlacedPhotos.has(photoIdx) && !selecting && (
+                          <span className="absolute top-1 right-1 rounded px-1 text-[9px] font-bold pointer-events-none" style={{ background: "var(--warning-bg)", color: "var(--danger)", border: "1px solid var(--warning-border)" }}>
+                            Check
+                          </span>
+                        )}
+                        {posInGroup > 0 && !selecting && (
                           <button
                             type="button"
-                            onClick={() => movePhotoEarlier(photoIdx, gIdx)}
-                            disabled={isFirstOverall}
-                            title={posInGroup === 0 ? "Move to previous item" : "Move earlier"}
-                            className="tap w-8 h-8 rounded-lg flex items-center justify-center disabled:opacity-25"
-                            style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
-                          >
-                            <ChevronLeft className="w-4 h-4" style={{ color: "var(--text-secondary)" }} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => splitGroupAt(gIdx, photoIdx)}
-                            disabled={posInGroup === 0}
-                            title={posInGroup === 0 ? "Already the start of this item" : "New item starts here (split)"}
+                            onClick={(e) => { e.stopPropagation(); splitHere(gIdx, photoIdx); }}
+                            title="New item starts here (split)"
                             aria-label={`Photo ${photoIdx + 1}: start a new item here`}
-                            className="tap h-8 px-1.5 rounded-lg flex items-center justify-center gap-0.5 text-[11px] font-semibold disabled:opacity-25"
-                            style={{ background: "var(--glass)", border: "1px solid var(--glass-line)", color: "var(--text-secondary)" }}
+                            className="tap absolute bottom-1 left-1 h-7 px-1.5 rounded-md flex items-center gap-0.5 text-[10px] font-semibold"
+                            style={{ background: "rgba(255,255,255,0.9)", border: "1px solid var(--glass-line)", color: "#333" }}
                           >
-                            {/* Dec 17 (Sel): the bare icon wasn't found; it says what it does now. */}
-                            <SquarePlus className="w-3.5 h-3.5" />
+                            {/* Dec 17 (Sel): a bare icon wasn't found; it says what it does. */}
+                            <Scissors className="w-3 h-3" />
                             Split
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => movePhotoLater(photoIdx, gIdx)}
-                            disabled={isLastOverall}
-                            title={posInGroup === group.length - 1 ? "Move to next item" : "Move later"}
-                            className="tap w-8 h-8 rounded-lg flex items-center justify-center disabled:opacity-25"
-                            style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
-                          >
-                            <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} />
-                          </button>
-                        </div>
-                        <select
-                          value=""
-                          onChange={(e) => { if (e.target.value) movePhotoToItem(photoIdx, gIdx, e.target.value); }}
-                          aria-label={`Move photo ${photoIdx + 1} to another item`}
-                          className="w-[100px] min-h-[32px] text-xs rounded px-1 py-1"
-                          style={{ background: "var(--glass)", border: "1px solid var(--glass-line)", color: "var(--text-secondary)" }}
-                        >
-                          <option value="">Move to</option>
-                          {groups.map((_, t) => t !== gIdx && <option key={t} value={t}>Item {t + 1}</option>)}
-                          <option value="new">New item</option>
-                        </select>
+                        )}
                       </div>
                     );
                   })}
@@ -5390,7 +5454,7 @@ export default function BatchUploadPage() {
                       setAddPhotoTargetGroup(gIdx);
                       addPhotoInput.current?.click();
                     }}
-                    className="tap w-14 h-14 rounded-md flex items-center justify-center flex-shrink-0"
+                    className="tap aspect-square w-full rounded-md flex items-center justify-center"
                     style={{ border: "1px dashed var(--glass-line)", background: "var(--glass)" }}
                     title="Add a photo to this item"
                   >
@@ -5400,6 +5464,96 @@ export default function BatchUploadPage() {
               </div>
             ))}
           </div>
+
+          {(() => {
+            const tray = takenOff.filter((p) => photos[p] && !groups.some((g) => g.includes(p)));
+            if (!tray.length) return null;
+            return (
+              <details className="card p-3 mb-4" data-testid="taken-off-tray">
+                <summary className="flex items-center gap-2 cursor-pointer list-none text-sm">
+                  <span className="flex-1">Taken off ({tray.length}): these won&apos;t be listed</span>
+                  <ChevronDown className="w-4 h-4" style={{ color: "var(--text-tertiary)" }} />
+                </summary>
+                <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 mt-3">
+                  {tray.map((p) => (
+                    <div key={p} className="flex flex-col gap-1">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={photos[p].thumbUrl ?? photos[p].previewUrl} alt={`Photo ${p + 1}`} className="w-full aspect-square object-cover rounded-md opacity-70" />
+                      <button type="button" onClick={() => putPhotoBack(p)} className="btn text-[11px] min-h-[32px] px-1">Put back</button>
+                    </div>
+                  ))}
+                </div>
+                {tray.length > 1 && (
+                  <button type="button" onClick={() => putPhotoBack("all")} className="btn text-xs w-full mt-2 min-h-[36px]">Put all back</button>
+                )}
+              </details>
+            );
+          })()}
+
+          {selectItem !== null && groups[selectItem] && (
+            <>
+              <div className="h-36" aria-hidden />
+              <div
+                className="fixed left-0 right-0 bottom-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+                style={{ zIndex: Z.actionBar, background: "var(--bg-surface)", borderTop: "1px solid var(--glass-line)", boxShadow: "0 -4px 16px rgba(0,0,0,0.12)" }}
+                data-testid="select-bar"
+              >
+                <div className="max-w-2xl mx-auto">
+                  <div className="flex items-center gap-2 mb-2 text-sm">
+                    <span className="font-semibold flex-1">
+                      Item {selectItem + 1}: {picked.length ? `${picked.length} picked` : "tap photos to pick"}
+                    </span>
+                    {picked.length > 0 && (
+                      <button type="button" className="btn text-xs min-h-[36px] px-2.5" onClick={() => setPicked(pickRest(groups[selectItem], picked))}>Pick rest of item</button>
+                    )}
+                    {picked.length > 0 && (
+                      <button type="button" className="btn text-xs min-h-[36px] px-2.5" onClick={() => { setPicked([]); pickAnchor.current = null; }}>Clear</button>
+                    )}
+                    <button type="button" className="btn btn-primary text-xs min-h-[36px] px-3" onClick={exitSelect}>Done</button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button type="button" className="btn text-xs min-h-[40px] px-1" disabled={!picked.length || picked.length === groups[selectItem].length} onClick={() => selectAction("new")}>
+                      <SquarePlus className="w-3.5 h-3.5" />New item
+                    </button>
+                    <select
+                      value=""
+                      disabled={!picked.length || groups.length < 2}
+                      onChange={(e) => { if (e.target.value !== "") selectAction(Number(e.target.value)); }}
+                      aria-label="Move the picked photos to another item"
+                      className="btn text-xs min-h-[40px] px-1"
+                    >
+                      <option value="">Move to…</option>
+                      {groups.map((_, t) => t !== selectItem && <option key={t} value={t}>Item {t + 1}{customSkus[t] ? ` (SKU ${customSkus[t]})` : ""}</option>)}
+                    </select>
+                    <button type="button" className="btn text-xs min-h-[40px] px-1" disabled={!picked.length} onClick={() => selectAction("off")}>
+                      <Trash2 className="w-3.5 h-3.5" />Take off
+                    </button>
+                    <button type="button" className="btn text-xs min-h-[40px] px-1" disabled={!picked.length || selectItem === 0} onClick={() => selectAction("prev")}>
+                      <ChevronLeft className="w-3.5 h-3.5" />Item before
+                    </button>
+                    <button type="button" className="btn text-xs min-h-[40px] px-1" disabled={!picked.length || selectItem === groups.length - 1} onClick={() => selectAction("next")}>
+                      Item after<ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button type="button" className="btn text-xs min-h-[40px] px-1" disabled={picked.length !== 1 || groups[selectItem][0] === picked[0]} onClick={() => selectAction("cover")}>
+                      Make main photo
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {selectItem === null && undoToastAt > 0 && undoStack.length > 0 && (
+            <div
+              className="fixed left-3 right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] max-w-md mx-auto card p-3 flex items-center gap-3"
+              style={{ zIndex: Z.toast, boxShadow: "0 4px 16px rgba(0,0,0,0.18)" }}
+              role="status"
+              data-testid="undo-toast"
+            >
+              <p className="text-sm flex-1 min-w-0">{undoStack[undoStack.length - 1].label}</p>
+              <button type="button" onClick={handleUndoRemove} className="text-sm font-semibold px-2 min-h-[36px]" style={{ color: "var(--accent)" }}>Undo</button>
+            </div>
+          )}
 
           <button onClick={addNewGroup} className="btn w-full mb-4">
             <Plus className="w-4 h-4" />
