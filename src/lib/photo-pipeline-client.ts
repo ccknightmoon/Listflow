@@ -119,3 +119,39 @@ export function blobToBase64(blob: Blob): Promise<string> {
     r.readAsDataURL(blob);
   });
 }
+
+/**
+ * Auto-crop of the main photo (Sel, Dec 17): keep only `pick(width, height)`
+ * of the photo. Null when the rule says leave it (or anything fails): the
+ * photo is never made worse by a crop that couldn't be done.
+ */
+export async function cropPhotoBlob(
+  blob: Blob,
+  pick: (width: number, height: number) => { x: number; y: number; w: number; h: number } | null,
+  opts: { quality?: number; thumbDim?: number } = {},
+): Promise<{ blob: Blob; thumb: Blob | null; width: number; height: number } | null> {
+  let d: Awaited<ReturnType<typeof decode>> | null = null;
+  const canvases: HTMLCanvasElement[] = [];
+  try {
+    d = await decode(blob);
+    const r = pick(d.width, d.height);
+    if (!r) return null;
+    const c = document.createElement("canvas");
+    canvases.push(c);
+    c.width = r.w;
+    c.height = r.h;
+    const ctx = c.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(d.src, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    const [out, thumb] = await Promise.all([
+      toBlob(c, opts.quality ?? LISTING_JPEG_QUALITY),
+      opts.thumbDim ? smallCopy(c, r.w, r.h, opts.thumbDim, canvases) : null,
+    ]);
+    return { blob: out, thumb, width: r.w, height: r.h };
+  } catch {
+    return null;
+  } finally {
+    try { d?.release(); } catch { /* already released */ }
+    for (const c of canvases) c.width = 0;
+  }
+}

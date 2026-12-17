@@ -1442,7 +1442,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => { e.stopPropagation(); void swapToOriginalPhoto(i); }}
                   className="absolute top-11 right-1 rounded bg-black/60 px-2 py-1.5 text-[11px] text-white"
-                  title="This photo was auto-fixed (straightened / trimmed / brightened). Tap to use the untouched original."
+                  title="This photo was auto-fixed (trimmed to the item / straightened / brightened). Tap to use the untouched original."
                 >
                   Use original
                 </button>
