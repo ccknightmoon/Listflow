@@ -265,3 +265,72 @@ export function photoEnhanceEnabled(v: unknown): boolean {
   if (!v || typeof v !== "object") return true;
   return (v as { enabled?: unknown }).enabled !== false;
 }
+
+// ---------------- auto-crop of the main photo (Sel, Dec 17) ----------------
+
+/** The garment's box on the cover photo, as fractions of the photo (0-1). */
+export interface CoverBox { left: number; top: number; right: number; bottom: number }
+
+/**
+ * Vision field "coverBox": [left, top, right, bottom] around the whole item on
+ * the cover photo, in 0-1000 (or 0-1) of the photo's width/height. [] or
+ * anything odd = null (no crop).
+ */
+export function parseCoverBox(raw: unknown): CoverBox | null {
+  let v: unknown = raw;
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    const o = v as Record<string, unknown>;
+    v = [o.left ?? o.x0, o.top ?? o.y0, o.right ?? o.x1, o.bottom ?? o.y1];
+  }
+  if (!Array.isArray(v) || v.length !== 4) return null;
+  const n = v.map((x) => (typeof x === "string" && x.trim() !== "" ? Number(x) : x));
+  if (!n.every((x): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0)) return null;
+  const scale = n.some((x) => x > 1) ? 1000 : 1;
+  if (n.some((x) => x > scale)) return null;
+  const [left, top, right, bottom] = n.map((x) => x / scale);
+  // A box this small is almost surely a misread (a logo, a tag), not the garment.
+  if (right - left < 0.25 || bottom - top < 0.25) return null;
+  return { left, top, right, bottom };
+}
+
+/** Pixel rectangle to keep from a photo. */
+export interface CropRect { x: number; y: number; w: number; h: number }
+
+/** Smallest kept side (px): eBay wants 500+, and a soft photo looks worse than wall. */
+export const AUTO_CROP_MIN_SIDE = 800;
+
+/**
+ * Where to crop the main photo so the item fills it: the AI's box plus ~5%
+ * room, then widened toward a square (eBay's grid is square), never past the
+ * photo's edges. Null = leave the photo alone: the crop would remove under 8%
+ * (not worth it), keep under half of either side (box is probably wrong), or
+ * leave fewer than AUTO_CROP_MIN_SIDE pixels on the long side.
+ */
+export function coverCropRect(box: CoverBox, width: number, height: number, pad = 0.05): CropRect | null {
+  if (!(width > 0 && height > 0)) return null;
+  const bw = (box.right - box.left) * width;
+  const bh = (box.bottom - box.top) * height;
+  const room = Math.max(bw, bh) * pad;
+  let x0 = Math.max(0, box.left * width - room);
+  let x1 = Math.min(width, box.right * width + room);
+  let y0 = Math.max(0, box.top * height - room);
+  let y1 = Math.min(height, box.bottom * height + room);
+  // Toward a square: grow the short side evenly, shifting when it meets an edge.
+  const grow = (a: number, b: number, want: number, max: number): [number, number] => {
+    const extra = Math.max(0, want - (b - a));
+    let na = a - extra / 2;
+    let nb = b + extra / 2;
+    if (na < 0) { nb = Math.min(max, nb - na); na = 0; }
+    if (nb > max) { na = Math.max(0, na - (nb - max)); nb = max; }
+    return [na, nb];
+  };
+  const side = Math.max(x1 - x0, y1 - y0);
+  [x0, x1] = grow(x0, x1, side, width);
+  [y0, y1] = grow(y0, y1, side, height);
+  const x = Math.round(x0), y = Math.round(y0);
+  const w = Math.round(x1) - x, h = Math.round(y1) - y;
+  if (w < width * 0.5 || h < height * 0.5) return null;
+  if (w * h > width * height * 0.92) return null;
+  if (Math.max(w, h) < AUTO_CROP_MIN_SIDE) return null;
+  return { x, y, w, h };
+}

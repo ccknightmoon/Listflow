@@ -63,6 +63,8 @@ export interface AiResult {
   tapeDetected?: boolean;
   /** AI's pick for the first eBay photo (0-based, in the order sent). See aiCoverIndex. */
   coverPhoto?: number | string;
+  /** AI: where the whole item is on the cover photo ([l,t,r,b] 0-1000). See parseCoverBox. */
+  coverBox?: unknown;
   tapePhotos?: number[];
   /** AI: the photos show more than one item (a grouping mistake). */
   mixedItems?: boolean | string;
@@ -71,6 +73,8 @@ export interface AiResult {
   mixedOk?: boolean;
   /** Client only: the batch photo id the AI picked as cover. */
   coverPhotoId?: number;
+  /** Client only: the batch photo id coverBox belongs to (the AI cover, else the first photo sent). */
+  coverBoxPhotoId?: number;
   /** Package typed on the review card (Shipping presets fill only what's empty). */
   packageOverride?: import("./shipping-presets").PackageFields | null;
 }

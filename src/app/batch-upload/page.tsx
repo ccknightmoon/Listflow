@@ -65,6 +65,7 @@ import {
   CalendarClock,
   RefreshCw,
   MoreHorizontal,
+  Crop,
 } from "lucide-react";
 import { DRAFTS_WAITING_KEY, formatScheduled } from "@/lib/schedule-time";
 import BatchDoneCard from "@/components/BatchDoneCard";
@@ -94,8 +95,9 @@ import { reportSession, reportTiming } from "@/lib/timing-report";
 import { correctedFields, newSession, recordInteraction, recordItemDone, reviewSnapshot, summarizeSession, type ItemSnapshot, type ReviewField, type SessionState } from "@/lib/session-metrics";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
 import { fillFromPreset, packageOverrideFor, presetFor, weightLooksOff } from "@/lib/shipping-presets";
-import { aiCoverIndex, pickCover, withCoverFirst } from "@/lib/photo-enhance";
-import { blobToBase64, processPhoto } from "@/lib/photo-pipeline-client";
+import { aiCoverIndex, coverCropRect, parseCoverBox, pickCover, withCoverFirst, type CoverBox } from "@/lib/photo-enhance";
+import { blobToBase64, cropPhotoBlob, processPhoto } from "@/lib/photo-pipeline-client";
+import CropSheet from "@/components/CropSheet";
 import { DECODE_CONCURRENCY, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
 import { buildSkuGroups, inferCardPosition, skuSplitNotice, type Marker } from "@/lib/sku-markers";
@@ -141,6 +143,10 @@ interface SlotImage {
   /** Small copy made once when the photo was prepared (grid + grouping). */
   thumbBlob?: Blob;
   thumbUrl?: string;
+  /** The main photo was trimmed to the item (autoCropCover); the uncropped one is the original. */
+  autoCropped?: boolean;
+  /** Before any crop (auto-fix kept): the Crop screen starts from this, so a crop can be widened again. */
+  uncropped?: Blob;
 }
 
 /** What to upload for a photo: its Blob (new) or its data URL (legacy/recovered). */
@@ -2973,6 +2979,10 @@ export default function BatchUploadPage() {
         // AI cover pick (biggest graphic side first) -> the photo's id in this batch.
         const k = aiCoverIndex(r.coverPhoto, images.length, r.tapePhotos);
         if (k > 0 && images.sent[k] !== undefined) r.coverPhotoId = images.sent[k];
+        // The garment box is on that same photo (photo 0 when the AI kept the order).
+        // Only when the AI's pick was taken as-is (a refused pick = box on another photo).
+        const asked = Number(r.coverPhoto ?? 0);
+        if ((asked === k || (k === 0 && !(asked > 0))) && images.sent[k] !== undefined && parseCoverBox(r.coverBox)) r.coverBoxPhotoId = images.sent[k];
       }
       bumpTimings();
       return data;
@@ -3192,6 +3202,82 @@ export default function BatchUploadPage() {
   const pricingLimiter = useRef(createLimiter(PRICING_CONCURRENCY));
   /** Items whose first photo was already set (by the AI pick or by the seller). */
   const coverChosen = useRef<Set<number>>(new Set());
+  // Auto-crop of the main photo (Sel, Dec 17: wall / carpet showing round the
+  // item). The AI marks the whole item on its cover pick; the photo is cut to
+  // that box plus a little room, toward a square (coverCropRect). Follows the
+  // "Auto-fix new photos" switch. The uncropped photo stays as the original
+  // ("Use original" in the editor). The cropped copy is uploaded under its own
+  // name, which also sends eBay a fresh copy. Any failure leaves the photo as it was.
+  const autoCropped = useRef<Set<number>>(new Set());
+  /** The AI's box around the item, per photo (Crop screen: Fit item). */
+  const itemBoxes = useRef(new Map<number, CoverBox>());
+  async function autoCropCover(result: AiResult) {
+    const idx = result.coverBoxPhotoId;
+    const box = parseCoverBox(result.coverBox);
+    if (typeof idx === "number" && box) itemBoxes.current.set(idx, box);
+    if (typeof idx !== "number" || !box || !photoFixOn.current) return;
+    if (result.mixedItems === true || result.mixedItems === "true") return;
+    if (autoCropped.current.has(idx)) return;
+    autoCropped.current.add(idx);
+    const src = photosForRetry.current[idx]?.blob;
+    if (!src) return; // older recovered photos have no Blob to crop
+    // An upload already on its way finishes first, so its link is the uncropped photo.
+    const pending = uploadPromises.current[idx];
+    if (pending) await pending.catch(() => undefined);
+    const out = await cropPhotoBlob(src, (w, h) => coverCropRect(box, w, h), { thumbDim: THUMB_DIMENSION });
+    if (!out) return;
+    // Only the main photo: the seller may have picked another cover meanwhile.
+    if (!groupsRef.current.some((g) => g[0] === idx)) return;
+    try {
+      await applyCroppedPhoto(idx, src, out, "fit");
+    } catch {
+      // the photo stays as it was
+    }
+  }
+  /**
+   * Puts a cropped copy in place of photo `idx` (auto-crop or the Crop
+   * screen): uploads it under its own name (fresh eBay copy too), keeps the
+   * untouched photo as the original ("Use original"), re-syncs the draft.
+   * Throws if the upload fails; does nothing if the photo changed meanwhile.
+   */
+  async function applyCroppedPhoto(idx: number, src: Blob | undefined, out: { blob: Blob; thumb: Blob | null }, tag: string, uncropped: Blob | undefined = src) {
+    const url = await retry(() => uploadThumbnail(out.blob, { key: `${photoKey(batchKey.current, idx)}-${tag}` }), 3);
+    const now = photosForRetry.current[idx];
+    if (!now || now.blob !== src) return;
+    const oldUrl = uploadedPhotoUrls.current[idx] ?? now.url;
+    // Auto-fixed or already-cropped photos keep their untouched original; others keep this one.
+    const hadOriginal = !!(now.originalBlob || now.original);
+    if (!hadOriginal && oldUrl) uploadedOriginalUrls.current[idx] = oldUrl;
+    uploadedPhotoUrls.current[idx] = url;
+    uploadPromises.current[idx] = Promise.resolve(url);
+    const previewUrl = URL.createObjectURL(out.blob);
+    const thumbUrl = out.thumb ? URL.createObjectURL(out.thumb) : undefined;
+    setPhotos((prev) => prev.map((p, k) => (k !== idx || p.blob !== src ? p : {
+      ...p,
+      blob: out.blob,
+      previewUrl,
+      url,
+      autoCropped: true,
+      uncropped: p.uncropped ?? uncropped,
+      ...(hadOriginal || !uncropped ? {} : { originalBlob: uncropped }),
+      ...(out.thumb ? { thumbBlob: out.thumb, thumbUrl } : {}),
+    })));
+    const g = groupsRef.current.findIndex((gr) => gr.includes(idx));
+    if (g >= 0) queueEditSync(g);
+  }
+  // Crop screen (Select bar, 1 photo picked). Starts from the photo before
+  // any crop, so an auto-crop can be widened again.
+  const [cropTarget, setCropTarget] = useState<{ idx: number; source: Blob; current: Blob | undefined; box: CoverBox | null } | null>(null);
+  async function openCrop(idx: number) {
+    const p = photosForRetry.current[idx];
+    if (!p) return;
+    try {
+      const source: Blob = p.uncropped ?? p.blob ?? (await fetch(p.url ?? uploadedPhotoUrls.current[idx] ?? p.previewUrl).then((r) => (r.ok ? r.blob() : Promise.reject(new Error("load")))));
+      setCropTarget({ idx, source, current: p.blob, box: itemBoxes.current.get(idx) ?? null });
+    } catch {
+      setError("Couldn't open that photo to crop. Check your signal and try again.");
+    }
+  }
   function finishItem(result: AiResult, i: number) {
     // AI's first-photo pick (Sel, Dec 10): move it to the front once, unless
     // the seller already chose a cover for this item.
@@ -3201,6 +3287,7 @@ export default function BatchUploadPage() {
       setGroups((prev) => prev.map((g, gi) => (gi === i && g.includes(cover) && g[0] !== cover ? [cover, ...g.filter((x) => x !== cover)] : g)));
       queueEditSync(i); // a draft saved before this pick gets the new order too
     }
+    void autoCropCover(result);
     // Optional default cost for this item type (Settings; blank = none). Never overwrites a typed cost.
     const dc = defaultCostFor(speed, result.itemType);
     if (dc !== null) setCosts((prev) => (prev[i] ? prev : { ...prev, [i]: String(dc) }));
@@ -5442,7 +5529,7 @@ export default function BatchUploadPage() {
                           </span>
                         )}
                         {posInGroup === 0 && !selecting && (
-                          <span className="absolute top-1 left-1 rounded px-1 text-[9px] font-bold pointer-events-none" style={{ background: "rgba(0,0,0,0.55)", color: "#fff" }}>Main</span>
+                          <span className="absolute top-1 left-1 rounded px-1 text-[9px] font-bold pointer-events-none" style={{ background: "rgba(0,0,0,0.55)", color: "#fff" }}>{photos[photoIdx]?.autoCropped ? "Main · trimmed" : "Main"}</span>
                         )}
                         {autoPlacedPhotos.has(photoIdx) && !selecting && (
                           <span className="absolute top-1 right-1 rounded px-1 text-[9px] font-bold pointer-events-none" style={{ background: "var(--warning-bg)", color: "var(--danger)", border: "1px solid var(--warning-border)" }}>
@@ -5555,7 +5642,12 @@ export default function BatchUploadPage() {
                           <button type="button" className={b} disabled={!n} onClick={() => selectAction("off")}><Trash2 className="w-3.5 h-3.5" />Take off</button>
                         </div>
                       )}
-                      <div className="grid grid-cols-3 gap-1.5 mt-1.5">
+                      <div className={`grid ${n === 1 ? "grid-cols-4" : "grid-cols-3"} gap-1.5 mt-1.5`}>
+                        {n === 1 && (
+                          <button type="button" className={b} data-testid="select-crop" onClick={() => void openCrop(picked[0])} title="Trim the wall or floor around the item">
+                            <Crop className="w-3.5 h-3.5" />Crop
+                          </button>
+                        )}
                         <button type="button" className={b} disabled={!n || atStart} onClick={() => selectAction("earlier")}><ChevronLeft className="w-3.5 h-3.5" />Move earlier</button>
                         <button type="button" className={b} disabled={!n || atEnd} onClick={() => selectAction("later")}>Move later<ChevronRight className="w-3.5 h-3.5" /></button>
                         <button type="button" className={b} aria-expanded={selectMore} onClick={() => setSelectMore((v) => !v)}>
@@ -5578,6 +5670,18 @@ export default function BatchUploadPage() {
             </>
           )}
 
+          {cropTarget && (
+            <CropSheet
+              source={cropTarget.source}
+              box={cropTarget.box}
+              onCancel={() => setCropTarget(null)}
+              onDone={async (out) => {
+                const t = cropTarget;
+                await applyCroppedPhoto(t.idx, t.current, out, `c${Date.now().toString(36)}`, t.source);
+                setCropTarget(null);
+              }}
+            />
+          )}
           {selectItem === null && undoToastAt > 0 && undoStack.length > 0 && (
             <div
               className="fixed left-3 right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] max-w-md mx-auto card p-3 flex items-center gap-3"
