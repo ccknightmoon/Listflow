@@ -2279,9 +2279,20 @@ export default function BatchUploadPage() {
         // What each photo shows (kind, colours, print, fabric look): one garment per item (Dec 12 rules).
         const prints: Array<Fingerprint | null> = cachedMarkers ? [...markerSearch.current!.prints] : new Array(totalPhotos).fill(null);
         const unread: number[] = [];
+        // Dec 17: a search the signal cut short keeps the parts it finished;
+        // Make drafts again sends only the parts with unchecked photos.
+        const partial = !cachedMarkers && markerSearch.current?.key === searchKey ? markerSearch.current : null;
+        const partialUnread = new Set(partial?.unread ?? []);
+        const chunkDone = chunks.map((ch) =>
+          !!partial && !Array.from({ length: ch.count }, (_, k) => ch.start + k).some((i) => partialUnread.has(i)));
+        let checked = 0;
+        chunks.forEach((ch, c) => {
+          if (!chunkDone[c] || !partial) return;
+          chunkMarkers[c] = partial.markers.filter((m) => m.index >= ch.start && m.index < ch.start + ch.count);
+          checked += ch.count;
+        });
         let detectCursor = 0;
         let detectDone = 0;
-        let checked = 0;
         let sending = 0;
         const showProgress = () => {
           if (stopped()) return;
@@ -2309,6 +2320,7 @@ export default function BatchUploadPage() {
           while (detectCursor < chunks.length) {
             if (stopped()) throw new Error(STOPPED);
             const c = detectCursor++;
+            if (chunkDone[c]) continue;
             const chunk = chunks[c];
             // Dec 17 (Sel's 159-photo batch): a part never waits for the full
             // ~1 MB uploads. Photos already uploaded go as links; otherwise the
@@ -2373,6 +2385,16 @@ export default function BatchUploadPage() {
 
         const markers = chunkMarkers.flat();
         markerSearch.current = { key: searchKey, markers, prints, unread };
+
+        // Some photos couldn't be checked (weak signal): don't guess, say so.
+        // Dec 17: this ran only when NO card was found, so a part-read batch
+        // went on and split the unchecked stretch "by look" as if it had no
+        // SKU photos (Sel's 159-photo batch, 90 unchecked).
+        if (unread.length > 0) {
+          setStep("upload");
+          setError(`The signal dropped while looking for SKU photos (${unread.length} of ${totalPhotos} photos not checked). Tap Make drafts again to check just those.`);
+          return null;
+        }
 
         if (markers.length > 0) {
           // Cards open or close their items? Settings, then the batch itself
@@ -2486,12 +2508,6 @@ export default function BatchUploadPage() {
           const clean = codes.length === gs.length && codes.every(Boolean) && new Set(codes).size === codes.length
             && suspects.length === 0 && secondLookFixes.length === 0 && tail === 0 && lookSplit.length === 0;
           return { groups: finalMarkerGroups, clean };
-        }
-        // Some photos couldn't be checked (weak signal): don't guess, say so.
-        if (unread.length > 0) {
-          setStep("upload");
-          setError(`The signal dropped while looking for SKU photos (${unread.length} of ${totalPhotos} photos not checked). Tap Make drafts again to finish checking.`);
-          return null;
         }
         // No SKU photo in the whole batch (Dec 14, Sel's hoodies): group by
         // look instead of stopping (Split by look rules: shade, print, collar,
