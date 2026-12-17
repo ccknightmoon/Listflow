@@ -25,8 +25,12 @@ export interface ReviewItem {
   size?: string | null;
   condition?: string | null;
   brand?: string | null;
+  /** Backups for the main picture, tried in order if it won't load. */
+  thumbnailAlts?: string[];
   /** All of the item's photos, cover first (batch upload). */
   photos?: string[];
+  /** Per photo (same order): backups tried in order if it won't load. */
+  photoAlts?: string[][];
   /** The item's SKU (null = none saved; undefined = not known yet). */
   sku?: string | null;
 }

@@ -4382,12 +4382,17 @@ export default function BatchUploadPage() {
       const draftId = draftIds[i] ?? draftIdRef.current[i];
       if (!draftId || r.error || r.pending || listStatus[i] === "listed" || listStatus[i] === "listing" || removedRef.current[i] || lotOf[i]) return;
       const group = groups[i] ?? [];
+      const shown = group.filter((idx) => photos[idx]?.thumbUrl || photos[idx]?.previewUrl);
       const g = gateFor(i);
       out.push({
         draftId,
         title: r.suggestedTitle || `Item ${i + 1}`,
         thumbnail: group.map((idx) => photos[idx]?.previewUrl).find(Boolean) ?? null,
-        photos: group.map((idx) => photos[idx]?.thumbUrl ?? photos[idx]?.previewUrl).filter((u): u is string => !!u),
+        // A phone copy that won't load (iPhone dead Blob, Dec 17 "?" strip)
+        // falls back to the full phone copy, then the server copy.
+        thumbnailAlts: group.filter((idx) => photos[idx]?.previewUrl).slice(0, 1).map((idx) => photos[idx]?.url ?? uploadedPhotoUrls.current[idx]).filter((u): u is string => !!u),
+        photos: shown.map((idx) => photos[idx]?.thumbUrl ?? photos[idx]?.previewUrl) as string[],
+        photoAlts: shown.map((idx) => [photos[idx]?.previewUrl, photos[idx]?.url ?? uploadedPhotoUrls.current[idx]].filter((u): u is string => !!u)),
         size: r.size || null,
         condition: r.condition || null,
         brand: r.brand || null,
