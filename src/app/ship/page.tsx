@@ -236,7 +236,7 @@ export default function ShipPage() {
       </div>
 
       {!loading && items.length > 0 && (
-        <div className="flex items-center gap-2 mb-3 print:hidden">
+        <div className="flex flex-wrap items-center gap-2 mb-3 print:hidden">
           <button
             type="button"
             onClick={() => { setPickMode((v) => !v); setSlipsMode(false); }}

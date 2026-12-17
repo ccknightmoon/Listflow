@@ -6,6 +6,11 @@ import { toBlackWhite, trimWhite, type BwResult } from "@/lib/logo-bw";
 import { buildBitPdf, type BitPage, type PaperSize } from "@/lib/pdf-1bit";
 import type { CardContent, CardFont, CardLayout, LogoSettings, LogoSize } from "@/lib/thank-you-card";
 
+/** " of $25+" style minimum-spend words for the coupon box ("" when there is no minimum). */
+function minLabel(minSpend: number, lead: string): string {
+  return minSpend > 0 ? `${lead}$${Number.isInteger(minSpend) ? minSpend : minSpend.toFixed(2)}+` : "";
+}
+
 export const CARD_W = 812;
 export const CARD_H = 1218;
 const PAD = 40;
@@ -90,7 +95,7 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number): string
 type Block =
   | { k: "logo"; bits: BwResult; align: "center" | "left" }
   | { k: "text"; text: string; size: number; bold?: boolean; gap: number; align?: "center" | "left"; label?: string }
-  | { k: "coupon"; big: boolean; percent: number; code: string; gap: number }
+  | { k: "coupon"; big: boolean; percent: number; code: string; minSpend: number; gap: number }
   | { k: "row"; bits: BwResult | null; text: string; size: number; gap: number };
 
 export interface RenderInput {
@@ -116,18 +121,18 @@ function blocksFor(r: RenderInput, f: number): { top: Block[]; bottom: Block[] }
   const s = (n: number) => Math.round(n * f);
   if (r.layout === "bigCoupon") {
     top.push({ k: "row", bits: r.logo, text: c.headline, size: s(54), gap: 0 });
-    if (c.coupon) top.push({ k: "coupon", big: true, percent: c.coupon.percent, code: c.coupon.code, gap: s(30) });
+    if (c.coupon) top.push({ k: "coupon", big: true, percent: c.coupon.percent, code: c.coupon.code, minSpend: c.coupon.minSpend, gap: s(30) });
     if (c.note) top.push({ k: "text", text: c.note, size: s(32), gap: s(28) });
   } else if (r.layout === "minimal") {
     if (r.logo) top.push({ k: "logo", bits: r.logo, align: "center" });
     top.push({ k: "text", text: c.headline.replace("!", "."), size: s(52), bold: true, gap: r.logo ? s(30) : 0 });
     if (c.note) top.push({ k: "text", text: c.note, size: s(32), gap: s(22) });
-    if (c.coupon) top.push({ k: "text", text: `${c.coupon.percent}% off your next order: ${c.coupon.code}`, size: s(34), bold: true, gap: s(34) });
+    if (c.coupon) top.push({ k: "text", text: `${c.coupon.percent}% off your next order${minLabel(c.coupon.minSpend, " of ")}: ${c.coupon.code}`, size: s(34), bold: true, gap: s(34) });
   } else {
     if (r.logo) top.push({ k: "logo", bits: r.logo, align: "center" });
     top.push({ k: "text", text: c.headline, size: s(62), bold: true, gap: r.logo ? s(30) : 0 });
     if (c.note) top.push({ k: "text", text: c.note, size: s(33), gap: s(22) });
-    if (c.coupon) top.push({ k: "coupon", big: false, percent: c.coupon.percent, code: c.coupon.code, gap: s(32) });
+    if (c.coupon) top.push({ k: "coupon", big: false, percent: c.coupon.percent, code: c.coupon.code, minSpend: c.coupon.minSpend, gap: s(32) });
   }
   if (c.help) top.push({ k: "text", text: c.help, size: s(27), gap: s(28) });
   if (c.care) top.push({ k: "text", text: `Care tip: ${c.care}`, size: s(27), gap: s(18) });
@@ -221,7 +226,8 @@ export function renderCard(r: RenderInput): RenderedCard {
         ctx.font = fontFor(r, fitSize(ctx, r, b.code, 64, INNER - 80), true);
         ctx.fillText(b.code, CARD_W / 2, y + 30 + 124);
         ctx.font = fontFor(r, 30);
-        ctx.fillText("your next order from our eBay store", CARD_W / 2, y + 30 + 124 + 78);
+        ctx.font = fontFor(r, fitSize(ctx, r, `your next order${minLabel(b.minSpend, " of ")} from our eBay store`, 30, INNER - 60));
+        ctx.fillText(`your next order${minLabel(b.minSpend, " of ")} from our eBay store`, CARD_W / 2, y + 30 + 124 + 78);
       } else {
         ctx.lineWidth = 4;
         ctx.setLineDash([14, 10]);
@@ -232,7 +238,8 @@ export function renderCard(r: RenderInput): RenderedCard {
         ctx.font = fontFor(r, fitSize(ctx, r, b.code, 60, INNER - 80), true);
         ctx.fillText(b.code, CARD_W / 2, y + 24 + 44);
         ctx.font = fontFor(r, 26);
-        ctx.fillText("Use the code at checkout on eBay", CARD_W / 2, y + 24 + 44 + 72);
+        ctx.font = fontFor(r, fitSize(ctx, r, `Use the code at checkout on eBay${minLabel(b.minSpend, " · orders ")}`, 26, INNER - 60));
+        ctx.fillText(`Use the code at checkout on eBay${minLabel(b.minSpend, " · orders ")}`, CARD_W / 2, y + 24 + 44 + 72);
       }
       return y + h;
     }

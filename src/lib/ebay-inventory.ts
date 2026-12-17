@@ -210,7 +210,7 @@ export async function inventoryRequest(
   path: string,
   body?: object,
   extraHeaders?: Record<string, string>,
-): Promise<{ status: number; data: Record<string, unknown> }> {
+): Promise<{ status: number; data: Record<string, unknown>; location?: string }> {
   const token = await getAccessToken();
   return new Promise((resolve, reject) => {
     const bodyStr = body ? JSON.stringify(body) : "";
@@ -236,7 +236,8 @@ export async function inventoryRequest(
           // explicitly instead of letting JSON.parse throw bare.
           try {
             const data = raw ? JSON.parse(raw) : {};
-            resolve({ status: res.statusCode ?? 200, data });
+            const loc = res.headers.location;
+            resolve({ status: res.statusCode ?? 200, data, ...(typeof loc === "string" ? { location: loc } : {}) });
           } catch {
             reject(new Error(
               `eBay returned a non-JSON response (HTTP ${res.statusCode ?? "?"}): ${raw.slice(0, 300)}`

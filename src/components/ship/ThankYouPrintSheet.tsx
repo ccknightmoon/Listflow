@@ -84,7 +84,7 @@ export default function ThankYouPrintSheet({ orders, onClose }: { orders: CardOr
           </p>
         )}
         {settings?.showCoupon && !hasCoupon && (
-          <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>No coupon on the card: set up the thank-you coupon in <Link className="underline" href="/settings?s=automation">Settings → Automation</Link>.</p>
+          <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>No discount code on the card: make one in <Link className="underline" href="/settings?s=shipping">Settings → Shipping &amp; storage → Thank-you card</Link>.</p>
         )}
         {error && <p className="text-xs" style={{ color: "var(--danger)" }} role="alert">{error}</p>}
         {!file && !error && (

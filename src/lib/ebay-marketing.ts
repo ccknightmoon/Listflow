@@ -7,6 +7,7 @@
 // They could not be exercised against live eBay during development (no
 // writes allowed) -- the env switches stay off until Sel has tried one in
 // Seller Hub. See NOTES.md.
+import { promotionIdFromLocation } from "@/lib/repeat-coupon";
 import { inventoryRequest } from "@/lib/ebay-inventory";
 
 const MARKET = { "X-EBAY-C-MARKETPLACE-ID": "EBAY_US" };
@@ -154,7 +155,33 @@ export async function createVolumeDiscount(body: ReturnType<typeof buildVolumeDi
   return status < 300 ? { ok: true } : { ok: false, error: errorOf(data, status) };
 }
 
-export async function createCodedCoupon(body: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
-  const { status, data } = await inventoryRequest("POST", "/sell/marketing/v1/item_promotion", body, MARKET);
-  return status < 300 ? { ok: true } : { ok: false, error: errorOf(data, status) };
+export async function createCodedCoupon(body: Record<string, unknown>): Promise<{ ok: boolean; error?: string; promotionId?: string | null; errorIds?: number[] }> {
+  const { status, data, location } = await inventoryRequest("POST", "/sell/marketing/v1/item_promotion", body, MARKET);
+  if (status < 300) return { ok: true, promotionId: promotionIdFromLocation(location) };
+  const errs = (data as { errors?: Array<{ errorId?: number }> }).errors;
+  return { ok: false, error: errorOf(data, status), errorIds: Array.isArray(errs) ? errs.map((e) => Number(e.errorId)).filter(Number.isFinite) : [] };
+}
+
+/** Finds the coupon's promotion id by its code (when the id wasn't saved). */
+export async function findCouponPromotionId(code: string): Promise<string | null> {
+  const { status, data } = await inventoryRequest("GET", `/sell/marketing/v1/promotion?marketplace_id=EBAY_US&promotion_type=CODED_COUPON&limit=200`, undefined, MARKET);
+  if (status >= 300) return null;
+  const list = (data as { promotions?: Array<{ promotionId?: string; promotionHref?: string; couponConfiguration?: { couponCode?: string }; name?: string }> }).promotions ?? [];
+  const hit = list.find((p) => p.couponConfiguration?.couponCode?.toUpperCase() === code.toUpperCase());
+  return hit ? (hit.promotionId ?? promotionIdFromLocation(hit.promotionHref)) : null;
+}
+
+/**
+ * Stops a coded coupon on eBay. A coupon that hasn't started can be deleted;
+ * a running one can't, so it is paused (eBay: a paused code stops working).
+ */
+export async function endCodedCoupon(promotionId: string): Promise<{ ok: boolean; how?: "deleted" | "paused"; error?: string }> {
+  // eBay's promotion paths take "<id>@<marketplace>".
+  const id = promotionId.includes("@") ? promotionId : `${promotionId}@EBAY_US`;
+  if (!/^[A-Za-z0-9@_.-]{1,90}$/.test(id)) return { ok: false, error: "Bad promotion id" };
+  const del = await inventoryRequest("DELETE", `/sell/marketing/v1/item_promotion/${id}`, undefined, MARKET);
+  if (del.status < 300 || del.status === 404) return { ok: true, how: "deleted" };
+  const pause = await inventoryRequest("POST", `/sell/marketing/v1/promotion/${id}/pause`, undefined, MARKET);
+  if (pause.status < 300) return { ok: true, how: "paused" };
+  return { ok: false, error: errorOf(pause.data, pause.status) };
 }
