@@ -4,7 +4,7 @@
 
 import { toBlackWhite, trimWhite, type BwResult } from "@/lib/logo-bw";
 import { buildBitPdf, type BitPage, type PaperSize } from "@/lib/pdf-1bit";
-import type { CardContent, CardFont, CardLayout, LogoSettings, LogoSize } from "@/lib/thank-you-card";
+import type { CardContent, CardFont, CardLayout, LogoSettings } from "@/lib/thank-you-card";
 
 /** " of $25+" style minimum-spend words for the coupon box ("" when there is no minimum). */
 function minLabel(minSpend: number, lead: string): string {
@@ -22,7 +22,12 @@ const FONTS: Record<CardFont, string> = {
   typewriter: '"American Typewriter", "Courier New", Courier, monospace',
 };
 
-const LOGO_BOX: Record<LogoSize, number> = { s: 150, m: 230, l: 320 };
+/** Smallest sizes text shrinks to when a card is too full (printer dots). */
+const MIN_HEADLINE = 40;
+const MIN_TEXT = 24;
+const MIN_SMALL = 20;
+/** A logo never shrinks below this when it has to make room. */
+const MIN_LOGO_FIT = 120;
 
 function canvas(w: number, h: number): HTMLCanvasElement {
   const c = document.createElement("canvas");
@@ -78,11 +83,26 @@ export function logoBits(img: HTMLImageElement, logo: LogoSettings, maxW: number
   return trimWhite(toBlackWhite(data, w, h, logo));
 }
 
+/** A word wider than the line is cut into pieces that fit (never mid-character). */
+function splitLong(ctx: CanvasRenderingContext2D, word: string, maxW: number): string[] {
+  if (ctx.measureText(word).width <= maxW) return [word];
+  const chars = typeof Intl !== "undefined" && "Segmenter" in Intl
+    ? [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(word)].map((x) => x.segment)
+    : [...word];
+  const out: string[] = [];
+  let cur = "";
+  for (const ch of chars) {
+    if (cur && ctx.measureText(cur + ch).width > maxW) { out.push(cur); cur = ch; } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
 function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
   const lines: string[] = [];
   for (const para of text.split(/\n/)) {
     let line = "";
-    for (const word of para.split(/\s+/).filter(Boolean)) {
+    for (const word of para.split(/\s+/).filter(Boolean).flatMap((w) => splitLong(ctx, w, maxW))) {
       const t = line ? `${line} ${word}` : word;
       if (ctx.measureText(t).width <= maxW || !line) line = t;
       else { lines.push(line); line = word; }
@@ -93,7 +113,7 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number): string
 }
 
 type Block =
-  | { k: "logo"; bits: BwResult; align: "center" | "left" }
+  | { k: "logo"; bits: BwResult; align: "center" | "left"; gap: number }
   | { k: "text"; text: string; size: number; bold?: boolean; gap: number; align?: "center" | "left"; label?: string }
   | { k: "coupon"; big: boolean; percent: number; code: string; minSpend: number; gap: number }
   | { k: "row"; bits: BwResult | null; text: string; size: number; gap: number };
@@ -104,43 +124,76 @@ export interface RenderInput {
   content: CardContent;
   /** Logo already in black and white (see logoBits) or null. */
   logo: BwResult | null;
+  /** Letter size for the note and small lines (1 = normal). */
+  textScale?: number;
+  /** Headline size (1 = normal). */
+  headlineScale?: number;
+  /** Bolder note and small lines. */
+  bold?: boolean;
 }
 
-/** Logo box for a layout (callers make logoBits with this). */
-export function logoBox(layout: CardLayout, size: LogoSize): { w: number; h: number } {
-  const h = LOGO_BOX[size];
+/** Logo box for a layout (callers make logoBits with this). `height` in printer dots. */
+export function logoBox(layout: CardLayout, height: number): { w: number; h: number } {
+  const h = height;
   if (layout === "bigCoupon") return { w: Math.round(INNER * 0.45), h: Math.round(h * 0.8) };
   if (layout === "minimal") return { w: INNER, h: Math.round(h * 0.75) };
   return { w: INNER, h };
 }
 
-function blocksFor(r: RenderInput, f: number): { top: Block[]; bottom: Block[] } {
+/** Repeats a divider pattern to about 60% of the card width. */
+function dividerLine(ctx: CanvasRenderingContext2D, r: RenderInput, pattern: string, size: number): string {
+  ctx.font = fontFor(r, size);
+  const unit = pattern.trim();
+  const target = INNER * 0.6;
+  let line = unit;
+  for (let i = 0; i < 40 && ctx.measureText(`${line}  ${unit}`).width <= target; i++) line = `${line}  ${unit}`;
+  return line;
+}
+
+function blocksFor(r: RenderInput, f: number, logo: BwResult | null, ctx: CanvasRenderingContext2D, gf = 1): { top: Block[]; bottom: Block[] } {
   const c = r.content;
   const top: Block[] = [];
   const bottom: Block[] = [];
-  const s = (n: number) => Math.round(n * f);
+  const ts = r.textScale ?? 1;
+  const hs = r.headlineScale ?? 1;
+  const b = !!r.bold;
+  // Headline follows its own size; everything else follows the letter size.
+  // When the card is too full, f shrinks both, never under the minimums.
+  const h = (n: number) => Math.max(MIN_HEADLINE, Math.round(n * hs * f));
+  const t = (n: number) => Math.max(MIN_TEXT, Math.round(n * ts * f));
+  const sm = (n: number) => Math.max(MIN_SMALL, Math.round(n * ts * f));
+  const s = (n: number) => Math.round(n * Math.max(ts, hs) * f * gf);
+  if (c.topLine) top.push({ k: "text", text: c.topLine, size: sm(28), bold: true, gap: 0 });
+  const g0 = (n: number) => (top.length ? s(n) : 0);
   if (r.layout === "bigCoupon") {
-    top.push({ k: "row", bits: r.logo, text: c.headline, size: s(54), gap: 0 });
+    top.push({ k: "row", bits: logo, text: c.headline, size: h(54), gap: g0(20) });
     if (c.coupon) top.push({ k: "coupon", big: true, percent: c.coupon.percent, code: c.coupon.code, minSpend: c.coupon.minSpend, gap: s(30) });
-    if (c.note) top.push({ k: "text", text: c.note, size: s(32), gap: s(28) });
+    if (c.note) top.push({ k: "text", text: c.note, size: t(32), bold: b, gap: s(28) });
+    if (c.signOff) top.push({ k: "text", text: c.signOff, size: t(30), bold: b, gap: s(14) });
+    if (c.divider) top.push({ k: "text", text: dividerLine(ctx, r, c.divider, sm(28)), size: sm(28), gap: s(20) });
   } else if (r.layout === "minimal") {
-    if (r.logo) top.push({ k: "logo", bits: r.logo, align: "center" });
-    top.push({ k: "text", text: c.headline.replace("!", "."), size: s(52), bold: true, gap: r.logo ? s(30) : 0 });
-    if (c.note) top.push({ k: "text", text: c.note, size: s(32), gap: s(22) });
-    if (c.coupon) top.push({ k: "text", text: `${c.coupon.percent}% off your next order${minLabel(c.coupon.minSpend, " of ")}: ${c.coupon.code}`, size: s(34), bold: true, gap: s(34) });
+    if (logo) top.push({ k: "logo", bits: logo, align: "center", gap: g0(20) });
+    top.push({ k: "text", text: c.defaultHeadline === false ? c.headline : c.headline.replace("!", "."), size: h(52), bold: true, gap: top.length ? s(30) : 0 });
+    if (c.note) top.push({ k: "text", text: c.note, size: t(32), bold: b, gap: s(22) });
+    if (c.signOff) top.push({ k: "text", text: c.signOff, size: t(30), bold: b, gap: s(14) });
+    if (c.divider) top.push({ k: "text", text: dividerLine(ctx, r, c.divider, sm(28)), size: sm(28), gap: s(20) });
+    if (c.coupon) top.push({ k: "text", text: `${c.coupon.percent}% off your next order${minLabel(c.coupon.minSpend, " of ")}: ${c.coupon.code}`, size: t(34), bold: true, gap: s(34) });
   } else {
-    if (r.logo) top.push({ k: "logo", bits: r.logo, align: "center" });
-    top.push({ k: "text", text: c.headline, size: s(62), bold: true, gap: r.logo ? s(30) : 0 });
-    if (c.note) top.push({ k: "text", text: c.note, size: s(33), gap: s(22) });
+    if (logo) top.push({ k: "logo", bits: logo, align: "center", gap: g0(20) });
+    top.push({ k: "text", text: c.headline, size: h(62), bold: true, gap: top.length ? s(30) : 0 });
+    if (c.note) top.push({ k: "text", text: c.note, size: t(33), bold: b, gap: s(22) });
+    if (c.signOff) top.push({ k: "text", text: c.signOff, size: t(31), bold: b, gap: s(14) });
+    if (c.divider) top.push({ k: "text", text: dividerLine(ctx, r, c.divider, sm(28)), size: sm(28), gap: s(20) });
     if (c.coupon) top.push({ k: "coupon", big: false, percent: c.coupon.percent, code: c.coupon.code, minSpend: c.coupon.minSpend, gap: s(32) });
   }
-  if (c.help) top.push({ k: "text", text: c.help, size: s(27), gap: s(28) });
-  if (c.care) top.push({ k: "text", text: `Care tip: ${c.care}`, size: s(27), gap: s(18) });
-  if (c.coupon) bottom.push({ k: "text", text: c.coupon.terms, size: Math.max(20, s(21)), gap: 0 });
+  if (c.help) top.push({ k: "text", text: c.help, size: sm(27), bold: b, gap: s(28) });
+  if (c.care) top.push({ k: "text", text: `Care tip: ${c.care}`, size: sm(27), bold: b, gap: s(18) });
+  // eBay wants the coupon terms readable: never under 20 dots, at most 26.
+  if (c.coupon) bottom.push({ k: "text", text: c.coupon.terms, size: Math.max(MIN_SMALL, Math.min(26, Math.round(21 * ts * f))), gap: 0 });
   return { top, bottom };
 }
 
-function fontFor(r: RenderInput, size: number, bold?: boolean) {
+export function fontFor(r: RenderInput, size: number, bold?: boolean) {
   return `${bold ? "700 " : ""}${size}px ${FONTS[r.font]}`;
 }
 
@@ -158,6 +211,10 @@ function measure(ctx: CanvasRenderingContext2D, r: RenderInput, b: Block): numbe
 }
 
 function putBits(target: Uint8Array, bits: BwResult, x0: number, y0: number) {
+  // Whole dots only: a fractional y (text heights are fractional) would shift
+  // every row by half a card width.
+  x0 = Math.round(x0);
+  y0 = Math.round(y0);
   for (let y = 0; y < bits.height; y++) {
     const ty = y0 + y;
     if (ty < 0 || ty >= CARD_H) continue;
@@ -171,6 +228,23 @@ function putBits(target: Uint8Array, bits: BwResult, x0: number, y0: number) {
 export interface RenderedCard extends BitPage {
   /** true when the text had to shrink to fit. */
   shrunk: boolean;
+  /** How much the letters were shrunk to fit (1 = not at all). */
+  fit: number;
+  /** true when the logo was made smaller to fit. */
+  logoShrunk: boolean;
+  /** true when even the smallest letters and logo don't fit: the end runs off the card. */
+  overflow: boolean;
+}
+
+/** Nearest-neighbour shrink of black-and-white logo dots. */
+function scaleBits(bits: BwResult, k: number): BwResult {
+  const w = Math.max(1, Math.round(bits.width * k)), h = Math.max(1, Math.round(bits.height * k));
+  const black = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const sy = Math.min(bits.height - 1, Math.floor(y / k));
+    for (let x = 0; x < w; x++) black[y * w + x] = bits.black[sy * bits.width + Math.min(bits.width - 1, Math.floor(x / k))];
+  }
+  return { ...bits, black, width: w, height: h };
 }
 
 /** Draws the card and returns its black dots (CARD_W x CARD_H). */
@@ -183,17 +257,35 @@ export function renderCard(r: RenderInput): RenderedCard {
   ctx.strokeStyle = "#000";
   ctx.textBaseline = "top";
 
-  // Shrink the text (never the terms below 20px) until it fits.
+  // Too full: shrink the letters first (never under the minimums), then the
+  // logo (never under MIN_LOGO_FIT); past that the card says it overflows.
   let f = 1;
-  let layout = blocksFor(r, f);
+  let logo = r.logo;
+  let layout = blocksFor(r, f, logo, ctx);
   const total = (l: typeof layout) => {
     const sum = (bs: Block[]) => bs.reduce((a, b) => a + measure(ctx, r, b) + ("gap" in b ? b.gap : 0), 0);
     return sum(l.top) + sum(l.bottom) + 36;
   };
-  while (total(layout) > CARD_H - PAD * 2 && f > 0.55) {
-    f -= 0.05;
-    layout = blocksFor(r, f);
+  const room = CARD_H - PAD * 2;
+  // Tighter spacing first (the letters keep the size picked), then smaller letters.
+  let gf = 1;
+  while (total(layout) > room && gf > 0.5) {
+    gf = Math.round((gf - 0.1) * 100) / 100;
+    layout = blocksFor(r, f, logo, ctx, gf);
   }
+  while (total(layout) > room && f > 0.4) {
+    f = Math.round((f - 0.05) * 100) / 100;
+    layout = blocksFor(r, f, logo, ctx, gf);
+  }
+  let logoShrunk = false;
+  if (total(layout) > room && r.logo && r.logo.height > MIN_LOGO_FIT) {
+    const over = total(layout) - room;
+    const k = Math.max(MIN_LOGO_FIT / r.logo.height, (r.logo.height - over) / r.logo.height);
+    logo = scaleBits(r.logo, k);
+    logoShrunk = true;
+    layout = blocksFor(r, f, logo, ctx, gf);
+  }
+  const overflow = total(layout) > room + 1;
 
   const logos: Array<{ bits: BwResult; x: number; y: number }> = [];
   const draw = (b: Block, y: number): number => {
@@ -266,7 +358,7 @@ export function renderCard(r: RenderInput): RenderedCard {
     black[i] = lum < 150 ? 1 : 0;
   }
   for (const l of logos) putBits(black, l.bits, l.x, l.y);
-  return { black, width: CARD_W, height: CARD_H, shrunk: f < 1 };
+  return { black, width: CARD_W, height: CARD_H, shrunk: f < 1, fit: f, logoShrunk, overflow };
 }
 
 function fitSize(ctx: CanvasRenderingContext2D, r: RenderInput, text: string, size: number, maxW: number): number {

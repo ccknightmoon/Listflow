@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   blockedReasons, cardContent, cardFromRow, cardOrders, careTipFor, CARE_TIP_BY_KIND, CARE_TIPS, DEFAULT_CARD, fillNote, firstName,
   NOTE_MAX, NOTE_STYLES, parseCardBody, softWarning, HELP_LINE,
+  LOGO_PRESETS, LOGO_MAX, LOGO_MIN, TEXT_SCALE_MAX, HEADLINE_MAX, LINE_MAX, DIVIDER_MAX, CARD_SYMBOLS, DIVIDER_PRESETS, printProblem,
 } from "./thank-you-card";
 
 describe("note suggestions", () => {
@@ -91,11 +92,11 @@ describe("card content", () => {
   const coupon = { percent: 10, code: "THANKS-ABCDE", minSpend: 25, terms: "terms" };
   it("greets by first name and fills the note", () => {
     const c = cardContent({ ...DEFAULT_CARD, note: "Enjoy, {name}!" }, { buyerName: "JESS DOE", titles: ["Levi's Jeans"], kind: "jeans" }, coupon);
-    expect(c).toEqual({ headline: "Thank you, Jess!", note: "Enjoy, Jess!", coupon, help: HELP_LINE, care: CARE_TIP_BY_KIND.jeans });
+    expect(c).toMatchObject({ headline: "Thank you, Jess!", note: "Enjoy, Jess!", coupon, help: HELP_LINE, care: CARE_TIP_BY_KIND.jeans });
   });
   it("respects the off switches", () => {
     const c = cardContent({ ...DEFAULT_CARD, showName: false, showCoupon: false, showHelp: false, careMode: "off", note: "Hi {name}" }, { buyerName: "Jess" }, coupon);
-    expect(c).toEqual({ headline: "Thank you!", note: "Hi", coupon: null, help: null, care: null });
+    expect(c).toMatchObject({ headline: "Thank you!", note: "Hi", coupon: null, help: null, care: null });
   });
   it("one card per order, care tip from the priciest item", () => {
     const rows = [
@@ -107,5 +108,56 @@ describe("card content", () => {
     expect(out).toHaveLength(2);
     expect(out[0]).toEqual({ buyerName: "Sam Lee", titles: ["Carhartt Jacket", "Graphic Tee"], kind: "jacket" });
     expect(out[1].kind).toBe("jeans");
+  });
+});
+
+describe("own words, sizes and symbols (Dec 17 follow-up)", () => {
+  it("reads old saves: logo size letter -> height, new fields default", () => {
+    const logo = { src: "data:image/png;base64,AAAA", style: "solid", darkness: 0, removeBg: true, invert: false, size: "l" };
+    const c = cardFromRow({ logo });
+    expect(c.logo?.height).toBe(LOGO_PRESETS.l);
+    expect(c.textScale).toBe(1);
+    expect(c.headlineScale).toBe(1);
+    expect(c.boldText).toBe(false);
+    expect(c.headline).toBe("");
+  });
+  it("clamps sizes and logo height", () => {
+    const logo = { src: "data:image/png;base64,AAAA", style: "solid", darkness: 0, removeBg: true, invert: false, size: "m", height: 9999 };
+    const c = cardFromRow({ logo, textScale: 5, headlineScale: Number.NaN });
+    expect(c.logo?.height).toBe(LOGO_MAX);
+    expect(c.logo?.size).toBe("l");
+    expect(c.textScale).toBe(TEXT_SCALE_MAX);
+    expect(c.headlineScale).toBe(1);
+    expect(cardFromRow({ logo: { ...logo, height: 10 } }).logo?.height).toBe(LOGO_MIN);
+  });
+  it("cuts own words to their limits and drops line breaks", () => {
+    const c = cardFromRow({ headline: "x".repeat(50), topLine: "a\nb", signOff: "♡".repeat(60), divider: "✦".repeat(20) });
+    expect([...c.headline].length).toBe(HEADLINE_MAX);
+    expect(c.topLine).toBe("a b");
+    expect([...c.signOff].length).toBe(LINE_MAX);
+    expect([...c.divider].length).toBe(DIVIDER_MAX);
+  });
+  it("checks every own line against eBay's rules and blocks emoji", () => {
+    expect("error" in parseCardBody({ ...DEFAULT_CARD, signOff: "find me @funkyvault" })).toBe(true);
+    expect("error" in parseCardBody({ ...DEFAULT_CARD, topLine: "funkyvault．com" })).toBe(true); // full-width dot
+    expect("error" in parseCardBody({ ...DEFAULT_CARD, headline: "Thanks ❤️" })).toBe(true);
+    expect("error" in parseCardBody({ ...DEFAULT_CARD, divider: "★★★★★" })).toBe(true);
+    const ok = parseCardBody({ ...DEFAULT_CARD, headline: "Thanks, {name}! ♡", signOff: "xo, Sel ✿", divider: "✦ ✦" });
+    expect("value" in ok).toBe(true);
+  });
+  it("every offered symbol prints (no emoji forms)", () => {
+    for (const sym of CARD_SYMBOLS) expect(printProblem(sym)).toBeNull();
+    for (const d of DIVIDER_PRESETS) expect(printProblem(d)).toBeNull();
+    expect(printProblem("♥")).not.toBeNull();
+    expect(printProblem("😊")).not.toBeNull();
+  });
+  it("fills the own headline, top line and sign-off", () => {
+    const c = cardContent({ ...DEFAULT_CARD, headline: "Thanks, {name}!", topLine: "{shop} ✦ Miami", signOff: "xo, Sel", divider: "~ ~" , shopName: "Funky Vault" }, { buyerName: "JESS SMITH" }, null);
+    expect(c.headline).toBe("Thanks, Jess!");
+    expect(c.defaultHeadline).toBe(false);
+    expect(c.topLine).toBe("Funky Vault ✦ Miami");
+    expect(c.signOff).toBe("xo, Sel");
+    expect(c.divider).toBe("~ ~");
+    expect(cardContent(DEFAULT_CARD, {}, null).defaultHeadline).toBe(true);
   });
 });

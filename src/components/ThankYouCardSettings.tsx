@@ -6,13 +6,14 @@
 // prints, test print, and "Will my printer work?".
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Dices, Download, ImagePlus, Loader2, Printer, Trash2, Undo2 } from "lucide-react";
+import { ChevronDown, Dices, Download, ImagePlus, Loader2, Minus, Plus, Printer, Trash2, Undo2 } from "lucide-react";
 import Switch from "@/components/Switch";
 import { confirmAction } from "@/lib/confirm";
 import { looksInverted, toBlackWhite, trimWhite, logoWarnings } from "@/lib/logo-bw";
 import {
-  blockedReasons, CARE_TIPS, DEFAULT_CARD, LOGO_MAX_CHARS, LOGO_MAX_SIDE, NOTE_MAX, NOTE_STYLES, SHOP_MAX, softWarning, fillNote,
-  type CardFont, type CardLayout, type CardPaper, type LogoSettings, type ThankYouCardSettings,
+  blockedReasons, CARD_SYMBOLS, cardTexts, CARE_TIPS, DEFAULT_CARD, DIVIDER_MAX, DIVIDER_PRESETS, HEADLINE_MAX, LINE_MAX, LOGO_MAX, LOGO_MAX_CHARS, LOGO_MAX_SIDE, LOGO_MIN, LOGO_PRESETS,
+  logoSizeFor, NOTE_MAX, NOTE_STYLES, printProblem, SHOP_MAX, softWarning, fillNote, TEXT_SCALE_MAX, TEXT_SCALE_MIN,
+  type CardFont, type CardLayout, type CardPaper, type LogoSettings, type LogoSize, type ThankYouCardSettings,
 } from "@/lib/thank-you-card";
 import { fileToLogoSrc, loadImage, paintBits } from "@/lib/thank-you-card-render";
 import { canShareFiles, cardsFile, loadCardSetup, makeCards, saveCards, shareCards } from "@/lib/thank-you-card-client";
@@ -86,6 +87,25 @@ export function PrinterHelp({ defaultOpen = false }: { defaultOpen?: boolean }) 
   );
 }
 
+/** Slider with big − / + buttons (sliders are fiddly on a phone). */
+function SizeSlider({ label, value, min, max, step, onChange, show, testId }: { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void; show: (v: number) => string; testId?: string }) {
+  const clamp = (v: number) => Math.round(Math.max(min, Math.min(max, v)) / step) * step;
+  return (
+    <div className="flex items-center gap-2 min-w-0">
+      <button type="button" className="btn min-h-[44px] min-w-[44px] px-0 flex-none" aria-label={`${label}: smaller`} disabled={value <= min} onClick={() => onChange(clamp(value - step))}><Minus className="w-4 h-4" /></button>
+      <input type="range" className="flex-1 min-w-0" min={min} max={max} step={step} value={value} aria-label={label} aria-valuetext={show(value)} data-testid={testId}
+        onChange={(e) => onChange(clamp(Number(e.target.value)))} />
+      <button type="button" className="btn min-h-[44px] min-w-[44px] px-0 flex-none" aria-label={`${label}: bigger`} disabled={value >= max} onClick={() => onChange(clamp(value + step))}><Plus className="w-4 h-4" /></button>
+      <span className="text-xs w-14 text-right flex-none tabular-nums" style={{ color: "var(--text-secondary)" }}>{show(value)}</span>
+    </div>
+  );
+}
+
+type WordField = "note" | "headline" | "topLine" | "signOff";
+const FIELD_MAX: Record<WordField, number> = { note: NOTE_MAX, headline: HEADLINE_MAX, topLine: LINE_MAX, signOff: LINE_MAX };
+const pct = (v: number) => (Math.abs(v - 1) < 0.001 ? "Normal" : `${Math.round(v * 100)}%`);
+const PRESET_LABEL: Record<LogoSize, string> = { s: "Small", m: "Medium", l: "Large" };
+
 export default function ThankYouCardSettings() {
   const [loaded, setLoaded] = useState(false);
   const [available, setAvailable] = useState(true);
@@ -99,11 +119,15 @@ export default function ThankYouCardSettings() {
   const [undoNote, setUndoNote] = useState<string | null>(null);
   const [logoNote, setLogoNote] = useState<string[]>([]);
   const [testFile, setTestFile] = useState<File | null>(null);
-  const [shrunk, setShrunk] = useState(false);
+  const [fitInfo, setFitInfo] = useState<{ fit: number; logoShrunk: boolean; overflow: boolean }>({ fit: 1, logoShrunk: false, overflow: false });
+  const [wordsOpen, setWordsOpen] = useState(false);
+  const [field, setField] = useState<WordField>("note");
+  const [customDivider, setCustomDivider] = useState(false);
   const [rendering, setRendering] = useState(false);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const logoRef = useRef<HTMLCanvasElement | null>(null);
   const noteRef = useRef<HTMLTextAreaElement | null>(null);
+  const fieldRefs = useRef<Partial<Record<WordField, HTMLInputElement | HTMLTextAreaElement | null>>>({});
   const fileRef = useRef<HTMLInputElement | null>(null);
   const undoTimer = useRef<number | null>(null);
 
@@ -123,7 +147,9 @@ export default function ThankYouCardSettings() {
   const set = <K extends keyof ThankYouCardSettings>(k: K, v: ThankYouCardSettings[K]) => setS((p) => ({ ...p, [k]: v }));
   const setLogo = (patch: Partial<LogoSettings>) => setS((p) => (p.logo ? { ...p, logo: { ...p.logo, ...patch } } : p));
 
-  const blocked = useMemo(() => [...blockedReasons(s.note), ...blockedReasons(s.shopName)], [s.note, s.shopName]);
+  const texts = useMemo(() => cardTexts(s), [s]);
+  const blocked = useMemo(() => texts.flatMap(([, t]) => blockedReasons(t)), [texts]);
+  const noPrint = useMemo(() => texts.map(([label, t]) => { const p = printProblem(t); return p ? `In the ${label}: ${p}` : null; }).find(Boolean) ?? null, [texts]);
   const soft = softWarning(s.note);
   const dirty = JSON.stringify(s) !== JSON.stringify(saved);
 
@@ -138,7 +164,7 @@ export default function ThankYouCardSettings() {
         const cards = await makeCards(s, coupon, [SAMPLE]);
         if (off) return;
         if (previewRef.current) paintBits(previewRef.current, cards[0]);
-        setShrunk(cards[0].shrunk);
+        setFitInfo({ fit: cards[0].fit, logoShrunk: cards[0].logoShrunk, overflow: cards[0].overflow });
         setTestFile(cardsFile(cards, s, "thank-you-card-test"));
       } finally {
         if (!off) setRendering(false);
@@ -186,7 +212,7 @@ export default function ThankYouCardSettings() {
       const ctx = c.getContext("2d")!;
       ctx.drawImage(img, 0, 0);
       const inv = looksInverted(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
-      setS((p) => ({ ...p, logo: { src, style: "solid", darkness: 0, removeBg: true, invert: inv, size: p.logo?.size ?? "m" } }));
+      setS((p) => ({ ...p, logo: { src, style: "solid", darkness: 0, removeBg: true, invert: inv, size: p.logo?.size ?? "m", height: p.logo?.height ?? LOGO_PRESETS.m } }));
       if (inv) setStatus({ ok: true, text: "Your logo looks light-on-dark, so black and white were swapped to save label. Turn off “Swap black and white” to undo." });
     } catch (e) {
       setStatus({ ok: false, text: (e as Error).message || "That picture couldn't be used. Try a PNG or JPG." });
@@ -210,17 +236,20 @@ export default function ThankYouCardSettings() {
     if (pool.length) void applySuggestion(pool[Math.floor(Math.random() * pool.length)].text);
   };
 
-  const insert = (token: string) => {
-    const el = noteRef.current;
-    const at = el ? el.selectionStart ?? s.note.length : s.note.length;
+  /** Adds {name}, {shop} or a symbol where the cursor was in the box tapped last. */
+  const insert = (token: string, into: WordField = field, spaced = true) => {
+    const el = into === "note" ? noteRef.current : fieldRefs.current[into] ?? null;
+    const cur = s[into];
+    const at = el ? el.selectionStart ?? cur.length : cur.length;
     const end = el ? el.selectionEnd ?? at : at;
-    const before = s.note.slice(0, at), after = s.note.slice(end);
-    const piece = (before && !/\s$/.test(before) ? " " : "") + token + (after && !/^[\s.,!?]/.test(after) ? " " : "");
-    if ((before + piece + after).length > NOTE_MAX) return;
-    set("note", before + piece + after);
+    const before = cur.slice(0, at), after = cur.slice(end);
+    const piece = spaced ? (before && !/\s$/.test(before) ? " " : "") + token + (after && !/^[\s.,!?]/.test(after) ? " " : "") : token;
+    if ([...(before + piece + after)].length > FIELD_MAX[into]) { setStatus({ ok: false, text: "That box is full. Take something out first." }); return; }
+    set(into, before + piece + after);
     const caret = before.length + piece.length;
     window.setTimeout(() => { if (el) { el.focus(); el.setSelectionRange(caret, caret); } }, 0);
   };
+  const fieldName: Record<WordField, string> = { note: "your note", headline: "the headline", topLine: "the top line", signOff: "the sign-off" };
 
   const save = async () => {
     setBusy(true);
@@ -263,6 +292,24 @@ export default function ThankYouCardSettings() {
             <Chips<CardLayout> label="Layout" value={s.layout} onChange={(v) => set("layout", v)} options={[["classic", "Classic"], ["minimal", "Minimal"], ["bigCoupon", "Big coupon"]]} />
           </Row>
 
+          <Row label="Letters">
+            <Chips<CardFont> label="Font" value={s.font} onChange={(v) => set("font", v)} options={[["clean", "Clean"], ["classic", "Classic"], ["typewriter", "Typewriter"]]} />
+            <p className="text-xs font-medium mt-1" style={{ color: "var(--text-secondary)" }}>Letter size</p>
+            <SizeSlider label="Letter size" value={s.textScale} min={TEXT_SCALE_MIN} max={TEXT_SCALE_MAX} step={0.05} onChange={(v) => set("textScale", v)} show={pct} testId="ty-text-size" />
+            <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>Headline size</p>
+            <SizeSlider label="Headline size" value={s.headlineScale} min={TEXT_SCALE_MIN} max={TEXT_SCALE_MAX} step={0.05} onChange={(v) => set("headlineScale", v)} show={pct} testId="ty-headline-size" />
+            <ToggleRow label="Bold letters" hint="Thicker letters print darker and read easier on thermal paper." checked={s.boldText} onChange={(v) => set("boldText", v)} />
+            {(s.textScale !== 1 || s.headlineScale !== 1 || s.boldText) && (
+              <button type="button" className="text-xs underline self-start min-h-[32px]" onClick={() => setS((p) => ({ ...p, textScale: 1, headlineScale: 1, boldText: false }))}>Back to normal letters</button>
+            )}
+            {fitInfo.fit < 1 && !fitInfo.overflow && (
+              <div className="flex flex-col gap-1 rounded-lg p-2" role="status" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} data-testid="ty-fit-note">
+                <p className="text-xs">That&apos;s bigger than fits on the card with this note and logo, so the letters print at about {Math.round(s.textScale * fitInfo.fit * 100)}% (normal is 100%). A shorter note or a smaller logo lets them go bigger.</p>
+                <button type="button" className="text-xs underline self-start min-h-[32px]" onClick={() => setS((p) => ({ ...p, textScale: Math.max(TEXT_SCALE_MIN, Math.floor((p.textScale * fitInfo.fit) / 0.05) * 0.05), headlineScale: Math.max(TEXT_SCALE_MIN, Math.floor((p.headlineScale * fitInfo.fit) / 0.05) * 0.05) }))}>Set the biggest size that fits</button>
+              </div>
+            )}
+          </Row>
+
           <Row label="Logo" hint="Any picture works. It prints in black and white only, the way thermal printers print.">
             <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/heic" className="hidden" data-testid="ty-logo-input"
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void pickLogo(f); }} />
@@ -277,7 +324,16 @@ export default function ThankYouCardSettings() {
                     <button type="button" className="btn text-xs min-h-[36px]" onClick={() => set("logo", null)}><Trash2 className="w-3.5 h-3.5" /> Remove</button>
                   </div>
                 </div>
-                <Chips label="Logo size" value={s.logo.size} onChange={(v) => setLogo({ size: v })} options={[["s", "Small"], ["m", "Medium"], ["l", "Large"]]} />
+                <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>Logo size</p>
+                <SizeSlider label="Logo size" value={s.logo.height} min={LOGO_MIN} max={LOGO_MAX} step={10} onChange={(v) => setLogo({ height: v, size: logoSizeFor(v) })} show={(v) => `${Math.round((v / 203) * 10) / 10} in`} testId="ty-logo-size" />
+                <div className="flex flex-wrap gap-1.5">
+                  {(["s", "m", "l"] as LogoSize[]).map((k) => (
+                    <button key={k} type="button" className="text-xs px-3 min-h-[32px] rounded-full" onClick={() => setLogo({ height: LOGO_PRESETS[k], size: k })}
+                      style={{ background: s.logo!.height === LOGO_PRESETS[k] ? "var(--accent)" : "var(--glass)", color: s.logo!.height === LOGO_PRESETS[k] ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>{PRESET_LABEL[k]}</button>
+                  ))}
+                </div>
+                {fitInfo.logoShrunk && <p className="text-xs" role="status" style={{ color: "var(--text-secondary)" }}>The logo was made a bit smaller so everything fits on the card.</p>}
+                <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>Logo style</p>
                 <Chips label="Logo style" value={s.logo.style} onChange={(v) => setLogo({ style: v })} options={[["solid", "Solid (logos, text)"], ["dots", "Photo-style (dots)"]]} />
                 <div>
                   <div className="flex items-center justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
@@ -301,10 +357,10 @@ export default function ThankYouCardSettings() {
           <ToggleRow label="Greet the buyer by first name" hint={`“Thank you, ${SAMPLE_NAME}!” instead of “Thank you!”`} checked={s.showName} onChange={(v) => set("showName", v)} />
 
           <Row label="Your note">
-            <textarea ref={noteRef} className="input min-h-[88px]" maxLength={NOTE_MAX} value={s.note} onChange={(e) => set("note", e.target.value)} aria-label="Your note" data-testid="ty-note" />
+            <textarea ref={noteRef} className="input min-h-[88px]" maxLength={NOTE_MAX} value={s.note} onFocus={() => setField("note")} onChange={(e) => set("note", e.target.value)} aria-label="Your note" data-testid="ty-note" />
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <button type="button" className="px-2.5 min-h-[32px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onClick={() => insert("{name}")}>+ Buyer&apos;s first name</button>
-              <button type="button" className="px-2.5 min-h-[32px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onClick={() => insert("{shop}")}>+ Shop name</button>
+              <button type="button" className="px-2.5 min-h-[32px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onClick={() => insert("{name}", "note")}>+ Buyer&apos;s first name</button>
+              <button type="button" className="px-2.5 min-h-[32px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onClick={() => insert("{shop}", "note")}>+ Shop name</button>
               <span className="ml-auto" style={{ color: s.note.length > NOTE_MAX - 15 ? "var(--danger)" : "var(--text-tertiary)" }}>{s.note.length}/{NOTE_MAX}</span>
             </div>
             <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Prints as: &ldquo;{fillNote(s.note, s.showName ? SAMPLE_NAME : "", s.shopName) || "(no note)"}&rdquo;</p>
@@ -317,6 +373,7 @@ export default function ThankYouCardSettings() {
               </p>
             )}
             {soft && !blocked.length && <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{soft}</p>}
+            {noPrint && !blocked.length && <p className="text-xs" role="alert" style={{ color: "var(--danger)" }}>{noPrint}</p>}
 
             <button type="button" className="text-sm font-medium self-start underline min-h-[36px]" aria-expanded={ideasOpen} onClick={() => setIdeasOpen((v) => !v)} data-testid="ty-ideas">Need ideas? Pick a style</button>
             {ideasOpen && (
@@ -341,6 +398,69 @@ export default function ThankYouCardSettings() {
             )}
           </Row>
 
+          <div className="flex flex-col gap-2 rounded-lg p-3" style={{ border: "1px solid var(--glass-line)" }}>
+            <button type="button" className="w-full flex items-center justify-between gap-2 text-sm font-medium text-left min-h-[36px]" aria-expanded={wordsOpen} onClick={() => setWordsOpen((v) => !v)} data-testid="ty-words">
+              <span>Your own words &amp; symbols</span>
+              <ChevronDown className={`w-4 h-4 flex-none transition-transform ${wordsOpen ? "rotate-180" : ""}`} />
+            </button>
+            {!wordsOpen && <p className="text-xs -mt-1" style={{ color: "var(--text-tertiary)" }}>Change the headline, add a top line, a sign-off like &ldquo;xo, Sel ♡&rdquo;, a line of symbols.</p>}
+            {wordsOpen && (
+              <div className="flex flex-col gap-3">
+                {([
+                  ["headline", "Headline", HEADLINE_MAX, s.showName ? "Thank you, {name}!" : "Thank you!", "Blank = the usual “Thank you!”."],
+                  ["topLine", "Top line (above everything)", LINE_MAX, "e.g. Funky Vault Vintage ✦ Miami", ""],
+                  ["signOff", "Sign-off (under the note)", LINE_MAX, "e.g. xo, Sel ♡", ""],
+                ] as Array<[Exclude<WordField, "note">, string, number, string, string]>).map(([k, label, max, ph, hint]) => (
+                  <div key={k} className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-medium" style={{ color: "var(--text-secondary)" }} htmlFor={`ty-${k}`}>{label}</label>
+                      <span className="text-[11px] tabular-nums" style={{ color: [...s[k]].length > max - 5 ? "var(--danger)" : "var(--text-tertiary)" }}>{[...s[k]].length}/{max}</span>
+                    </div>
+                    <input id={`ty-${k}`} className="input" value={s[k]} placeholder={ph} maxLength={max + 4} data-testid={`ty-${k}`}
+                      ref={(el) => { fieldRefs.current[k] = el; }} onFocus={() => setField(k)}
+                      onChange={(e) => set(k, [...e.target.value].slice(0, max).join(""))} />
+                    {hint && <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{hint}</p>}
+                  </div>
+                ))}
+                <div className="flex flex-col gap-1">
+                  <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>Symbols: tap one to add it to {fieldName[field]}</p>
+                  <div className="flex flex-wrap gap-1" data-testid="ty-symbols">
+                    {CARD_SYMBOLS.map((sym) => (
+                      <button key={sym} type="button" aria-label={`Add ${sym}`} onMouseDown={(e) => e.preventDefault()} onClick={() => insert(sym, field, false)}
+                        className="min-w-[40px] min-h-[40px] rounded-lg text-lg" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}>{sym}</button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-xs">
+                    <button type="button" className="px-2.5 min-h-[32px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onMouseDown={(e) => e.preventDefault()} onClick={() => insert("{name}")}>+ Buyer&apos;s first name</button>
+                    <button type="button" className="px-2.5 min-h-[32px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onMouseDown={(e) => e.preventDefault()} onClick={() => insert("{shop}")}>+ Shop name</button>
+                  </div>
+                  <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Emoji (like ❤️ 😊) print as black blobs on thermal paper, so use these instead.</p>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>Line of symbols (between the note and the coupon)</p>
+                  <div role="radiogroup" aria-label="Line of symbols" className="flex flex-wrap gap-1.5">
+                    {(["", ...DIVIDER_PRESETS] as string[]).map((d) => {
+                      const on = !customDivider && s.divider === d;
+                      return (
+                        <button key={d || "none"} type="button" role="radio" aria-checked={on} onClick={() => { setCustomDivider(false); set("divider", d); }}
+                          className="text-xs px-3 min-h-[36px] rounded-full" style={{ background: on ? "var(--accent)" : "var(--glass)", color: on ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>{d || "None"}</button>
+                      );
+                    })}
+                    <button type="button" role="radio" aria-checked={customDivider || (!!s.divider && !(DIVIDER_PRESETS as readonly string[]).includes(s.divider))} onClick={() => setCustomDivider(true)}
+                      className="text-xs px-3 min-h-[36px] rounded-full" style={{ background: customDivider || (!!s.divider && !(DIVIDER_PRESETS as readonly string[]).includes(s.divider)) ? "var(--accent)" : "var(--glass)", color: customDivider || (!!s.divider && !(DIVIDER_PRESETS as readonly string[]).includes(s.divider)) ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>My own</button>
+                  </div>
+                  {(customDivider || (!!s.divider && !(DIVIDER_PRESETS as readonly string[]).includes(s.divider))) && (
+                    <input className="input" value={s.divider} placeholder="e.g. ♡ ✿" aria-label="Your own line of symbols" data-testid="ty-divider"
+                      onChange={(e) => set("divider", [...e.target.value].slice(0, DIVIDER_MAX).join(""))} />
+                  )}
+                </div>
+                {(s.headline || s.topLine || s.signOff || s.divider) && (
+                  <button type="button" className="text-xs underline self-start min-h-[32px]" onClick={() => { setCustomDivider(false); setS((p) => ({ ...p, headline: "", topLine: "", signOff: "", divider: "" })); }}>Clear my own words</button>
+                )}
+              </div>
+            )}
+          </div>
+
           <ThankYouCouponSection showCoupon={s.showCoupon} onShowCoupon={(v) => set("showCoupon", v)} onCoupon={setCoupon} />
 
           <ToggleRow label="“Message us on eBay first” line" hint="Something not right? Message us on eBay first. We'll make it right. Recommended: heads off returns." checked={s.showHelp} onChange={(v) => set("showHelp", v)} />
@@ -355,22 +475,21 @@ export default function ThankYouCardSettings() {
             )}
           </Row>
 
-          <Row label="Font">
-            <Chips<CardFont> label="Font" value={s.font} onChange={(v) => set("font", v)} options={[["clean", "Clean"], ["classic", "Classic"], ["typewriter", "Typewriter"]]} />
-          </Row>
         </div>
 
         <div className="order-1 lg:order-2 lg:sticky lg:top-4 flex flex-col items-center gap-2 min-w-0">
           <p className="text-xs font-medium self-start lg:self-center" style={{ color: "var(--text-secondary)" }}>Preview, exactly as it prints {rendering && <Loader2 className="inline w-3 h-3 animate-spin" />}</p>
           <canvas ref={previewRef} data-testid="ty-preview" aria-label="Card preview" style={{ width: 200, height: 300, background: "#fff", border: "1px solid var(--glass-line)", borderRadius: 4 }} />
-          {shrunk && <p className="text-xs text-center" style={{ color: "var(--text-tertiary)" }}>Text made smaller to fit. A shorter note prints bigger.</p>}
+          {fitInfo.overflow
+            ? <p className="text-xs text-center" role="alert" style={{ color: "var(--danger)" }} data-testid="ty-overflow">Too much for one card: the bottom gets cut off. Make the letters or logo smaller, or shorten the note.</p>
+            : fitInfo.fit < 1 && <p className="text-xs text-center" style={{ color: "var(--text-tertiary)" }}>Letters made smaller to fit. A shorter note prints bigger.</p>}
           <p className="text-[11px] text-center" style={{ color: "var(--text-tertiary)" }}>Sample buyer: {SAMPLE_NAME} · {SAMPLE.titles[0]}</p>
         </div>
       </div>
 
       {status && <p className="text-xs" role="status" style={{ color: status.ok ? "var(--success)" : "var(--danger)" }}>{status.text}</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn btn-primary min-h-[44px] px-4" disabled={busy || !dirty || blocked.length > 0 || !available} onClick={() => void save()} data-testid="ty-save">
+        <button type="button" className="btn btn-primary min-h-[44px] px-4" disabled={busy || !dirty || blocked.length > 0 || !!noPrint || !available} onClick={() => void save()} data-testid="ty-save">
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null} {dirty ? "Save" : "Saved"}
         </button>
         <button type="button" className="btn min-h-[44px] px-4" disabled={!testFile} data-testid="ty-test"
