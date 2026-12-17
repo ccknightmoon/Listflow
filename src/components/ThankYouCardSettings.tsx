@@ -6,7 +6,6 @@
 // prints, test print, and "Will my printer work?".
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { ChevronDown, Dices, Download, ImagePlus, Loader2, Printer, Trash2, Undo2 } from "lucide-react";
 import Switch from "@/components/Switch";
 import { confirmAction } from "@/lib/confirm";
@@ -18,6 +17,7 @@ import {
 import { fileToLogoSrc, loadImage, paintBits } from "@/lib/thank-you-card-render";
 import { canShareFiles, cardsFile, loadCardSetup, makeCards, saveCards, shareCards } from "@/lib/thank-you-card-client";
 import type { RepeatCoupon } from "@/lib/repeat-coupon";
+import ThankYouCouponSection from "@/components/ThankYouCouponSection";
 
 const SAMPLE = { buyerName: "Alex Rivera", titles: ["Vintage Levi's 501 Jeans"], kind: "jeans" };
 const SAMPLE_NAME = "Alex";
@@ -206,7 +206,7 @@ export default function ThankYouCardSettings() {
   };
 
   const surprise = () => {
-    const pool = (style ? NOTE_STYLES.filter((x) => x.id === style) : NOTE_STYLES).flatMap((x) => x.notes).filter((n) => !n.needsCoupon || (coupon && s.showCoupon) ).filter((n) => n.text !== s.note);
+    const pool = (style ? NOTE_STYLES.filter((x) => x.id === style) : NOTE_STYLES).flatMap((x) => x.notes).filter((n) => !n.needsCoupon || (coupon && s.showCoupon)).filter((n) => n.text !== s.note);
     if (pool.length) void applySuggestion(pool[Math.floor(Math.random() * pool.length)].text);
   };
 
@@ -253,8 +253,8 @@ export default function ThankYouCardSettings() {
       )}
       <PrinterHelp />
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_240px] items-start">
-        <div className="flex flex-col gap-4 order-2 lg:order-1">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_240px] items-start">
+        <div className="flex flex-col gap-4 order-2 lg:order-1 min-w-0">
           <Row label="Paper">
             <Chips<CardPaper> label="Paper" value={s.paper} onChange={(v) => set("paper", v)} options={[["4x6", "4x6 label (recommended)"], ["letter", "Regular paper (8.5x11)"]]} />
           </Row>
@@ -321,19 +321,19 @@ export default function ThankYouCardSettings() {
             <button type="button" className="text-sm font-medium self-start underline min-h-[36px]" aria-expanded={ideasOpen} onClick={() => setIdeasOpen((v) => !v)} data-testid="ty-ideas">Need ideas? Pick a style</button>
             {ideasOpen && (
               <div className="rounded-lg p-3 flex flex-col gap-2" style={{ border: "1px solid var(--glass-line)", background: "var(--glass)" }} data-testid="ty-ideas-panel">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs" style={{ color: "var(--text-secondary)" }}>What do you want it to say? Tap one to use it, then change anything.</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs min-w-0 flex-1 basis-48" style={{ color: "var(--text-secondary)" }}>What do you want it to say? Tap one to use it, then change anything.</p>
                   <button type="button" className="btn text-xs min-h-[36px] flex-none" onClick={surprise}><Dices className="w-3.5 h-3.5" /> Surprise me</button>
                 </div>
-                <div className="flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Note styles">
+                <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Note styles">
                   {NOTE_STYLES.map((st) => (
                     <button key={st.id} type="button" role="tab" aria-selected={style === st.id} onClick={() => setStyle(st.id)}
-                      className="text-xs px-3 min-h-[34px] rounded-full whitespace-nowrap flex-none"
+                      className="text-xs px-3 min-h-[34px] rounded-full"
                       style={{ background: style === st.id ? "var(--accent)" : "var(--bg-surface)", color: style === st.id ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>{st.label}</button>
                   ))}
                 </div>
                 {style0.notes.filter((n) => !n.needsCoupon || (coupon && s.showCoupon)).map((n) => (
-                  <button key={n.text} type="button" onClick={() => void applySuggestion(n.text)} className="text-left text-sm p-2.5 rounded-lg" style={{ background: "var(--bg-surface)", border: "1px solid var(--glass-line)" }}>
+                  <button key={n.text} type="button" onClick={() => void applySuggestion(n.text)} className="text-left text-sm p-2.5 rounded-lg break-words" style={{ background: "var(--bg-surface)", border: "1px solid var(--glass-line)" }}>
                     {fillNote(n.text, s.showName ? SAMPLE_NAME : "", s.shopName)}
                   </button>
                 ))}
@@ -341,10 +341,8 @@ export default function ThankYouCardSettings() {
             )}
           </Row>
 
-          <ToggleRow label="Thank-you coupon" hint={coupon ? `Prints ${coupon.code} (${coupon.percent}% off) with eBay's required terms.` : "No coupon set up yet."} checked={s.showCoupon} onChange={(v) => set("showCoupon", v)} />
-          {s.showCoupon && !coupon && (
-            <p className="text-xs -mt-2" style={{ color: "var(--text-secondary)" }}>Make one in <Link className="underline" href="/settings?s=automation">Settings → Automation → Thank-you coupon</Link>. Until then the card prints without it.</p>
-          )}
+          <ThankYouCouponSection showCoupon={s.showCoupon} onShowCoupon={(v) => set("showCoupon", v)} onCoupon={setCoupon} />
+
           <ToggleRow label="“Message us on eBay first” line" hint="Something not right? Message us on eBay first. We'll make it right. Recommended: heads off returns." checked={s.showHelp} onChange={(v) => set("showHelp", v)} />
 
           <Row label="Care tip">
@@ -362,7 +360,7 @@ export default function ThankYouCardSettings() {
           </Row>
         </div>
 
-        <div className="order-1 lg:order-2 lg:sticky lg:top-4 flex flex-col items-center gap-2">
+        <div className="order-1 lg:order-2 lg:sticky lg:top-4 flex flex-col items-center gap-2 min-w-0">
           <p className="text-xs font-medium self-start lg:self-center" style={{ color: "var(--text-secondary)" }}>Preview, exactly as it prints {rendering && <Loader2 className="inline w-3 h-3 animate-spin" />}</p>
           <canvas ref={previewRef} data-testid="ty-preview" aria-label="Card preview" style={{ width: 200, height: 300, background: "#fff", border: "1px solid var(--glass-line)", borderRadius: 4 }} />
           {shrunk && <p className="text-xs text-center" style={{ color: "var(--text-tertiary)" }}>Text made smaller to fit. A shorter note prints bigger.</p>}
