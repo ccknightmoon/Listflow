@@ -8,6 +8,7 @@ import HealthAlert from "@/components/HealthAlert";
 import StorageAlert from "@/components/StorageAlert";
 import ContinueBatchCard from "@/components/ContinueBatchCard";
 import ApprovalsHomeCard from "@/components/approvals/ApprovalsHomeCard";
+import ScheduledHomeCard from "@/components/ScheduledHomeCard";
 import AlertsPrompt from "@/components/AlertsPrompt";
 import ListingPaceCard from "@/components/ListingPaceCard";
 import SpeedStatsCard from "@/components/SpeedStatsCard";
@@ -478,6 +479,7 @@ export default function DashboardPage() {
         <div className="col-span-2 lg:col-start-9 lg:col-span-4 lg:row-start-1 lg:row-span-3 lg:self-start">
         <AlertsPrompt where="home" />
         <ApprovalsHomeCard />
+        <ScheduledHomeCard />
         <ListingPaceCard />
         <OnboardingChecklist />
         <UnlinkedAlert />

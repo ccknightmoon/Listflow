@@ -85,3 +85,13 @@ export function startNowXml(listingId: string): string {
 
 /** sessionStorage key: "Done for now" on batch results → note on Drafts. */
 export const DRAFTS_WAITING_KEY = "listflow:drafts-waiting";
+
+/**
+ * ReviseFixedPriceItem that only changes the private Custom label (SKU).
+ * Pictures, shipping, Best Offer and the start time are left as they are.
+ * SKUs are letters and digits only (max 50), so nothing needs escaping.
+ */
+export function skuOnlyXml(listingId: string, sku: string): string {
+  const clean = sku.replace(/[^a-zA-Z0-9]/g, "").slice(0, 50);
+  return `<?xml version="1.0" encoding="utf-8"?><ReviseFixedPriceItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><ErrorLanguage>en_US</ErrorLanguage><Item><ItemID>${listingId}</ItemID><SKU>${clean}</SKU></Item></ReviseFixedPriceItemRequest>`;
+}
