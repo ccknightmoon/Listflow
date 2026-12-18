@@ -36,7 +36,8 @@ import { closeSession, createSessionSync, fetchLatestSession, fetchSessionById, 
 import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
 import { splitHaulCost } from "@/lib/hauls";
 import { cardFor, finishedGroups, groupKey } from "@/lib/camera-session";
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, type ReactNode, Fragment } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -4376,6 +4377,24 @@ export default function BatchUploadPage() {
   }, [queueOpen]);
   // "Fix other fields" from the queue opens the card here; this brings you back.
   const [backToReview, setBackToReview] = useState(false);
+  // "Fix other fields" from the review: the item's full card opens over the
+  // review on the same screen (Dec 18, Sel: no scrolling down the page).
+  const [editSheet, setEditSheet] = useState<number | null>(null);
+  // The review reopens on the item that was being fixed.
+  const [reviewAt, setReviewAt] = useState<string | null>(null);
+  function inEditSheet(i: number, card: ReactNode): ReactNode {
+    if (editSheet !== i || !queueOpen) return card;
+    return <Fragment key={`edit-sheet-${i}`}>{createPortal(
+      <div className="fixed inset-0 flex flex-col" style={{ zIndex: Z.sheet - 1, background: "var(--bg-page)" }} role="dialog" aria-modal="true" aria-label="Item details" data-testid="edit-sheet">
+        <div className="flex items-center justify-between gap-2 px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 max-w-xl w-full mx-auto">
+          <p className="text-sm font-semibold">Item {i + 1} · all details</p>
+          <button type="button" className="btn btn-primary text-sm min-h-[44px] px-4" onClick={() => setEditSheet(null)} data-testid="edit-sheet-done">Done</button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pb-[calc(24px+env(safe-area-inset-bottom))] max-w-xl w-full mx-auto">{card}</div>
+      </div>,
+      document.body,
+    )}</Fragment>;
+  }
   const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({});
   // Photos taken in the in-app camera, full quality, waiting to be saved to
   // the iPhone's Photos (iOS only lets a web app do that through the share
@@ -5923,7 +5942,7 @@ export default function BatchUploadPage() {
                 {unlistedCount > 0 && !listingAll && (
                   <button
                     type="button"
-                    onClick={() => { setBackToReview(false); setQueueOpen(true); }}
+                    onClick={() => { setBackToReview(false); setReviewAt(null); setQueueOpen(true); }}
                     disabled={savingAll || reviewNow.length === 0}
                     className="btn btn-primary w-full min-h-[52px] text-[15px]"
                   >
@@ -6119,7 +6138,7 @@ export default function BatchUploadPage() {
           )}
           {/* Desktop (lg): item cards two-up. Phones: same single column. */}
           <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start">
-          {results.map((result, i) => {
+          {results.map((result, i) => inEditSheet(i, (() => {
             const group = groups[i] ?? [];
             const groupPhotos = group.map((idx) => photos[idx]?.previewUrl).filter(Boolean) as string[];
             // Small copies for the grid; the viewer opens the full photos.
@@ -7007,14 +7026,15 @@ export default function BatchUploadPage() {
                 </div>
               </div>
             );
-          })}
+          })()))}
           </div>
         </div>
       )}
       <PhotoViewer photos={viewer?.photos ?? []} index={viewer ? viewer.index : null} onClose={() => setViewer(null)} />
       {step === "results" && (
         <ReviewQueue
-          open={queueOpen}
+          open={queueOpen && editSheet === null}
+          startAt={reviewAt}
           checkWithEbay={ebayCheckDraft}
           items={queueOpen ? reviewNow : []}
           decisions={queueDecisions}
@@ -7052,22 +7072,34 @@ export default function BatchUploadPage() {
             if (idx.length) void handleListAllOnEbay(false, idx, scheduleAt);
           }}
           onSetCover={(draftId, k) => {
+            // Swaps photo k with the main photo (a second tap on Undo swaps back).
             const i = queueIndexOf(draftId);
-            if (i < 0 || groups[i]?.[k] === undefined) return;
+            if (i < 0 || groups[i]?.[k] === undefined || k === 0) return;
             coverChosen.current.add(i);
-            setGroups((prev) => prev.map((g, gi) => (gi === i ? [g[k], ...g.filter((_, x) => x !== k)] : g)));
+            setGroups((prev) => prev.map((g, gi) => {
+              if (gi !== i) return g;
+              const n = [...g];
+              [n[0], n[k]] = [n[k], n[0]];
+              return n;
+            }));
             markEdited(i);
+          }}
+          onSaveTitle={async (draftId, title) => {
+            const i = queueIndexOf(draftId);
+            if (i < 0) return "This item isn't in the batch any more.";
+            setResults((prev) => prev.map((r, j) => (j === i ? { ...r, suggestedTitle: title } : r)));
+            markEdited(i);
+            return null;
           }}
           onEdit={(draftId) => {
             const i = queueIndexOf(draftId);
             if (i < 0) return;
-            setQueueOpen(false);
-            setBackToReview(true);
             setExpandedCards((prev) => ({ ...prev, [i]: true }));
             openCard(i);
-            window.setTimeout(() => document.getElementById(`result-item-${i}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+            setReviewAt(draftId);
+            setEditSheet(i);
           }}
-          onClose={() => setQueueOpen(false)}
+          onClose={() => { setQueueOpen(false); setEditSheet(null); setReviewAt(null); }}
         />
       )}
       {backToReview && !queueOpen && step === "results" && (
@@ -7075,7 +7107,7 @@ export default function BatchUploadPage() {
           type="button"
           className="btn btn-primary fixed left-1/2 -translate-x-1/2 bottom-[calc(20px+env(safe-area-inset-bottom))] shadow-lg min-h-[48px] px-5"
           style={{ zIndex: 40 }}
-          onClick={() => { setBackToReview(false); setQueueOpen(true); }}
+          onClick={() => { setBackToReview(false); setReviewAt(null); setQueueOpen(true); }}
         >
           <Layers className="w-4 h-4" /> Back to review
         </button>

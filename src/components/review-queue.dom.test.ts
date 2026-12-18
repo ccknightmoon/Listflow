@@ -102,4 +102,39 @@ describe("ReviewQueue", () => {
     const a = [...host.querySelectorAll("a")].find((x) => /Fix other fields/.test(x.textContent ?? ""));
     expect(a!.getAttribute("href")).toBe("/drafts/x?from=%2Fbatches");
   });
+
+  it("tapping photos only shows them; Make main photo is the only way to change the main one", async () => {
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    const onSetCover = vi.fn();
+    render([{ ...item("x"), thumbnail: "a.jpg", photos: ["a.jpg", "b.jpg", "c.jpg"] }], {}, { onSetCover });
+    const thumbs = host.querySelectorAll('[data-testid="review-thumb"]');
+    await act(async () => { (thumbs[2] as HTMLButtonElement).click(); });
+    await act(async () => { (thumbs[1] as HTMLButtonElement).click(); });
+    expect(onSetCover).not.toHaveBeenCalled();
+    const viewer = document.querySelector('[data-testid="photo-viewer"]');
+    expect(viewer).not.toBeNull();
+    const make = document.querySelector('[data-testid="make-main-photo"]') as HTMLButtonElement;
+    await act(async () => { make.click(); });
+    expect(onSetCover).toHaveBeenCalledTimes(1);
+    expect(text()).toContain("Main photo changed");
+  });
+
+  it("Enter in a field never approves; the title is fixed in place", async () => {
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    const onDecide = vi.fn();
+    const onSaveTitle = vi.fn(async () => null);
+    render([item("x")], {}, { onDecide, onSaveTitle });
+    await act(async () => { (host.querySelector('[data-testid="review-title"]') as HTMLButtonElement).click(); });
+    const box = host.querySelector('[data-testid="review-title-edit"] textarea') as HTMLTextAreaElement;
+    expect(box.value).toBe("Title x");
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      set.call(box, "New title x");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(onSaveTitle).toHaveBeenCalledWith("x", "New title x");
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(text()).toContain("New title x");
+  });
 });
