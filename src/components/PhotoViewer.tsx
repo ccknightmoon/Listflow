@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, X, ZoomIn, ZoomOut } from "lucide-react";
 import { Z } from "@/lib/z-layers";
+import { nextSourceOnError, sourceChain } from "@/lib/img-fallback";
 import { openOverlay } from "@/lib/overlays";
 import { clampPan, swipeDirection, toggleZoom, wheelScale, wrapIndex, zoomAt, type View } from "@/lib/zoom";
 
@@ -23,6 +24,7 @@ export default function PhotoViewer({
   alt = "Photo",
   zIndex,
   footer,
+  alts,
 }: {
   photos: string[];
   /** Open at this photo; null = closed. */
@@ -34,6 +36,8 @@ export default function PhotoViewer({
   zIndex?: number;
   /** Bottom bar for the photo on screen (e.g. "Make main photo"). */
   footer?: (i: number) => React.ReactNode;
+  /** Per photo: backups tried in order if it won't load. */
+  alts?: string[][];
 }) {
   const [mounted, setMounted] = useState(false);
   const [i, setI] = useState(index ?? 0);
@@ -163,7 +167,7 @@ export default function PhotoViewer({
 
   const btn = "w-11 h-11 rounded-full flex items-center justify-center text-white bg-black/50 hover:bg-black/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white";
   const node = (
-    <div className="fixed inset-0 bg-black/95 select-none" style={{ zIndex: zIndex ?? Z.sheet }} role="dialog" aria-modal="true" aria-label={`${alt} ${i + 1} of ${n}`} data-testid="photo-viewer">
+    <div className="fixed inset-0 bg-black select-none" style={{ zIndex: zIndex ?? Z.sheet }} role="dialog" aria-modal="true" aria-label={`${alt} ${i + 1} of ${n}`} data-testid="photo-viewer">
       <div
         ref={stage}
         className="absolute inset-0 flex items-center justify-center overflow-hidden"
@@ -181,7 +185,8 @@ export default function PhotoViewer({
           src={photos[i]}
           alt={`${alt} ${i + 1}`}
           draggable={false}
-          className="max-w-full max-h-full object-contain"
+          onError={alts?.[i]?.length ? nextSourceOnError(sourceChain(photos[i], alts[i])) : undefined}
+          className="w-full h-full object-contain"
           style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, transition: dragging ? "none" : "transform .18s ease" }}
         />
       </div>
