@@ -21,6 +21,7 @@ import type { RepeatCoupon } from "@/lib/repeat-coupon";
 import ThankYouCouponSection from "@/components/ThankYouCouponSection";
 import CardBackgroundSection from "@/components/CardBackgroundSection";
 import type { BitPage } from "@/lib/pdf-1bit";
+import { backgroundPool, patternLabel } from "@/lib/card-patterns";
 
 const SAMPLE = { buyerName: "Alex Rivera", titles: ["Vintage Levi's 501 Jeans"], kind: "jeans" };
 const SAMPLE_NAME = "Alex";
@@ -127,6 +128,8 @@ export default function ThankYouCardSettings() {
   const [field, setField] = useState<WordField>("note");
   const [customDivider, setCustomDivider] = useState(false);
   const [rendering, setRendering] = useState(false);
+  // Mix it up / Take turns: which pattern the preview (and the test card) shows.
+  const [previewPick, setPreviewPick] = useState<string | null>(null);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const logoRef = useRef<HTMLCanvasElement | null>(null);
   const noteRef = useRef<HTMLTextAreaElement | null>(null);
@@ -155,6 +158,18 @@ export default function ThankYouCardSettings() {
   const noPrint = useMemo(() => texts.map(([label, t]) => { const p = printProblem(t); return p ? `In the ${label}: ${p}` : null; }).find(Boolean) ?? null, [texts]);
   const soft = softWarning(s.note);
   const dirty = JSON.stringify(s) !== JSON.stringify(saved);
+  const bgMode = s.background.mode ?? "one";
+  const bgPool = useMemo(() => backgroundPool(s.background), [s.background]);
+  const previewBg = bgMode === "one" ? s.background.pattern : previewPick && bgPool.includes(previewPick) ? previewPick : bgPool[0] ?? "none";
+  const showNext = () => {
+    if (bgPool.length < 2) return;
+    const at = bgPool.indexOf(previewBg);
+    if (bgMode === "rotate") setPreviewPick(bgPool[(at + 1) % bgPool.length]);
+    else {
+      const others = bgPool.filter((id) => id !== previewBg);
+      setPreviewPick(others[Math.floor(Math.random() * others.length)]);
+    }
+  };
 
   // Live preview, exactly as it prints (also makes the test-print file, so
   // the share sheet can open straight from the tap).
@@ -164,7 +179,7 @@ export default function ThankYouCardSettings() {
     const t = window.setTimeout(async () => {
       setRendering(true);
       try {
-        const cards = await makeCards(s, coupon, [SAMPLE]);
+        const cards = await makeCards(s, coupon, [SAMPLE], { backgrounds: [previewBg] });
         if (off) return;
         if (previewRef.current) paintBits(previewRef.current, cards[0]);
         setLastCard(cards[0]);
@@ -175,7 +190,7 @@ export default function ThankYouCardSettings() {
       }
     }, 250);
     return () => { off = true; window.clearTimeout(t); };
-  }, [s, coupon, loaded]);
+  }, [s, coupon, loaded, previewBg]);
 
   // Logo close-up + warnings.
   useEffect(() => {
@@ -489,6 +504,14 @@ export default function ThankYouCardSettings() {
           {fitInfo.overflow
             ? <p className="text-xs text-center" role="alert" style={{ color: "var(--danger)" }} data-testid="ty-overflow">Too much for one card: the bottom gets cut off. Make the letters or logo smaller, or shorten the note.</p>
             : fitInfo.fit < 1 && <p className="text-xs text-center" style={{ color: "var(--text-tertiary)" }}>Letters made smaller to fit. A shorter note prints bigger.</p>}
+          {bgMode !== "one" && bgPool.length > 1 && (
+            <div className="flex flex-wrap items-center justify-center gap-2" data-testid="ty-preview-next">
+              <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                {bgMode === "rotate" ? `Pattern ${bgPool.indexOf(previewBg) + 1} of ${bgPool.length}: ${patternLabel(previewBg)}` : `One of the mix: ${patternLabel(previewBg)}`}
+              </p>
+              <button type="button" className="btn text-xs min-h-[36px]" onClick={showNext}>Show next</button>
+            </div>
+          )}
           <p className="text-[11px] text-center" style={{ color: "var(--text-tertiary)" }}>Sample buyer: {SAMPLE_NAME} · {SAMPLE.titles[0]}</p>
         </div>
       </div>

@@ -334,7 +334,7 @@ export function renderCard(r: RenderInput): RenderedCard {
         ctx.font = fontFor(r, fitSize(ctx, r, b.code, 64, INNER - 80), true);
         ctx.fillText(b.code, CARD_W / 2, y + 30 + 124);
         ctx.font = fontFor(r, 30);
-        ctx.font = fontFor(r, fitSize(ctx, r, `your next order${minLabel(b.minSpend, " of ")} from our eBay store`, 30, INNER - 60));
+        ctx.font = fontFor(r, fitSize(ctx, r, `your next order${minLabel(b.minSpend, " of ")} from our eBay store`, 30, INNER - 60, 20));
         ctx.fillText(`your next order${minLabel(b.minSpend, " of ")} from our eBay store`, CARD_W / 2, y + 30 + 124 + 78);
       } else {
         ctx.lineWidth = 4;
@@ -347,7 +347,7 @@ export function renderCard(r: RenderInput): RenderedCard {
         ctx.font = fontFor(r, fitSize(ctx, r, b.code, 60, INNER - 80), true);
         ctx.fillText(b.code, CARD_W / 2, y + 24 + 44);
         ctx.font = fontFor(r, 26);
-        ctx.font = fontFor(r, fitSize(ctx, r, `Use the code at checkout on eBay${minLabel(b.minSpend, " · orders ")}`, 26, INNER - 60));
+        ctx.font = fontFor(r, fitSize(ctx, r, `Use the code at checkout on eBay${minLabel(b.minSpend, " · orders ")}`, 26, INNER - 60, 20));
         ctx.fillText(`Use the code at checkout on eBay${minLabel(b.minSpend, " · orders ")}`, CARD_W / 2, y + 24 + 44 + 72);
       }
       return y + h;
@@ -406,10 +406,10 @@ function mergeClear(boxes: Box[]): Box[] {
   return out;
 }
 
-function fitSize(ctx: CanvasRenderingContext2D, r: RenderInput, text: string, size: number, maxW: number): number {
+function fitSize(ctx: CanvasRenderingContext2D, r: RenderInput, text: string, size: number, maxW: number, min = 28): number {
   let s = size;
   ctx.font = fontFor(r, s, true);
-  while (s > 28 && ctx.measureText(text).width > maxW) { s -= 2; ctx.font = fontFor(r, s, true); }
+  while (s > min && ctx.measureText(text).width > maxW) { s -= 2; ctx.font = fontFor(r, s, true); }
   return s;
 }
 
