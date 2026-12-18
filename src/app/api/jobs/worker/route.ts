@@ -6,6 +6,7 @@ import { jobStore, queueAvailable, QUEUE_UNAVAILABLE } from "@/lib/jobs/server";
 import { KEEPER_TTL_MS, keeperLock, pgKeeper } from "@/lib/jobs/keeper";
 import { randomUUID } from "node:crypto";
 import { serviceDb } from "@/lib/jobs/supabase-store";
+import { maybeReviewReadyAlerts } from "@/lib/review-ready-server";
 
 export const runtime = "nodejs";
 // Vercel Hobby's limit. The worker wraps up after ~45 s (INVOCATION_BUDGET_MS)
@@ -32,6 +33,7 @@ async function handle(req: NextRequest) {
   const lock = keeperLock() ?? pgKeeper(db);
   const mayIdle = lock ? () => lock.acquire(keeper, KEEPER_TTL_MS) : undefined;
   const report = await runWorker({ store, processors: makeProcessors(productionDeps(db, store)), keepAliveMs: KEEP_ALIVE_MS, mayIdle });
+  await maybeReviewReadyAlerts(db, report.results).catch(() => 0);
   const next = nextHop(report, hop);
   console.log(JSON.stringify({ event: "jobs_worker", processed: report.processed, chain: report.shouldChain, hop, next, results: report.results }));
   if (next !== null) await triggerWorker(req.nextUrl.origin, fetch, { hop: next, keeper });

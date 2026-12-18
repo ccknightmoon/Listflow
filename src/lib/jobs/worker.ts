@@ -93,7 +93,7 @@ export interface WorkerDeps {
 
 export interface WorkerReport {
   processed: number;
-  results: { id: string; kind: JobKind; outcome: string }[];
+  results: { id: string; kind: JobKind; outcome: string; userId?: string; batchId?: string }[];
   shouldChain: boolean;
   /** Nothing due now, but something is scheduled within keepAliveMs. */
   waitingForLater?: boolean;
@@ -151,7 +151,7 @@ export async function runWorker(deps: WorkerDeps): Promise<WorkerReport> {
         }
         const label = await applyOutcome(deps.store, job, outcome, now()).catch(() => "lost" as const);
         report.processed++;
-        report.results.push({ id: job.id, kind: job.kind, outcome: label });
+        report.results.push({ id: job.id, kind: job.kind, outcome: label, userId: job.user_id, batchId: job.batch_id });
       })
     );
   }

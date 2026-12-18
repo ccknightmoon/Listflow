@@ -9,11 +9,11 @@
 // the chosen style, so better defaults later reach sellers who never
 // touched them. Pure: server side is notify-server.ts.
 
-export type AlertType = "sale" | "ship" | "approvals" | "offers" | "questions" | "returns" | "pace" | "weekly" | "didIt" | "vacation" | "storage";
+export type AlertType = "sale" | "ship" | "approvals" | "offers" | "questions" | "returns" | "pace" | "weekly" | "didIt" | "vacation" | "storage" | "reviewReady";
 export type Delivery = "now" | "roundup" | "off";
 export type Preset = "recommended" | "needs_me" | "once_a_day" | "custom";
 
-export const ALERT_TYPES: AlertType[] = ["sale", "ship", "approvals", "offers", "questions", "returns", "pace", "weekly", "didIt", "vacation", "storage"];
+export const ALERT_TYPES: AlertType[] = ["reviewReady", "sale", "ship", "approvals", "offers", "questions", "returns", "pace", "weekly", "didIt", "vacation", "storage"];
 
 export const ALERT_LABELS: Record<AlertType, { title: string; help: string }> = {
   sale: { title: "Sale made", help: "Something sold." },
@@ -26,13 +26,14 @@ export const ALERT_LABELS: Record<AlertType, { title: string; help: string }> = 
   weekly: { title: "Weekly summary", help: "Your week in one look (Mondays)." },
   didIt: { title: "What Listflow did", help: "Things automations did on their own." },
   vacation: { title: "Vacation ended", help: "Time away is over." },
+  reviewReady: { title: "Items ready to review", help: "A batch you left finished on the server. Nothing is listed until you review it." },
   storage: { title: "Space or AI credit running out", help: "Photo storage or downloads close to the free limit, or the AI account out of credit. At most once a day each." },
 };
 
 export const PRESETS: Record<Exclude<Preset, "custom">, Record<AlertType, Delivery>> = {
-  recommended: { sale: "roundup", ship: "roundup", approvals: "roundup", offers: "now", questions: "now", returns: "now", pace: "roundup", weekly: "now", didIt: "off", vacation: "roundup", storage: "now" },
-  needs_me: { sale: "off", ship: "roundup", approvals: "roundup", offers: "now", questions: "now", returns: "now", pace: "off", weekly: "off", didIt: "off", vacation: "roundup", storage: "now" },
-  once_a_day: { sale: "roundup", ship: "roundup", approvals: "roundup", offers: "roundup", questions: "roundup", returns: "roundup", pace: "roundup", weekly: "roundup", didIt: "roundup", vacation: "roundup", storage: "roundup" },
+  recommended: { sale: "roundup", ship: "roundup", approvals: "roundup", offers: "now", questions: "now", returns: "now", pace: "roundup", weekly: "now", didIt: "off", vacation: "roundup", storage: "now", reviewReady: "now" },
+  needs_me: { sale: "off", ship: "roundup", approvals: "roundup", offers: "now", questions: "now", returns: "now", pace: "off", weekly: "off", didIt: "off", vacation: "roundup", storage: "now", reviewReady: "now" },
+  once_a_day: { sale: "roundup", ship: "roundup", approvals: "roundup", offers: "roundup", questions: "roundup", returns: "roundup", pace: "roundup", weekly: "roundup", didIt: "roundup", vacation: "roundup", storage: "roundup", reviewReady: "roundup" },
 };
 
 export const PRESET_LABELS: Record<Preset, { title: string; help: string }> = {
@@ -199,6 +200,7 @@ const PLURAL: Record<AlertType, [string, string]> = {
   didIt: ["thing done", "things done"],
   vacation: ["vacation notice", "vacation notices"],
   storage: ["space warning", "space warnings"],
+  reviewReady: ["batch to review", "batches to review"],
 };
 
 const hourLabel = (h: number) => `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? "AM" : "PM"}`;
