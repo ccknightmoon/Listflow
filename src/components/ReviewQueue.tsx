@@ -257,9 +257,9 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
           >
             {item.thumbnail ? (
               // eslint-disable-next-line @next/next/no-img-element -- storage URL
-              <img key={item.draftId} src={item.thumbnail} onError={nextSourceOnError(sourceChain(item.thumbnail, item.thumbnailAlts))} alt="" draggable={false} decoding="async" fetchPriority="high" className="w-full aspect-square max-h-[34vh] object-contain rounded-xl mb-3" style={{ background: "var(--glass)" }} />
+              <img data-testid="review-main-photo" src={item.thumbnail} onError={nextSourceOnError(sourceChain(item.thumbnail, item.thumbnailAlts))} alt="" draggable={false} decoding="async" fetchPriority="high" className="w-full aspect-square max-h-[34vh] object-contain rounded-xl mb-3" style={{ background: "var(--glass)" }} />
             ) : (
-              <div className="w-full aspect-square max-h-[34vh] rounded-xl mb-3" style={{ background: "var(--glass)" }} />
+              <div data-testid="review-main-photo" className="w-full aspect-square max-h-[34vh] rounded-xl mb-3" style={{ background: "var(--glass)" }} />
             )}
             {item.photos && item.photos.length > 1 && (
               <div className="flex gap-1.5 overflow-x-auto -mt-1 mb-3" aria-label="Photos">
