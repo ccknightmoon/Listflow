@@ -19,6 +19,7 @@ import { tightenSummary } from "@/lib/description-tighten";
 import { readTapeMeasurements, measurementFlagIssues, type MeasurementFlag, type TapeResult } from "@/lib/tape-measurements";
 import { assessConfidence, type Confidence } from "@/lib/confidence";
 import { chooseCategory } from "@/lib/ebay-category";
+import { tagSeen } from "@/lib/size-reread";
 import { classifyGarment, consistencyIssues, dedupeAspects, defsForKind, measurementKeysFor, PHOTO_ONLY_ASPECTS, sanitizeForItem, type GarmentKind } from "@/lib/garment";
 import { fetchAspectDefs, defsForClient } from "@/lib/ebay-aspects";
 import {
@@ -330,6 +331,10 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
         raw[k] = raw[k].filter((x) => factsText.includes(x.toLowerCase()));
         if (!raw[k].length) delete raw[k];
       }
+      // Size only from a tag (Dec 18, 2026: the text model copied "XL" from a
+      // title the photo step guessed, over a faded 2XL tag). Without a tag
+      // size, noTagFill picks it from the tape and says so on the card.
+      if (!tagEvidence(v).sizeFromTag && !str(v.size)) for (const k of Object.keys(raw)) if (k.toLowerCase() === "size") delete raw[k];
       ai = sanitizeForItem(raw, kind, { vintageEvidence: evidence, photoFeatures, requiredAspects: required }).aspects;
     } catch {
       ai = {};
@@ -342,7 +347,7 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
   const deduped = dedupeAspects(merged0.aspects, defs.map((d) => d.name));
   // Items with no tag: Brand "Unbranded" / Size from the tape (said on the card), never a dead end.
   const tagEv = tagEvidence(v);
-  const noTag = noTagFill(deduped, defs, { brandFromTag: tagEv.brandFromTag, sizeFromTag: tagEv.sizeFromTag, kind, title: titleForCategory, itemType: facts.item_type, measurements: ms, material: facts.material ?? null });
+  const noTag = noTagFill(deduped, defs, { brandFromTag: tagEv.brandFromTag, sizeFromTag: tagEv.sizeFromTag, tagSeen: tagSeen(v), kind, title: titleForCategory, itemType: facts.item_type, measurements: ms, material: facts.material ?? null });
   const merged = { ...merged0, aspects: noTag.aspects, missingRequired: missingRequiredAspects(noTag.aspects, defs) };
   const rejected = [...baseMerge.dropped, ...merged0.dropped]
     // Only worth a word when eBay needs that field and it's still empty; an
@@ -351,6 +356,8 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
     .map((d) => `${d.name}: "${d.value}" isn't one of eBay's values — pick one from the list.`);
   const issues = [...measurementFlagIssues(tape), ...consistencyIssues({ title: titleForCategory, kind, categoryPath: cat?.categoryPath ?? null, aspects: merged.aspects, measurementKeys: ms.map((m) => m.key) }), ...new Set(rejected)];
   issues.push(...noTag.notes);
+  // The size was corrected from the tag's chest range / a closer look: said once on the card.
+  if (str(v.sizeNote)) issues.push(str(v.sizeNote));
   if (cat?.needsReview) issues.unshift("Couldn't find an eBay category that clearly fits this item — please choose one.");
   // Possible reprint/bootleg (plan item 16): a warning to check before listing as original/vintage.
   if (str(v.reprintSigns)) issues.push(`Check it's not a reprint: ${str(v.reprintSigns).slice(0, 140)}`);
@@ -449,7 +456,9 @@ export async function enrichVisionResult(
     // A size label read as the brand ("XXX") never stays in the brand field (Dec 13, 2026: SKU 1753).
     const top = withTrustedTopLevel(v, e.measurementsList) as Vision & { brand?: unknown };
     const brandFix = typeof top.brand === "string" && isSizeLikeBrand(top.brand) ? { brand: "" } : {};
-    return { ...top, ...e, ...brandFix, measurementLines: measurementLines(e.measurementsList), ...hint };
+    // The size chip and drafts.size follow the listing's Size when the photo step left it empty.
+    const sizeFill = !str(top.size) && e.itemSpecifics?.["Size"]?.[0] ? { size: e.itemSpecifics["Size"][0] } : {};
+    return { ...top, ...e, ...brandFix, ...sizeFill, measurementLines: measurementLines(e.measurementsList), ...hint };
   } catch {
     return { ...plain(), ...hint };
   }

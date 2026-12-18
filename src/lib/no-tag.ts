@@ -17,6 +17,8 @@ import { mapSizeForDef } from "@/lib/size-mapping";
 export interface NoTagCtx {
   brandFromTag: boolean;
   sizeFromTag: boolean;
+  /** A tag was in the photos (its size line just couldn't be read). */
+  tagSeen?: boolean;
   /** Garment kind from classifyGarment ("top", "bottom", ...). */
   kind: string;
   title?: string | null;
@@ -25,6 +27,9 @@ export interface NoTagCtx {
   /** What the AI read for the fabric (care tag), if anything. */
   material?: string | null;
 }
+
+/** Start of the card note when a tag was there but its size couldn't be read. */
+export const UNREADABLE = "Couldn't read the size on the tag,";
 
 const TOPS = new Set(["top", "sports-jersey", "outerwear"]);
 /** Middle of each modern US men's size, chest laid flat (pit to pit). */
@@ -100,9 +105,11 @@ export function noTagFill(aspects: Aspects, defs: AspectDef[], ctx: NoTagCtx): {
     const value = raw ? (mapSizeForDef(raw, sizeDef)?.value ?? acceptsValue(sizeDef, raw)) : null;
     if (value) {
       out[sizeDef.name] = [value];
-      notes.push(`No size tag seen, so Size ${value} was picked from the measurements (${from}). Check it.`);
+      notes.push(ctx.tagSeen
+        ? `${UNREADABLE} so Size ${value} is a guess from the measurements (${from}). Check the tag photo.`
+        : `No size tag seen, so Size ${value} was picked from the measurements (${from}). Check it.`);
     } else {
-      notes.push("No size tag seen: pick the size on the card (from the measurements or how it fits).");
+      notes.push(ctx.tagSeen ? `${UNREADABLE} pick the size on the card (check the tag photo).` : "No size tag seen: pick the size on the card (from the measurements or how it fits).");
     }
   }
   // Size Type: almost every adult clothing item is "Regular".
