@@ -63,6 +63,18 @@ export function aiPriceOf(body: Body): number | null {
   return null;
 }
 
+/**
+ * A real price suggestion in a save (not the "estimate" placeholder), as the
+ * columns to fill when the draft only has the placeholder. null = none.
+ */
+export function aiPriceFill(body: Body): { ai_price: number; ai_price_source: string } | null {
+  const src = typeof body.aiPriceSource === "string" ? body.aiPriceSource : "";
+  if (!/^(own|house|kind|comps)$/.test(src)) return null;
+  const v = body.aiPrice;
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v >= 100_000) return null;
+  return { ai_price: Math.round(v * 100) / 100, ai_price_source: src };
+}
+
 /** The drafts row to insert for a create body. */
 export function draftRowFromBody(userId: string, body: Body) {
   const specifics = body.itemSpecifics !== undefined ? sanitizeStoredSpecifics(body.itemSpecifics) : undefined;

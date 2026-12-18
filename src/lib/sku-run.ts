@@ -187,3 +187,37 @@ export function parseCardReads(raw: string, count: number): Array<{ index: numbe
   }
 }
 
+
+/**
+ * Speed review (Dec 18): the SKU an item with none most likely has, from its
+ * neighbours in shot order (Sel shoots and numbers items in order). Only
+ * offered when the neighbours agree with no skip between them (1792, ?, 1794
+ * -> 1793), or a direct neighbour on one side when the other side has none.
+ * Never a number another item already has. A suggestion only: the seller
+ * confirms it with one tap; nothing lists under a guessed number.
+ */
+export function skuFromNeighbors(skus: Array<string | null | undefined>, i: number): string | null {
+  if (skus[i]?.trim()) return null;
+  const val = (k: number) => {
+    const s = skus[k]?.trim();
+    return s && /^\d{1,9}$/.test(s) ? { v: Number(s), w: s.length } : null;
+  };
+  let k = i - 1;
+  while (k >= 0 && !skus[k]?.trim()) k--;
+  let m = i + 1;
+  while (m < skus.length && !skus[m]?.trim()) m++;
+  const prev = k >= 0 ? val(k) : null;
+  const next = m < skus.length ? val(m) : null;
+  let guess: { v: number; w: number } | null = null;
+  if (prev && next) {
+    // Neighbours must fit a plain run across the gap (no skip, no misread).
+    if (next.v - prev.v === m - k) guess = { v: prev.v + (i - k), w: prev.w };
+  } else if (prev && !next && i - k === 1 && (m >= skus.length || !skus[m]?.trim())) {
+    guess = { v: prev.v + 1, w: prev.w };
+  } else if (next && !prev && m - i === 1) {
+    guess = next.v - 1 >= 0 ? { v: next.v - 1, w: next.w } : null;
+  }
+  if (!guess) return null;
+  const s = String(guess.v).padStart(guess.w, "0");
+  return skus.some((x) => x?.trim() === s) ? null : s;
+}

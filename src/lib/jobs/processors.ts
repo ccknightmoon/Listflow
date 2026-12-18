@@ -217,23 +217,22 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
 
   if (r.pricing === undefined) {
     try {
-      const image = await deps.fetchImageBase64(urls[0], userId).catch(() => undefined);
-      // Speed plan P1-6 on the server too: own sold history first, then comps.
-      const own = deps.ownSummary
-        ? await deps.ownSummary(userId, { title: analysis.suggestedTitle ?? "", brand: analysis.brand ?? "", itemType: analysis.itemType ?? "", size: analysis.size ?? "" }).catch(() => null)
-        : null;
-      const comps = await deps.price({
-        title: analysis.suggestedTitle,
-        brand: analysis.brand,
-        condition: analysis.condition as PriceInput["condition"],
-        image,
-        itemType: analysis.itemType,
-        size: analysis.size,
-        shippingMode: "calculated",
-      }).catch(() => null);
-      const house = deps.houseSummary
-        ? await deps.houseSummary(userId, { title: analysis.suggestedTitle ?? "", brand: analysis.brand ?? "", itemType: analysis.itemType ?? "", size: analysis.size ?? "", condition: analysis.condition ?? "" }).catch(() => null)
-        : null;
+      // Speed plan P1-6 on the server too: own sold history, own listings and
+      // comps, looked up side by side (Dec 18: they used to run one by one).
+      const q = { title: analysis.suggestedTitle ?? "", brand: analysis.brand ?? "", itemType: analysis.itemType ?? "", size: analysis.size ?? "" };
+      const [own, comps, house] = await Promise.all([
+        deps.ownSummary ? deps.ownSummary(userId, q).catch(() => null) : Promise.resolve(null),
+        deps.fetchImageBase64(urls[0], userId).catch(() => undefined).then((image) => deps.price({
+          title: analysis.suggestedTitle,
+          brand: analysis.brand,
+          condition: analysis.condition as PriceInput["condition"],
+          image,
+          itemType: analysis.itemType,
+          size: analysis.size,
+          shippingMode: "calculated",
+        })).catch(() => null),
+        deps.houseSummary ? deps.houseSummary(userId, { ...q, condition: analysis.condition ?? "" }).catch(() => null) : Promise.resolve(null),
+      ]);
       r.pricing = deps.ownSummary ? decidePrice(comps, own, house) : comps;
     } catch {
       r.pricing = null; // falls back to the built-in estimate, same as the browser

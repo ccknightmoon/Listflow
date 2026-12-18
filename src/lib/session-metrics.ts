@@ -35,6 +35,8 @@ export interface ItemMetrics {
   /** Set when the item was listed or saved; fields that differed from the AI's answer. */
   done?: "listed" | "saved";
   fields?: ReviewField[];
+  /** Shown as "Ready to list" when the AI's answer first came in (speed review, Dec 18). */
+  ready?: boolean;
 }
 
 export interface SessionState {
@@ -105,8 +107,9 @@ export function correctedFields(ai: ItemSnapshot, final: ItemSnapshot): ReviewFi
 }
 
 /** An item was listed / saved: store which fields were corrected. Returns the review entry to send (once per item). */
-export function recordItemDone(s: SessionState, item: number, how: "listed" | "saved", fields: ReviewField[]): { ms: number; taps: number; fields: ReviewField[]; how: "listed" | "saved" } | null {
+export function recordItemDone(s: SessionState, item: number, how: "listed" | "saved", fields: ReviewField[], ready?: boolean): { ms: number; taps: number; fields: ReviewField[]; how: "listed" | "saved" } | null {
   const m = itemOf(s, item);
+  if (typeof ready === "boolean" && m.ready === undefined) m.ready = ready;
   const first = !m.done;
   // "listed" beats "saved"; fields are the latest comparison.
   if (!m.done || how === "listed") m.done = how;
@@ -135,6 +138,9 @@ export interface SessionSummary {
   /** Moves/splits grouping made by itself (two clues agreed), and how many Sel undid. */
   groupAutoFixes?: number;
   groupUndos?: number;
+  /** Items that showed "Ready to list" when they came in, and how many of those were still changed. */
+  readyItems?: number;
+  readyCorrected?: number;
 }
 
 /** Pure: the numbers App health shows ("Last session: X s/item, Y taps/item"). */
@@ -161,6 +167,10 @@ export function summarizeSession(s: SessionState, now = Date.now()): SessionSumm
     ...(s.groupFixes ? { groupFixes: s.groupFixes } : {}),
     ...(s.groupAutoFixes ? { groupAutoFixes: s.groupAutoFixes } : {}),
     ...(s.groupUndos ? { groupUndos: s.groupUndos } : {}),
+    ...(done.some((m) => m.ready !== undefined) ? {
+      readyItems: done.filter((m) => m.ready).length,
+      readyCorrected: done.filter((m) => m.ready && (m.fields ?? []).length > 0).length,
+    } : {}),
   };
 }
 
@@ -199,6 +209,7 @@ export function parseSessionSummary(body: unknown): SessionSummary | null {
     ...(num(o.groupFixes, 5000) ? { groupFixes: Math.round(num(o.groupFixes, 5000)!) } : {}),
     ...(num(o.groupAutoFixes, 5000) ? { groupAutoFixes: Math.round(num(o.groupAutoFixes, 5000)!) } : {}),
     ...(num(o.groupUndos, 5000) ? { groupUndos: Math.round(num(o.groupUndos, 5000)!) } : {}),
+    ...(num(o.readyItems, 2000) !== null ? { readyItems: Math.round(num(o.readyItems, 2000)!), readyCorrected: Math.round(Math.min(num(o.readyCorrected, 2000) ?? 0, num(o.readyItems, 2000)!)) } : {}),
   };
 }
 

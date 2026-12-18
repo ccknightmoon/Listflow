@@ -11,10 +11,32 @@ import { analyzeGroupSmart, type InImage } from "@/lib/analyze-core";
 import { applyLearnedFixes } from "@/lib/learned-fixes";
 import { loadAnalyzeContext } from "@/lib/analyze-context";
 import { resolveImagesForOpenAI } from "@/lib/private-photos-server";
+import { defaultPriceDeps, lookupPrice, priceInputFor } from "@/lib/price-lookup-server";
 
 export const runtime = "nodejs";
 // Vision + category specifics fill can take a while on big photo sets.
 export const maxDuration = 60;
+
+/** How long the answer waits for a price that's still coming after the fill. */
+const PRICE_WAIT_MS = 4000;
+
+async function timedPrice<T>(fn: () => Promise<T>, timings: Record<string, number>): Promise<T | null> {
+  const t = Date.now();
+  try {
+    return await fn();
+  } catch {
+    return null;
+  } finally {
+    timings.priceMs = Date.now() - t;
+  }
+}
+
+function withinMs<T>(p: Promise<T | null>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    p.then((v) => { clearTimeout(timer); resolve(v); }, () => { clearTimeout(timer); resolve(null); });
+  });
+}
 
 export async function POST(req: NextRequest) {
   const auth = await requireUser();
@@ -31,7 +53,10 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { groups?: { images: InImage[] }[] };
+  // price (optional, Dec 18): the browser's small front-photo copy for eBay's
+  // image search. When sent, the price lookup runs alongside the category /
+  // specifics fill and comes back on the result (`pricing`).
+  let body: { groups?: { images: InImage[]; price?: { image?: string; isHeavy?: boolean } }[] };
 
   try {
     body = await req.json();
@@ -94,12 +119,20 @@ export async function POST(req: NextRequest) {
       const images = await resolveImagesForOpenAI(groups[i].images ?? [], auth.user.id);
       const result = await analyzeGroupSmart(apiKey, images, timings, titleHints ?? "");
       const t = Date.now();
+      const priceHint = groups[i].price;
+      const pricingP = priceHint && typeof priceHint === "object"
+        ? timedPrice(() => lookupPrice(priceInputFor(applyLearnedFixes(result, rules), priceHint), defaultPriceDeps(auth.supabase, auth.user!.id, connection)), timings)
+        : null;
       const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history), rules);
       timings.enrichMs = Date.now() - t;
+      // Waits at most PRICE_WAIT_MS past the fill; a late or failed lookup is
+      // left to the browser (it asks /api/pricing/suggest as before).
+      const pricing = pricingP ? await withinMs(pricingP, PRICE_WAIT_MS) : null;
+      if (pricing) (enriched as Record<string, unknown>).pricing = pricing;
       // Per-stage timings: returned to the page and logged for Vercel logs.
       console.log(JSON.stringify({ event: "analyze_item", ...timings }));
       results.push({ ...enriched, timings });
-      await logStepTiming(auth.supabase, auth.user.id, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, visionMs: timings.visionMs, enrichMs: timings.enrichMs, route: "batch" });
+      await logStepTiming(auth.supabase, auth.user.id, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, visionMs: timings.visionMs, enrichMs: timings.enrichMs, ...(timings.priceMs !== undefined ? { priceMs: timings.priceMs, priced: "pricing" in enriched ? 1 : 0 } : {}), route: "batch" });
     } catch (err) {
       results.push({ error: (err as Error).message, rateLimited: !!(err as { isRateLimit?: boolean }).isRateLimit, timings });
       await logStepTiming(auth.supabase, auth.user.id, "ai_fill", Date.now() - fillStart, { ok: false, route: "batch" });
