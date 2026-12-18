@@ -9,14 +9,20 @@ export function sourceChain(src: string | null | undefined, alts: Array<string |
   return out;
 }
 
-/** <img onError>: move to the next source in the chain (once each). */
+/**
+ * <img onError>: move to the next source in the chain. The position comes
+ * from the picture's current src, so a reused <img> (React keeps the same
+ * element when the card changes) starts over with the new item's sources.
+ * No key on the <img>: a key there left the old card's picture on screen
+ * next to the new one (Dec 18, 2026: two items' photos stacked).
+ */
 export function nextSourceOnError(chain: string[]) {
   return (e: { currentTarget: HTMLImageElement }) => {
     const img = e.currentTarget;
-    const at = Number(img.dataset.srcAt ?? "0") + 1;
-    if (at >= chain.length) return;
-    img.dataset.srcAt = String(at);
-    img.src = chain[at];
+    const now = img.getAttribute("src") ?? "";
+    const at = chain.indexOf(now);
+    if (at < 0 || at + 1 >= chain.length) return;
+    img.src = chain[at + 1];
   };
 }
 

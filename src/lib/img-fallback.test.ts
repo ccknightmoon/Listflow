@@ -10,9 +10,14 @@ describe("sourceChain", () => {
   });
 });
 
+function fakeImg(src: string): HTMLImageElement {
+  const img = { src, getAttribute: () => img.src };
+  return img as unknown as HTMLImageElement;
+}
+
 describe("nextSourceOnError", () => {
   it("walks the chain once and then stops", () => {
-    const img = { dataset: {} as Record<string, string>, src: "blob:a" } as unknown as HTMLImageElement;
+    const img = fakeImg("blob:a");
     const onError = nextSourceOnError(["blob:a", "blob:b", "https://x/c.jpg"]);
     onError({ currentTarget: img });
     expect(img.src).toBe("blob:b");
@@ -20,5 +25,10 @@ describe("nextSourceOnError", () => {
     expect(img.src).toBe("https://x/c.jpg");
     onError({ currentTarget: img });
     expect(img.src).toBe("https://x/c.jpg");
+  });
+  it("starts over when the same <img> shows another item", () => {
+    const img = fakeImg("blob:z");
+    nextSourceOnError(["blob:z", "https://x/z.jpg"])({ currentTarget: img });
+    expect(img.src).toBe("https://x/z.jpg");
   });
 });
