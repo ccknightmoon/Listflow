@@ -30,7 +30,7 @@ export async function cardLogo(s: ThankYouCardSettings): Promise<BwResult | null
   if (!s.logo) return null;
   try {
     const img = await loadImage(s.logo.src);
-    const box = logoBox(s.layout, s.logo.size);
+    const box = logoBox(s.layout, s.logo.height);
     const bits = logoBits(img, s.logo, box.w, box.h);
     return bits.width ? bits : null;
   } catch {
@@ -41,7 +41,7 @@ export async function cardLogo(s: ThankYouCardSettings): Promise<BwResult | null
 export async function makeCards(s: ThankYouCardSettings, coupon: RepeatCoupon | null, orders: CardOrder[]): Promise<RenderedCard[]> {
   const logo = await cardLogo(s);
   const cc = couponForCard(coupon);
-  return orders.map((o) => renderCard({ layout: s.layout, font: s.font, logo, content: cardContent(s, o, cc) }));
+  return orders.map((o) => renderCard({ layout: s.layout, font: s.font, logo, content: cardContent(s, o, cc), textScale: s.textScale, headlineScale: s.headlineScale, bold: s.boldText }));
 }
 
 export function cardsFile(cards: RenderedCard[], s: ThankYouCardSettings, name = "thank-you-cards"): File {
