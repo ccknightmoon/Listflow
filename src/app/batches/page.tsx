@@ -5,13 +5,14 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useState, useSyncExt
 import { loadSnapshot, saveSnapshot } from "@/lib/persisted-snapshot";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Bell, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Images, Layers, Loader2, RotateCw, Send, X, XCircle } from "lucide-react";
+import { ArrowLeft, Bell, Check, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Images, Layers, Loader2, RotateCw, Send, Trash2, X, XCircle } from "lucide-react";
 import { cancelBatch, fetchBatches, kickJobs, publishReady, retryJob, undoAutoListJob, type JobRow } from "@/lib/jobs/client";
 import { isBatchActive, progressLine } from "@/lib/jobs/summary";
 import type { BatchProgress } from "@/lib/jobs/types";
 import { closeSession } from "@/lib/batch-session-client";
 import type { BatchRow } from "@/lib/batch-rows";
 import { confirmAction } from "@/lib/confirm";
+import { Z } from "@/lib/z-layers";
 import { goBack } from "@/lib/back-nav";
 import { isAutoListJob, itemsFromJobs, statusOf } from "@/lib/jobs/items";
 import ReviewQueue, { type SkuSaveResult } from "@/components/ReviewQueue";
@@ -238,6 +239,54 @@ function BatchesInner() {
     }
   };
 
+  // Remove batches from the list (Sel, Dec 18). Drafts and eBay listings stay
+  // unless the seller ticked "also move the unlisted drafts to the trash".
+  const [undo, setUndo] = useState<{ keys: string[]; trashed: string[]; text: string } | null>(null);
+  useEffect(() => {
+    if (!undo) return;
+    const t = window.setTimeout(() => setUndo(null), 10_000);
+    return () => window.clearTimeout(t);
+  }, [undo]);
+  const markHidden = (keys: string[], hidden: boolean) =>
+    setRows((prev) => {
+      const next = (prev ?? []).map((r) => (keys.includes(r.key) ? { ...r, hidden } : r));
+      saveSnapshot<ListSnap>(LIST_SNAP, { rows: next }, null);
+      return next;
+    });
+  async function removeRows(picked: BatchRow[], trashDrafts: boolean): Promise<boolean> {
+    setError(null);
+    const keys = picked.map((r) => r.key);
+    try {
+      const res = await fetch("/api/batches/hide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys, trashDrafts }) });
+      const j = (await res.json().catch(() => ({}))) as { removed?: string[]; trashed?: string[]; error?: string };
+      if (!res.ok) { setError(j.error || "Couldn't remove the batches right now."); return false; }
+      const removed = j.removed ?? keys;
+      const trashed = j.trashed ?? [];
+      markHidden(removed, true);
+      const n = removed.length;
+      setUndo({ keys: removed, trashed, text: `Removed ${n} batch${n === 1 ? "" : "es"}${trashed.length ? ` and moved ${trashed.length} draft${trashed.length === 1 ? "" : "s"} to the trash` : ""}.` });
+      setPollKick((k) => k + 1);
+      return true;
+    } catch {
+      setError("Couldn't remove the batches — check your connection.");
+      return false;
+    }
+  }
+  async function putBack(keys: string[], trashed: string[] = []) {
+    setError(null);
+    setUndo(null);
+    markHidden(keys, false);
+    try {
+      if (trashed.length) await fetch("/api/drafts/trash", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: trashed }) });
+      const res = await fetch("/api/batches/hide", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys }) });
+      if (!res.ok) throw new Error();
+    } catch {
+      markHidden(keys, true);
+      setError("Couldn't put the batch back — check your connection.");
+    }
+    setPollKick((k) => k + 1);
+  }
+
   async function run(label: string, fn: () => Promise<unknown>) {
     setBusy(label);
     setError(null);
@@ -299,7 +348,21 @@ function BatchesInner() {
             closeSession(id, { hide: true });
             setRows((prev) => (prev ?? []).filter((x) => x.sessionId !== id));
           }}
+          onRemoveRows={removeRows}
+          onPutBack={(r) => void putBack([r.key])}
         />
+      )}
+      {!selected && !sessionView && !runView && error && <p className="text-sm" role="alert" style={{ color: "var(--danger)" }}>{error}</p>}
+      {undo && (
+        <div
+          className="fixed left-3 right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] mx-auto max-w-md card p-3 flex items-center gap-3 text-sm"
+          style={{ zIndex: Z.toast, boxShadow: "0 6px 24px rgba(0,0,0,0.25)" }}
+          role="status"
+          data-testid="batches-undo"
+        >
+          <span className="flex-1">{undo.text}</span>
+          <button type="button" className="btn text-xs px-3 min-h-[36px]" onClick={() => void putBack(undo.keys, undo.trashed)}>Undo</button>
+        </div>
       )}
 
       {current && (
@@ -482,25 +545,72 @@ function rowTitle(r: BatchRow): string {
   return r.skuRange ? `${r.skuRange} · ${day}` : `${when(r.createdAt)} · ${r.items} item${r.items === 1 ? "" : "s"}`;
 }
 
-function Row({ r, onRemove }: { r: BatchRow; onRemove: (id: string) => void }) {
+function Row({ r, onRemove, selecting, picked, onPick, onPutBack }: {
+  r: BatchRow;
+  onRemove: (id: string) => void;
+  selecting?: boolean;
+  picked?: boolean;
+  onPick?: (key: string) => void;
+  onPutBack?: (r: BatchRow) => void;
+}) {
   const [imgOk, setImgOk] = useState(true);
-  const tone = r.section === "needs" ? "var(--warning-text)" : "var(--text-secondary)";
+  const tone = r.section === "needs" && !r.hidden ? "var(--warning-text)" : "var(--text-secondary)";
+  const working = r.running || r.listing > 0;
+  const inner = (
+    <>
+      {selecting && (
+        <span
+          className="w-6 h-6 rounded-full shrink-0 flex items-center justify-center"
+          style={{ border: `2px solid ${picked ? "var(--accent)" : "var(--glass-line, var(--border))"}`, background: picked ? "var(--accent)" : "transparent", opacity: working ? 0.4 : 1 }}
+          aria-hidden
+        >
+          {picked && <Check className="w-4 h-4" style={{ color: "#fff" }} />}
+        </span>
+      )}
+      {r.cover && imgOk ? (
+        // eslint-disable-next-line @next/next/no-img-element -- the seller's own photo, small
+        <img src={r.cover} alt="" loading="lazy" decoding="async" onError={() => setImgOk(false)} className="w-12 h-12 rounded-lg object-cover shrink-0" />
+      ) : (
+        <div className="w-12 h-12 rounded-lg shrink-0 flex items-center justify-center" style={{ background: "var(--glass)" }}>
+          {working ? <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--accent)" }} /> : r.section === "done" ? <CheckCircle2 className="w-5 h-5" style={{ color: "var(--success)" }} /> : <Layers className="w-5 h-5" style={{ color: "var(--accent)" }} />}
+        </div>
+      )}
+      <div className="flex-1 min-w-0 text-left">
+        <p className="text-sm font-semibold truncate">{rowTitle(r)}</p>
+        <p className="text-xs" style={{ color: tone }}>{selecting && working ? "Still working, can't be removed yet" : r.line}</p>
+      </div>
+      {!selecting && !r.hidden && <ChevronRight className="w-4 h-4 shrink-0" />}
+    </>
+  );
+  if (selecting) {
+    return (
+      <li>
+        <button
+          type="button"
+          className="card p-3 flex gap-3 items-center w-full min-w-0"
+          style={picked ? { outline: "2px solid var(--accent)", outlineOffset: -2 } : undefined}
+          disabled={working}
+          aria-pressed={!!picked}
+          onClick={() => onPick?.(r.key)}
+          data-testid="batch-row-pick"
+        >
+          {inner}
+        </button>
+      </li>
+    );
+  }
+  if (r.hidden) {
+    return (
+      <li className="card p-3 flex gap-3 items-center min-w-0" data-testid="batch-row-removed">
+        {inner}
+        <button type="button" className="btn text-xs shrink-0" onClick={() => onPutBack?.(r)} data-testid="put-back">Put back</button>
+      </li>
+    );
+  }
   return (
     <li className="flex items-stretch gap-1">
       <Link href={r.href} className="card p-3 flex gap-3 items-center flex-1 min-w-0" data-testid="batch-row">
-        {r.cover && imgOk ? (
-          // eslint-disable-next-line @next/next/no-img-element -- the seller's own photo, small
-          <img src={r.cover} alt="" loading="lazy" decoding="async" onError={() => setImgOk(false)} className="w-12 h-12 rounded-lg object-cover shrink-0" />
-        ) : (
-          <div className="w-12 h-12 rounded-lg shrink-0 flex items-center justify-center" style={{ background: "var(--glass)" }}>
-            {r.running || r.listing ? <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--accent)" }} /> : r.section === "done" ? <CheckCircle2 className="w-5 h-5" style={{ color: "var(--success)" }} /> : <Layers className="w-5 h-5" style={{ color: "var(--accent)" }} />}
-          </div>
-        )}
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-semibold truncate">{rowTitle(r)}</p>
-          <p className="text-xs" style={{ color: tone }}>{r.line}</p>
-        </div>
-        <ChevronRight className="w-4 h-4 shrink-0" />
+        {inner}
       </Link>
       {r.sessionId && r.section !== "done" && (
         <button type="button" className="btn px-2" aria-label="Take off the list" onClick={() => onRemove(r.sessionId!)}><X className="w-4 h-4" /></button>
@@ -521,7 +631,56 @@ function Fold({ label, n, open, onToggle, testId, children }: { label: string; n
   );
 }
 
-function BatchList({ rows, checkedAt, showDone, onToggleDone, showNotStarted, onToggleNotStarted, onRemove }: {
+/** "SKU 1771" / "SKU 1771, 1772" / "3 drafts" for the remove sheet. */
+function draftWords(rows: BatchRow[]): { n: number; skus: string } {
+  const n = rows.reduce((t, r) => t + r.openDraftIds.length, 0);
+  const skus = rows.flatMap((r) => r.toListSkus);
+  return { n, skus: skus.length && skus.length <= 4 ? ` (SKU ${skus.join(", ")})` : "" };
+}
+
+function RemoveSheet({ rows, onCancel, onConfirm }: { rows: BatchRow[]; onCancel: () => void; onConfirm: (trashDrafts: boolean) => Promise<void> }) {
+  const [trash, setTrash] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const { n, skus } = draftWords(rows);
+  const listed = rows.reduce((t, r) => t + r.listed + r.scheduled, 0);
+  const b = rows.length === 1 ? "this batch" : `these ${rows.length} batches`;
+  return (
+    <div className="fixed inset-0 flex items-end sm:items-center justify-center" style={{ zIndex: Z.sheet, background: "rgba(0,0,0,0.5)" }} role="dialog" aria-modal="true" aria-label="Remove batches" data-testid="remove-sheet" onClick={() => !busy && onCancel()}>
+      <div className="w-full max-w-md rounded-t-2xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col gap-3" style={{ background: "var(--bg-surface)" }} onClick={(e) => e.stopPropagation()}>
+        <h2 className="text-lg font-bold">Remove {b} from the list?</h2>
+        <ul className="text-sm flex flex-col gap-1.5" style={{ color: "var(--text-secondary)" }}>
+          {listed > 0 && <li>• {listed} item{listed === 1 ? "" : "s"} on eBay stay{listed === 1 ? "s" : ""} on eBay. Nothing on eBay changes.</li>}
+          {n > 0 && !trash && <li>• {n} draft{n === 1 ? "" : "s"} not listed yet{skus} stay{n === 1 ? "s" : ""} in Drafts.</li>}
+          <li>• You can put {rows.length === 1 ? "it" : "them"} back any time under &quot;Removed&quot; at the bottom of this page.</li>
+        </ul>
+        {n > 0 && (
+          <label className="flex items-start gap-3 text-sm p-3 rounded-xl cursor-pointer" style={{ background: "var(--glass)" }}>
+            <input type="checkbox" className="mt-0.5 w-5 h-5 shrink-0" checked={trash} onChange={(e) => setTrash(e.target.checked)} data-testid="trash-drafts" />
+            <span>
+              Also move the {n} unlisted draft{n === 1 ? "" : "s"}{skus} to the trash
+              <span className="block text-xs" style={{ color: "var(--text-secondary)" }}>Only if you don&apos;t want to sell {n === 1 ? "it" : "them"}. You can restore {n === 1 ? "it" : "them"} from the trash in Drafts for 7 days.</span>
+            </span>
+          </label>
+        )}
+        <div className="flex gap-2 mt-1">
+          <button type="button" className="btn flex-1 min-h-[44px]" disabled={busy} onClick={onCancel}>Cancel</button>
+          <button
+            type="button"
+            className="btn flex-1 min-h-[44px]"
+            style={{ background: "var(--danger)", color: "#fff", borderColor: "var(--danger)" }}
+            disabled={busy}
+            onClick={async () => { setBusy(true); try { await onConfirm(trash); } finally { setBusy(false); } }}
+            data-testid="remove-confirm"
+          >
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Remove
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BatchList({ rows, checkedAt, showDone, onToggleDone, showNotStarted, onToggleNotStarted, onRemove, onRemoveRows, onPutBack }: {
   rows: BatchRow[] | null;
   checkedAt: number | null;
   showDone: boolean;
@@ -529,22 +688,71 @@ function BatchList({ rows, checkedAt, showDone, onToggleDone, showNotStarted, on
   showNotStarted: boolean;
   onToggleNotStarted: () => void;
   onRemove: (id: string) => void;
+  onRemoveRows: (rows: BatchRow[], trashDrafts: boolean) => Promise<boolean>;
+  onPutBack: (r: BatchRow) => void;
 }) {
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [sheet, setSheet] = useState(false);
+  const [showRemoved, setShowRemoved] = useState(false);
   if (!rows) return <Loader2 className="w-5 h-5 animate-spin" />;
   // Newest batch first, by when it was made (never moves when opened).
-  const needs = rows.filter((r) => r.section === "needs");
-  const notStarted = rows.filter((r) => r.section === "notStarted");
-  const done = rows.filter((r) => r.section === "done");
-  const list = (rs: BatchRow[]) => <ul className="flex flex-col gap-2">{rs.map((r) => <Row key={r.key} r={r} onRemove={onRemove} />)}</ul>;
+  const shown = rows.filter((r) => !r.hidden);
+  const removed = rows.filter((r) => r.hidden);
+  const needs = shown.filter((r) => r.section === "needs");
+  const notStarted = shown.filter((r) => r.section === "notStarted");
+  const done = shown.filter((r) => r.section === "done");
+  const pickedRows = shown.filter((r) => picked.has(r.key));
+  const stop = () => { setSelecting(false); setPicked(new Set()); setSheet(false); };
+  const pick = (key: string) => setPicked((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  const list = (rs: BatchRow[]) => <ul className="flex flex-col gap-2">{rs.map((r) => <Row key={r.key} r={r} onRemove={onRemove} selecting={selecting} picked={picked.has(r.key)} onPick={pick} onPutBack={onPutBack} />)}</ul>;
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-baseline gap-2">
+      <div className="flex items-center gap-2 min-h-[36px]">
         <h2 className="text-sm font-semibold">Needs work {needs.length ? `(${needs.length})` : ""}</h2>
-        {checkedAt && <span className="text-xs ml-auto" style={{ color: "var(--text-secondary)" }}>Updated {ago(checkedAt)}</span>}
+        {checkedAt && !selecting && <span className="text-xs ml-auto" style={{ color: "var(--text-secondary)" }}>Updated {ago(checkedAt)}</span>}
+        {shown.length > 0 && (
+          <button type="button" className={`btn text-xs px-3 ${checkedAt && !selecting ? "" : "ml-auto"}`} onClick={() => (selecting ? stop() : setSelecting(true))} data-testid="batches-select">
+            {selecting ? "Cancel" : "Select"}
+          </button>
+        )}
       </div>
+      {selecting && <p className="text-xs -mt-1" style={{ color: "var(--text-secondary)" }}>Tap the batches you want to remove from this list.</p>}
       {needs.length === 0 ? <div className="card p-4 text-sm">Nothing waiting. Every batch from the last two weeks is listed.</div> : list(needs)}
-      <Fold label="Not started" n={notStarted.length} open={showNotStarted} onToggle={onToggleNotStarted} testId="not-started-toggle">{list(notStarted)}</Fold>
+      <Fold label="Not started" n={notStarted.length} open={showNotStarted || (selecting && notStarted.length > 0)} onToggle={onToggleNotStarted} testId="not-started-toggle">{list(notStarted)}</Fold>
       <Fold label="Completed" n={done.length} open={showDone} onToggle={onToggleDone} testId="completed-toggle">{list(done)}</Fold>
+      {!selecting && (
+        <Fold label="Removed" n={removed.length} open={showRemoved} onToggle={() => setShowRemoved((v) => !v)} testId="removed-toggle">
+          <p className="text-xs -mt-1" style={{ color: "var(--text-secondary)" }}>Taken off the list by you. Their items are still in Drafts or on eBay.</p>
+          {list(removed)}
+        </Fold>
+      )}
+      {selecting && (
+        <>
+          <div className="h-20" aria-hidden />
+          <div
+            className="fixed left-0 right-0 bottom-0 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex items-center gap-2"
+            style={{ zIndex: Z.actionBar, background: "var(--bg-surface)", borderTop: "1px solid var(--glass-line, var(--border))", boxShadow: "0 -4px 16px rgba(0,0,0,0.12)" }}
+            data-testid="batches-select-bar"
+          >
+            <span className="text-sm flex-1">{picked.size ? `${picked.size} picked` : "Pick batches"}</span>
+            <button type="button" className="btn text-sm min-h-[44px]" onClick={stop}>Cancel</button>
+            <button
+              type="button"
+              className="btn text-sm min-h-[44px]"
+              style={pickedRows.length ? { background: "var(--danger)", color: "#fff", borderColor: "var(--danger)" } : undefined}
+              disabled={!pickedRows.length}
+              onClick={() => setSheet(true)}
+              data-testid="batches-remove"
+            >
+              <Trash2 className="w-4 h-4" /> Remove{pickedRows.length ? ` (${pickedRows.length})` : ""}
+            </button>
+          </div>
+        </>
+      )}
+      {sheet && pickedRows.length > 0 && (
+        <RemoveSheet rows={pickedRows} onCancel={() => setSheet(false)} onConfirm={async (trash) => { if (await onRemoveRows(pickedRows, trash)) stop(); }} />
+      )}
     </div>
   );
 }

@@ -78,6 +78,25 @@ export interface BatchRow {
   sessionId?: string;
   /** Server batch ids whose drafts make this row (item list). */
   batchIds: string[];
+  /** Drafts of this batch not on eBay yet (not listed, scheduled or listing now). */
+  openDraftIds: string[];
+  /** Taken off the list by the seller (shown only under "Removed"). */
+  hidden: boolean;
+  /** Other keys this row was known by (a phone batch merged into it). */
+  aliases?: string[];
+}
+
+/** Every key a removal is saved under, so the row stays off the list even if
+ *  it's rebuilt a little differently later (a phone batch merging into its
+ *  server batch, a recovered row gaining a run). */
+export function hideKeysFor(r: Pick<BatchRow, "key" | "batchIds" | "sessionId" | "aliases">): string[] {
+  return [...new Set([r.key, ...r.batchIds.map((b) => `b:${b}`), ...(r.sessionId ? [`s:${r.sessionId}`] : []), ...(r.aliases ?? [])])];
+}
+
+/** Taken off by the seller. Never hides a batch that is working right now. */
+function isHidden(r: Pick<BatchRow, "key" | "batchIds" | "sessionId" | "aliases" | "running" | "listing">, hidden: Set<string>): boolean {
+  if (hidden.size === 0 || r.running || r.listing > 0) return false;
+  return hideKeysFor(r).some((k) => hidden.has(k));
 }
 
 const coll = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
@@ -125,9 +144,10 @@ interface Acc {
   cover: string | null;
   sessionId?: string;
   batchIds: string[];
+  aliases: string[];
 }
 
-export function buildBatchRows(jobs: RowJob[], drafts: Map<string, RowDraft>, sessions: RowSession[]): BatchRow[] {
+export function buildBatchRows(jobs: RowJob[], drafts: Map<string, RowDraft>, sessions: RowSession[], hidden: Set<string> = new Set()): BatchRow[] {
   const byBatch = new Map<string, RowJob[]>();
   for (const j of jobs) {
     let list = byBatch.get(j.batch_id);
@@ -158,7 +178,7 @@ export function buildBatchRows(jobs: RowJob[], drafts: Map<string, RowDraft>, se
       runs.push({ id, createdAt, drafts: js.filter((j) => j.kind === "publish").map((j) => j.input_draft ?? j.draft_id).filter((x): x is string => !!x), running: js.some(isActive) });
       continue;
     }
-    const a: Acc = { key: `b:${id}`, kind: "server", createdAt, drafts: new Set(), stopped: 0, unmade: 0, running: js.some((j) => j.kind !== "publish" && isActive(j)), href: `/batches?batch=${id}`, cover: null, batchIds: [id] };
+    const a: Acc = { key: `b:${id}`, kind: "server", createdAt, drafts: new Set(), stopped: 0, unmade: 0, running: js.some((j) => j.kind !== "publish" && isActive(j)), href: `/batches?batch=${id}`, cover: null, batchIds: [id], aliases: [] };
     for (const j of js) if (j.kind === "analyze") own(a, j.draft_id);
     // Stopped before becoming an item: a dead grouping, or a dead analysis with no draft.
     a.stopped = js.filter((j) => j.status === "dead" && (j.kind === "group" || (j.kind === "analyze" && !j.draft_id))).length;
@@ -173,6 +193,7 @@ export function buildBatchRows(jobs: RowJob[], drafts: Map<string, RowDraft>, se
     if (merged) {
       for (const id of s.draftIds) own(merged, id);
       merged.cover ??= s.cover;
+      merged.aliases.push(`s:${s.id}`);
       if (s.createdAt < merged.createdAt) merged.createdAt = s.createdAt;
       continue;
     }
@@ -182,12 +203,12 @@ export function buildBatchRows(jobs: RowJob[], drafts: Map<string, RowDraft>, se
         notStarted.push({
           key: `s:${s.id}`, kind: "session", section: "notStarted", createdAt: s.createdAt, skuRange: null,
           items: s.itemCount, listed: 0, scheduled: 0, listing: 0, toList: 0, toListSkus: [], held: 0, stopped: 0, unmade: s.itemCount, running: false,
-          line: s.line, href: `/batch-upload?session=${s.id}`, cover: s.cover, sessionId: s.id, batchIds: [],
+          line: s.line, href: `/batch-upload?session=${s.id}`, cover: s.cover, sessionId: s.id, batchIds: [], openDraftIds: [], hidden: false,
         });
       }
       continue;
     }
-    const a: Acc = { key: `s:${s.id}`, kind: "session", createdAt: s.createdAt, drafts: new Set(), stopped: 0, unmade: 0, running: false, href: s.closed ? `/batches?session=${s.id}` : `/batch-upload?session=${s.id}`, cover: s.cover, sessionId: s.id, batchIds: [] };
+    const a: Acc = { key: `s:${s.id}`, kind: "session", createdAt: s.createdAt, drafts: new Set(), stopped: 0, unmade: 0, running: false, href: s.closed ? `/batches?session=${s.id}` : `/batch-upload?session=${s.id}`, cover: s.cover, sessionId: s.id, batchIds: [], aliases: [] };
     for (const id of s.draftIds) own(a, id);
     if (!s.closed) a.unmade = Math.max(0, s.itemCount - s.draftIds.length - s.handedOff);
     accs.push(a);
@@ -205,7 +226,7 @@ export function buildBatchRows(jobs: RowJob[], drafts: Map<string, RowDraft>, se
   orphanRuns.forEach((r, i) => { const k = find(i); groups.set(k, [...(groups.get(k) ?? []), r]); });
   for (const g of groups.values()) {
     const first = [...g].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
-    const a: Acc = { key: `r:${first.id}`, kind: "recovered", createdAt: first.createdAt, drafts: new Set(), stopped: 0, unmade: 0, running: g.some((r) => r.running), href: `/batches?run=${g.map((r) => r.id).join(",")}`, cover: null, batchIds: g.map((r) => r.id) };
+    const a: Acc = { key: `r:${first.id}`, kind: "recovered", createdAt: first.createdAt, drafts: new Set(), stopped: 0, unmade: 0, running: g.some((r) => r.running), href: `/batches?run=${g.map((r) => r.id).join(",")}`, cover: null, batchIds: g.map((r) => r.id), aliases: [] };
     for (const r of g) for (const d of r.left) own(a, d);
     accs.push(a);
   }
@@ -213,6 +234,7 @@ export function buildBatchRows(jobs: RowJob[], drafts: Map<string, RowDraft>, se
   const rows: BatchRow[] = accs.map((a): BatchRow => {
     let listed = 0, scheduled = 0, listing = 0, held = 0;
     const open: string[] = [];
+    const heldIds: string[] = [];
     const skus: Array<string | null> = [];
     // Picture: the lowest SKU's draft picture (eBay's copy once listed). The
     // phone batch's own cover can point at a photo already cleaned up.
@@ -226,7 +248,7 @@ export function buildBatchRows(jobs: RowJob[], drafts: Map<string, RowDraft>, se
       if (st === "listed") listed++;
       else if (st === "scheduled") scheduled++;
       else if (st === "listing") listing++;
-      else if (st === "held") held++;
+      else if (st === "held") { held++; heldIds.push(id); }
       else open.push(id);
     }
     const toList = open.length;
@@ -237,22 +259,23 @@ export function buildBatchRows(jobs: RowJob[], drafts: Map<string, RowDraft>, se
     return {
       key: a.key, kind: a.kind, section: needs ? "needs" : "done", createdAt: a.createdAt, skuRange: skuRangeText(skus),
       items, listed, scheduled, listing, toList, toListSkus: toList <= 3 ? openSkus : [], held, stopped: a.stopped, unmade: a.unmade, running: a.running,
-      line: "", href: a.href, cover, sessionId: a.sessionId, batchIds: a.batchIds,
+      line: "", href: a.href, cover, sessionId: a.sessionId, batchIds: a.batchIds, openDraftIds: [...open, ...heldIds], hidden: false, aliases: a.aliases,
     };
   }).filter((r) => r.items > 0 || r.running);
 
   for (const r of rows) r.line = rowLine(r);
+  for (const r of [...rows, ...notStarted]) r.hidden = isHidden(r, hidden);
   return [...rows, ...notStarted].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-/** "9 listed · 1 to list (1771) · 1 scheduled · 1 needs a look". Only non-zero parts. */
+/** "9 listed · 1 not listed yet (1771) · 1 scheduled · 1 needs a look". Only non-zero parts. */
 export function rowLine(r: Pick<BatchRow, "listed" | "scheduled" | "listing" | "toList" | "toListSkus" | "held" | "stopped" | "unmade" | "running" | "items">): string {
   const parts: string[] = [];
   if (r.running && r.listing === 0) parts.push("Working on it…");
   if (r.listed) parts.push(`${r.listed} listed`);
   if (r.listing) parts.push(`${r.listing} listing now`);
   if (r.scheduled) parts.push(`${r.scheduled} scheduled`);
-  if (r.toList) parts.push(`${r.toList} to list${r.toListSkus.length ? ` (${r.toListSkus.join(", ")})` : ""}`);
+  if (r.toList) parts.push(`${r.toList} not listed yet${r.toListSkus.length ? ` (${r.toListSkus.join(", ")})` : ""}`);
   if (r.held) parts.push(`${r.held} need${r.held === 1 ? "s" : ""} a photo check`);
   if (r.unmade) parts.push(`${r.unmade} not made into drafts yet`);
   if (r.stopped) parts.push(`${r.stopped} photo set${r.stopped === 1 ? "" : "s"} didn't become an item`);
