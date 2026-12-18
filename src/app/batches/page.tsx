@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmSkuIfLive } from "@/lib/sku-confirm-client";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { loadSnapshot, saveSnapshot } from "@/lib/persisted-snapshot";
 import Link from "next/link";
@@ -178,8 +179,11 @@ function BatchesInner() {
     return () => { stopped = true; };
   }, [missingSkuIds]);
   const saveSku = async (draftId: string, sku: string, take?: boolean): Promise<SkuSaveResult> => {
+    // Sel: a SKU already on another live eBay listing asks first.
+    const ans = sku ? await confirmSkuIfLive(sku, draftId) : "ok";
+    if (ans === "change") return `SKU ${sku} is on another live listing. Type the right one.`;
     try {
-      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ customSku: sku || null, ...(take && { takeSku: true }) }) });
+      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ customSku: sku || null, ...(take && { takeSku: true }), ...(ans === "accepted" && { skuLiveOk: sku }) }) });
       if (!res.ok) {
         const j = (await res.json().catch(() => ({}))) as { error?: string; skuHolder?: { canTake?: boolean } | null };
         const msg = j.error || "Couldn't save the SKU.";

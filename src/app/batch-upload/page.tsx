@@ -106,6 +106,8 @@ import { suspectText, type Suspect } from "@/lib/split-check";
 import { missingCode, NO_MARKERS_MESSAGE, openTail, splitAtFoundMarker, strictSuspects } from "@/lib/strict-marker-grouping";
 import { solveSkuRun, shiftFrom } from "@/lib/sku-run";
 import { inSkuOrder, staggeredTimes, waitingFor } from "@/lib/sku-order";
+import { NO_SKU_MESSAGE, skuRequired } from "@/lib/sku-assign";
+import { confirmSkuIfLive } from "@/lib/sku-confirm-client";
 import { applyTemplateSpecifics, defaultCostFor, floorPercentFor, parseSpeedSettings, SPEED_DEFAULTS, templateFor, type SpeedSettings } from "@/lib/speed-settings";
 import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
 import { attentionFields, autoListGate, countdown } from "@/lib/auto-list";
@@ -468,6 +470,22 @@ export default function BatchUploadPage() {
   const [redoNotes, setRedoNotes] = useState<Record<number, string>>({});
   const [savingAll, setSavingAll] = useState(false);
   const [draftIds, setDraftIds] = useState<Record<number, string>>({});
+  // SKUs the seller said yes to although another live eBay listing has them.
+  const skuLiveOkRef = useRef<Record<number, string>>({});
+  /** Pop-up when the SKU is already on a live eBay listing. false = the seller will type another. */
+  async function askSkuLive(i: number, sku: string): Promise<boolean> {
+    const s = sku.trim();
+    if (!s) return true;
+    const ans = await confirmSkuIfLive(s, draftIds[i] ?? null);
+    if (ans === "accepted") { skuLiveOkRef.current[i] = s; return true; }
+    if (ans === "change") {
+      setCustomSkus((prev) => (prev[i] === s ? { ...prev, [i]: "" } : prev));
+      setExpandedCards((prev) => ({ ...prev, [i]: true }));
+      setListErrors((prev) => ({ ...prev, [i]: `Type the right SKU for this item (${s} is on another live listing).` }));
+      return false;
+    }
+    return true;
+  }
   const [listStatus, setListStatus] = useState<Record<number, "idle" | "saving" | "listing" | "listed" | "error">>({});
   const [listErrors, setListErrors] = useState<Record<number, string>>({});
   // One List tap waits for the lower SKUs still open in this batch (Sel, Dec 16):
@@ -3917,6 +3935,7 @@ export default function BatchUploadPage() {
         condition: result.condition,
         flaws: result.flaws,
         customSku: customSkus[index] || undefined,
+        ...(customSkus[index] && skuLiveOkRef.current[index] === customSkus[index] ? { skuLiveOk: customSkus[index] } : {}),
         ...(priceOk ? { suggestedPrice: priceCheck.price } : {}),
         ...(priceCheck.ok ? { bestOfferFloor: priceCheck.floor } : {}),
         // The suggestion before any edit (measures how often prices get changed).
@@ -4161,6 +4180,19 @@ export default function BatchUploadPage() {
       setListFieldErrors((prev) => ({ ...prev, [index]: [...(result.invalidSpecifics ?? []).map((x) => x.name.toLowerCase()), ...(result.missingRequired ?? []).map((x) => x.toLowerCase())] }));
       return false;
     }
+    // The SKU on the listing must be the item's own (its card), never a
+    // number made up at publish (Sel's 1792 jacket went up as 13337).
+    if (skuCardsOn && skuRequired(speed.skuCardMode, Object.keys(skuCardInfo).length > 0) && !(customSkus[index] ?? "").trim()) {
+      setListStatus((prev) => ({ ...prev, [index]: "error" }));
+      setListErrors((prev) => ({ ...prev, [index]: NO_SKU_MESSAGE }));
+      setExpandedCards((prev) => ({ ...prev, [index]: true }));
+      return false;
+    }
+    // Sel: a SKU already on another live eBay listing asks first.
+    if ((customSkus[index] ?? "").trim() && !(await askSkuLive(index, customSkus[index]))) {
+      setListStatus((prev) => ({ ...prev, [index]: "error" }));
+      return false;
+    }
     setListFieldErrors((prev) => ({ ...prev, [index]: [] }));
     setListStatus((prev) => ({ ...prev, [index]: "saving" }));
     const id = await handleSaveDraft(index);
@@ -4199,7 +4231,7 @@ export default function BatchUploadPage() {
       const data = await apiFetch<{ connect?: boolean; reconnect?: boolean; error?: string; missingRequiredAspects?: string[]; storeCategoryWarning?: string; url?: string | null }>("/api/ebay/list", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draftId: id, shippingMode: defaultShippingMode }),
+        body: JSON.stringify({ draftId: id, shippingMode: defaultShippingMode, ...(customSkus[index] && skuLiveOkRef.current[index] === customSkus[index] ? { confirmSkuDuplicate: true } : {}) }),
       });
       if (data.connect) { setNeedsEbayConnect(true); throw new Error(data.error ?? "Listing failed"); }
       if (data.reconnect) { setNeedsEbayReconnect(true); throw new Error(data.error ?? "Listing failed"); }
@@ -6627,6 +6659,7 @@ export default function BatchUploadPage() {
                                   // One misread usually puts every later card off by one: offer to shift them.
                                   const items = shiftFrom(groups.map((_, k) => customSkus[k]), i, e.target.value).filter((x) => !listedRef.current[x.group] && customSkus[x.group]);
                                   setSkuShift(items.length ? { at: i, items } : null);
+                                  void askSkuLive(i, e.target.value);
                                 }}
                                 data-testid="sku-input"
                               />
@@ -6949,6 +6982,11 @@ export default function BatchUploadPage() {
             const i = queueIndexOf(draftId);
             if (i < 0) return "This item isn't in the batch any more.";
             if (sku && results.some((_, j) => j !== i && skuForItem(j) === sku)) return `SKU ${sku} is already on another item in this batch.`;
+            if (sku) {
+              const ans = await confirmSkuIfLive(sku, draftId);
+              if (ans === "change") return `SKU ${sku} is on another live listing. Type the right one.`;
+              if (ans === "accepted") skuLiveOkRef.current[i] = sku;
+            }
             touchField(i, "sku");
             setCustomSkus((prev) => ({ ...prev, [i]: sku }));
             markEdited(i);

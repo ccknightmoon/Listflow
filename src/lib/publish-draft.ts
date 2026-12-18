@@ -26,7 +26,8 @@ import { LISTING_SHIPPING_MODE, isShippingPackageError, type PackageVariant } fr
 import { chooseCalculatedPolicy, summarizeFulfillmentPolicies, type FulfillmentPolicySummary, type RawFulfillmentPolicy } from "@/lib/calculated-policy";
 import { createTtlDedupeCache } from "@/lib/ttl-cache";
 import { setListingStoreCategory } from "@/lib/ebay-store-categories";
-import { assignSequentialSku } from "@/lib/sku-assign";
+import { parseSpeedSettings } from "@/lib/speed-settings";
+import { assignSequentialSku, NO_SKU_MESSAGE, skuRequired } from "@/lib/sku-assign";
 import { defaultFillDeps, fillEbayCopies } from "@/lib/ebay-photo-fill";
 import { sanitizeStoredSpecifics } from "@/lib/item-specifics";
 import { classifyGarment, categoryFits } from "@/lib/garment";
@@ -37,6 +38,8 @@ import { markSynced } from "@/lib/ebay-item-import";
 import { chooseCategory } from "@/lib/ebay-category";
 import { saveListingLink } from "@/lib/listing-link";
 import { selectAllRows } from "@/lib/db-pages";
+import { findLiveSkuHolder } from "@/lib/sku-live";
+import { liveSkuText, skuConfirmed } from "@/lib/sku-live-core";
 
 
 interface EbayApiError {
@@ -102,6 +105,8 @@ export interface PublishBody {
   baseHash?: unknown;
   /** Replace eBay-side changes anyway (after the seller confirmed). */
   force?: unknown;
+  /** The seller said yes to a SKU already on another live eBay listing. */
+  confirmSkuDuplicate?: unknown;
 }
 
 export interface PublishContext {
@@ -329,6 +334,13 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
     // next save then fails as "changed on another device". Verify doesn't
     // need the real number; the throwaway below is enough.
     if (!assignedSku && verifyOnly) assignedSku = `CHK${String(parseInt(draftId.replace(/-/g, "").slice(0, 8), 16) % 1000000)}`;
+    if (!assignedSku && !(draft as { ebay_listing_id?: string | null }).ebay_listing_id) {
+      // A seller who numbers items with SKU cards never gets a made-up
+      // number (see skuRequired in sku-assign.ts).
+      const { data: st } = await supabase.from("app_settings").select("speed_settings").eq("user_id", userId).maybeSingle();
+      const mode = parseSpeedSettings((st as { speed_settings?: unknown } | null)?.speed_settings ?? null).skuCardMode;
+      if (skuRequired(mode)) return NextResponse.json({ error: NO_SKU_MESSAGE, needsSku: true }, { status: 409 });
+    }
     if (!assignedSku) {
       const skuOutcome = await assignSequentialSku({
         // RLS scopes this to the signed-in user; the row count stays small.
@@ -365,6 +377,16 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
     }
     const autoSku = String(parseInt(draftId.replace(/-/g, "").slice(0, 8), 16) % 1000000);
     const sku = assignedSku;
+    // Sel: a SKU already on another live (or scheduled) eBay listing needs the
+    // seller's yes first. New listings only; a failed check never blocks.
+    if (!verifyOnly && !draft.ebay_listing_id && body.confirmSkuDuplicate !== true
+      && !skuConfirmed(sku, (draft as { sku_live_ok?: string | null }).sku_live_ok)) {
+      const check = await findLiveSkuHolder(supabase, userId, sku, { draftId, listingId: null });
+      if (check.status === "live") {
+        const text = liveSkuText(sku, check.holder);
+        return NextResponse.json({ error: text.message, needsSkuConfirm: true, sku, liveSkuHolder: check.holder, confirmTitle: text.title }, { status: 409 });
+      }
+    }
     // Legacy SKU formats used before the numeric format was introduced
     const legacyFullSku = `listflow${draftId.replace(/-/g, "")}`;
     const legacyShortSku = `listflow${draftId.replace(/-/g, "").slice(0, 8)}`;

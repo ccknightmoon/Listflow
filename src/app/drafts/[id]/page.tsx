@@ -25,6 +25,7 @@ import PhotoViewer from "@/components/PhotoViewer";
 import { Z } from "@/lib/z-layers";
 import { EditorSkeleton } from "@/components/ui";
 import { confirmAction } from "@/lib/confirm";
+import { confirmSkuIfLive } from "@/lib/sku-confirm-client";
 import { formatMoney } from "@/lib/format";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -237,6 +238,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const storage = useStorageSettings();
   const [extras, setExtras] = useState<{ bin: string | null | undefined; optIn: boolean | undefined; crosslisted?: Array<"poshmark" | "mercari" | "depop"> } | null>(null);
   const [customSku, setCustomSku] = useState("");
+  // A SKU the seller said yes to although another live eBay listing has it.
+  const skuLiveOkRef = useRef<string | null>(null);
   const initialCustomSku = useRef<string | null>(null);
   const [itemType, setItemType] = useState("");
   const [style, setStyle] = useState("");
@@ -558,6 +561,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     else if (!price.trim()) payload.suggestedPrice = null;
     if (priceCheck.ok) payload.bestOfferFloor = priceCheck.floor;
     if (normalizedSku !== initialCustomSku.current) payload.customSku = normalizedSku;
+    if (normalizedSku && skuLiveOkRef.current === normalizedSku) payload.skuLiveOk = normalizedSku;
     if (specificsTouched.current && specifics) payload.itemSpecifics = specifics;
     return payload;
   }
@@ -723,6 +727,19 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       // The listing call reads the draft back from the database, so if this
       // save silently failed, it would previously go on to list whatever
       // stale data was already there with no warning at all.
+      // Sel: a SKU already on another live eBay listing asks first (new listings only).
+      let skuOk = false;
+      if (!listingUrl && customSku.trim()) {
+        const ans = await confirmSkuIfLive(customSku, id);
+        if (ans === "change") {
+          setListing(false);
+          setError(`SKU ${customSku.trim()} is on another live listing. Type the right SKU, then list it.`);
+          document.getElementById("draft-sku-optional-alphanumeric-only")?.focus();
+          return;
+        }
+        skuOk = ans === "accepted";
+        if (skuOk) skuLiveOkRef.current = customSku.trim();
+      }
       await saveDraft();
 
       const data = await apiFetch<{ connect?: boolean; reconnect?: boolean; conflict?: boolean; error?: string; missingRequiredAspects?: string[]; url?: string; listingId?: string; storeCategoryWarning?: string }>("/api/ebay/list", {
@@ -731,6 +748,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         body: JSON.stringify({
           draftId: id,
           customSku: customSku || undefined,
+          ...(skuOk ? { confirmSkuDuplicate: true } : {}),
           shippingMode, // always "calculated" (Nov 15, 2026)
           // This is the one call site that should be allowed to change an
           // already-live listing (Trading API: revised in place, same item
@@ -1760,6 +1778,13 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
             placeholder="e.g. HDSHIRT001"
             value={customSku}
             onChange={(e) => setCustomSku(e.target.value.replace(/[^a-zA-Z0-9]/g, "").slice(0, 50))}
+            onBlur={async (e) => {
+              const v = e.target.value.trim();
+              if (!v || listingUrl || v === (initialCustomSku.current ?? "")) return;
+              const ans = await confirmSkuIfLive(v, id);
+              if (ans === "accepted") skuLiveOkRef.current = v;
+              if (ans === "change") setCustomSku((cur) => (cur.trim() === v ? "" : cur));
+            }}
           />
         </div>
         {extras && (
