@@ -112,6 +112,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(body.flaws !== undefined && { flaws: body.flaws }),
       ...(body.suggestedPrice !== undefined && { suggested_price: body.suggestedPrice }),
       ...(body.customSku !== undefined && { custom_sku: normalizeCustomSku(body.customSku) }),
+      // "Use this SKU anyway" (sku-live-core.ts): the exact SKU the seller confirmed.
+      ...((typeof body.skuLiveOk === "string" || body.skuLiveOk === null) && { sku_live_ok: normalizeCustomSku(body.skuLiveOk) }),
       ...(body.itemType !== undefined && { item_type: body.itemType }),
       ...(body.style !== undefined && { style: body.style }),
       ...(body.material !== undefined && { material: body.material }),
@@ -187,8 +189,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       .eq("user_id", auth.user.id)
       .eq("custom_sku", wantedSku)
       .neq("id", id)
-      .maybeSingle();
-    const holder = other ? skuHolder(other) : null;
+      .limit(5);
+    // A SKU the seller allowed twice (sku_live_ok, migration 079) can be on
+    // more than one draft: name the first.
+    const first = (other ?? [])[0];
+    const holder = first ? skuHolder(first) : null;
     if (holder?.canTake && body.takeSku === true) {
       const { data: freed } = await auth.supabase
         .from("drafts")

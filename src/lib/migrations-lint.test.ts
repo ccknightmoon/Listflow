@@ -8,6 +8,10 @@ import path from "node:path";
 // rollback note is present.
 const DIR = path.join(process.cwd(), "supabase-migrations");
 const files = fs.readdirSync(DIR).filter((f) => /^\d{3}_/.test(f) && Number(f.slice(0, 3)) >= 40).sort();
+// Reviewed exceptions that must drop something (each needs Sel's OK before
+// it is applied): 079 relaxes the SKU unique rule so a SKU the seller
+// confirmed "use anyway" can be on two items.
+const REVIEWED_DROPS = new Set(["079_sku_live_ok.sql"]);
 const code = (sql: string) => sql.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
 
 describe("new migrations are additive and re-runnable", () => {
@@ -17,7 +21,7 @@ describe("new migrations are additive and re-runnable", () => {
       const sql = fs.readFileSync(path.join(DIR, f), "utf8");
       const c = code(sql).toLowerCase();
       expect(sql.toLowerCase()).toContain("rollback");
-      expect(c).not.toMatch(/\bdrop\s+(table|column|index|function|schema)\b/);
+      if (!REVIEWED_DROPS.has(f)) expect(c).not.toMatch(/\bdrop\s+(table|column|index|function|schema)\b/);
       expect(c).not.toMatch(/\btruncate\b|\bdelete\s+from\b|\bupdate\s+public\./);
       for (const m of c.matchAll(/create\s+(table|index)\s+(?!if not exists)/g)) throw new Error(`${f}: create ${m[1]} without IF NOT EXISTS`);
       for (const m of c.matchAll(/add\s+column\s+(?!if not exists)/g)) throw new Error(`${f}: add column without IF NOT EXISTS (${m.index})`);

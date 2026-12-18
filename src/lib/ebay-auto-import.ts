@@ -24,6 +24,7 @@
 // Where it runs: after each background sync pass (app open, every 5 min),
 // in a short loop while the first big import is going (POST
 // /api/ebay/import), and from the daily / external crons.
+import { skuConfirmed } from "@/lib/sku-live-core";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { draftFieldsFromLiveItem, getLiveItem, isEndedStatus, liveItemHash, type LiveItem } from "@/lib/ebay-item";
 import { fetchAllOfListType, isListTypeError, toListing } from "@/lib/ebay-listings";
@@ -134,9 +135,20 @@ export async function importOne(db: Db, userId: string, live: LiveItem, nowIso: 
 
   let sku = live.sku && SKU_RE.test(live.sku) ? live.sku : null;
   if (sku) {
-    const same = await db.from("drafts").select("id, ebay_listing_id").eq("user_id", userId).eq("custom_sku", sku).limit(1).maybeSingle();
-    const row = same.data as { id: string; ebay_listing_id: string | null } | null;
-    if (row && !row.ebay_listing_id) {
+    // A SKU the seller allowed on two items (sku_live_ok, migration 079) can
+    // be on more than one draft. A draft that took it "anyway" is never
+    // linked by SKU alone: it may be a different item from this listing.
+    type SameRow = { id: string; ebay_listing_id: string | null; sku_live_ok?: string | null };
+    const same = await db.from("drafts").select("id, ebay_listing_id, sku_live_ok").eq("user_id", userId).eq("custom_sku", sku).limit(10);
+    const rows = (same.error
+      ? (await db.from("drafts").select("id, ebay_listing_id").eq("user_id", userId).eq("custom_sku", sku).limit(10)).data ?? []
+      : same.data ?? []) as SameRow[];
+    const mine = rows.find((x) => x.ebay_listing_id === itemId);
+    const plain = rows.filter((x) => !skuConfirmed(sku, x.sku_live_ok));
+    const row: SameRow | null = mine ?? (plain.length === 1 ? plain[0] : plain.find((x) => x.ebay_listing_id) ?? null);
+    if (!mine && rows.some((x) => !x.ebay_listing_id && skuConfirmed(sku, x.sku_live_ok)) && (!row || !row.ebay_listing_id)) {
+      sku = null; // allowed twice: import as its own item, never guess the link
+    } else if (row && !row.ebay_listing_id) {
       // Same SKU, not on eBay yet in Listflow's eyes: it's this item (listed
       // from Listflow, link not saved yet) -> link it, never a second copy.
       const upd = await db.from("drafts").update({ ebay_listing_id: itemId, ebay_listed_at: live.startTime ?? nowIso }).eq("id", row.id).eq("user_id", userId).is("ebay_listing_id", null).select("id");

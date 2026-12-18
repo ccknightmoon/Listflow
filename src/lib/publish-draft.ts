@@ -38,6 +38,8 @@ import { markSynced } from "@/lib/ebay-item-import";
 import { chooseCategory } from "@/lib/ebay-category";
 import { saveListingLink } from "@/lib/listing-link";
 import { selectAllRows } from "@/lib/db-pages";
+import { findLiveSkuHolder } from "@/lib/sku-live";
+import { liveSkuText, skuConfirmed } from "@/lib/sku-live-core";
 
 
 interface EbayApiError {
@@ -103,6 +105,8 @@ export interface PublishBody {
   baseHash?: unknown;
   /** Replace eBay-side changes anyway (after the seller confirmed). */
   force?: unknown;
+  /** The seller said yes to a SKU already on another live eBay listing. */
+  confirmSkuDuplicate?: unknown;
 }
 
 export interface PublishContext {
@@ -373,6 +377,16 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
     }
     const autoSku = String(parseInt(draftId.replace(/-/g, "").slice(0, 8), 16) % 1000000);
     const sku = assignedSku;
+    // Sel: a SKU already on another live (or scheduled) eBay listing needs the
+    // seller's yes first. New listings only; a failed check never blocks.
+    if (!verifyOnly && !draft.ebay_listing_id && body.confirmSkuDuplicate !== true
+      && !skuConfirmed(sku, (draft as { sku_live_ok?: string | null }).sku_live_ok)) {
+      const check = await findLiveSkuHolder(supabase, userId, sku, { draftId, listingId: null });
+      if (check.status === "live") {
+        const text = liveSkuText(sku, check.holder);
+        return NextResponse.json({ error: text.message, needsSkuConfirm: true, sku, liveSkuHolder: check.holder, confirmTitle: text.title }, { status: 409 });
+      }
+    }
     // Legacy SKU formats used before the numeric format was introduced
     const legacyFullSku = `listflow${draftId.replace(/-/g, "")}`;
     const legacyShortSku = `listflow${draftId.replace(/-/g, "").slice(0, 8)}`;

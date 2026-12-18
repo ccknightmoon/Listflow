@@ -77,6 +77,7 @@ export function draftRowFromBody(userId: string, body: Body) {
         condition: body.condition ?? null,
         flaws: body.flaws ?? null,
         custom_sku: normalizeCustomSku(body.customSku),
+        ...(typeof body.skuLiveOk === "string" ? { sku_live_ok: normalizeCustomSku(body.skuLiveOk) } : {}),
         suggested_price: body.suggestedPrice ?? null,
         avg_sold: body.avgSold ?? null,
         active_range_low: body.activeRangeLow ?? null,
@@ -124,7 +125,7 @@ export function draftRowFromBody(userId: string, body: Body) {
  * a write fails because one is missing, returns the values without it so
  * the rest still saves; null when the error is something else.
  */
-export const OPTIONAL_DRAFT_COLUMNS = ["item_specifics", "best_offer_floor", "package_override", "photo_hash", "photo_originals", "authenticity_checked", "ai_title", "ai_price", "ai_price_source"] as const;
+export const OPTIONAL_DRAFT_COLUMNS = ["item_specifics", "sku_live_ok", "best_offer_floor", "package_override", "photo_hash", "photo_originals", "authenticity_checked", "ai_title", "ai_price", "ai_price_source"] as const;
 export function withoutMissingColumn<T extends Record<string, unknown>>(values: T, error: { code?: string; message?: string } | null | undefined): T | null {
   for (const col of OPTIONAL_DRAFT_COLUMNS) {
     if (col in values && isMissingColumnError(error, col)) {
