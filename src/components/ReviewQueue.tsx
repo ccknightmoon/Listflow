@@ -6,6 +6,7 @@
 // a missing/flagged price can be fixed right on the card.
 // Pure rules live in src/lib/review-queue.ts.
 
+import { skuFromNeighbors } from "@/lib/sku-run";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -284,7 +285,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             )}
             <p className="font-semibold leading-snug">{item.title}</p>
             <TitleCounter title={item.title} className="!text-left" />
-            <SkuLine key={item.draftId} sku={item.sku} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
+            <SkuLine key={item.draftId} sku={item.sku} suggest={skuFromNeighbors(items.map((x) => x.sku), items.indexOf(item))} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
             <div className="flex items-center gap-2 mt-1 text-sm">
               <span className="font-semibold">{priceCheck.price != null ? formatMoney(priceCheck.price) : "—"}</span>
               {priceCheck.floor != null && <span className="text-xs" style={{ color: "var(--text-secondary)" }}>offers from {formatMoney(priceCheck.floor)}</span>}
@@ -454,7 +455,7 @@ function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, o
 }
 
 /** "SKU 1755 ✎" under the title: confirm at a glance, fix in place. */
-function SkuLine({ sku, onSave }: { sku: string | null | undefined; onSave?: (sku: string, take?: boolean) => Promise<SkuSaveResult> }) {
+function SkuLine({ sku, suggest, onSave }: { sku: string | null | undefined; suggest?: string | null; onSave?: (sku: string, take?: boolean) => Promise<SkuSaveResult> }) {
   const [shown, setShown] = useState<string | null | undefined>(sku);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
@@ -504,6 +505,33 @@ function SkuLine({ sku, onSave }: { sku: string | null | undefined; onSave?: (sk
             Use {text.trim()} here (takes it off that draft)
           </button>
         )}
+      </div>
+    );
+  }
+  // No SKU, but the run says what it should be (speed review, Dec 18): one
+  // tap to use it. Never filled in by itself.
+  if (!shown && suggest && onSave) {
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-2" data-own-keys>
+        <button
+          type="button" data-testid="review-sku-suggest" disabled={saving}
+          onClick={async () => {
+            setSaving(true);
+            const e = await onSave(suggest);
+            setSaving(false);
+            if (e) { setText(suggest); setEditing(true); setErr(typeof e === "string" ? e : e.error); setCanTake(typeof e === "string" ? false : e.canTake); return; }
+            setShown(suggest);
+          }}
+          className="inline-flex items-center gap-2 rounded-lg px-3 min-h-[44px] text-base font-semibold"
+          style={{ background: "var(--warning-bg)", color: "var(--warning-text)", border: "1px solid var(--warning-border)" }}
+          aria-label={`No SKU. Use ${suggest}?`}
+        >
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+          SKU {suggest}? Tap to use it
+        </button>
+        <button type="button" className="tap text-sm underline" style={{ color: "var(--text-secondary)" }} onClick={() => { setText(""); setEditing(true); setErr(null); }}>
+          Type another
+        </button>
       </div>
     );
   }

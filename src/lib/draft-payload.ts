@@ -31,7 +31,9 @@ export function buildDraftPayload(result: AiResult, pricing: PriceSuggestion | n
     flaws: result.flaws,
     suggestedPrice: suggestion.suggestedPrice,
     ...(suggestion.suggestedPrice > 0 ? { aiPrice: suggestion.suggestedPrice } : {}),
-    ...((suggestion as { priceSource?: string }).priceSource ? { aiPriceSource: (suggestion as { priceSource?: string }).priceSource } : {}),
+    // "estimate" = the built-in guess (no price data): kept apart so it's never
+    // counted as a real suggestion when measuring price edits.
+    aiPriceSource: (suggestion as { priceSource?: string }).priceSource ?? (hasRealPricing ? "comps" : "estimate"),
     // Best Offer floor defaults to the AI's floor (offers below it are
     // auto-declined); the seller can change or clear it before listing.
     bestOfferFloor: defaultFloorFor(suggestion.suggestedPrice, suggestion.floorPrice),

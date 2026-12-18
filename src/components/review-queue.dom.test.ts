@@ -85,9 +85,15 @@ describe("ReviewQueue", () => {
 
   it("flags a missing SKU and opens on startAt", () => {
     host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
-    render([{ ...item("a"), sku: "1" }, { ...item("b"), sku: null }], {}, { startAt: "b", onSaveSku: async () => null });
+    render([{ ...item("a"), sku: "A1" }, { ...item("b"), sku: null }], {}, { startAt: "b", onSaveSku: async () => null });
     expect(text()).toContain("Title b");
     expect(host.querySelector('[data-testid="review-sku"]')!.textContent).toContain("No SKU");
+  });
+
+  it("offers the next number in the run for a missing SKU", () => {
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    render([{ ...item("a"), sku: "1792" }, { ...item("b"), sku: null }], {}, { startAt: "b", onSaveSku: async () => null });
+    expect(host.querySelector('[data-testid="review-sku-suggest"]')!.textContent).toContain("SKU 1793?");
   });
 
   it("editor link carries the return spot", () => {

@@ -7,7 +7,7 @@ import { trashDrafts } from "@/lib/draft-trash";
 import { serviceDb } from "@/lib/jobs/supabase-store";
 import { sanitizeStoredSpecifics } from "@/lib/item-specifics";
 import { isValidCostBasis } from "@/lib/profit";
-import { withoutMissingColumn, packageOverrideError, packageOverrideValue, photoExtrasError, photoOriginalsValue } from "@/lib/draft-row";
+import { aiPriceFill, withoutMissingColumn, packageOverrideError, packageOverrideValue, photoExtrasError, photoOriginalsValue } from "@/lib/draft-row";
 import { storedFloorError } from "@/lib/offer-floor";
 import { skuHolder, skuTakenMessage } from "@/lib/sku-holder";
 
@@ -151,6 +151,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(body.photoOriginals !== undefined && { photo_originals: photoOriginalsValue(body.photoOriginals) }),
       ...(typeof body.authenticityChecked === "boolean" && { authenticity_checked: body.authenticityChecked }),
   };
+  // The price Listflow suggested (Dec 18): the first save often runs before
+  // the real price lookup is back and records the placeholder ("estimate").
+  // The first real suggestion replaces it, once; a seller's edit never does
+  // (the client sends the suggestion, not the typed price).
+  const realAi = aiPriceFill(body);
+  if (realAi) {
+    const { data: cur } = await auth.supabase.from("drafts").select("ai_price_source").eq("id", id).eq("user_id", auth.user.id).maybeSingle();
+    const src = (cur as { ai_price_source?: string | null } | null)?.ai_price_source ?? null;
+    if (cur && (src === null || src === "estimate")) Object.assign(patch, realAi);
+  }
   // "Learn my fixes" (migration 043): remember what the seller changed.
   // Read-only here; recorded after the response, best-effort.
   const learnCols = learnableColumnsIn(body);

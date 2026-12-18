@@ -104,7 +104,7 @@ import { buildSkuGroups, inferCardPosition, skuSplitNotice, type Marker } from "
 import { type Fingerprint } from "@/lib/photo-fingerprint";
 import { suspectText, type Suspect } from "@/lib/split-check";
 import { missingCode, NO_MARKERS_MESSAGE, openTail, splitAtFoundMarker, strictSuspects } from "@/lib/strict-marker-grouping";
-import { solveSkuRun, shiftFrom } from "@/lib/sku-run";
+import { solveSkuRun, shiftFrom, skuFromNeighbors } from "@/lib/sku-run";
 import { inSkuOrder, staggeredTimes, waitingFor } from "@/lib/sku-order";
 import { NO_SKU_MESSAGE, skuRequired } from "@/lib/sku-assign";
 import { confirmSkuIfLive } from "@/lib/sku-confirm-client";
@@ -867,13 +867,14 @@ export default function BatchUploadPage() {
       const ai = { ...(aiSnapshots.current[i] ?? reviewSnapshot(r)), price: aiPrice, floor: aiFloor };
       const final = reviewSnapshot(r, { price: priceTextFor(i, sug), floor: customFloors[i] !== undefined ? floorTextFor(i, sug) : aiFloor });
       const fields = [...new Set([...correctedFields(ai, final), ...(touchedFields.current[i] ?? [])])];
-      const entry = recordItemDone(sessionRef.current, i, how, fields);
+      const entry = recordItemDone(sessionRef.current, i, how, fields, readyAtStart.current[i]);
       if (entry) reportTiming("review", entry.ms, true, { taps: entry.taps, fields: entry.fields });
       reportSession(summarizeSession(sessionRef.current));
     } catch {
       /* measuring must never break listing */
     }
   }
+  const readyAtStart = useRef<Record<number, boolean>>({});
   const [publishSpans, setPublishSpans] = useState<PublishSpan[]>([]);
   // Server-side background processing (Volume Phase 3, migration 029).
   // null = unknown yet; false = not switched on (today's in-app flow only).
@@ -2957,6 +2958,14 @@ export default function BatchUploadPage() {
   // OpenAI rate-limited it (the server already backed off once inside).
   async function analyzeItem(group: number[], photoList?: SlotImage[]): Promise<{ results?: AiResult[]; error?: string }> {
     const images = await groupImagesForRequest(group, photoList);
+    // Speed review (Dec 18): the price lookup runs on the server alongside the
+    // category fill, so the card (and its first save) already has the price.
+    // Same small front-photo copy the separate lookup used.
+    const first = group[0];
+    const priceImage = !photoList && first !== undefined && photos[first]
+      ? await makeThumb(first, 512).then((t) => t.data).catch(() => undefined)
+      : undefined;
+    const priceHint = priceImage ? { image: priceImage } : undefined;
     let netTries = 0;
     for (let attempt = 1; ; attempt++) {
       const start = Date.now();
@@ -2970,7 +2979,7 @@ export default function BatchUploadPage() {
         data = (await apiFetch<{ results?: AiResult[]; error?: string } | null>("/api/analyze-batch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ groups: [{ images }] }),
+          body: JSON.stringify({ groups: [{ images, ...(priceHint ? { price: priceHint } : {}) }] }),
           signal: ctrl.signal,
         })) ?? { error: "No answer from the server. Tap Retry." };
       } catch (error) {
@@ -3322,7 +3331,8 @@ export default function BatchUploadPage() {
       keywordSuggestAll(one);
       void aiSuggestStoreCategoriesForAll(one);
     }
-    void pricingLimiter.current.run(() => fetchOnePricing(result, i));
+    // Priced with the AI answer already: no second lookup.
+    if (!result.pricing || result.pricing.noData) void pricingLimiter.current.run(() => fetchOnePricing(result, i));
   }
 
   // Speed plan P2: called as the page is hidden. Items mid-analysis whose
@@ -3652,6 +3662,9 @@ export default function BatchUploadPage() {
         next[i] = { ...next[i], pricing };
         return next;
       });
+      // A draft saved before the price came back (the first save runs right
+      // after the AI answer) gets the real price and its source too.
+      if (draftIdRef.current[i] || i in saveChain.current) queueEditSync(i);
     } catch {
       // leave pricing unset — the UI already falls back to the mock estimate
     }
@@ -3940,7 +3953,9 @@ export default function BatchUploadPage() {
         ...(priceCheck.ok ? { bestOfferFloor: priceCheck.floor } : {}),
         // The suggestion before any edit (measures how often prices get changed).
         ...(suggestion.suggestedPrice > 0 ? { aiPrice: suggestion.suggestedPrice } : {}),
-        ...((suggestion as AutopilotPrice).priceSource ? { aiPriceSource: (suggestion as AutopilotPrice).priceSource } : {}),
+        // "estimate" = the placeholder before the real price arrived; the
+        // draft's AI price is replaced once a real one comes (PATCH route).
+        aiPriceSource: (suggestion as AutopilotPrice).priceSource ?? (hasRealPricing ? "comps" : "estimate"),
         costBasis: costs[index] ? Number(costs[index]) : null,
         authenticityChecked: !!result.authenticityChecked,
         avgSold: hasRealPricing ? suggestion.avgSold : null,
@@ -4348,6 +4363,15 @@ export default function BatchUploadPage() {
     const r = results[i];
     return !!r && !r.error && !r.pending && currentConfidence(r, groups[i]?.length).ready && priceCheckFor(i).ok && !!gateFor(i)?.readiness.ready && !weightOffFor(i);
   };
+  // Measuring (speed review, Dec 18): was each item "Ready to list" when its
+  // AI answer first showed? Compared later with what the seller changed, to
+  // learn when Ready can be trusted. Recorded once per item, never shown.
+  useEffect(() => {
+    results.forEach((r, i) => {
+      if (!r || r.pending || r.error || i in readyAtStart.current) return;
+      try { readyAtStart.current[i] = isReadyItem(i); } catch { /* measuring only */ }
+    });
+  });
 
   // One finish screen (Dec 7): the same swipe review as background batches,
   // over this batch's saved drafts. Approve / hold back, fix a price on the
@@ -6634,7 +6658,11 @@ export default function BatchUploadPage() {
                         const card = cardPhotoOf(groups[i], cardPosRef.current, skuCardInfo);
                         const info = card !== undefined ? skuCardInfo[card] : undefined;
                         const cardUrl = card !== undefined ? photos[card]?.previewUrl || photos[card]?.url : undefined;
-                        const suggest = info?.expected && info.expected !== customSkus[i] ? info.expected : null;
+                        // No card read for this item: the next number in the run, from its
+                        // neighbours (one tap to use; never filled in by itself).
+                        const suggest = info?.expected && info.expected !== customSkus[i]
+                          ? info.expected
+                          : (!customSkus[i] ? skuFromNeighbors(groups.map((_, k) => customSkus[k]), i) : null);
                         const shift = skuShift?.at === i && skuShift.items.length ? skuShift.items : null;
                         return (
                           <>
@@ -6674,7 +6702,7 @@ export default function BatchUploadPage() {
                             {suggest && !locked && (
                               <button type="button" className="tap text-xs font-semibold mt-1 underline" style={{ color: "var(--accent)" }} data-testid="sku-suggest"
                                 onClick={() => { markEdited(i); touchField(i, "sku"); setCustomSkus((prev) => ({ ...prev, [i]: suggest })); setSkuNotes((n) => { const c = { ...n }; delete c[i]; return c; }); }}>
-                                Use {suggest}
+                                {customSkus[i] ? `Use ${suggest}` : `SKU ${suggest}? Tap to use it`}
                               </button>
                             )}
                             {shift && !locked && (

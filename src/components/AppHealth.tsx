@@ -34,6 +34,9 @@ export function LastSession({ s, now }: { s: (SessionSummary & { at: string }) |
         {s.items} item{s.items === 1 ? "" : "s"} ({s.listed} listed{s.saved ? `, ${s.saved} saved for later` : ""}) · {s.taps} taps · your time {fmtDuration(s.activeMs)} of {fmtDuration(s.wallMs)}
       </p>
       <p style={sec}>Fields you corrected: {correctedLine(s.corrected)}{s.itemsCorrected ? ` (on ${s.itemsCorrected} of ${s.items} items)` : ""}</p>
+      {s.readyItems !== undefined && (
+        <p style={sec}>Came in Ready to list: {s.readyItems} of {s.items}{s.readyItems ? ` (you still changed ${s.readyCorrected ?? 0})` : ""}</p>
+      )}
     </div>
   );
 }
