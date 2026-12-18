@@ -6356,6 +6356,35 @@ export default function BatchUploadPage() {
                       <span className="text-xs font-normal whitespace-nowrap" style={{ color: tLen >= 78 || tLen < 40 ? "var(--warning-text)" : "var(--text-tertiary)" }}>{tLen}/80</span>
                     </button>
                   )}
+                  {/* What to check at a glance (speed review, Dec 18): brand, size,
+                      condition and every photo of the item, without opening it. */}
+                  {(() => {
+                    const facts = [result.brand, result.size ? `Size ${result.size}` : "", result.condition].filter((x) => x && String(x).trim()).join(" · ");
+                    return facts ? <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }} data-testid="row-facts">{facts}</p> : null;
+                  })()}
+                  {groupPhotos.length > 1 && (
+                    <div className="flex gap-1 mt-2 overflow-x-auto" data-testid="row-photos">
+                      {groupPhotos.slice(1, 9).map((u, k) => (
+                        <button key={k} type="button" className="shrink-0" onClick={() => openCard(i)} aria-label={`Photo ${k + 2} of ${groupPhotos.length}. Open the item`}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={u} onError={fallbackToServerCopy(groupServer[k + 1])} alt="" loading="lazy" decoding="async" className="w-11 h-11 rounded object-cover" />
+                        </button>
+                      ))}
+                      {groupPhotos.length > 9 && (
+                        <button type="button" className="shrink-0 w-11 h-11 rounded text-xs font-semibold" style={{ background: "var(--glass)" }} onClick={() => openCard(i)}>+{groupPhotos.length - 9}</button>
+                      )}
+                    </div>
+                  )}
+                  {!customSkus[i] && !listedRef.current[i] && (() => {
+                    const next = skuFromNeighbors(groups.map((_, k) => customSkus[k]), i);
+                    return next ? (
+                      <button type="button" className="tap mt-2 rounded-lg px-3 min-h-[44px] text-sm font-semibold" data-testid="row-sku-suggest"
+                        style={{ background: "var(--warning-bg)", color: "var(--warning-text)", border: "1px solid var(--warning-border)" }}
+                        onClick={() => { markEdited(i); touchField(i, "sku"); setCustomSkus((prev) => ({ ...prev, [i]: next })); void askSkuLive(i, next); }}>
+                        SKU {next}? Tap to use it
+                      </button>
+                    ) : null;
+                  })()}
                   {skuNotes[i] && !customSkus[i] && (
                     <p className="text-xs mt-1" style={{ color: "var(--warning-text, var(--danger))" }} data-testid="sku-note">SKU {skuNotes[i].match(/SKU (\S+)/)?.[1]} was already used, so this was saved without one. Tap Open to type it.</p>
                   )}
