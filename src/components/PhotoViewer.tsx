@@ -21,6 +21,8 @@ export default function PhotoViewer({
   onClose,
   onIndexChange,
   alt = "Photo",
+  zIndex,
+  footer,
 }: {
   photos: string[];
   /** Open at this photo; null = closed. */
@@ -28,6 +30,10 @@ export default function PhotoViewer({
   onClose: () => void;
   onIndexChange?: (i: number) => void;
   alt?: string;
+  /** Layer override (e.g. above another sheet). */
+  zIndex?: number;
+  /** Bottom bar for the photo on screen (e.g. "Make main photo"). */
+  footer?: (i: number) => React.ReactNode;
 }) {
   const [mounted, setMounted] = useState(false);
   const [i, setI] = useState(index ?? 0);
@@ -157,7 +163,7 @@ export default function PhotoViewer({
 
   const btn = "w-11 h-11 rounded-full flex items-center justify-center text-white bg-black/50 hover:bg-black/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white";
   const node = (
-    <div className="fixed inset-0 bg-black/95 select-none" style={{ zIndex: Z.sheet }} role="dialog" aria-modal="true" aria-label={`${alt} ${i + 1} of ${n}`} data-testid="photo-viewer">
+    <div className="fixed inset-0 bg-black/95 select-none" style={{ zIndex: zIndex ?? Z.sheet }} role="dialog" aria-modal="true" aria-label={`${alt} ${i + 1} of ${n}`} data-testid="photo-viewer">
       <div
         ref={stage}
         className="absolute inset-0 flex items-center justify-center overflow-hidden"
@@ -187,6 +193,11 @@ export default function PhotoViewer({
           <button type="button" id="photo-viewer-close" className={btn} aria-label="Close photo" onClick={onClose}><X className="w-6 h-6" /></button>
         </div>
       </div>
+      {footer && (
+        <div className="absolute left-0 right-0 flex justify-center px-4 pointer-events-auto" style={{ bottom: "max(20px, env(safe-area-inset-bottom))" }}>
+          {footer(i)}
+        </div>
+      )}
       {n > 1 && (
         <>
           <button type="button" className={`${btn} absolute left-3 top-1/2 -translate-y-1/2`} aria-label="Previous photo" onClick={() => go(-1)}><ChevronLeft className="w-6 h-6" /></button>

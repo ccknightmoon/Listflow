@@ -270,6 +270,31 @@ export async function verifyWithFixes(
   return { result, item, missingRequired: built.missingRequired, attempts, ...(dropBestOffer ? { bestOfferDropped: true } : {}) };
 }
 
+/** EBAY_ADD_FIRST=0 goes back to check-then-list for every item. */
+export function addFirstOn(env: Record<string, string | undefined> = process.env): boolean {
+  return env.EBAY_ADD_FIRST?.trim() !== "0";
+}
+
+/**
+ * AddFixedPriceItem with the item as built, no separate check first. Returns
+ * null when eBay refused it with errors (the caller then checks and fixes as
+ * before), else the Add answer: listed, a duplicate-UUID match, or a lost
+ * answer (the caller's retry handles those exactly as after a check).
+ */
+export async function tryAddFirst(
+  draft: DraftRow,
+  base: { categoryId: string; sku: string; storeFooter: string | null; descPrefs?: DescriptionPrefs | null },
+  addFields: Pick<TradingItemInput, "uuid" | "policies" | "postalCode" | "scheduleTime">,
+  call: (c: TradingCall, item: TradingItemInput) => Promise<TradingResult> = tradingItemCall,
+): Promise<{ result: TradingResult; item: TradingItemInput; missingRequired: string[]; attempts: number; bestOfferDropped?: boolean } | null> {
+  const built = await buildItemForDraft(draft, { ...base, packageTyped: true });
+  if (rejectedValuesError(built.rejected)) return null;
+  const item: TradingItemInput = { ...built.item, ...addFields, forAdd: true };
+  const result = await call("AddFixedPriceItem", item);
+  if (result.ok || duplicateUuidItemId(result) || result.errors.length === 0) return { result, item, missingRequired: built.missingRequired, attempts: 1 };
+  return null;
+}
+
 export interface TradingPublishArgs {
   supabase: SupabaseClient;
   userId: string;
@@ -316,18 +341,24 @@ export async function publishDraftTrading(
     postalCode: listingPostalCode(),
     ...(a.scheduleAt ? { scheduleTime: a.scheduleAt } : a.scheduleDays ? { scheduleTime: scheduleTimeFromNow(a.scheduleDays) } : {}),
   };
-  const v = await verifyWithFixes(a.draft, { categoryId: a.categoryId, sku: a.sku, storeFooter: a.storeFooter, descPrefs: a.descPrefs }, addFields, call);
+  const base = { categoryId: a.categoryId, sku: a.sku, storeFooter: a.storeFooter, descPrefs: a.descPrefs };
+  // Speed review (Dec 18): list straight away (AddFixedPriceItem) and only
+  // run the separate check + fixes when eBay refuses. Most items were already
+  // checked on the review screen, so the extra check was ~2 s per item for
+  // nothing. A refused Add lists nothing, so the fallback is safe.
+  const first = !a.verifyOnly && addFirstOn() ? await tryAddFirst(a.draft, base, addFields, call) : null;
+  const v = first ?? (await verifyWithFixes(a.draft, base, addFields, call));
   const warnings = v.result.warnings.map((w) => w.long || w.short).filter(Boolean);
   if (v.bestOfferDropped) warnings.unshift("eBay doesn't allow Best Offer for this item, so it lists at the fixed price (no offers).");
   const missingRequiredAspects = v.missingRequired.length ? v.missingRequired : undefined;
-  if (!v.result.ok) {
+  if (!first && !v.result.ok) {
     return NextResponse.json({ error: describeTradingErrors(v.result), verified: false, missingRequiredAspects }, { status: 400 });
   }
   if (a.verifyOnly) {
     return NextResponse.json({ success: true, verified: true, verifyOnly: true, feesTotal: v.result.feesTotal, warnings, missingRequiredAspects, categoryId: v.item.categoryId });
   }
 
-  let add = await call("AddFixedPriceItem", v.item);
+  let add = first ? first.result : await call("AddFixedPriceItem", v.item);
   let itemId = add.ok ? add.itemId : duplicateUuidItemId(add);
   if (!itemId && !add.ok && add.errors.length === 0) {
     // No answer we can read (e.g. dropped response): the same UUID makes a

@@ -36,11 +36,11 @@ describe("ReviewQueue main photo", () => {
     const steps: RegExp[] = [/Approve/, /Approve/, /Previous item/, /Previous item/, /Skip/, /Approve/, /Approve/, /Previous item/, /Previous item/];
     for (const s of steps) {
       await click(s);
-      const title = host.querySelector("[data-testid=review-scroll] p.font-semibold")?.textContent ?? "";
+      const title = host.querySelector("[data-testid=review-scroll] [data-testid=review-title]")?.textContent ?? "";
       const id = title.replace("Title ", "");
       const pic = mains()[0] as HTMLImageElement | undefined;
       if (pic?.tagName === "IMG") expect(pic.getAttribute("src")).toBe(`https://x/${id}.jpg`);
-      expect(mains().length, `after ${s}: ${host.querySelector("[data-testid=review-scroll] p.font-semibold")?.textContent}`).toBe(title.startsWith("Title ") ? 1 : 0);
+      expect(mains().length, `after ${s}: ${host.querySelector("[data-testid=review-scroll] [data-testid=review-title]")?.textContent}`).toBe(title.startsWith("Title ") ? 1 : 0);
     }
   });
 });

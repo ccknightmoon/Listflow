@@ -17,6 +17,7 @@ import { Z } from "@/lib/z-layers";
 import { formatMoney } from "@/lib/format";
 import PriceFloorFields from "@/components/PriceFloorFields";
 import StoreIntroHint from "@/components/StoreIntroHint";
+import PhotoViewer from "@/components/PhotoViewer";
 import { checkPriceAndFloor, moneyText } from "@/lib/offer-floor";
 import {
   nextUndecided, swipeDecision, willList, draftIdsToList, stableOrder,
@@ -35,8 +36,12 @@ interface Props {
   onSavePrice: (draftId: string, price: number, floor: number | null) => Promise<string | null>;
   /** scheduleAt (ISO) = eBay puts them live at that time instead of now. */
   onListAll: (draftIds: string[], scheduleAt?: string) => void;
-  /** Make photo k the cover (batch upload). */
+  /** Swap photo k with the main photo (batch upload). Only from the photo viewer's "Make main photo". */
   onSetCover?: (draftId: string, k: number) => void;
+  /** Saves a new title; returns an error message or null. */
+  onSaveTitle?: (draftId: string, title: string) => Promise<string | null>;
+  /** Another screen is open over the queue (e.g. the item's fields): keys and swipes pause. */
+  paused?: boolean;
   /** Edit the rest of an item without leaving the app (batch upload: opens its card). */
   onEdit?: (draftId: string) => void;
   /** Background "Check with eBay" (nothing listed) for the card on screen and the next. */
@@ -54,7 +59,7 @@ interface Props {
 /** A SKU save: null = saved; text = error; canTake = it's on an unlisted draft and can be moved here. */
 export type SkuSaveResult = string | null | { error: string; canTake: boolean };
 
-export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, checkWithEbay, onSaveSku, startAt, editHref, listing, onClose }: Props) {
+export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, onSaveTitle, paused, checkWithEbay, onSaveSku, startAt, editHref, listing, onClose }: Props) {
   const hrefFor = (id: string) => (editHref ? editHref(id) : `/drafts/${id}`);
   // The card on screen is remembered by draft id, not by position, and the
   // order is kept while open: an item finishing mid-review joins at the end
@@ -73,7 +78,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     setCurId(n >= 0 && n < items.length ? items[n].draftId : null);
   }, [index, items]);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
-  const start = useRef<{ x: number; y: number; id: number } | null>(null);
+  const start = useRef<{ x: number; y: number; id: number; photo?: boolean } | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [priceInput, setPriceInput] = useState("");
   const [floorInput, setFloorInput] = useState("");
@@ -87,6 +92,16 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
   const [pickedAt, setPickedAt] = useState<Date | null>(null);
   // Background eBay check per draft: "checking", a result, or null (hidden).
   const [ebayChecks, setEbayChecks] = useState<Record<string, EbayCheck | "checking" | null>>({});
+  // Looking at photos never changes them (Dec 18, Sel: tapping thumbnails to
+  // check the tag made the last one tapped the eBay main photo).
+  const [viewerAt, setViewerAt] = useState<number | null>(null);
+  const [coverNote, setCoverNote] = useState<{ draftId: string; k: number } | null>(null);
+  useEffect(() => {
+    if (!coverNote) return;
+    const t = window.setTimeout(() => setCoverNote(null), 10000);
+    return () => window.clearTimeout(t);
+  }, [coverNote]);
+  const [prevCardId, setPrevCardId] = useState<string | null>(null);
 
   // Start at the first undecided card each time the queue opens.
   const [openedFor, setOpenedFor] = useState(false);
@@ -109,6 +124,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     setCurId(n === -1 ? null : items[n].draftId);
   }
   const item = curId ? byId.get(curId) ?? null : null;
+  if ((item?.draftId ?? null) !== prevCardId) { setPrevCardId(item?.draftId ?? null); setViewerAt(null); }
   const newSinceOpen = Math.max(0, items.length - openedCount);
   const undecidedLeft = items.filter((i) => !decisions[i.draftId]).length;
   const saved = useMemo(() => (item ? prices[item.draftId] ?? { price: item.price, floor: item.floor ?? null } : null), [item, prices]);
@@ -198,20 +214,21 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
   }, [item, priceCheck, saved, onSavePrice, onDecide, advance]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || paused || viewerAt !== null) return;
     const onKey = (e: KeyboardEvent) => {
-      const inField = (e.target as HTMLElement | null)?.tagName === "INPUT";
+      const t = e.target as HTMLElement | null;
+      const inField = t?.tagName === "INPUT" || t?.tagName === "TEXTAREA" || t?.tagName === "SELECT" || !!t?.isContentEditable;
       if ((e.target as HTMLElement | null)?.closest?.("[data-own-keys]")) return; // the SKU box handles its own keys
       if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
       if (!item) return;
-      if (e.key === "Enter" || (!inField && e.key === "ArrowRight")) { e.preventDefault(); void decide("approve"); }
+      if ((e.key === "Enter" && t?.tagName !== "TEXTAREA") || (!inField && e.key === "ArrowRight")) { e.preventDefault(); void decide("approve"); }
       else if (!inField && (e.key === "ArrowLeft" || e.key === "Backspace")) { e.preventDefault(); void decide("hold"); }
       else if (!inField && (e.key === "e" || e.key === "E")) { e.preventDefault(); if (onEdit) onEdit(item.draftId); else router.push(hrefFor(item.draftId)); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- hrefFor only reads editHref
-  }, [open, item, decide, onClose, onEdit, router, editHref]);
+  }, [open, paused, viewerAt, item, decide, onClose, onEdit, router, editHref]);
 
   if (!open) return null;
 
@@ -222,6 +239,18 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
 
   return (
     <div className="fixed inset-0 flex flex-col" style={{ zIndex: Z.sheet, background: "var(--bg-page)" }} role="dialog" aria-modal="true" aria-label="Review items">
+      {item && viewerAt !== null && (
+        <PhotoViewer
+          photos={item.photos && item.photos.length ? item.photos : item.thumbnail ? [item.thumbnail] : []}
+          index={viewerAt}
+          onClose={() => setViewerAt(null)}
+          zIndex={Z.sheet + 1}
+          footer={onSetCover && (item.photos?.length ?? 0) > 1 ? (k) => (k === 0
+            ? <span className="text-white/80 text-sm">This is the main photo</span>
+            : <button type="button" className="rounded-full bg-white text-black font-semibold px-5 min-h-[48px]" data-testid="make-main-photo"
+                onClick={() => { onSetCover(item.draftId, k); setCoverNote({ draftId: item.draftId, k }); setViewerAt(null); }}>Make main photo</button>) : undefined}
+        />
+      )}
       <div className="flex items-center justify-between gap-2 px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 max-w-xl w-full mx-auto">
         <button type="button" onClick={onClose} className="btn text-sm" aria-label="Close review"><X className="w-4 h-4" /> Close</button>
         <p className="text-sm font-semibold tabular-nums" aria-live="polite">{Math.min(index + 1, items.length)} / {items.length} · {decided} reviewed{newSinceOpen > 0 ? ` · +${newSinceOpen} new` : ""}</p>
@@ -239,8 +268,8 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
               borderColor: hint === "approve" ? "var(--success)" : hint === "hold" ? "var(--danger)" : undefined,
             }}
             onPointerDown={(e) => {
-              if ((e.target as HTMLElement).closest("input,button,a")) return;
-              start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+              if (paused || (e.target as HTMLElement).closest("input,textarea,select,button,a")) return;
+              start.current = { x: e.clientX, y: e.clientY, id: e.pointerId, photo: !!(e.target as HTMLElement).closest("[data-view-photo]") };
               (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
             }}
             onPointerMove={(e) => {
@@ -249,8 +278,11 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             }}
             onPointerUp={(e) => {
               if (!start.current) return;
-              const d = swipeDecision(e.clientX - start.current.x, e.clientY - start.current.y, cardRef.current?.offsetWidth ?? 360);
+              const mx = e.clientX - start.current.x, my = e.clientY - start.current.y;
+              const d = swipeDecision(mx, my, cardRef.current?.offsetWidth ?? 360);
+              const tappedPhoto = start.current.photo && Math.abs(mx) < 8 && Math.abs(my) < 8;
               start.current = null;
+              if (tappedPhoto) { setDrag(null); setViewerAt(0); return; }
               if (d) void decide(d);
               else setDrag(null);
             }}
@@ -258,18 +290,20 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
           >
             {item.thumbnail ? (
               // eslint-disable-next-line @next/next/no-img-element -- storage URL
-              <img data-testid="review-main-photo" src={item.thumbnail} onError={nextSourceOnError(sourceChain(item.thumbnail, item.thumbnailAlts))} alt="" draggable={false} decoding="async" fetchPriority="high" className="w-full aspect-square max-h-[34vh] object-contain rounded-xl mb-3" style={{ background: "var(--glass)" }} />
+              <img data-testid="review-main-photo" data-view-photo src={item.thumbnail} onError={nextSourceOnError(sourceChain(item.thumbnail, item.thumbnailAlts))} alt="Main photo (tap to view)" draggable={false} decoding="async" fetchPriority="high" className="w-full aspect-square max-h-[34vh] object-contain rounded-xl mb-3 cursor-zoom-in" style={{ background: "var(--glass)" }} />
             ) : (
               <div data-testid="review-main-photo" className="w-full aspect-square max-h-[34vh] rounded-xl mb-3" style={{ background: "var(--glass)" }} />
             )}
             {item.photos && item.photos.length > 1 && (
               <div className="flex gap-1.5 overflow-x-auto -mt-1 mb-3" aria-label="Photos">
                 {item.photos.map((u, k) => (
-                  <button key={`${u}-${k}`} type="button" disabled={k === 0 || !onSetCover}
-                    onClick={() => onSetCover?.(item.draftId, k)}
-                    aria-label={k === 0 ? "Cover photo" : `Make photo ${k + 1} the cover`}
-                    className="shrink-0 rounded-md overflow-hidden"
+                  <button key={`${u}-${k}`} type="button"
+                    onClick={() => setViewerAt(k)}
+                    aria-label={k === 0 ? "View main photo" : `View photo ${k + 1}`}
+                    data-testid="review-thumb"
+                    className="relative shrink-0 rounded-md overflow-hidden"
                     style={{ outline: k === 0 ? "2px solid var(--accent)" : undefined }}>
+                    {k === 0 && <span className="absolute bottom-0 left-0 right-0 text-[9px] font-semibold text-center text-white bg-black/60 leading-tight">Main</span>}
                     {/* eslint-disable-next-line @next/next/no-img-element -- local preview */}
                     <img src={u} onError={nextSourceOnError(sourceChain(u, item.photoAlts?.[k]))} alt="" draggable={false} decoding="async" className="w-12 h-12 object-cover" />
                   </button>
@@ -283,8 +317,13 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
                 ))}
               </div>
             )}
-            <p className="font-semibold leading-snug">{item.title}</p>
-            <TitleCounter title={item.title} className="!text-left" />
+            {coverNote?.draftId === item.draftId && (
+              <p className="text-xs mb-2 flex items-center gap-2" role="status" data-testid="cover-changed">
+                <span style={{ color: "var(--text-secondary)" }}>Main photo changed.</span>
+                <button type="button" className="underline font-semibold min-h-[36px]" style={{ color: "var(--accent)" }} onClick={() => { onSetCover?.(item.draftId, coverNote.k); setCoverNote(null); }}>Undo</button>
+              </p>
+            )}
+            <TitleLine key={`t-${item.draftId}`} title={item.title} onSave={onSaveTitle ? (v) => onSaveTitle(item.draftId, v) : undefined} />
             <SkuLine key={item.draftId} sku={item.sku} suggest={skuFromNeighbors(items.map((x) => x.sku), items.indexOf(item))} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
             <div className="flex items-center gap-2 mt-1 text-sm">
               <span className="font-semibold">{priceCheck.price != null ? formatMoney(priceCheck.price) : "—"}</span>
@@ -451,6 +490,65 @@ function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, o
       </button>
       <button type="button" className="btn w-full min-h-[44px] mt-2" onClick={onBack}>Back</button>
     </div>
+  );
+}
+
+/** The title, fixable in place (tap ✎). One line, max 80; Enter or Save saves. */
+function TitleLine({ title, onSave }: { title: string; onSave?: (title: string) => Promise<string | null> }) {
+  const [shown, setShown] = useState(title);
+  const [prev, setPrev] = useState(title);
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (prev !== title) { setPrev(title); if (!editing) setShown(title); }
+  const save = async () => {
+    const v = text.replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!v) { setErr("The title can't be empty."); return; }
+    if (v === shown) { setEditing(false); setErr(null); return; }
+    if (!onSave) return;
+    setSaving(true);
+    const e = await onSave(v);
+    setSaving(false);
+    if (e) { setErr(e); return; }
+    setShown(v);
+    setEditing(false);
+    setErr(null);
+  };
+  if (editing) {
+    return (
+      <div data-testid="review-title-edit" data-own-keys>
+        <textarea
+          autoFocus rows={3} maxLength={80} value={text} disabled={saving} aria-label="Title"
+          className="input w-full text-base font-semibold leading-snug resize-none"
+          onFocus={(e) => e.currentTarget.scrollIntoView({ block: "center", behavior: "smooth" })}
+          onChange={(e) => { setText(e.target.value.replace(/\n/g, " ")); setErr(null); }}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void save(); } if (e.key === "Escape") { e.preventDefault(); setEditing(false); setErr(null); } }}
+        />
+        <TitleCounter title={text} className="!text-left" />
+        {err && <span className="text-xs block" style={{ color: "var(--danger)" }} role="alert">{err}</span>}
+        <div className="flex gap-2 mt-1">
+          <button type="button" className="btn btn-primary min-h-[44px] px-4" disabled={saving} onClick={() => void save()}>
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save title"}
+          </button>
+          <button type="button" className="btn min-h-[44px] px-3" disabled={saving} onClick={() => { setEditing(false); setErr(null); }}>Cancel</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button" data-testid="review-title" disabled={!onSave}
+        onClick={() => { setText(shown); setEditing(true); setErr(null); }}
+        className="text-left font-semibold leading-snug w-full"
+        aria-label={onSave ? `Title: ${shown}. Tap to change` : undefined}
+      >
+        {shown}
+        {onSave && <Pencil className="inline w-3.5 h-3.5 ml-1.5 align-baseline" style={{ color: "var(--text-secondary)" }} />}
+      </button>
+      <TitleCounter title={shown} className="!text-left" />
+    </>
   );
 }
 

@@ -36,7 +36,8 @@ const args = (over: Record<string, unknown> = {}) => ({
   shippingProfileId: "S1", savedReturnProfileId: null, ...over,
 });
 
-beforeEach(() => { fake = fakeSupabase({ drafts: { data: null } }); });
+// These cover check-then-list (EBAY_ADD_FIRST=0); list-first has its own block below.
+beforeEach(() => { fake = fakeSupabase({ drafts: { data: null } }); process.env.EBAY_ADD_FIRST = "0"; });
 
 describe("publishDraftTrading", () => {
   it("verifies first, then lists once, and saves the item number", async () => {
@@ -301,5 +302,42 @@ describe("store intro on publish / verify / revise", () => {
     const call = vi.fn(async () => ok());
     await publishDraftTrading(args({ verifyOnly: true }), call as never);
     expect((call.mock.calls[0] as unknown as [string, TradingItemInput])[1].descriptionHtml).not.toContain("lf-store-intro");
+  });
+});
+
+describe("list first, check only when eBay refuses (speed review, Dec 18)", () => {
+  beforeEach(() => { process.env.EBAY_ADD_FIRST = "1"; });
+  it("lists with one eBay call when eBay takes it", async () => {
+    const calls: string[] = [];
+    const call = vi.fn(async (c: string) => { calls.push(c); return ok(c === "AddFixedPriceItem" ? "999" : null); });
+    const body = await (await publishDraftTrading(args(), call)).json();
+    expect(calls).toEqual(["AddFixedPriceItem"]);
+    expect(body.listingId).toBe("999");
+  });
+  it("falls back to check + fixes when eBay refuses, then lists once", async () => {
+    const calls: string[] = [];
+    let adds = 0;
+    const call = vi.fn(async (c: string, item: TradingItemInput) => {
+      calls.push(c);
+      if (c === "AddFixedPriceItem" && ++adds === 1) return fail("21919303", "Best Offer is not available for this category.");
+      if (c === "VerifyAddFixedPriceItem" && item.bestOffer?.enabled) return fail("21919303", "Best Offer is not available for this category.");
+      return ok(c === "AddFixedPriceItem" ? "777" : null);
+    });
+    const body = await (await publishDraftTrading(args({ draft: { ...draft, best_offer_floor: 18 } }), call)).json();
+    expect(calls[0]).toBe("AddFixedPriceItem");
+    expect(calls.filter((c) => c === "AddFixedPriceItem")).toHaveLength(2);
+    expect(body.listingId).toBe("777");
+  });
+  it("never lists on a plain error: shows eBay's message", async () => {
+    const call = vi.fn(async () => fail("123", "Title is too long."));
+    const res = await publishDraftTrading(args(), call);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/Title is too long/);
+  });
+  it("the eBay check alone never lists", async () => {
+    const calls: string[] = [];
+    const call = vi.fn(async (c: string) => { calls.push(c); return ok(); });
+    await publishDraftTrading(args({ verifyOnly: true }), call);
+    expect(calls).toEqual(["VerifyAddFixedPriceItem"]);
   });
 });

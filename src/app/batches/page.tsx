@@ -142,7 +142,11 @@ function BatchesInner() {
   // Review queue: decisions (approve / hold back) per batch, kept on this
   // device. "List all Ready" = server-Ready items not held back + approved.
   const [skus, setSkus] = useState<Record<string, string | null>>({});
-  const reviewItems = reviewItemsFromJobs(jobs).map((it) => (it.draftId in skus ? { ...it, sku: skus[it.draftId] } : it));
+  const [titles, setTitles] = useState<Record<string, string>>({});
+  const reviewItems = reviewItemsFromJobs(jobs).map((it) => {
+    const x = it.draftId in skus ? { ...it, sku: skus[it.draftId] } : it;
+    return titles[it.draftId] ? { ...x, title: titles[it.draftId] } : x;
+  });
   const [reviewOpen, setReviewOpen] = useState(false);
   // Check photos (Dec 15): move photos between the batch's items before listing.
   const [checkOpen, setCheckOpen] = useState(false);
@@ -193,6 +197,16 @@ function BatchesInner() {
       return null;
     } catch {
       return "Couldn't save the SKU — check your connection.";
+    }
+  };
+  const saveTitle = async (draftId: string, title: string): Promise<string | null> => {
+    try {
+      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
+      if (!res.ok) return ((await res.json().catch(() => ({}))) as { error?: string }).error || "Couldn't save the title.";
+      setTitles((p) => ({ ...p, [draftId]: title }));
+      return null;
+    } catch {
+      return "Couldn't save the title — check your connection.";
     }
   };
   const closeReview = () => {
@@ -378,6 +392,7 @@ function BatchesInner() {
           onDecide={decide}
           onSavePrice={savePrice}
           onSaveSku={saveSku}
+          onSaveTitle={saveTitle}
           startAt={startAt}
           editHref={(id) => `/drafts/${id}?from=${encodeURIComponent(`/batches?batch=${current.batchId}&review=${id}`)}`}
           listing={busy === "publish"}
