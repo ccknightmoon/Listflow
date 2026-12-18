@@ -77,3 +77,13 @@ describe("startNowXml (List now on a scheduled listing)", () => {
     expect(x).toContain("<DeletedField>Item.ScheduleTime</DeletedField>");
   });
 });
+
+describe("skuOnlyXml", () => {
+  it("sends only the item number and the SKU", async () => {
+    const { skuOnlyXml } = await import("./schedule-time");
+    const x = skuOnlyXml("123456789012", "18-42<x>");
+    expect(x).toContain("<Item><ItemID>123456789012</ItemID><SKU>1842x</SKU></Item>");
+    expect(x).not.toContain("ScheduleTime");
+    expect(x).not.toContain("PictureDetails");
+  });
+});
