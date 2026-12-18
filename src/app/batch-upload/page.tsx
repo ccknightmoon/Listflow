@@ -86,6 +86,7 @@ import { isCardLocked, sameGroups, statusAfterEdit, statusAfterListFailure } fro
 import { handoffCard, type HandoffCard } from "@/lib/handoff-card";
 import { joinLookAnswers, lookChunkKey, lookChunks, retryableLookError, type LookAnswer, type LookResult } from "@/lib/look-split";
 import { Z } from "@/lib/z-layers";
+import { makeMainPhoto, moveInside, removePicked, togglePick } from "@/lib/card-photo-select";
 import { makeCover, moveTo, moveWithin, newItemFrom, pickRange, pickRest, putBack, skuMaps, splitBefore, takeOff, type ReviewLayout } from "@/lib/review-select";
 import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery, type DraftServerStatus } from "@/lib/batch-recovery";
 import { afterListedOnEbay } from "@/lib/listed-local";
@@ -2704,45 +2705,31 @@ export default function BatchUploadPage() {
     });
   }
 
-  // Drag-and-drop (movePhoto above) only works with a mouse, so it's
-  // effectively unusable on a phone — which is how this app is actually
-  // used day to day. These give the same two corrections (fix a photo the
-  // AI put in the wrong item, fix which photo comes first) as plain
-  // buttons: tapping the edge of a group's photo strip spills the photo
-  // into the neighboring group instead of doing nothing.
-  function reorderWithinGroup(photoIndex: number, gIdx: number, direction: -1 | 1) {
-    setGroups((prev) => {
-      const next = prev.map((g) => [...g]);
-      const group = next[gIdx];
-      const pos = group.indexOf(photoIndex);
-      const swapWith = pos + direction;
-      if (pos === -1 || swapWith < 0 || swapWith >= group.length) return prev;
-      [group[pos], group[swapWith]] = [group[swapWith], group[pos]];
-      return next;
-    });
-  }
-
-  function movePhotoEarlier(photoIndex: number, gIdx: number) {
-    const pos = groups[gIdx].indexOf(photoIndex);
-    if (pos > 0) {
-      reorderWithinGroup(photoIndex, gIdx, -1);
-    } else if (gIdx > 0) {
-      movePhoto(photoIndex, gIdx, gIdx - 1);
-    }
-  }
-
-  function movePhotoLater(photoIndex: number, gIdx: number) {
-    const group = groups[gIdx];
-    const pos = group.indexOf(photoIndex);
-    if (pos < group.length - 1) {
-      reorderWithinGroup(photoIndex, gIdx, 1);
-    } else if (gIdx < groups.length - 1) {
-      movePhoto(photoIndex, gIdx, gIdx + 1);
-    }
-  }
-
   function addNewGroup() {
     setGroups((prev) => [...prev, []]);
+  }
+
+  // Photo Select on a review card (one item at a time).
+  const [cardSelect, setCardSelect] = useState<{ item: number; picks: number[] } | null>(null);
+  function cardPhotoAction(i: number, kind: "main" | "earlier" | "later" | "crop" | "delete") {
+    const group = groupsRef.current[i];
+    const picks = cardSelect?.item === i ? cardSelect.picks : [];
+    if (!group || !picks.length) return;
+    if (kind === "crop") { void openCrop(picks[0]); return; }
+    let next: number[] | null = group;
+    if (kind === "main") { next = makeMainPhoto(group, picks[0]); coverChosen.current.add(i); }
+    else if (kind === "earlier" || kind === "later") next = moveInside(group, picks, kind);
+    else {
+      next = removePicked(group, picks);
+      if (!next) return;
+      pushUndo(picks.length === 1 ? "Photo deleted" : `${picks.length} photos deleted`);
+      setCardSelect({ item: i, picks: [] });
+    }
+    if (!next || next === group) return;
+    const all = groupsRef.current.map((g, gi) => (gi === i ? next! : g));
+    groupsRef.current = all;
+    setGroups(all);
+    markEdited(i);
   }
 
   function pushUndo(label: string) {
@@ -2819,14 +2806,7 @@ export default function BatchUploadPage() {
     setPicked((prev) => (prev.includes(photoIdx) ? prev.filter((p) => p !== photoIdx) : [...prev, photoIdx]));
   }
 
-  function removePhoto(photoIndex: number, fromGroup: number) {
-    pushUndo("Photo removed");
-    setGroups((prev) => {
-      const next = prev.map((g) => [...g]);
-      next[fromGroup] = next[fromGroup].filter((i) => i !== photoIndex);
-      return next.filter((g) => g.length > 0);
-    });
-  }
+
 
   function removeGroup(gIdx: number) {
     pushUndo(`Item ${gIdx + 1} removed`);
@@ -2852,9 +2832,12 @@ export default function BatchUploadPage() {
     setUndoToastAt(0);
     skuByPhoto.current = last.skuByPhoto;
     setCustomSkus(last.customSkus);
+    const before = groupsRef.current;
     groupsRef.current = last.groups;
     setGroups(last.groups);
     setTakenOff(last.takenOff);
+    setCardSelect(null);
+    if (step === "results") last.groups.forEach((g, gi) => { if (g.join() !== (before[gi] ?? []).join()) markEdited(gi); });
   }
 
   // Fixes the AI's most common mistake in one tap instead of moving every
@@ -6118,7 +6101,7 @@ export default function BatchUploadPage() {
               <Link href={`/batches?batch=${serverHandoff.batchId}`} className="btn text-xs py-1 px-2">Open in Batches</Link>
             </div>
           )}
-          {results.some((r) => !r.pending && !r.error) && (
+          {speed.costTracking === "per_haul" && results.some((r) => !r.pending && !r.error) && (
             <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="haul-cost">
               <span style={{ color: "var(--text-secondary)" }}>Haul cost (optional):</span>
               <CurrencyInput size="sm" className="w-24" value={haulCost} onChange={setHaulCost} placeholder="0.00" aria-label="What this haul cost" />
@@ -6484,68 +6467,81 @@ export default function BatchUploadPage() {
                     )}
                   </div>
                 )}
-                {/* Show the full group so every photo is easy to review and edit. */}
-                {groupPhotos.length > 0 && (
-                  <div className="grid grid-cols-3 gap-2 px-4 pt-4 pb-2">
-                    {groupPhotos.map((url, pi) => (
-                      <div key={pi} className="relative aspect-square">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={groupThumbs[pi] ?? url}
-                          alt={`Photo ${pi + 1}`}
-                          onError={fallbackToServerCopy(groupServer[pi])}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover rounded-lg cursor-zoom-in"
-                          onClick={() => openViewer(groupPhotos, pi)}
-                        />
-                        {/* Delete sits alone in the top corner, away from the
-                            move arrows, so it isn't hit by accident. */}
-                        {group.length > 1 && (
+                {/* Show the full group so every photo is easy to review. Edits go
+                    through Select (Dec 18, Sel: arrows + bin on every photo were too much). */}
+                {groupPhotos.length > 0 && (() => {
+                  const selecting = cardSelect?.item === i;
+                  const picks = selecting ? cardSelect!.picks : [];
+                  const n = picks.length;
+                  const pb = "btn text-xs min-h-[40px] px-2.5 flex items-center gap-1 disabled:opacity-40";
+                  return (
+                    <>
+                      <div className="flex items-center justify-between px-4 pt-4">
+                        <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                          {selecting ? (n ? `${n} picked` : "Tap photos to pick") : `${group.length} photo${group.length === 1 ? "" : "s"}`}
+                        </span>
+                        <button
+                          type="button"
+                          className={`btn text-xs py-1 px-3 min-h-[36px] ${selecting ? "btn-primary" : ""}`}
+                          disabled={locked}
+                          data-testid="card-select"
+                          onClick={() => setCardSelect(selecting ? null : { item: i, picks: [] })}
+                        >
+                          {selecting ? "Done" : "Select"}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 px-4 pt-2 pb-2">
+                        {groupPhotos.map((url, pi) => {
+                          const id = group[pi];
+                          const pickNo = picks.indexOf(id);
+                          return (
+                            <div key={pi} className="relative aspect-square">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={groupThumbs[pi] ?? url}
+                                alt={`Photo ${pi + 1}`}
+                                onError={fallbackToServerCopy(groupServer[pi])}
+                                loading="lazy"
+                                decoding="async"
+                                className={`w-full h-full object-cover rounded-lg ${selecting ? "cursor-pointer" : "cursor-zoom-in"}`}
+                                style={pickNo >= 0 ? { outline: "3px solid var(--accent)", outlineOffset: "-3px" } : undefined}
+                                onClick={() => (selecting ? setCardSelect({ item: i, picks: togglePick(group, picks, id) }) : openViewer(groupPhotos, pi))}
+                              />
+                              {pi === 0 && !selecting && (
+                                <span className="absolute top-1 left-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-black/60 text-white">Main</span>
+                              )}
+                              {pickNo >= 0 && (
+                                <span className="absolute top-1 right-1 w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white" style={{ background: "var(--accent)" }}>{pickNo + 1}</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                        {!selecting && (
                           <button
                             type="button"
-                            aria-label="Delete photo"
-                            onClick={() => { removePhoto(group[pi], i); markEdited(i); }}
-                            className="absolute top-1 right-1 rounded-full bg-black/60 p-2 text-white"
+                            onClick={() => {
+                              setAddPhotoTargetGroup(i);
+                              addPhotoInput.current?.click();
+                            }}
+                            className="aspect-square rounded-lg border-2 border-dashed flex flex-col items-center justify-center gap-1 text-xs text-[var(--text-secondary)]"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Plus className="w-5 h-5" />
+                            Add photo
                           </button>
                         )}
-                        <div className="absolute bottom-1 left-1 right-1 flex justify-between">
-                          <button
-                            type="button"
-                            aria-label="Move photo earlier"
-                            disabled={pi === 0}
-                            onClick={() => { movePhotoEarlier(group[pi], i); markEdited(i); }}
-                            className="rounded-full bg-black/60 p-2 text-white disabled:opacity-30"
-                          >
-                            <ChevronLeft className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Move photo later"
-                            disabled={pi === group.length - 1}
-                            onClick={() => { movePhotoLater(group[pi], i); markEdited(i); }}
-                            className="rounded-full bg-black/60 p-2 text-white disabled:opacity-30"
-                          >
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
                       </div>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAddPhotoTargetGroup(i);
-                        addPhotoInput.current?.click();
-                      }}
-                      className="aspect-square rounded-lg border-2 border-dashed flex flex-col items-center justify-center gap-1 text-xs text-[var(--text-secondary)]"
-                    >
-                      <Plus className="w-5 h-5" />
-                      Add photo
-                    </button>
-                  </div>
-                )}
+                      {selecting && (
+                        <div className="flex flex-wrap gap-1.5 px-4 pb-2" data-testid="card-select-bar">
+                          {n === 1 && <button type="button" className={pb} disabled={group[0] === picks[0]} onClick={() => cardPhotoAction(i, "main")}>Make main</button>}
+                          <button type="button" className={pb} disabled={!n || picks.includes(group[0])} onClick={() => cardPhotoAction(i, "earlier")}><ChevronLeft className="w-3.5 h-3.5" />Earlier</button>
+                          <button type="button" className={pb} disabled={!n || picks.includes(group[group.length - 1])} onClick={() => cardPhotoAction(i, "later")}>Later<ChevronRight className="w-3.5 h-3.5" /></button>
+                          {n === 1 && <button type="button" className={pb} onClick={() => cardPhotoAction(i, "crop")}><Crop className="w-3.5 h-3.5" />Crop</button>}
+                          <button type="button" className={pb} disabled={!n || n >= group.length} onClick={() => cardPhotoAction(i, "delete")} style={{ color: "var(--danger)" }}><Trash2 className="w-3.5 h-3.5" />Delete</button>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
                 <div className="px-4 pb-4">
                   {/* One status per card: "Ready to list" only when the item really
                       is (same check as the Ready count); otherwise the
