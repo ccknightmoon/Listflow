@@ -241,7 +241,8 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     <div className="fixed inset-0 flex flex-col" style={{ zIndex: Z.sheet, background: "var(--bg-page)" }} role="dialog" aria-modal="true" aria-label="Review items">
       {item && viewerAt !== null && (
         <PhotoViewer
-          photos={item.photos && item.photos.length ? item.photos : item.thumbnail ? [item.thumbnail] : []}
+          photos={item.fullPhotos?.length ? item.fullPhotos : item.photos?.length ? item.photos : item.thumbnail ? [item.thumbnail] : []}
+          alts={(item.fullPhotos?.length ? item.fullPhotos : item.photos ?? []).map((_, k) => [...(item.photoAlts?.[k] ?? []), item.photos?.[k]].filter((u): u is string => !!u))}
           index={viewerAt}
           onClose={() => setViewerAt(null)}
           zIndex={Z.sheet + 1}

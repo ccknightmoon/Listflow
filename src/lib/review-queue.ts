@@ -29,6 +29,8 @@ export interface ReviewItem {
   thumbnailAlts?: string[];
   /** All of the item's photos, cover first (batch upload). */
   photos?: string[];
+  /** Full-size copies for the photo viewer (same order); falls back to photos. */
+  fullPhotos?: string[];
   /** Per photo (same order): backups tried in order if it won't load. */
   photoAlts?: string[][];
   /** The item's SKU (null = none saved; undefined = not known yet). */

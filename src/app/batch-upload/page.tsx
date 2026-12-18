@@ -4464,6 +4464,7 @@ export default function BatchUploadPage() {
         // falls back to the full phone copy, then the server copy.
         thumbnailAlts: group.filter((idx) => photos[idx]?.previewUrl).slice(0, 1).map((idx) => photos[idx]?.url ?? uploadedPhotoUrls.current[idx]).filter((u): u is string => !!u),
         photos: shown.map((idx) => photos[idx]?.thumbUrl ?? photos[idx]?.previewUrl) as string[],
+        fullPhotos: shown.map((idx) => photos[idx]?.previewUrl ?? photos[idx]?.url ?? uploadedPhotoUrls.current[idx] ?? photos[idx]?.thumbUrl) as string[],
         photoAlts: shown.map((idx) => [photos[idx]?.previewUrl, photos[idx]?.url ?? uploadedPhotoUrls.current[idx]].filter((u): u is string => !!u)),
         size: r.size || null,
         condition: r.condition || null,
