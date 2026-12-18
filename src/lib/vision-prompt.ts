@@ -49,6 +49,15 @@ labels have no logo brand — read them anyway:
 Size printed on a label ALWAYS wins over a guess from the look. Copy it in
 full ("Medium Regular", not "Small"); chest/height ranges on a label
 (e.g. "Chest 37-41") are part of the size line.
+SIZE LINES ARE OFTEN FADED (old blank tees: Hanes, Fruit of the Loom,
+Gildan, Anvil, Jerzees). Zoom in on the small print under the brand and read
+it character by character. Watch for a digit or extra X before "XL": "2XL",
+"XXL", "3XL" are easy to misread as "XL". Those lines also print the chest
+range in inches and French/Spanish codes, e.g. "ADULT 2XL (50-52)(2TG/2XG)":
+(46-48) and TG/XG = XL, (50-52) and 2TG/2XG = 2XL, (54-56) = 3XL. Copy the
+whole line into tag.sizeLine, and make tag.size agree with those numbers.
+If you can see a size tag but can't read its size, leave size empty: never
+put a size from the look in size, tag.size or the title.
 
 Respond with ONLY a JSON object (no markdown) in this exact shape:
 
@@ -60,6 +69,7 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
   "tag": {
     "brand": "brand EXACTLY as printed on the neck/brand tag, else empty",
     "size": "size EXACTLY as printed on the size tag, else empty",
+    "sizeLine": "the WHOLE size line copied character by character, with any chest range and foreign codes (e.g. 'ADULT 2XL (50-52)(2TG/2XG)'), else empty",
     "rn": "RN/CA number if printed (e.g. 'RN 54156'), else empty",
     "styleNumber": "style/model/product number if printed, else empty",
     "fiber": "fiber content EXACTLY as on the care tag (e.g. '100% Polyester', '50% Cotton 50% Polyester'), else empty",
@@ -92,6 +102,7 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
   "characterFamily": "that character's franchise, e.g. 'Disney', 'Marvel'. Never a sports team. Empty if none.",
   "yearManufactured": "decade range only if a date/copyright/date code is visible — one of: Pre-1960, 1960-1969, 1970-1979, 1980-1989, 1990-1999, 2000-2009, 2010-2019, 2020-2029. Else empty.",
   "season": "comma-separated, each one of: Fall, Winter, Spring, Summer, All Seasons — e.g. 'Fall, Winter' for outerwear. Never combine with a slash.",
+  "sizeTagPhoto": "the photo number (0-based) that shows the SIZE on a tag or label most clearly; -1 if no photo shows a size tag",
   "tapePhotos": "array of the photo numbers (0-based, in order) that show a measuring tape laid on the item; [] if none",
   "mixedItems": "true ONLY if the photos clearly show two or more DIFFERENT items (a different print, color, garment type or brand tag), e.g. a photo from the next item got in by mistake; false for the same item seen from different sides, close-ups, tags or tape shots",
   "otherItemPhotos": "array of the photo numbers (0-based) that show a DIFFERENT item than most of the photos; [] if mixedItems is false",
@@ -129,5 +140,5 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
     "Fit": "if on the tag"
   },
   "description": "ONE short factual sentence (max ~20 words) saying what the item is, using names, years and words EXACTLY as printed (same as printedText/subject — never a different year). No sales talk ('great piece for fans', 'perfect for'), no guesses about where the print is from (concert, tour) unless printed, never 'vintage' unless the vintage field is Yes. The title, details, measurements and condition are shown separately, so don't repeat them.",
-  "suggestedTitle": "eBay title, 70-80 characters (use the space — short titles get fewer views), Title Case, written like a top vintage reseller: lead with what buyers search. ERA FIRST: when (and only when) there's evidence it's vintage/dated (dated tag, copyright date, contract year, single stitch), the title STARTS with 'Vintage' + the era (e.g. 'Vintage 90s', 'Vintage Y2K', 'Vintage 1980s'); never guess an era. PRINTED items (graphic tees, sweatshirts, hats): [era words if evidenced], then the subject (exactly as in 'subject'), then notable details (Tie Dye, Single Stitch, Double Sided, Distressed), then item type, Men's/Women's, size, color; a blank-shirt tag brand (Fruit of the Loom, Gildan, Hanes...) goes LAST or is dropped if space is tight. Examples: 'Dave Matthews Band Stand Up 2005 Tie Dye T-Shirt Men's Medium Fruit of the Loom' (no era evidence), 'Vintage 90s Harley-Davidson Daytona Beach Double Sided T-Shirt Men's XL' (dated tag). OTHER items with a real brand (Carhartt, Nike, Levi's...): Vintage/era (only if evidenced) + Brand + model/line/team/player + item type + features + keywords + size (as on the label) + color. Example from a spec label: 'Vintage 70s US Military M-65 Field Jacket Cold Weather Coat Medium Regular OG-107 Olive'. 'Made in USA' only if a tag shows it. No spam words (no 'L@@K', 'WOW', 'RARE'), no other brands' names, nothing you can't see."
+  "suggestedTitle": "eBay title, 70-80 characters (use the space — short titles get fewer views), Title Case, written like a top vintage reseller: lead with what buyers search. ERA FIRST: when (and only when) there's evidence it's vintage/dated (dated tag, copyright date, contract year, single stitch), the title STARTS with 'Vintage' + the era (e.g. 'Vintage 90s', 'Vintage Y2K', 'Vintage 1980s'); never guess an era. PRINTED items (graphic tees, sweatshirts, hats): [era words if evidenced], then the subject (exactly as in 'subject'), then notable details (Tie Dye, Single Stitch, Double Sided, Distressed), then item type, Men's/Women's, size (only a size read from the tag; leave it out if the tag's size isn't readable), color; a blank-shirt tag brand (Fruit of the Loom, Gildan, Hanes...) goes LAST or is dropped if space is tight. Examples: 'Dave Matthews Band Stand Up 2005 Tie Dye T-Shirt Men's Medium Fruit of the Loom' (no era evidence), 'Vintage 90s Harley-Davidson Daytona Beach Double Sided T-Shirt Men's XL' (dated tag). OTHER items with a real brand (Carhartt, Nike, Levi's...): Vintage/era (only if evidenced) + Brand + model/line/team/player + item type + features + keywords + size (as on the label) + color. Example from a spec label: 'Vintage 70s US Military M-65 Field Jacket Cold Weather Coat Medium Regular OG-107 Olive'. 'Made in USA' only if a tag shows it. No spam words (no 'L@@K', 'WOW', 'RARE'), no other brands' names, nothing you can't see."
 }`;

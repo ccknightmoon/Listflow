@@ -8,6 +8,7 @@ import { openAIPost } from "@/lib/openai-request";
 import { ITEM_VISION_PROMPT as PROMPT } from "@/lib/vision-prompt";
 import { enrichVisionResult } from "@/lib/listing-enrich";
 import { withBackoff } from "@/lib/backoff";
+import { mergeReread, rereadPhotos, rereadReason, settleFromClues, sizeRereadOn, SIZE_REREAD_PROMPT } from "@/lib/size-reread";
 import { ALL_HIGH_UP_TO, MAX_ANALYSIS_PHOTOS, planDetail, TAG_FINDER_PROMPT, type Detail, type TagFinderAnswer } from "@/lib/photo-plan";
 
 export type InImage = { data?: string; mediaType?: string; url?: string };
@@ -87,7 +88,39 @@ export async function analyzeGroup(apiKey: string, imagesIn: InImage[], timings:
   timings.photos = images.length;
   timings.highDetail = plan.filter((d) => d === "high").length;
   const rawText = data.choices?.[0]?.message?.content ?? "";
-  return JSON.parse(rawText.replace(/```json|```/g, "").trim());
+  const parsed = JSON.parse(rawText.replace(/```json|```/g, "").trim());
+  return settleSize(apiKey, images, parsed, finder, timings, opts.model);
+}
+
+/**
+ * Size from the tag, checked (Dec 18, 2026: faded "2XL" read as XL). The
+ * tag's chest range / size codes settle it for free; when a tag was seen but
+ * the size is still unsure, one small call re-reads just the size-tag photo.
+ * Any failure keeps the main read.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw vision JSON
+async function settleSize(apiKey: string, images: InImage[], v: any, finder: TagFinderAnswer | null, timings: Record<string, number>, model?: string) {
+  if (!v || typeof v !== "object") return v;
+  const settled = settleFromClues(v);
+  const why = rereadReason(settled);
+  if (!why || !sizeRereadOn()) return settled;
+  const photos = rereadPhotos(settled, images.length, finder?.tags);
+  if (!photos.length) return settled;
+  const t = Date.now();
+  try {
+    const data = (await withBackoff(() => openAIPost(apiKey, {
+      model: model ?? visionModel(),
+      max_tokens: 300,
+      response_format: { type: "json_object" },
+      messages: [{ role: "user", content: [{ type: "text", text: SIZE_REREAD_PROMPT }, ...photos.map((i) => imagePart(images[i], "high"))] }],
+    }), 2)) as { choices?: { message?: { content?: string } }[] };
+    const answer = JSON.parse(data.choices?.[0]?.message?.content ?? "{}");
+    timings.sizeRereadMs = Date.now() - t;
+    return mergeReread(settled, answer);
+  } catch {
+    timings.sizeRereadFailed = 1;
+    return settled;
+  }
 }
 
 
