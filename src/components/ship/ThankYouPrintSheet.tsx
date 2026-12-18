@@ -10,7 +10,7 @@ import Link from "next/link";
 import { Loader2, Printer, Download } from "lucide-react";
 import Sheet from "@/components/Sheet";
 import { paintBits, type RenderedCard } from "@/lib/thank-you-card-render";
-import { canShareFiles, cardsFile, loadCardSetup, makeCards, saveCards, shareCards } from "@/lib/thank-you-card-client";
+import { backgroundsChange, canShareFiles, cardsFile, loadCardSetup, makeCards, planCardBackgrounds, rememberLastBackground, saveCards, shareCards } from "@/lib/thank-you-card-client";
 import type { CardOrder, ThankYouCardSettings } from "@/lib/thank-you-card";
 
 export default function ThankYouPrintSheet({ orders, onClose }: { orders: CardOrder[] | null; onClose: () => void }) {
@@ -22,6 +22,7 @@ export default function ThankYouPrintSheet({ orders, onClose }: { orders: CardOr
   const [hasCoupon, setHasCoupon] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [made, setMade] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -30,11 +31,20 @@ export default function ThankYouPrintSheet({ orders, onClose }: { orders: CardOr
     (async () => {
       await Promise.resolve();
       if (cancelled) return;
-      setFile(null); setCards([]); setError(null); setNote(null);
+      setFile(null); setCards([]); setError(null); setNote(null); setMade(0);
       try {
         const setup = await loadCardSetup();
-        const made = await makeCards(setup.settings, setup.coupon, orders);
         if (cancelled) return;
+        setSettings(setup.settings);
+        // Mix it up / Take turns: carry on from the last cards printed on this phone.
+        const plan = planCardBackgrounds(setup.settings, orders.length);
+        const made = await makeCards(setup.settings, setup.coupon, orders, {
+          backgrounds: plan.ids,
+          onProgress: (k) => { if (!cancelled) setMade(k); },
+          cancelled: () => cancelled,
+        });
+        if (cancelled) return;
+        rememberLastBackground(plan.last);
         setSettings(setup.settings);
         setSaved(setup.saved);
         setHasCoupon(!!setup.coupon);
@@ -88,10 +98,11 @@ export default function ThankYouPrintSheet({ orders, onClose }: { orders: CardOr
         )}
         {error && <p className="text-xs" style={{ color: "var(--danger)" }} role="alert">{error}</p>}
         {!file && !error && (
-          <p className="flex items-center gap-2 text-xs" style={{ color: "var(--text-secondary)" }}><Loader2 className="w-4 h-4 animate-spin" /> Making {n === 1 ? "the card" : `${n} cards`}…</p>
+          <p className="flex items-center gap-2 text-xs" style={{ color: "var(--text-secondary)" }}><Loader2 className="w-4 h-4 animate-spin" /> {n === 1 ? "Making the card…" : made > 0 ? `Making card ${Math.min(made + 1, n)} of ${n}…` : `Making ${n} cards…`}</p>
         )}
         <canvas ref={canvasRef} aria-label="Card preview, exactly as it prints" className="mx-auto border" style={{ width: 220, height: 330, borderColor: "var(--glass-line)", background: "#fff", display: cards.length ? "block" : "none" }} />
         {cards.some((c) => c.shrunk) && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>The text was made a little smaller to fit. A shorter note prints bigger.</p>}
+        {settings && n > 1 && backgroundsChange(settings) && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Each card gets a different background pattern.</p>}
         {settings?.paper === "letter" && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Regular paper: two cards per sheet. Cut along the dotted lines.</p>}
         {note && <p className="text-xs" role="status" style={{ color: "var(--success)" }}>{note}</p>}
       </div>
