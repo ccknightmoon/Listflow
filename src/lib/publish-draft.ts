@@ -13,7 +13,7 @@ import { storedFloorError } from "@/lib/offer-floor";
 import { isPrivatePhotoRef } from "@/lib/private-photos";
 import { ebayPhotoUrls } from "@/lib/private-photos-server";
 import { invalidateListingsAround } from "@/lib/ebay-listings";
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   upsertInventoryItem, createOffer, updateOffer, deleteOffer, deleteInventoryItem,
@@ -218,9 +218,16 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
       // Every photo on eBay's own picture service (Dec 15): a listing with
       // our links can't be edited in the eBay app (it mixes in eBay-hosted
       // photos -> error 20004). Best effort; never blocks the listing.
+      const fill = defaultFillDeps(userId);
+      const allPhotos = [...(draft.photo_urls ?? []), draft.thumbnail_url ?? ""];
       if (!verifyOnly) {
-        const fill = defaultFillDeps(userId);
-        if (fill) await fillEbayCopies([...(draft.photo_urls ?? []), draft.thumbnail_url ?? ""], userId, fill).catch(() => null);
+        if (fill) await fillEbayCopies(allPhotos, userId, fill).catch(() => null);
+      } else if (fill) {
+        // Speed review (Dec 18): the eBay check (run while the seller reviews)
+        // starts the copies in the background, so the List tap later finds
+        // them done instead of waiting ~3 s for them.
+        const run = () => fillEbayCopies(allPhotos, userId, fill).then(() => undefined, () => undefined);
+        try { after(run); } catch { void run(); }
       }
       draft.photo_urls = await ebayPhotoUrls(draft.photo_urls ?? [], userId);
       if (isPrivatePhotoRef(draft.thumbnail_url)) {
