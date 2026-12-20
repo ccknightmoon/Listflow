@@ -171,6 +171,16 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(text()).not.toMatch(/duplicate key/);
   }, 40_000);
 
+  it("SKU on another unlisted draft, Dec 15 wording (Sel's 1815-1817, Dec 20): still saves without the SKU instead of failing", async () => {
+    start({ uniqueSku: "holder" });
+    server.drafts.set("00000000-0000-4999-8000-000000000001", { id: "00000000-0000-4999-8000-000000000001", customSku: "2001", updated_at: new Date().toISOString() });
+    setPendingPhotos("batch", batchFiles(3, 3, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 4, "all 3 items saved", 20_000);
+    expect(text()).not.toMatch(/Failed to save draft/);
+    await until(() => /saved without (a SKU|one)/.test(text()), "card note");
+  }, 40_000);
+
   it("SKU cards misread on the thumbnail (Dec 12 plan): re-read sharp and fixed into one run", async () => {
     start({ misreadCards: { "2002": "2902", "2003": "2002", "2004": "204" } });
     setPendingPhotos("batch", batchFiles(5, 2, "last"));
