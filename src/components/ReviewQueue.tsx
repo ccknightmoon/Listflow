@@ -290,8 +290,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             onPointerCancel={() => { start.current = null; setDrag(null); }}
           >
             {item.thumbnail ? (
-              // eslint-disable-next-line @next/next/no-img-element -- storage URL
-              <img data-testid="review-main-photo" data-view-photo src={item.thumbnail} onError={nextSourceOnError(sourceChain(item.thumbnail, item.thumbnailAlts))} alt="Main photo (tap to view)" draggable={false} decoding="async" fetchPriority="high" className="w-full aspect-square max-h-[34vh] object-contain rounded-xl mb-3 cursor-zoom-in" style={{ background: "var(--glass)" }} />
+              <MainPhoto src={item.thumbnail} alts={item.thumbnailAlts} />
             ) : (
               <div data-testid="review-main-photo" className="w-full aspect-square max-h-[34vh] rounded-xl mb-3" style={{ background: "var(--glass)" }} />
             )}
@@ -495,6 +494,42 @@ function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, o
 }
 
 /** The title, fixable in place (tap ✎). One line, max 80; Enter or Save saves. */
+/**
+ * The card's big photo. React reuses the same <img> from card to card (a key
+ * stacked two items' photos, Dec 18), and iPhone Safari keeps painting the
+ * OLD picture until the new one arrives, and keeps it for good when the new
+ * one fails on a weak signal (Dec 20, 2026: the Chicago Bears card showed
+ * the Astros shirt from another card). So the picture is hidden until THIS
+ * card's photo has loaded, and says so plainly if it can't load.
+ */
+function MainPhoto({ src, alts }: { src: string; alts?: Array<string | null | undefined> }) {
+  const chain = useMemo(() => sourceChain(src, alts), [src, alts]);
+  const [state, setState] = useState<{ for: string; status: "loading" | "ok" | "failed" }>({ for: src, status: "loading" });
+  const status = state.for === src ? state.status : "loading";
+  if (state.for !== src) setState({ for: src, status: "loading" });
+  const failover = nextSourceOnError(chain);
+  return (
+    <div className="relative w-full aspect-square max-h-[34vh] mb-3 rounded-xl overflow-hidden" style={{ background: "var(--glass)" }}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- storage URL */}
+      <img data-testid="review-main-photo" data-view-photo src={src} alt="Main photo (tap to view)" draggable={false} decoding="async" fetchPriority="high"
+        className="w-full h-full object-contain cursor-zoom-in"
+        style={{ visibility: status === "ok" ? "visible" : "hidden" }}
+        onLoad={(e) => { if (chain.includes(e.currentTarget.getAttribute("src") ?? "")) setState({ for: src, status: "ok" }); }}
+        onError={(e) => {
+          const now = e.currentTarget.getAttribute("src") ?? "";
+          if (!chain.includes(now)) return;
+          if (chain.indexOf(now) + 1 >= chain.length) setState({ for: src, status: "failed" });
+          else failover(e);
+        }} />
+      {status !== "ok" && (
+        <div data-view-photo className="absolute inset-0 flex items-center justify-center text-xs text-center px-4" style={{ color: "var(--text-secondary)" }} data-testid="review-main-photo-status">
+          {status === "failed" ? "Photo didn't load (weak signal?). Tap to open it." : <Loader2 className="w-5 h-5 animate-spin" aria-label="Loading photo" />}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TitleLine({ title, onSave }: { title: string; onSave?: (title: string) => Promise<string | null> }) {
   const [shown, setShown] = useState(title);
   const [prev, setPrev] = useState(title);

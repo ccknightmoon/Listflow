@@ -23,6 +23,10 @@ export interface AspectDef {
   valuesTruncated?: boolean;
   /** Values are Listflow's curated suggestions (eBay lists none; free text only). */
   curated?: boolean;
+  /** eBay's aspectDataType when it isn't plain text ("NUMBER", "DATE"). */
+  dataType?: string;
+  /** eBay's aspectFormat for NUMBER/DATE aspects ("int32", "double", "YYYY"…). */
+  format?: string;
 }
 
 /** eBay Taxonomy getItemAspectsForCategory → AspectDef[] (required first, then recommended, then the rest, eBay order kept). */
@@ -35,7 +39,11 @@ export function parseAspectDefs(raw: unknown): AspectDef[] {
     if (!name) continue;
     const c = (a.aspectConstraint ?? {}) as Record<string, unknown>;
     const usage = String(c.aspectUsage ?? "").toUpperCase();
+    const dataType = String(c.aspectDataType ?? "").toUpperCase();
+    const format = typeof c.aspectFormat === "string" ? c.aspectFormat : "";
     defs.push({
+      ...(dataType && dataType !== "STRING" && dataType !== "STRING_ARRAY" ? { dataType } : {}),
+      ...(format ? { format } : {}),
       name,
       required: c.aspectRequired === true || usage === "REQUIRED",
       recommended: usage === "RECOMMENDED",
@@ -272,6 +280,37 @@ function matchWithSplit(v: string, def: AspectDef): string[] {
   return whole ? [whole] : [];
 }
 
+// Aspects eBay only takes as a number, even when its metadata says plain
+// free text (Dec 20, 2026: "Fabric Weight" in T-Shirts came back FREE_TEXT,
+// the AI wrote "Heavy", and eBay refused the listing with error 21919323
+// "Fabric weight must be greater than 0. Enter up to 1 number after the
+// decimal"). Older cached metadata has no dataType, so these go by name too.
+const NUMBER_ONLY_ASPECTS = new Set(["fabric weight"]);
+const NUMBER_UNITS = /^(oz|ozs|ounces?|gsm|g\/m2|g\/m²|grams?|g|lbs?|pounds?|in|inch(es)?|"|cm|mm)\.?$/i;
+
+/** True when eBay only accepts a number for this aspect. */
+export function isNumberAspect(def: Pick<AspectDef, "name" | "dataType"> | undefined, name?: string): boolean {
+  if (def?.dataType === "NUMBER") return true;
+  return NUMBER_ONLY_ASPECTS.has((def?.name ?? name ?? "").trim().toLowerCase());
+}
+
+/**
+ * A value eBay will take for a number-only aspect: "5.3 oz" → "5.3",
+ * "180 gsm" → "180", "6" → "6". Words ("Heavy", "Midweight"), zero and
+ * anything else that isn't a plain number (with an optional unit) → null,
+ * so the aspect is left blank instead of blocking the listing.
+ */
+export function numberAspectValue(value: string, def?: Pick<AspectDef, "format">): string | null {
+  const m = String(value ?? "").trim().replace(/,/g, ".").match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
+  if (!m) return null;
+  if (m[2] && !NUMBER_UNITS.test(m[2].trim())) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const whole = /^int/i.test(def?.format ?? "");
+  const r = whole ? Math.round(n) : Math.round(n * 10) / 10;
+  return r > 0 ? String(r) : null;
+}
+
 export function mergeAspects(sources: Aspects[], defsIn: AspectDef[], opts: { onlyKnown?: boolean } = {}): { aspects: Aspects; missingRequired: string[]; dropped: Array<{ name: string; value: string }>; sizeNote?: string } {
   // eBay enforces some "FREE_TEXT" lists (clothing Size) — treat them as
   // selection-only so a raw tag value ("9") is mapped or left blank, never
@@ -299,7 +338,20 @@ export function mergeAspects(sources: Aspects[], defsIn: AspectDef[], opts: { on
       // Not one of this category's aspects: when we have the category's
       // list, it isn't offered in any dropdown and isn't sent to eBay.
       if (opts.onlyKnown && defs.length > 0) { values.forEach((v) => dropped.push({ name, value: v })); continue; }
+      if (isNumberAspect(undefined, name)) {
+        const nums = values.map((v) => numberAspectValue(v)).filter((x): x is string => !!x);
+        values.filter((v) => !numberAspectValue(v)).forEach((v) => dropped.push({ name, value: v }));
+        if (nums.length) aspects[name] = nums.slice(0, 1);
+        continue;
+      }
       aspects[name] = values.map((v) => capLength(v));
+      continue;
+    }
+    if (isNumberAspect(def)) {
+      const nums = [...new Set(values.map((v) => numberAspectValue(v, def)).filter((x): x is string => !!x))];
+      values.filter((v) => !numberAspectValue(v, def)).forEach((v) => dropped.push({ name, value: v }));
+      const keep = def.multi ? nums.slice(0, 30) : nums.slice(0, 1);
+      if (keep.length) aspects[def.name] = keep;
       continue;
     }
     const out: string[] = [];
