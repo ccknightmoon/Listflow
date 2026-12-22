@@ -49,6 +49,7 @@ Status/date from eBay's email (all Trading → June 30, 2027) and the API Deprec
 | 13 | EndItem | delist / sold elsewhere | `endListing` (`endListingReason: NOT_AVAILABLE`) | 2027-06-30 | Medium | ✅ write, own flag |
 | 14 | RespondToBestOffer | accept/counter/decline | Offer API `acceptOffer` / `counterOffer` / `declineOffer` (offerId + itemId) | 2027-06-30 | Medium (with #6) | waiting on #6 |
 | 15 | AddMemberMessageRTQ | reply to buyer | Message API `sendMessage` (conversationId) | 2027-06-30 | Medium (with #5) | ✅ write, own flag (pairs with #5) |
+| 16 | GetFeedback / RespondToFeedback | Reviews page, review alerts (Dec 22, 2026) | Feedback API `getFeedback` / `respondToFeedback` (REST, `commerce.feedback`) | 2027-06-30 | Low: the REST version is built and takes over by itself once the seller taps Allow on eBay (Reviews → Leave feedback for your buyers). Each seller must do that before the shutdown | ✅ both, by permission |
 
 Not affected (already modern REST): Browse, Taxonomy, Account v1, Finances, Analytics, Negotiation, Marketing, Notification `getPublicKey`, Inventory (`bulk_update_price_quantity`, location). Not used at all: Shopping, Finding, Merchandising, Post-Order, Auth'n'Auth.
 

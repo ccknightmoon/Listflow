@@ -5,10 +5,16 @@
 //   GET  /awaiting_feedback?filter=userRole:SELLER                       -> lineItems[]
 //   POST /feedback {orderLineItemId, listingId, transactionId, commentType: POSITIVE, commentText}
 // Sellers can only leave POSITIVE feedback for buyers (eBay rule).
+// Without that permission, reviews are still read and answered with the base
+// eBay access every seller already gave: Trading GetFeedback /
+// RespondToFeedback (eBay switches those off June 30, 2027). Leaving feedback
+// for buyers needs the permission.
 // Pure helpers first (tested), then the eBay calls (server only).
-import { inventoryRequest } from "@/lib/ebay-inventory";
+import { inventoryRequest, tradingRequest } from "@/lib/ebay-inventory";
+import { decodeEntities } from "@/lib/html-entities";
+import { FEEDBACK_MAX, isAutomatedText } from "@/lib/review-replies";
 
-export const FEEDBACK_TEXT_MAX = 500;
+export const FEEDBACK_TEXT_MAX = FEEDBACK_MAX;
 export const DEFAULT_BUYER_FEEDBACK = "Great buyer, quick payment. Thank you!";
 /** Most automatic feedback left in one run (eBay call budget). */
 export const AUTO_FEEDBACK_PER_RUN = 40;
@@ -24,6 +30,8 @@ export interface ReceivedFeedback {
   listingId: string | null;
   listingTitle: string | null;
   replied: boolean;
+  /** The seller's posted reply, if any. */
+  reply: string | null;
   automated: boolean;
 }
 
@@ -58,15 +66,44 @@ export function parseReceived(data: unknown): ReceivedFeedback[] {
       listingId: str(line.listingId) || null,
       listingTitle: str(line.listingTitle) || null,
       replied: !!str(reply.commentText),
-      automated: o.automatedFeedback === true,
+      reply: str(reply.commentText) || null,
+      automated: o.automatedFeedback === true || isAutomatedText(str(obj(o.feedbackComment).commentText)),
     });
   }
   return out;
 }
 
-/** Neutral/negative feedback that still needs a reply (automated feedback can't be replied to). */
-export function needsReply(list: ReceivedFeedback[]): ReceivedFeedback[] {
-  return list.filter((f) => f.commentType !== "POSITIVE" && !f.replied && !f.automated);
+/** One tag's text; exact tag name (ItemID never matches ItemIDs), CDATA and entities undone. */
+function tagText(xml: string, tag: string): string {
+  const m = xml.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`));
+  return decodeEntities((m?.[1] ?? "").replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, "$1")).trim();
+}
+
+/** Trading GetFeedback (ReturnAll) -> the same shape as the REST API. */
+export function parseTradingFeedback(xml: string): ReceivedFeedback[] {
+  const out: ReceivedFeedback[] = [];
+  for (const [, d] of xml.matchAll(/<FeedbackDetail>([\s\S]*?)<\/FeedbackDetail>/g)) {
+    // "Withdrawn" and "IndependentlyWithdrawn" don't count any more: left out.
+    const type = tagText(d, "CommentType").toUpperCase();
+    const id = tagText(d, "FeedbackID");
+    if (!id || (type !== "POSITIVE" && type !== "NEUTRAL" && type !== "NEGATIVE")) continue;
+    if (tagText(d, "Role").toLowerCase() === "buyer") continue; // left for them as a buyer
+    const text = tagText(d, "CommentText");
+    const reply = tagText(d, "FeedbackResponse");
+    out.push({
+      feedbackId: id,
+      commentType: type,
+      text,
+      buyer: tagText(d, "CommentingUser"),
+      enteredAt: tagText(d, "CommentTime") || null,
+      listingId: tagText(d, "ItemID") || null,
+      listingTitle: tagText(d, "ItemTitle") || null,
+      replied: !!reply,
+      reply: reply || null,
+      automated: isAutomatedText(text),
+    });
+  }
+  return out;
 }
 
 export function parseAwaiting(data: unknown): AwaitingItem[] {
@@ -81,20 +118,6 @@ export function parseAwaiting(data: unknown): AwaitingItem[] {
     out.push({ orderLineItemId, listingId, transactionId, title: str(o.listingTitle) });
   }
   return out;
-}
-
-/**
- * A calm, factual reply draft. Public replies are read by future buyers,
- * so: thank them, state what was offered, no blame, nothing personal.
- */
-export function replyDraft(f: Pick<ReceivedFeedback, "commentType" | "text">): string {
-  const t = f.text.toLowerCase();
-  let middle = "I'm sorry this wasn't a great experience.";
-  if (/ship|late|slow|arriv|deliver|package|box/.test(t)) middle = "I'm sorry about the shipping. Items ship within my stated handling time with tracking, and I'm always glad to help if a package is delayed.";
-  else if (/size|fit|small|large|big/.test(t)) middle = "I'm sorry about the fit. Every listing includes measured photos, and I'm happy to help with a return.";
-  else if (/stain|hole|flaw|damage|condition|dirty|smell/.test(t)) middle = "I'm sorry about the condition. I list every flaw I find with photos, and I'm happy to make it right.";
-  else if (/describ|not as|wrong|differ|fake/.test(t)) middle = "I'm sorry it wasn't what you expected. I always want listings to be accurate and I'm happy to make it right.";
-  return `Thank you for your feedback. ${middle} Please message me any time.`.slice(0, FEEDBACK_TEXT_MAX);
 }
 
 export function cleanFeedbackText(text: unknown): string | null {
@@ -123,11 +146,34 @@ export async function fetchReceivedFeedback(sellerUserId: string, request = inve
   return parseReceived(data);
 }
 
-export async function replyToFeedback(feedbackId: string, buyer: string, text: string, request = inventoryRequest): Promise<{ success: boolean; error?: string }> {
-  const { status, data } = await request("POST", "/commerce/feedback/v1/respond_to_feedback", { feedbackId, recipientUserId: buyer, responseText: text.slice(0, FEEDBACK_TEXT_MAX), responseType: "REPLY" });
+const xmlEsc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const tradingOk = (body: string) => /<Ack>(Success|Warning)<\/Ack>/.test(body);
+
+/** Newest 200 reviews as a seller, with the base eBay access. */
+export async function fetchReceivedTrading(request = tradingRequest): Promise<ReceivedFeedback[]> {
+  const { body } = await request("GetFeedback", `<?xml version="1.0" encoding="utf-8"?><GetFeedbackRequest xmlns="urn:ebay:apis:eBLBaseComponents"><FeedbackType>FeedbackReceivedAsSeller</FeedbackType><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>1</PageNumber></Pagination><DetailLevel>ReturnAll</DetailLevel></GetFeedbackRequest>`);
+  if (!tradingOk(body)) throw new Error(tagText(body, "LongMessage") || tagText(body, "ShortMessage") || "eBay didn't return reviews.");
+  return parseTradingFeedback(body);
+}
+
+/** Reviews the seller received: the new API when it's allowed, else the base access. */
+export async function fetchReviews(sellerUserId: string | null, permitted: boolean, deps = { rest: fetchReceivedFeedback, trading: fetchReceivedTrading }): Promise<ReceivedFeedback[]> {
+  const list = permitted && sellerUserId ? await deps.rest(sellerUserId).catch(() => deps.trading()) : await deps.trading();
+  return [...list].sort((a, b) => (Date.parse(b.enteredAt ?? "") || 0) - (Date.parse(a.enteredAt ?? "") || 0));
+}
+
+/** One public reply. Never retried through the other API: eBay keeps the first one for good. */
+export async function replyToFeedback(feedbackId: string, buyer: string, text: string, permitted: boolean, request = inventoryRequest, trading = tradingRequest): Promise<{ success: boolean; error?: string }> {
+  const body = text.slice(0, FEEDBACK_TEXT_MAX);
+  if (!permitted) {
+    const r = await trading("RespondToFeedback", `<?xml version="1.0" encoding="utf-8"?><RespondToFeedbackRequest xmlns="urn:ebay:apis:eBLBaseComponents"><FeedbackID>${xmlEsc(feedbackId)}</FeedbackID><TargetUserID>${xmlEsc(buyer)}</TargetUserID><ResponseType>Reply</ResponseType><ResponseText>${xmlEsc(body)}</ResponseText></RespondToFeedbackRequest>`);
+    if (tradingOk(r.body)) return { success: true };
+    return { success: false, error: tagText(r.body, "LongMessage") || tagText(r.body, "ShortMessage") || "eBay didn't take the reply." };
+  }
+  const { status, data } = await request("POST", "/commerce/feedback/v1/respond_to_feedback", { feedbackId, recipientUserId: buyer, responseText: body, responseType: "REPLY" });
   if (status >= 200 && status < 300) return { success: true };
   const err = ebayError(status, data);
-  return { success: false, error: err === "NEEDS_PERMISSION" ? (status === 403 ? "eBay doesn't allow a reply to this feedback." : "Feedback tools need eBay's permission first.") : err };
+  return { success: false, error: err === "NEEDS_PERMISSION" ? "eBay doesn't allow a reply to this review." : err };
 }
 
 export async function fetchAwaitingFeedback(request = inventoryRequest): Promise<AwaitingItem[]> {
