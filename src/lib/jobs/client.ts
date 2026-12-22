@@ -133,6 +133,8 @@ export function beaconEnqueue(batchId: string, items: { key: string; photoUrls: 
 /** No work lost (Dec 2026): items the page is analysing itself, kept on the server as backstops. */
 export const enqueueBackstops = (batchId: string, sessionId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }[]) =>
   post("/api/jobs/enqueue", { batchId, items, backstop: { sessionId } });
+/** All photos uploaded, not sorted into items yet: the server does it if this page goes quiet. One per batch (its id = the session's). */
+export const enqueueGroupBackstop = (sessionId: string) => post("/api/jobs/enqueue", { batchId: sessionId, group: {}, backstop: { sessionId } });
 /** cards: read SKU cards on the server (same rules as the screen); times: when each photo was taken. */
 export const enqueueGroup = (batchId: string, photoUrls: string[], opts: { cards?: boolean; times?: Array<number | null> | null } = {}) =>
   post("/api/jobs/enqueue", { batchId, group: { photoUrls, ...(opts.cards ? { cards: true } : {}), ...(opts.cards && opts.times ? { times: opts.times } : {}) } });

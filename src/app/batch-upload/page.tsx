@@ -29,20 +29,21 @@ import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
 import { retryDelayMs } from "@/lib/backoff";
 import { fmtMs, newTimings, recordItemServer, recordSpan, summarize as summarizeTimings, timed, type BatchTimings, type ItemServerTiming } from "@/lib/batch-timings";
 import BatchTimingsPanel, { type PublishSpan } from "@/components/BatchTimingsPanel";
-import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqueueGroup, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
+import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqueueGroup, enqueueGroupBackstop, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
 import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
 import { fallbackToServerCopy, repairDeadPhotos } from "@/lib/photo-blob-check";
 import { withTimeout, isNetworkFailure } from "@/lib/with-timeout";
 import { BLANK_JPEG_B64, boundedImage, cardSearchLine, numberItems } from "@/lib/card-search";
 import NumberItemsCard from "@/components/NumberItemsCard";
 import { completeRequired } from "@/lib/complete-required";
-import { doneKeysOf, fromServerSnapshot, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
+import { doneKeysOf, fromServerSnapshot, leftoverPhotos, photoIdOf, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
 import { handoffAllListed } from "@/lib/finished-handoff";
-import { closeSession, createSessionSync, fetchLatestSession, fetchSessionById, type FilledUrls, type SessionPayload } from "@/lib/batch-session-client";
+import { closeSession, createSessionSync, fetchLatestSession, fetchSessionById, fetchTakenOver, type FilledUrls, type SessionPayload, type TakenOver } from "@/lib/batch-session-client";
+import { alreadyPicked, leaveStatus } from "@/lib/safe-to-leave";
 import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
 import { splitHaulCost } from "@/lib/hauls";
 import { cardFor, finishedGroups, groupKey } from "@/lib/camera-session";
-import { useState, useRef, useEffect, useCallback, type ReactNode, Fragment } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo, type ReactNode, Fragment } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -151,6 +152,9 @@ interface SlotImage {
   /** Cover score 0-1 (best front shot goes first) and perceptual hash (duplicate catcher). */
   coverScore?: number;
   hash?: string | null;
+  /** This photo's own id in every copy of the batch, and its original file's size (spots the same photo picked again). */
+  pid?: string;
+  srcSize?: number;
   /** Small copy made once when the photo was prepared (grid + grouping). */
   thumbBlob?: Blob;
   thumbUrl?: string;
@@ -585,7 +589,20 @@ export default function BatchUploadPage() {
   // Links the server copy already had (photos uploaded before a freeze or
   // reload): taken over by hash, and those photos aren't uploaded again.
   const onServerFilled = useRef<(f: FilledUrls) => void>(() => {});
-  const sessionSync = useRef(createSessionSync(3000, (f) => onServerFilled.current(f)));
+  const sessionSync = useRef(createSessionSync(3000, (f) => onServerFilled.current(f), (t) => onServerTook.current(t)));
+  // Safe to leave (Dec 22, 2026): the server finished this batch while the page was quiet.
+  const onServerTook = useRef<(t: TakenOver) => void>(() => {});
+  const serverTook = useRef(false);
+  /** Photos of the pick coming in now that are ready: in the phone copy before the pick is done. */
+  const staged = useRef<{ photos: SlotImage[]; total: number } | null>(null);
+  const stageTimer = useRef<number | null>(null);
+  // The last pick was cut off (app closed while photos were getting ready).
+  const [partialPick, setPartialPick] = useState<{ ready: number; total: number } | null>(null);
+  /** The seller tapped Stop: nothing sorts this batch until they say so. */
+  const [sortingStopped, setSortingStopped] = useState(false);
+  const [serverReady, setServerReady] = useState(false);
+  const groupBackstopFor = useRef<string | null>(null);
+  const [backstopTick, setBackstopTick] = useState(0);
   const sessionClosed = useRef(false);
   // Builds the server copy from the latest render (refs read at write time).
   const sessionPayload = useRef<(() => SessionPayload) | null>(null);
@@ -812,7 +829,8 @@ export default function BatchUploadPage() {
     setPhotos((prev) => {
       let changed = false;
       const next = prev.map((p, i) => {
-        const url = !p.url && p.hash ? byHash.get(p.hash) : undefined;
+        const id = photoIdOf(p);
+        const url = !p.url && id ? byHash.get(id) : undefined;
         if (!url) return p;
         changed = true;
         uploadedPhotoUrls.current[i] = url;
@@ -867,6 +885,9 @@ export default function BatchUploadPage() {
     aiSnapshots.current = {};
     touchedFields.current = {};
     setNoCardsBatch(false);
+    setPartialPick(null);
+    setSortingStopped(false);
+    groupBackstopFor.current = null;
     // A new batch: forget the camera's marks and early answers.
     camCards.current = new Set(); camStarts.current = new Set(); camCardOwner.current = new Map();
     camCardSku.current = {}; preAnalyzed.current = new Map(); preNotStarted.current.forEach((skip) => skip()); camPhotos.current = [];
@@ -937,9 +958,20 @@ export default function BatchUploadPage() {
   useEffect(() => { bgRef.current = bgAvailable; }, [bgAvailable]);
   const [handoff, setHandoff] = useState<string | null>(null);
   useEffect(() => {
-    fetchBatches()
-      .then((d) => setBgAvailable(d.available))
-      .catch(() => setBgAvailable(false));
+    let off = false;
+    let timer: number | null = null;
+    // One lost request on a weak signal shouldn't switch the server's help off for the whole batch.
+    const ask = (tries: number) => {
+      fetchBatches()
+        .then((d) => { if (!off) setBgAvailable(d.available); })
+        .catch(() => {
+          if (off) return;
+          setBgAvailable(false);
+          if (tries < 10) timer = window.setTimeout(() => ask(tries + 1), 10_000);
+        });
+    };
+    ask(0);
+    return () => { off = true; if (timer !== null) window.clearTimeout(timer); };
   }, []);
   const pauseRef = useRef(false);
   const cancelRef = useRef(false);
@@ -974,10 +1006,27 @@ export default function BatchUploadPage() {
       loadBatchRecovery().catch(() => null),
       wanted ? fetchSessionById(wanted).then((s) => s ?? fetchLatestSession()) : fetchLatestSession(),
     ]).then(async ([local, server]) => {
+      // The server took this phone's batch over while the app was closed: it's
+      // on Batches now. Photos it never got start a batch of their own.
+      let localIn = local as SessionSnapshot | null;
+      if (localIn?.sessionId && localIn.photos?.length && localIn.sessionId !== server?.id && (localIn.step === "upload" || localIn.step === "grouping")) {
+        const took = await fetchTakenOver(localIn.sessionId);
+        if (took && !cancelled) {
+          const left = leftoverPhotos(localIn.photos, took.photoIds);
+          if (left.length === 0) {
+            await clearBatchRecovery().catch(() => {});
+            localIn = null;
+            if (!freshStart.current && !wanted) { router.replace(`/batches?batch=${took.batchId}`); return; }
+          } else {
+            localIn = { ...localIn, step: "upload", photos: left, groups: [], results: [], sessionId: crypto.randomUUID(), serverFinish: null };
+            if (!freshStart.current) setParkedNote(`Listflow kept going with your batch while you were away: it's on Batches. ${left.length} photo${left.length === 1 ? "" : "s"} it didn't have yet ${left.length === 1 ? "is" : "are"} here.`);
+          }
+        }
+      }
       if (cancelled) return;
       if (wanted) window.history.replaceState(window.history.state, "", "/batch-upload");
       const serverSnap = server ? ({ ...(server.state as SessionSnapshot), sessionId: server.id, savedAt: (server.state as SessionSnapshot).savedAt ?? (server.savedAt ? Date.parse(server.savedAt) : 0) }) : null;
-      const localSnap = local as SessionSnapshot | null;
+      const localSnap = localIn;
       const localOther = !!localSnap?.photos?.length && localSnap.sessionId !== server?.id;
       // Photos on this phone that never reached the server would be lost by
       // switching batches: keep the phone's batch open instead.
@@ -998,7 +1047,7 @@ export default function BatchUploadPage() {
         if (missingPhotos > 0) setMissingPhotosNote(`${missingPhotos} photo${missingPhotos === 1 ? "" : "s"} never finished uploading and ${missingPhotos === 1 ? "isn't" : "aren't"} on this phone anymore, so ${missingPhotos === 1 ? "it" : "they"} couldn't come back. ${missingPhotos === 1 ? "It's" : "They're"} still in your camera roll: tap Add photos and pick ${missingPhotos === 1 ? "it" : "them"} again.`);
       }
       // The phone's own copy of an OLDER batch that the server copy replaced: close that one.
-      if (local && raw !== local && (local as SessionSnapshot).sessionId && (local as SessionSnapshot).sessionId !== raw?.sessionId) {
+      if (localSnap && raw !== localSnap && localSnap.sessionId && localSnap.sessionId !== raw?.sessionId) {
         void clearBatchRecovery().catch(() => {});
       }
       // Re-check with the server before offering anything (Dec 1, 2026 bug:
@@ -1026,11 +1075,19 @@ export default function BatchUploadPage() {
       if (freshStart.current && checked?.snapshot?.photos?.length) {
         const res = (checked.snapshot.results ?? []) as AiResult[];
         const ids = checked.snapshot.draftIds ?? {};
+        const cutOff = checked.snapshot.partialPick;
         const allDrafts = res.length > 0 && res.every((r, i) => !!r?.error || !!ids[i] || i in checked.listed);
         if (allDrafts) {
           if (raw?.sessionId) closeSession(raw.sessionId);
           void clearBatchRecovery().catch(() => {});
           setParkedNote(`Your last batch's ${checked.unfinished} item${checked.unfinished === 1 ? " is" : "s are"} in Drafts. This is a new batch.`);
+        } else if (cutOff && res.length === 0) {
+          // A pick that was cut off, picked again: this one replaces it.
+          if (raw?.sessionId) closeSession(raw.sessionId, { hide: true });
+          void clearBatchRecovery().catch(() => {});
+          setParkedNote(`The pick that was cut off earlier (${checked.snapshot.photos.length} photos) was replaced by this one. Those photos are still in your camera roll.`);
+          recoveryHydrated.current = true;
+          return;
         } else {
           setParkedNote("Your last batch was set aside, and its items keep going into Drafts. This is a new batch. To add photos to the last one instead, open it from Batches.");
         }
@@ -1096,6 +1153,7 @@ export default function BatchUploadPage() {
         const extra = snapshot as SessionSnapshot;
         if (extra.sessionId) sessionIdRef.current = extra.sessionId;
         sessionClosed.current = false;
+        if (extra.partialPick) setPartialPick(extra.partialPick);
         if (extra.serverBatchId) serverBatchId.current = extra.serverBatchId;
         backstopKeys.current = new Set(extra.backstopKeys ?? []);
         handedOff.current = new Set(extra.handedOff ?? []);
@@ -1161,6 +1219,35 @@ export default function BatchUploadPage() {
     if (recoveryWriteTimer.current !== null) { window.clearTimeout(recoveryWriteTimer.current); recoveryWriteTimer.current = null; }
     return clearBatchRecovery().catch(() => {});
   }
+  const buildSnapshot = useRef<(() => SessionSnapshot) | null>(null);
+  // Each photo is kept on the phone as soon as it's ready (Dec 22): closing
+  // the app mid-pick used to lose the whole pick. Its bytes are written once.
+  function stagePhoto(photo: SlotImage) {
+    if (!staged.current) return;
+    staged.current.photos.push(photo);
+    if (stageTimer.current !== null) return;
+    stageTimer.current = window.setTimeout(() => { stageTimer.current = null; flushStaged(); }, 1500);
+  }
+  function flushStaged() {
+    const st = staged.current;
+    if (!st?.photos.length || !recoveryHydrated.current || !buildSnapshot.current) return;
+    const snap = buildSnapshot.current();
+    const first = snap.photos.length - st.photos.length;
+    // Uploaded already: the server copy is enough, no need to write its bytes too.
+    const kept = (snap.photos as SlotImage[]).map((p, i) => {
+      const url = i >= first ? uploadedPhotoUrls.current[i] : undefined;
+      return url ? { ...p, url, blob: undefined, originalBlob: undefined, previewUrl: url } : p;
+    });
+    void saveBatchRecovery({ ...snap, photos: kept } as SessionSnapshot).catch(() => {});
+  }
+  const [cameraFinishing, setCameraFinishing] = useState(false);
+  // Nothing in this batch waits for the seller and every photo is uploaded:
+  // the server may sort and read it if the app is closed. null = not (yet).
+  const serverFinish = useMemo(() => {
+    const goesByItself = step === "grouping" || (step === "upload" && cardsForBatch && speed.autoStart && recoveredBatch === false);
+    const waits = adding || pickerOpen || cameraOpen || cameraFinishing || !!handoff || anyManualMarks || !!partialPick || sortingStopped;
+    return bgAvailable === true && goesByItself && !waits && photos.length > 0 && photos.every((p) => !!p.url && !!p.pid) ? { cards: cardsForBatch } : null;
+  }, [step, cardsForBatch, speed.autoStart, recoveredBatch, adding, pickerOpen, cameraOpen, cameraFinishing, handoff, anyManualMarks, partialPick, sortingStopped, bgAvailable, photos]);
   const recoveryLatest = useRef<(() => Parameters<typeof saveBatchRecovery>[0]) | null>(null);
   const flushRecovery = useRef<() => void>(() => {});
   flushRecovery.current = () => {
@@ -1173,12 +1260,13 @@ export default function BatchUploadPage() {
     void sessionSync.current.flush();
   };
   useEffect(() => {
-    if (!recoveryHydrated.current) return;
-    if (photos.length === 0) { recoveryLatest.current = null; return; } // batch cleared: never write an old one back
     const listedNow = Object.fromEntries(Object.entries(listedUrls).filter(([k]) => listStatus[Number(k)] === "listed"));
     const build = (): SessionSnapshot => ({
       step,
-      photos,
+      // Mid-pick, the photos that are ready so far count too.
+      photos: staged.current ? [...photos, ...staged.current.photos] : photos,
+      partialPick: staged.current ? { ready: photos.length + staged.current.photos.length, total: photos.length + staged.current.total } : partialPick,
+      serverFinish,
       groups,
       results,
       customPrices,
@@ -1197,6 +1285,9 @@ export default function BatchUploadPage() {
       backstopKeys: [...backstopKeys.current],
       handedOff: [...handedOff.current],
     });
+    buildSnapshot.current = build;
+    if (!recoveryHydrated.current || serverTook.current) return;
+    if (photos.length === 0) { recoveryLatest.current = null; return; } // batch cleared: never write an old one back
     recoveryLatest.current = build;
     // The server copy (no work lost, Dec 2026): same data, photo links
     // instead of photo files, at most every 3 s. Not after the batch was
@@ -1210,14 +1301,15 @@ export default function BatchUploadPage() {
     if (recoveryWriteTimer.current === null) {
       recoveryWriteTimer.current = window.setTimeout(() => { recoveryWriteTimer.current = null; flushRecovery.current(); }, 750);
     }
-  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, storeCategoryChoice, listedUrls, listStatus, costs, serverHandoff, queueDecisions]);
+  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, storeCategoryChoice, listedUrls, listStatus, costs, serverHandoff, queueDecisions, partialPick, serverFinish]);
   useEffect(() => {
     const onHide = () => {
       if (document.visibilityState !== "hidden") return;
+      flushStaged();
       flushRecovery.current();
       if (editDirty.current.size) runEditSyncRef.current();
     };
-    const onLeave = () => { flushRecovery.current(); if (editDirty.current.size) runEditSyncRef.current(); };
+    const onLeave = () => { flushStaged(); flushRecovery.current(); if (editDirty.current.size) runEditSyncRef.current(); };
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", onLeave);
     return () => {
@@ -1501,6 +1593,7 @@ export default function BatchUploadPage() {
       photosReady.push(item.photo);
       if (gen !== uploadGen.current) return;
       startBackgroundUploads([{ idx, photo: item.photo }]);
+      stagePhoto(item.photo);
       if (!findCards) return;
       part.push(item);
       if (part.length === GROUPING_CHUNK_SIZE) { searchCardsEarly(part); part = []; }
@@ -1517,6 +1610,7 @@ export default function BatchUploadPage() {
           const photo = {
             mediaType: "image/jpeg", blob: px.blob, previewUrl: trackUrl(URL.createObjectURL(px.blob)), takenAt, fileTime: file.lastModified || null,
             ...(px.original ? { originalBlob: px.original } : {}), coverScore: px.score, hash: px.hash,
+            pid: crypto.randomUUID(), srcSize: file.size,
             ...(px.thumb ? { thumbBlob: px.thumb, thumbUrl: trackUrl(URL.createObjectURL(px.thumb)) } : {}),
           } as SlotImage;
           number(k, { photo, sharp: px.sharp ?? null });
@@ -1539,6 +1633,7 @@ export default function BatchUploadPage() {
   function resetUploadState() {
     uploadGen.current++;
     dropEarlyCards();
+    staged.current = null;
     endIntake(); // a pick still coming in belonged to the batch being cleared
     batchKey.current = Date.now().toString(36);
     uploadedPhotoUrls.current = {};
@@ -1743,7 +1838,6 @@ export default function BatchUploadPage() {
   // Camera "Done": once every shot has landed, group from the camera's own
   // marks and (when every item has its SKU, or no cards were used) go
   // straight to analysis -- items finished earlier are already analysed.
-  const [cameraFinishing, setCameraFinishing] = useState(false);
   useEffect(() => {
     if (!cameraFinishing || photos.length < photoCountRef.current) return;
     const t = window.setTimeout(() => {
@@ -1817,8 +1911,17 @@ export default function BatchUploadPage() {
       });
       if (cleared()) return;
       if (!opts.keepScreenshots) setLeftOutShots(picked.filter((_, k) => looked[k].shot));
-      const pickedTimes = looked.filter((l) => !l.shot).map((l) => l.takenAt);
+      let pickedTimes = looked.filter((l) => !l.shot).map((l) => l.takenAt);
       picked = picked.filter((_, k) => !looked[k].shot);
+      // The same photos picked again after a cut-off pick: only the missing ones are added.
+      if (partialPick) {
+        const before = picked.length;
+        const again = picked.map((f, k) => alreadyPicked({ takenAt: pickedTimes[k], size: f.size }, photos));
+        picked = picked.filter((_, k) => !again[k]);
+        pickedTimes = pickedTimes.filter((_, k) => !again[k]);
+        if (picked.length < before) intake.setTotal(Math.max(1, picked.length));
+        if (picked.length === 0) { setPartialPick(null); return; }
+      }
       if (picked.length === 0) return;
       // Shot order, not the picker's order (it can return photos shuffled,
       // which made SKU cards cut items in the wrong place).
@@ -1840,9 +1943,13 @@ export default function BatchUploadPage() {
         startSession();
       }
       const startIndex = photos.length;
+      staged.current = { photos: [], total: fileArray.length };
       const { photos: resized, failed } = await compressFiles(fileArray, startIndex, times, startIndex === 0);
       if (cleared()) return;
       if (resized.length === 0) throw new Error("none of them could be read. Pick them again.");
+      staged.current = null;
+      setPartialPick(null);
+      setSortingStopped(false);
       sessionRef.current.photos += resized.length;
       photoCountRef.current = Math.max(photoCountRef.current, startIndex + resized.length);
       // Uploads that finished while the rest were preparing: keep their URL.
@@ -1866,6 +1973,7 @@ export default function BatchUploadPage() {
     } catch (err) {
       if (!cleared()) setError(`Could not process photos: ${(err as Error).message}`);
     } finally {
+      if (!cleared()) staged.current = null;
       // Same update as setPhotos: the previews hand over to the real grid.
       if (!cleared()) endIntake();
     }
@@ -2395,6 +2503,7 @@ export default function BatchUploadPage() {
   // cards found it quietly goes back to the upload screen (Group as before).
   async function handleGroupPhotos(opts: { auto?: boolean } = {}): Promise<{ groups: number[][]; clean: boolean } | null> {
     setError(null);
+    if (!opts.auto) { setPartialPick(null); setSortingStopped(false); }
 
     // Manual dividers are the most explicit signal available -- if the
     // seller tapped any, skip AI grouping entirely (free, instant, and
@@ -3427,6 +3536,7 @@ export default function BatchUploadPage() {
   useEffect(() => {
     if (step !== "upload" || photos.length === 0 || !cardsForBatch || !speed.autoStart) return;
     if (anyManualMarks || cameraOpen || recoveredBatch !== false || handoff) return;
+    if (partialPick || sortingStopped) return; // half a pick, or the seller said stop
     if (adding || pickerOpen) return; // more photos on their way: starting now would leave them out
     if (autoTriedFor.current === photos.length) return;
     const t = window.setTimeout(() => {
@@ -3435,7 +3545,68 @@ export default function BatchUploadPage() {
     }, 1500);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-armed only by the photo count / switches
-  }, [photos.length, step, cardsForBatch, speed.autoStart, anyManualMarks, cameraOpen, recoveredBatch, handoff, adding, pickerOpen]);
+  }, [photos.length, step, cardsForBatch, speed.autoStart, anyManualMarks, cameraOpen, recoveredBatch, handoff, adding, pickerOpen, partialPick, sortingStopped]);
+
+  // ---- Safe to leave (Dec 22, 2026) ----
+  // The batch is on the server as "yours to finish if I go quiet": photos all
+  // uploaded, sorting under way or about to start by itself. The server waits
+  // while this page is alive (groupBackstopDecision).
+  useEffect(() => {
+    if (!serverFinish) { setServerReady(false); return; }
+    let off = false;
+    void (async () => {
+      const sid = sessionIdRef.current;
+      for (let k = 0; k < 8 && !off; k++) {
+        if (k) await new Promise((r) => setTimeout(r, 5000));
+        if (off || sessionClosed.current || serverTook.current) return;
+        // The server copy must say so first, with every photo's link.
+        if (sessionPayload.current) sessionSync.current.schedule(sid, sessionPayload.current);
+        if (!(await sessionSync.current.flush()) || off) continue;
+        groupBackstopFor.current = sid;
+        const r = await enqueueGroupBackstop(sid).catch(() => null);
+        if (r?.available && !off) { setServerReady(true); return; }
+      }
+    })();
+    return () => { off = true; };
+  }, [serverFinish, photos.length]);
+  // "Still here", and right away when the app is opened again (the answer
+  // says if the server took the batch meanwhile).
+  useEffect(() => {
+    if (!serverFinish) return;
+    const beat = () => {
+      if (document.visibilityState !== "visible" || sessionClosed.current || !sessionSync.current.written(sessionIdRef.current)) return;
+      void sessionSync.current.heartbeat(sessionIdRef.current, doneKeysOf(resultsRef.current));
+    };
+    const t = window.setInterval(beat, HEARTBEAT_EVERY_MS);
+    document.addEventListener("visibilitychange", beat);
+    return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", beat); };
+  }, [serverFinish]);
+  onServerTook.current = (t) => {
+    if (serverTook.current || step === "review" || step === "results") return;
+    serverTook.current = true;
+    groupingAbort.current?.abort();
+    recoveryLatest.current = null;
+    if (recoveryWriteTimer.current !== null) { window.clearTimeout(recoveryWriteTimer.current); recoveryWriteTimer.current = null; }
+    sessionSync.current.cancel();
+    sessionClosed.current = true;
+    const left = leftoverPhotos(photosForRetry.current, t.photoIds);
+    void (async () => {
+      const snap = buildSnapshot.current?.();
+      await clearBatchRecovery().catch(() => {});
+      if (left.length && snap) await saveBatchRecovery({ ...snap, step: "upload", photos: left, groups: [], results: [], sessionId: crypto.randomUUID(), savedAt: Date.now(), serverFinish: null } as SessionSnapshot).catch(() => {});
+      window.dispatchEvent(new Event("listflow:jobs-started"));
+      router.push(`/batches?batch=${t.batchId}`);
+    })();
+  };
+  // The one line that says whether the app can be closed now.
+  const photosSaved = photos.filter((p) => !!p.url).length;
+  const pendingItems = results.map((r, i) => (r?.pending ? i : -1)).filter((i) => i >= 0);
+  const leave = leaveStatus({
+    step, total: photos.length, saved: photosSaved, serverReady, starting: !!serverFinish, partial: !!partialPick,
+    pending: pendingItems.length, alerts: typeof Notification !== "undefined" && Notification.permission === "granted",
+    // backstopTick: re-read the ref each time more items are waiting on the server.
+    covered: backstopTick >= 0 && pendingItems.every((i) => backstopKeys.current.has(itemKey(i)) || handedOff.current.has(i)),
+  });
 
   // One analysed item -> its shipping estimate, store shelf (free keyword
   // match, then AI if on) and price lookup, right away (speed plan P1-2).
@@ -3636,6 +3807,7 @@ export default function BatchUploadPage() {
       const r = await enqueueBackstops(batchId, sid, items.map(({ key, photoUrls, sku, skuCards }) => ({ key, photoUrls, ...(sku ? { sku } : {}), ...(skuCards ? { skuCards } : {}) })));
       if (r?.available === false) return;
       for (const it of items) backstopKeys.current.add(it.key);
+      setBackstopTick((n) => n + 1);
       // The server copy must know the queue batch, or a reopened batch can't find its backstops.
       if (sessionPayload.current) { sessionSync.current.schedule(sid, sessionPayload.current); void sessionSync.current.flush(); }
     } catch {
@@ -3717,6 +3889,21 @@ export default function BatchUploadPage() {
   async function handleAnalyzeBatch(groupsArg?: number[][]) {
     const groups = groupsArg ?? groupsRef.current ?? [];
     setError(null);
+    // The server may be waiting to sort this batch itself (safe to leave):
+    // it stands down first, so no item is ever read and saved twice.
+    if (groupBackstopFor.current === sessionIdRef.current && !sessionClosed.current) {
+      let claimed: Awaited<ReturnType<typeof sessionSync.current.claim>> = "fail";
+      for (let k = 0; k < 3 && claimed === "fail"; k++) {
+        if (k) await new Promise((r) => setTimeout(r, 1500));
+        claimed = await sessionSync.current.claim(sessionIdRef.current);
+      }
+      if (serverTook.current) return;
+      if (claimed === "fail") {
+        setError("Weak signal: couldn't start reading your items. Your photos are saved. Tap Analyze to try again.");
+        return;
+      }
+      groupBackstopFor.current = null;
+    }
     // A different set of items than the last analysis (or the first run on
     // this page): start every per-item field from scratch. Re-analyzing the
     // very same items keeps their draft rows so nothing is duplicated.
@@ -5379,6 +5566,21 @@ export default function BatchUploadPage() {
         </div>
       )}
 
+      {partialPick && step === "upload" && !adding && (
+        <div className="card p-3 mb-4 text-sm" role="status" style={{ background: "var(--warning-bg)", borderColor: "var(--warning-border)" }} data-testid="partial-pick">
+          Listflow was closed while adding photos: <b>{partialPick.ready} of {partialPick.total}</b> were saved. Tap <b>Choose from camera roll</b> and pick the same photos again. The ones already here are skipped. Or tap <b>Make drafts</b> to go on with these.
+        </div>
+      )}
+
+      {leave && !adding && !handoff && !cameraOpen && (
+        <div className="card p-3 mb-4 text-sm flex items-start gap-2" role="status" data-testid="leave-status" data-safe={leave.safe}>
+          {leave.safe
+            ? <Check className="w-4 h-4 mt-0.5 shrink-0" style={{ color: "var(--success)" }} />
+            : <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" style={{ color: "var(--accent)" }} />}
+          <span><b>{leave.title}</b> <span style={{ color: "var(--text-secondary)" }}>{leave.text}</span></span>
+        </div>
+      )}
+
       {missingPhotosNote && (
         <div className="card p-3 mb-4 text-sm" style={{ background: "var(--warning-bg)", borderColor: "var(--warning-border)" }} data-testid="missing-photos">
           {missingPhotosNote}
@@ -5639,6 +5841,7 @@ export default function BatchUploadPage() {
               groupingAbort.current?.abort();
               groupingAbort.current = null;
               setGroupingProgress("");
+              setSortingStopped(true);
               setStep("upload");
             }}
           >

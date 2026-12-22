@@ -23,6 +23,8 @@ const MAX_BATCH_PHOTOS = 600;
 // backstopDecision). Sending the same items again WITHOUT backstop (the
 // hand-off when the app is hidden, or a recovered batch) turns the waiting
 // backstops into normal jobs that start now.
+// { batchId, group: {}, backstop } waits the same way for a batch whose photos
+// are all uploaded but not sorted into items yet (groupBackstopDecision).
 export async function POST(req: NextRequest) {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
@@ -59,6 +61,13 @@ export async function POST(req: NextRequest) {
         ...(backstop ? { run_after: new Date(Date.now() + BACKSTOP_FIRST_CHECK_MS).toISOString() } : {}),
       });
     }
+  } else if (body.group && typeof body.group === "object" && backstop) {
+    // The photos come from the batch's server copy at the moment it's taken
+    // over (deps.takeOverBatch), so photos added later are never left out.
+    jobs.push({
+      user_id: userId, batch_id: batchId, item_key: "batch", kind: "group", input: { photoUrls: [], backstop },
+      run_after: new Date(Date.now() + BACKSTOP_FIRST_CHECK_MS).toISOString(),
+    });
   } else if (body.group && typeof body.group === "object") {
     const g = body.group as { photoUrls?: unknown; cards?: unknown; times?: unknown };
     const raw = g.photoUrls;
@@ -80,12 +89,30 @@ export async function POST(req: NextRequest) {
   try {
     const { inserted } = await jobStore().enqueue(jobs);
     let promoted = 0;
+    // One waiting sort job per batch: if it already stood down (the page sorted
+    // the photos, then the seller added more), it waits again.
+    if (backstop && inserted === 0 && jobs[0]?.kind === "group") await rearmGroupBackstop(userId, batchId, jobs[0]);
     if (!backstop && inserted < jobs.length && jobs[0]?.kind === "analyze") promoted = await promoteBackstops(userId, batchId, jobs);
     kickWorkerAfterResponse(req.nextUrl.origin);
     return NextResponse.json({ available: true, batchId, inserted, promoted, sent: jobs.length });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
+}
+
+async function rearmGroupBackstop(userId: string, batchId: string, job: NewJob): Promise<void> {
+  const now = new Date().toISOString();
+  const { error } = await serviceDb()
+    .from("listing_jobs")
+    // created_at too: how long it may wait counts from now.
+    .update({ status: "queued", input: job.input, run_after: job.run_after, attempts: 0, result: null, error: null, finished_at: null, created_at: now, updated_at: now })
+    .eq("user_id", userId)
+    .eq("batch_id", batchId)
+    .eq("kind", "group")
+    .eq("item_key", "batch")
+    .eq("status", "done")
+    .not("input->backstop", "is", null);
+  if (error) throw new Error(error.message);
 }
 
 /** Waiting backstops for these items become normal jobs that start now. */

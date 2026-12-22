@@ -26,6 +26,20 @@ export async function fetchLatestSession(): Promise<ServerSession | null> {
   }
 }
 
+export interface TakenOver { batchId: string; photoIds: string[] }
+function takenFrom(json: { takenBy?: unknown; takenIds?: unknown }): TakenOver | null {
+  return typeof json.takenBy === "string" && json.takenBy ? { batchId: json.takenBy, photoIds: Array.isArray(json.takenIds) ? json.takenIds.filter((x): x is string => typeof x === "string") : [] } : null;
+}
+/** Did the server take this batch over while the app was closed? null = no, or offline. */
+export async function fetchTakenOver(id: string): Promise<TakenOver | null> {
+  try {
+    const res = await fetch(`/api/batch-session/${encodeURIComponent(id)}`, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    return res.ok ? takenFrom(await res.json()) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** One saved batch by id (opening it from the Batches list). null = closed, gone or offline. */
 export async function fetchSessionById(id: string): Promise<ServerSession | null> {
   try {
@@ -60,7 +74,7 @@ type PutResult = "ok" | "closed" | "fail";
 /** Upload links the server already had for photos this phone sent without one, by photo hash. */
 export type FilledUrls = Record<string, string>;
 const PUT_TIMEOUT_MS = 20_000;
-async function put(id: string, body: unknown, keepalive = false, onFilled?: (f: FilledUrls) => void): Promise<PutResult> {
+async function put(id: string, body: unknown, keepalive = false, onFilled?: (f: FilledUrls) => void, onTaken?: (t: TakenOver) => void): Promise<PutResult> {
   try {
     const text = JSON.stringify(body);
     if (text.length > SESSION_MAX_BYTES) return "closed"; // too big to keep: the phone's copy still has it
@@ -77,7 +91,9 @@ async function put(id: string, body: unknown, keepalive = false, onFilled?: (f: 
       ...(ctl ? { signal: ctl.signal } : {}),
     }).finally(() => { if (timer) clearTimeout(timer); });
     if (!res.ok) return "fail";
-    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; filled?: FilledUrls };
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; filled?: FilledUrls; takenBy?: unknown; takenIds?: unknown };
+    const taken = json.ok === false ? takenFrom(json) : null;
+    if (taken) onTaken?.(taken);
     if (json.filled && typeof json.filled === "object" && onFilled) {
       try { onFilled(json.filled); } catch { /* the copy itself was saved */ }
     }
@@ -94,7 +110,7 @@ export function closeSession(id: string, opts: { hide?: boolean } = {}): void {
 }
 
 /** Throttled writer for one batch. */
-export function createSessionSync(throttleMs = 3000, onFilled?: (f: FilledUrls) => void) {
+export function createSessionSync(throttleMs = 3000, onFilled?: (f: FilledUrls) => void, onTaken?: (t: TakenOver) => void) {
   let latest: { id: string; build: () => SessionPayload } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let inflight: Promise<boolean> | null = null;
@@ -113,7 +129,7 @@ export function createSessionSync(throttleMs = 3000, onFilled?: (f: FilledUrls) 
     } catch {
       return false;
     }
-    inflight = put(job.id, payload, keepalive, onFilled).then((r) => {
+    inflight = put(job.id, payload, keepalive, onFilled, onTaken).then((r) => {
       const ok = r === "ok";
       if (ok) { lastOk = Date.now(); okIds.add(job.id); }
       else if (r === "fail" && !latest) {
@@ -138,7 +154,14 @@ export function createSessionSync(throttleMs = 3000, onFilled?: (f: FilledUrls) 
     flush,
     /** "Still here" (and what's finished) without resending the whole copy. */
     heartbeat(id: string, doneKeys: string[]) {
-      return put(id, { doneKeys }, true).then((r) => r === "ok");
+      return put(id, { doneKeys }, true, undefined, onTaken).then((r) => r === "ok");
+    },
+    /**
+     * Before reading the items here: tells the server the photos are sorted.
+     * After an "ok" the server can't take the batch over anymore.
+     */
+    claim(id: string): Promise<PutResult> {
+      return put(id, { step: "results" }, true, undefined, onTaken);
     },
     /** Forget anything not yet written (batch discarded). */
     cancel() {
