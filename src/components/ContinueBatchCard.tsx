@@ -9,6 +9,7 @@ import { Layers, ChevronRight } from "lucide-react";
 import { loadBatchRecovery, unfinishedCount } from "@/lib/batch-recovery";
 import { fetchLatestSession } from "@/lib/batch-session-client";
 import { pickNewer, type SessionSnapshot } from "@/lib/batch-session";
+import { handoffAllListed } from "@/lib/finished-handoff";
 import { forgetParkedBatch, readParkedBatch } from "@/lib/parked-batch";
 
 export function unfinishedInSnapshot(s: Partial<SessionSnapshot> | null | undefined): number {
@@ -24,11 +25,15 @@ export default function ContinueBatchCard() {
   const [parked, setParked] = useState(0);
   useEffect(() => {
     let off = false;
-    void Promise.all([loadBatchRecovery().catch(() => null), fetchLatestSession()]).then(([local, server]) => {
+    void Promise.all([loadBatchRecovery().catch(() => null), fetchLatestSession()]).then(async ([local, server]) => {
       if (off) return;
       setParked(readParkedBatch());
       const serverSnap = server ? ({ ...(server.state as SessionSnapshot), savedAt: (server.state as SessionSnapshot).savedAt ?? 0 }) : null;
-      setCount(unfinishedInSnapshot(pickNewer<SessionSnapshot | null>(local as SessionSnapshot | null, serverSnap).pick));
+      const pick = pickNewer<SessionSnapshot | null>(local as SessionSnapshot | null, serverSnap).pick;
+      const left = unfinishedInSnapshot(pick);
+      // Finished on the server and listed since: nothing to continue.
+      const done = left > 0 && (await handoffAllListed(pick));
+      if (!off) setCount(done ? 0 : left);
     }).catch(() => {});
     return () => { off = true; };
   }, []);
