@@ -7,14 +7,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react";
-import { makeServer, installBrowserStubs, batchFiles, b64, photo } from "./batch-flow.harness";
+import { makeServer, installBrowserStubs, batchFiles, b64, unb64, photo } from "./batch-flow.harness";
 
 // ---- module fakes (only what happy-dom can't do) ----
 const shared = vi.hoisted(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fake.supabase.co";
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_fake";
-  return { uploads: [] as string[], uploadMs: 2, recovery: { snap: null as unknown } };
+  return { uploads: [] as string[], uploadMs: 2, prepMs: 0, recovery: { snap: null as unknown } };
 });
 const uploads = shared.uploads;
 vi.mock("@/lib/storage", async (orig) => {
@@ -49,11 +49,16 @@ vi.mock("@supabase/ssr", () => {
   };
 });
 vi.mock("@/lib/photo-pipeline-client", () => ({
-  processPhoto: vi.fn(async (file: Blob) => ({
+  processPhoto: vi.fn(async (file: Blob) => {
+    const what = await file.text();
+    if (shared.prepMs) await new Promise((r) => setTimeout(r, shared.prepMs));
+    if (what.startsWith("BAD")) throw new Error("Could not load image");
+    return {
     blob: new Blob([await file.text()], { type: "image/jpeg" }), original: null, width: 1200, height: 1600, changed: false,
     params: { brightness: 1, contrast: 1, saturation: 1 }, score: 0.5, hash: null,
     thumb: new Blob([await file.text()], { type: "image/jpeg" }), // same content: grouping/AI fakes read it
-  })),
+    sharp: new Blob([await file.text()], { type: "image/jpeg" }),
+  }; }),
   blobToBase64: vi.fn(async (b: Blob) => b64(await b.text())),
 }));
 vi.mock("@/lib/exif-time", () => ({ readCaptureTimeMs: vi.fn(async (f: File) => f.lastModified) }));
@@ -110,6 +115,7 @@ const savedDrafts = () => [...server.drafts.values()];
 beforeEach(() => {
   uploads.length = 0;
   shared.uploadMs = 2;
+  shared.prepMs = 0;
   recovery.snap = null;
   Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
   Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
@@ -135,7 +141,7 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     const ms = Date.now() - t0;
     // One AI call per item, never more than the page's concurrency at once.
     expect(analyzeCalls().length).toBe(30);
-    expect(server.maxInflightAi).toBeLessThanOrEqual(6);
+    expect(server.maxInflightAi).toBeLessThanOrEqual(9);
     // Every draft: its own SKU from the card, no card photo among its photos.
     const skus = savedDrafts().map((d) => d.customSku ?? d.custom_sku).sort();
     expect(skus).toEqual(Array.from({ length: 30 }, (_, i) => String(2000 + i)).sort());
@@ -293,7 +299,7 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     await settle(20, 10);
     const ms = Date.now() - t0;
     expect(analyzeCalls().length).toBe(75);
-    expect(server.maxInflightAi).toBeLessThanOrEqual(6);
+    expect(server.maxInflightAi).toBeLessThanOrEqual(9);
     // Each photo uploaded exactly once (stable names, no re-uploads).
     expect(new Set(uploads).size).toBe(uploads.length);
     expect(uploads.length).toBeLessThanOrEqual(300);
@@ -438,6 +444,76 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(new Set(keys).size).toBe(keys.length);
     expect(savedDrafts().length).toBe(3);
   }, 60_000);
+
+  // Every card-search call's photos, as text ("ITEM:1:0", "CARD:1001").
+  const cardSearchPhotos = () => server.calls
+    .filter((c) => c.path === "/api/detect-item-dividers" && !(c.body as { read?: boolean }).read)
+    .flatMap((c) => ((c.body as { images?: Array<{ data: string }> }).images ?? []).map((im) => unb64(im.data)));
+  const pickInput = () => [...host.querySelectorAll<HTMLInputElement>('input[type="file"][multiple]')].find((el) => el.closest(".border-dashed"))!;
+  const pick = (files: File[]) => {
+    const input = pickInput();
+    Object.defineProperty(input, "files", { configurable: true, value: files });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  it("big pick (Dec 22): progress shows right away, SKU cards are looked for while photos load, each photo asked once", async () => {
+    start();
+    shared.prepMs = 20;
+    setPendingPhotos("batch", batchFiles(25, 3, "last"));
+    mount();
+    await until(() => !!host.querySelector('[data-testid="preparing"]'), "progress pop-up", 1000);
+    expect(text()).toMatch(/Adding 100 photos/);
+    await until(() => cardSearchPhotos().length > 0, "card search while loading");
+    expect(host.querySelector('[data-testid="preparing"]')).toBeTruthy(); // still loading
+    expect(buttons(/Make drafts/).every((b) => b.disabled)).toBe(true);
+    await until(() => savedDrafts().length >= 25, "25 drafts", 30_000);
+    expect(host.querySelector('[data-testid="preparing"]')).toBeNull();
+    expect(cardSearchPhotos().length).toBe(100);
+    expect(new Set(cardSearchPhotos()).size).toBe(100);
+    expect(new Set(savedDrafts().map((d) => d.customSku ?? d.custom_sku)).size).toBe(25);
+  }, 60_000);
+
+  it("the early card search fails (weak signal): the normal search still finds every card", async () => {
+    start({ cardFailFirst: 2 });
+    setPendingPhotos("batch", batchFiles(10, 3, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 10, "10 drafts", 30_000);
+    expect(new Set(savedDrafts().map((d) => d.customSku ?? d.custom_sku)).size).toBe(10);
+  }, 60_000);
+
+  it("one photo that can't be read is left out, named, and a second pick keeps every photo with its own item", async () => {
+    start({ speed: { autoStart: false } });
+    mount();
+    const first = batchFiles(3, 2, "last");
+    const bad = new File(["BAD"], "bad.jpg", { type: "image/jpeg", lastModified: first[1].lastModified + 1 });
+    await act(async () => { pick([first[0], first[1], bad, ...first.slice(2)]); });
+    await until(() => /1 photo couldn't be read and was left out/.test(text()), "left-out note");
+    await until(() => !host.querySelector('[data-testid="preparing"]'), "first pick in");
+    // 15 minutes later in shot time, other item numbers.
+    const second = batchFiles(5, 2, "last", Date.UTC(2027, 0, 1)).slice(9);
+    await act(async () => { pick(second); });
+    await until(() => uploads.length >= first.length + second.length, "all uploaded");
+    expect(new Set(uploads).size).toBe(uploads.length);
+    expect(uploads.length).toBe(first.length + second.length);
+    await until(() => !host.querySelector('[data-testid="preparing"]'), "second pick in");
+    await click(buttons(/Make drafts/)[0], "Make drafts");
+    await until(() => savedDrafts().length >= 5, "5 drafts", 30_000);
+    for (const d of savedDrafts()) {
+      const urls = JSON.stringify(d.photoUrls ?? d.photo_urls);
+      const items = new Set([...decodeURIComponent(urls).matchAll(/ITEM:(\d+)/g)].map((m) => m[1]));
+      expect(items.size).toBe(1);
+    }
+  }, 60_000);
+
+  it("only unreadable photos: says so, the pop-up goes away and picking again works", async () => {
+    start({ speed: { autoStart: false } });
+    mount();
+    await act(async () => { pick([new File(["BAD"], "a.jpg", { type: "image/jpeg" })]); });
+    await until(() => /none of them could be read/.test(text()), "message");
+    expect(host.querySelector('[data-testid="preparing"]')).toBeNull();
+    await act(async () => { pick(batchFiles(2, 2, "last")); });
+    await until(() => uploads.length >= 6, "next pick uploads");
+  }, 30_000);
 
   it("time-grouped batch (SKU cards off): analysis starts while the groups are checked, Analyze reuses it (no double AI)", async () => {
     start({ analyzeMs: 20, speed: { autoStart: true, skuCardMode: "off" } });

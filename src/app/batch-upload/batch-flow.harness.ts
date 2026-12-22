@@ -30,6 +30,8 @@ export interface FakeServerOptions {
   misreadCards?: Record<string, string>;
   /** The fingerprint reader returns nothing (older answers / failed reads). */
   noLooks?: boolean;
+  /** The first N SKU card searches fail (weak signal). */
+  cardFailFirst?: number;
 }
 
 // What each test item looks like to the fingerprint reader (photo k=0 front, 1 back, then tags).
@@ -53,6 +55,7 @@ export function unb64(s: string): string { return Buffer.from(s, "base64").toStr
 let serverGen = 0;
 export function makeServer(opts: FakeServerOptions = {}) {
   let aiFailed = 0;
+  let cardFailed = 0;
   const gen = ++serverGen;
   const calls: Call[] = [];
   const drafts = new Map<string, Record<string, unknown>>();
@@ -102,6 +105,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
       if ((body as { read?: boolean }).read) {
         return json(200, { cards: images.map((im, index) => ({ index, code: unb64(im.data).slice(5), sure: true })) });
       }
+      if (cardFailed < (opts.cardFailFirst ?? 0)) { cardFailed++; return json(500, { error: "dropped" }); }
       const markers = images.flatMap((im, index) => {
         const t = unb64(im.data);
         return t.startsWith("CARD:") ? [{ index, code: opts.misreadCards?.[t.slice(5)] ?? t.slice(5) }] : [];
