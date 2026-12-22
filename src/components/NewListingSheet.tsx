@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Camera, Images, FileText } from "lucide-react";
 import Sheet from "@/components/Sheet";
 import { setPendingPhotos } from "@/lib/pending-photos";
+import PhotoPickerInput from "@/components/PhotoPickerInput";
 import PhotoDropZone from "@/components/PhotoDropZone";
 import { useIsDesktop } from "@/lib/use-is-desktop";
 
@@ -67,7 +68,7 @@ export default function NewListingSheet({ open, onClose }: { open: boolean; onCl
               <span className="block text-sm font-semibold">{isDesktop ? "Choose photos" : "Upload from camera roll"}</span>
               <span className="block text-xs" style={{ color: "var(--text-secondary)" }}>One item or many · split by SKU cards or AI</span>
             </span>
-            <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => go("batch", e.target.files, "/batch-upload")} />
+            <PhotoPickerInput onFiles={(files) => go("batch", files, "/batch-upload")} />
           </label>
           <button type="button" className={row} style={rowStyle} onClick={() => { onClose(); router.push("/inventory?status=draft"); }}>
             <span className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "var(--glass)", color: "var(--text-secondary)" }}>

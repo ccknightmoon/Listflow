@@ -37,7 +37,7 @@ describe("speed plan P1-5: listing-size photos", () => {
     const page = readFileSync("src/app/batch-upload/page.tsx", "utf8");
     expect(page).toContain("processPhoto(file, { fix: photoFixOn.current })");
     // Camera-roll photos also get their small thumbnail from the same decode.
-    expect(page).toContain("processPhoto(file, { fix: photoFixOn.current, thumbDim: THUMB_DIMENSION })");
+    expect(page).toContain("processPhoto(file, { fix: photoFixOn.current, thumbDim: THUMB_DIMENSION,");
     expect(page).not.toContain("enhancePhoto(");
     expect(page).not.toContain("readAsDataURL(file)");
     expect(page).toContain("photoKey(batchKey.current, idx)");

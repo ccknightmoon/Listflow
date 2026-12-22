@@ -19,9 +19,12 @@ import ReviewQueue from "@/components/ReviewQueue";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import type { Decisions, ReviewItem } from "@/lib/review-queue";
 import PhotoDropZone from "@/components/PhotoDropZone";
+import PhotoPickerInput from "@/components/PhotoPickerInput";
+import IntakeProgress from "@/components/IntakeProgress";
+import { createIntakeStore, createNumberer, describeFiles, PICK_TIP } from "@/lib/photo-intake";
 import PhotoViewer from "@/components/PhotoViewer";
 import { getPublishQueue } from "@/lib/publish-queue";
-import { createLimiter, mapLimit, retry } from "@/lib/concurrency";
+import { createLanePacer, createLimiter, mapLimit, retry } from "@/lib/concurrency";
 import { MAX_ANALYSIS_PHOTOS } from "@/lib/photo-plan";
 import { retryDelayMs } from "@/lib/backoff";
 import { fmtMs, newTimings, recordItemServer, recordSpan, summarize as summarizeTimings, timed, type BatchTimings, type ItemServerTiming } from "@/lib/batch-timings";
@@ -260,7 +263,10 @@ const THUMB_QUALITY = 0.5;
 const MAX_PHOTOS = 500;
 const REMOVED_ELSEWHERE = "This item was deleted on another device, so it wasn't saved again. Restore it from the Recycle bin if you still need it.";
 const COMPRESS_CONCURRENCY = DECODE_CONCURRENCY;
+/** Picked files looked at together (screenshot check + time taken; no decoding). */
+const PICK_READ_CONCURRENCY = 6;
 const UPLOAD_CONCURRENCY = 4;
+const UPLOAD_CONCURRENCY_FAST = 6;
 // Photos sent inline (base64) when an item's uploads haven't finished or
 // failed. Uploaded photos go by URL, and every photo of an item (up to
 // MAX_ANALYSIS_PHOTOS) is analyzed -- tag/front shots at full detail.
@@ -270,7 +276,9 @@ const MAX_PHOTOS_PER_ITEM = 6;
 const UPLOAD_WAIT_MS = 20_000;
 // Items analyzed at once (was 3). analyze-batch backs off on OpenAI rate
 // limits, and the page retries a rate-limited item up to twice more.
-const ANALYSIS_CONCURRENCY = 6;
+// Dec 22: 6 -> 9. On Dec 19 the phone and the server queue read ~12 at once
+// with normal times and no refusals.
+const ANALYSIS_CONCURRENCY = 9;
 /** Retry all failed: lanes at once (kept under the analysis lanes for rate limits). */
 const RETRY_CONCURRENCY = 3;
 /** Group review still for this long -> analysis starts in the background. */
@@ -737,7 +745,35 @@ export default function BatchUploadPage() {
   const photoCountRef = useRef(0);
   // A camera-roll pick is being prepared: further picks wait (photo numbering).
   const pickBusy = useRef(false);
-  const [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null);
+  // Same thing for the screen: nothing may group, hand over or shoot until
+  // the pick is in the batch (it would be left out of every item).
+  const [adding, setAdding] = useState(false);
+  const [intake] = useState(() => createIntakeStore());
+  // The phone's photo screen is open: auto-start waits, because leaving this
+  // step while it's open loses the pick.
+  const [pickerOpen, setPickerOpen] = useState(false);
+  useEffect(() => {
+    if (!pickerOpen) return;
+    // iOS doesn't always say the photo screen was swiped away, but a touch on
+    // our page means it's gone.
+    const closed = () => setPickerOpen(false);
+    window.addEventListener("pointerdown", closed, { capture: true });
+    window.addEventListener("keydown", closed, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", closed, { capture: true });
+      window.removeEventListener("keydown", closed, { capture: true });
+    };
+  }, [pickerOpen]);
+  function beginIntake(total: number) {
+    pickBusy.current = true;
+    setAdding(true);
+    intake.begin(total);
+  }
+  function endIntake() {
+    pickBusy.current = false;
+    setAdding(false);
+    intake.end();
+  }
   useEffect(() => {
     // Photos are only ever appended (or the batch cleared / restored), so
     // never move the counter backwards past shots still being added.
@@ -766,6 +802,8 @@ export default function BatchUploadPage() {
   // of starting a second one. uploadGen invalidates uploads from a
   // discarded batch so a late finish can't land on a new batch's photo.
   const uploadLimiter = useRef(createLimiter(UPLOAD_CONCURRENCY));
+  // 6 at once on a good signal, back to UPLOAD_CONCURRENCY when it slows down.
+  const uploadPace = useRef(createLanePacer(UPLOAD_CONCURRENCY, UPLOAD_CONCURRENCY_FAST));
   const uploadPromises = useRef<Record<number, Promise<string | undefined>>>({});
   // Server copy already had these photos' links: use them, skip their uploads.
   onServerFilled.current = (filled) => {
@@ -1002,9 +1040,15 @@ export default function BatchUploadPage() {
         return;
       }
       if (raw && !checked) {
-        // Nothing left to finish: close that batch everywhere.
-        if (raw.sessionId) sessionIdRef.current = raw.sessionId;
-        void dropRecovery();
+        // Nothing left to finish: close that batch everywhere. New photos may
+        // already have their own batch open here: leave that one alone.
+        if (freshStart.current) {
+          if (raw.sessionId) closeSession(raw.sessionId);
+          void clearBatchRecovery().catch(() => {});
+        } else {
+          if (raw.sessionId) sessionIdRef.current = raw.sessionId;
+          void dropRecovery();
+        }
       }
       const snapshot = checked?.snapshot ?? null;
       // Only required photos.length to be truthy -- previously this also
@@ -1402,37 +1446,100 @@ export default function BatchUploadPage() {
     setManualDividers((prev) => { const n = new Set(prev); n.delete(photoIndex); return n; });
   }
 
-  // Compresses picked photos a few at a time (not all at once -- 500
+  // Prepares picked photos a few at a time (not all at once -- 500
   // full-size camera photos decoded together can exhaust phone memory).
-  async function compressFiles(fileArray: File[], onEach?: (k: number, photo: SlotImage) => void): Promise<SlotImage[]> {
-    const t = timingsRef.current;
-    let done = 0;
-    setPreparing({ done: 0, total: fileArray.length });
-    const out = await mapLimit(fileArray, COMPRESS_CONCURRENCY, (file, k) =>
-      timed(t, "compress", async () => {
-        // EXIF time must be read from the original file (the canvas drops it).
-        // One decode -> <= 1600 px -> auto-fix on the same pixels -> one JPEG Blob
-        // (speed plan P1-5). Settings → Photos → Auto-fix stays respected.
-        const [px, takenAt] = await Promise.all([processPhoto(file, { fix: photoFixOn.current, thumbDim: THUMB_DIMENSION }), readCaptureTimeMs(file)]);
-        const photo = {
-          mediaType: "image/jpeg", blob: px.blob, previewUrl: trackUrl(URL.createObjectURL(px.blob)), takenAt, fileTime: file.lastModified || null,
-          ...(px.original ? { originalBlob: px.original } : {}), coverScore: px.score, hash: px.hash,
-          ...(px.thumb ? { thumbBlob: px.thumb, thumbUrl: trackUrl(URL.createObjectURL(px.thumb)) } : {}),
-        } as SlotImage;
-        // Upload starts the moment each photo is ready (was: after all of them).
-        onEach?.(k, photo);
-        done++;
-        setPreparing({ done, total: fileArray.length });
-        return photo;
-      })
-    ).finally(() => setPreparing(null));
-    t.photos += out.length;
-    bumpTimings();
-    return out;
+  // Photo numbers start at `start`; one that can't be read is left out (it
+  // used to throw away the whole pick, and the next pick then reused its
+  // numbers with the wrong uploads behind them).
+  // SKU cards are looked for WHILE the photos get ready (Dec 22, 2026): each
+  // finished part of 15 is sent right away, two at a time, one try each. The
+  // normal search uses these answers and asks only for what's missing, so a
+  // failed or outdated one costs nothing but its own call. Keyed by the exact
+  // photos in the part: any change to the batch simply doesn't match.
+  type EarlyMarkers = { index: number; code: string }[] | null;
+  const earlyCards = useRef<{ parts: Map<string, Promise<EarlyMarkers>>; ctl: AbortController; failed: boolean }>({ parts: new Map(), ctl: new AbortController(), failed: false });
+  const earlyLimiter = useRef(createLimiter(2));
+  const partKey = (part: ReadonlyArray<{ previewUrl: string }>) => part.map((p) => p.previewUrl).join("|");
+  const earlyCardsOn = useRef(false);
+  useEffect(() => {
+    earlyCardsOn.current = cardsForBatch && speed.autoStart && !anyManualMarks && !cameraOpen && !handoff;
+  }, [cardsForBatch, speed.autoStart, anyManualMarks, cameraOpen, handoff]);
+  function dropEarlyCards() {
+    earlyCards.current.ctl.abort();
+    earlyCards.current = { parts: new Map(), ctl: new AbortController(), failed: false };
   }
+  function searchCardsEarly(part: Array<{ photo: SlotImage; sharp: Blob | null }>) {
+    const run = earlyCards.current;
+    if (!earlyCardsOn.current || run.failed || !isOnline() || part.some((p) => !p.sharp)) return;
+    run.parts.set(partKey(part.map((p) => p.photo)), earlyLimiter.current.run(async () => {
+      if (run.failed || run.ctl.signal.aborted || !earlyCardsOn.current) return null;
+      try {
+        const images = await Promise.all(part.map(async (p) => ({ data: await blobToBase64(p.sharp!), mediaType: "image/jpeg" })));
+        const data = await apiFetch<{ markers?: { index: number; code: string }[] }>("/api/detect-item-dividers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ images, fingerprint: false }),
+          signal: run.ctl.signal,
+          timeoutMs: DIVIDER_CHUNK_TIMEOUT_MS,
+        });
+        if (!data?.markers) throw new Error("no answer");
+        return data.markers;
+      } catch {
+        run.failed = true; // weak signal or a limit: leave it to the normal search
+        return null;
+      }
+    }));
+  }
+
+  async function compressFiles(fileArray: File[], start: number, times?: Array<number | null>, findCards = false): Promise<{ photos: SlotImage[]; failed: number }> {
+    const t = timingsRef.current;
+    const gen = uploadGen.current;
+    const photosReady: SlotImage[] = [];
+    // Upload starts the moment each photo has its number (was: after all of them).
+    let part: Array<{ photo: SlotImage; sharp: Blob | null }> = [];
+    const number = createNumberer<{ photo: SlotImage; sharp: Blob | null }>(start, (idx, item) => {
+      photosReady.push(item.photo);
+      if (gen !== uploadGen.current) return;
+      startBackgroundUploads([{ idx, photo: item.photo }]);
+      if (!findCards) return;
+      part.push(item);
+      if (part.length === GROUPING_CHUNK_SIZE) { searchCardsEarly(part); part = []; }
+    });
+    let failed = 0;
+    await mapLimit(fileArray, COMPRESS_CONCURRENCY, (file, k) =>
+      timed(t, "compress", async () => {
+        if (gen !== uploadGen.current) return; // batch cleared meanwhile
+        try {
+          // EXIF time must be read from the original file (the canvas drops it).
+          // One decode -> <= 1600 px -> auto-fix on the same pixels -> one JPEG Blob
+          // (speed plan P1-5). Settings → Photos → Auto-fix stays respected.
+          const [px, takenAt] = await Promise.all([processPhoto(file, { fix: photoFixOn.current, thumbDim: THUMB_DIMENSION, ...(findCards ? { sharpDim: MARKER_SEARCH_DIM } : {}) }), times ? times[k] : readCaptureTimeMs(file)]);
+          const photo = {
+            mediaType: "image/jpeg", blob: px.blob, previewUrl: trackUrl(URL.createObjectURL(px.blob)), takenAt, fileTime: file.lastModified || null,
+            ...(px.original ? { originalBlob: px.original } : {}), coverScore: px.score, hash: px.hash,
+            ...(px.thumb ? { thumbBlob: px.thumb, thumbUrl: trackUrl(URL.createObjectURL(px.thumb)) } : {}),
+          } as SlotImage;
+          number(k, { photo, sharp: px.sharp ?? null });
+          if (gen === uploadGen.current) intake.ready(k, photo.thumbUrl ?? photo.previewUrl);
+        } catch (err) {
+          console.error("Photo couldn't be read:", (err as Error).message);
+          failed++;
+          number(k, null);
+          if (gen === uploadGen.current) intake.ready(k, undefined);
+        }
+      })
+    );
+    if (part.length && gen === uploadGen.current) searchCardsEarly(part); // the last, shorter part
+    t.photos += photosReady.length;
+    bumpTimings();
+    return { photos: photosReady, failed };
+  }
+  const unreadNote = (n: number) => `${n} photo${n === 1 ? "" : "s"} couldn't be read and ${n === 1 ? "was" : "were"} left out. ${n === 1 ? "It's" : "They're"} still in your camera roll.`;
 
   function resetUploadState() {
     uploadGen.current++;
+    dropEarlyCards();
+    endIntake(); // a pick still coming in belonged to the batch being cleared
     batchKey.current = Date.now().toString(36);
     uploadedPhotoUrls.current = {};
     uploadedOriginalUrls.current = {};
@@ -1464,8 +1571,8 @@ export default function BatchUploadPage() {
                 // Step timing (Settings → App health): each photo's upload, retries included.
                 const upStart = Date.now();
                 return timed(timingsRef.current, "upload", () => retry(() => uploadThumbnail(uploadSource(photo), { key: photoKey(batchKey.current, idx) }), 3)).then(
-                  (u) => { reportTiming("upload", Date.now() - upStart, !!u); return u; },
-                  (e) => { reportTiming("upload", Date.now() - upStart, false); throw e; },
+                  (u) => { reportTiming("upload", Date.now() - upStart, !!u); uploadLimiter.current.setLimit(uploadPace.current(Date.now() - upStart, !!u)); return u; },
+                  (e) => { reportTiming("upload", Date.now() - upStart, false); uploadLimiter.current.setLimit(uploadPace.current(Date.now() - upStart, false)); throw e; },
                 );
               })()
         )
@@ -1683,65 +1790,84 @@ export default function BatchUploadPage() {
     // pointed at the wrong photo.
     if (pickBusy.current) { setError("Still preparing the last photos -- add more once they show up."); return; }
     setError(null);
-    setManualDividers(new Set());
-    setNewItemStarts(new Set());
+    let picked = Array.from(files);
+    const handed = describeFiles(picked);
+    // Picked before the last batch finished opening: this is a new batch
+    // (the restored one would replace these photos).
+    if (!recoveryHydrated.current) freshStart.current = true;
+    // On screen before anything is read: 200 files take a while to look at.
+    beginIntake(picked.length);
+    const startedAt = Date.now();
+    const gen = uploadGen.current;
+    const cleared = () => gen !== uploadGen.current; // "Start fresh" tapped meanwhile
 
     // Appends to whatever's already selected instead of replacing it --
     // re-opening the picker (a second album/folder, or the OS dialog
     // re-triggered) used to silently discard the whole first selection
     // with no warning, easy to not notice until grouping produced far
-    // fewer items than expected.
+    // fewer items than expected. Marks already made stay put.
     const room = MAX_PHOTOS - photos.length;
-    let picked = Array.from(files);
-    // Screenshots picked by mistake are left out (header read only, no AI).
-    if (!opts.keepScreenshots && typeof window !== "undefined") {
-      const screen = { width: window.screen.width, height: window.screen.height, dpr: window.devicePixelRatio || 1 };
-      pickBusy.current = true; // held while the headers are read: a second pick waits
-      const shot = await Promise.all(picked.map((f) => isScreenshotFile(f, screen))).finally(() => { pickBusy.current = false; });
-      const shots = picked.filter((_, k) => shot[k]);
-      setLeftOutShots(shots);
-      if (shots.length > 0) picked = picked.filter((_, k) => !shot[k]);
-      if (picked.length === 0) return;
-    }
-    // Shot order, not the picker's order (it can return photos shuffled,
-    // which made SKU cards cut items in the wrong place).
-    pickBusy.current = true; // held from here: reading times is async
-    const pickedTimes = await Promise.all(picked.map((f) => readCaptureTimeMs(f))).finally(() => { pickBusy.current = false; });
-    const incoming = captureOrder(pickedTimes, picked.map((f) => f.lastModified)).map((i) => picked[i]);
-    const fileArray = incoming.slice(0, Math.max(room, 0));
-    const skipped = incoming.length - fileArray.length;
-    if (fileArray.length === 0) {
-      setError(`This batch is already at the ${MAX_PHOTOS}-photo limit -- remove some photos before adding more.`);
-      return;
-    }
-
     try {
+      // Screenshots picked by mistake are left out (header read only, no AI).
+      // A few files at a time: 200 at once held ~50 MB for nothing.
+      const screen = { width: window.screen.width, height: window.screen.height, dpr: window.devicePixelRatio || 1 };
+      const looked = await mapLimit(picked, PICK_READ_CONCURRENCY, async (f) => {
+        const shot = !opts.keepScreenshots && (await isScreenshotFile(f, screen));
+        return { shot, takenAt: shot ? null : await readCaptureTimeMs(f) };
+      });
+      if (cleared()) return;
+      if (!opts.keepScreenshots) setLeftOutShots(picked.filter((_, k) => looked[k].shot));
+      const pickedTimes = looked.filter((l) => !l.shot).map((l) => l.takenAt);
+      picked = picked.filter((_, k) => !looked[k].shot);
+      if (picked.length === 0) return;
+      // Shot order, not the picker's order (it can return photos shuffled,
+      // which made SKU cards cut items in the wrong place).
+      const order = captureOrder(pickedTimes, picked.map((f) => f.lastModified));
+      const incoming = order.map((i) => picked[i]);
+      const fileArray = incoming.slice(0, Math.max(room, 0));
+      const times = order.slice(0, fileArray.length).map((i) => pickedTimes[i]);
+      const skipped = incoming.length - fileArray.length;
+      if (fileArray.length === 0) {
+        setError(`This batch is already at the ${MAX_PHOTOS}-photo limit -- remove some photos before adding more.`);
+        return;
+      }
+      if (fileArray.length !== handed.total) intake.setTotal(fileArray.length);
+      const readMs = Date.now() - startedAt;
+
       if (photos.length === 0) {
         timingsRef.current = newTimings();
         setUploadProgress({ done: 0, failed: 0, total: 0 });
         startSession();
       }
-      sessionRef.current.photos += fileArray.length;
       const startIndex = photos.length;
-      photoCountRef.current = Math.max(photoCountRef.current, startIndex + fileArray.length);
-      pickBusy.current = true;
-      const resized = await compressFiles(fileArray, (k, photo) => startBackgroundUploads([{ idx: startIndex + k, photo }])).finally(() => { pickBusy.current = false; });
+      const { photos: resized, failed } = await compressFiles(fileArray, startIndex, times, startIndex === 0);
+      if (cleared()) return;
+      if (resized.length === 0) throw new Error("none of them could be read. Pick them again.");
+      sessionRef.current.photos += resized.length;
+      photoCountRef.current = Math.max(photoCountRef.current, startIndex + resized.length);
       // Uploads that finished while the rest were preparing: keep their URL.
       setPhotos((prev) => [...prev, ...resized.map((p, k) => (!p.url && uploadedPhotoUrls.current[startIndex + k] ? { ...p, url: uploadedPhotoUrls.current[startIndex + k] } : p))]);
       startBackgroundUploads(resized.map((photo, k) => ({ idx: startIndex + k, photo }))); // no-op for ones already started
+      // App health: what the phone hands over and how long our part takes.
+      reportClientError("photos.picked", new Error(`${handed.total} photos picked: read in ${readMs} ms, ready in ${Math.round((Date.now() - startedAt) / 1000)} s`), { ...handed, readMs, readyMs: Date.now() - startedAt, failed }, "warning");
+      const notes: string[] = failed > 0 ? [unreadNote(failed)] : [];
       // Surfaced, not silent: previously any photos past MAX_PHOTOS were
       // just dropped with the count line reading a smaller-than-expected
       // number and no explanation why.
       if (skipped > 0) {
         // The newest photos are the ones left out (shot order): say where the
         // next batch starts so the seller can pick the rest in one go.
-        const firstLeft = incoming[fileArray.length];
-        const ms = firstLeft ? (pickedTimes[picked.indexOf(firstLeft)] ?? firstLeft.lastModified) : null;
+        const next = order[fileArray.length];
+        const ms = pickedTimes[next] ?? picked[next]?.lastModified ?? null;
         const when = ms ? new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null;
-        setError(`Added the first ${fileArray.length} photos (a batch holds ${MAX_PHOTOS}). The last ${skipped} ${when ? `(taken from ${when} on) ` : ""}weren't added: make drafts from these, then start a new batch with the rest. The last item here may be cut short, so check it.`);
+        notes.push(`Added the first ${resized.length} photos (a batch holds ${MAX_PHOTOS}). The last ${skipped} ${when ? `(taken from ${when} on) ` : ""}weren't added: make drafts from these, then start a new batch with the rest. The last item here may be cut short, so check it.`);
       }
+      if (notes.length) setError(notes.join(" "));
     } catch (err) {
-      setError(`Could not process photos: ${(err as Error).message}`);
+      if (!cleared()) setError(`Could not process photos: ${(err as Error).message}`);
+    } finally {
+      // Same update as setPhotos: the previews hand over to the real grid.
+      if (!cleared()) endIntake();
     }
   }
 
@@ -1763,7 +1889,7 @@ export default function BatchUploadPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on arrival
   }, []);
 
-  async function handleAddPhotosToGroup(gIdx: number, files: FileList | null) {
+  async function handleAddPhotosToGroup(gIdx: number, files: FileList | File[] | null) {
     if (!files || files.length === 0) return;
     if (pickBusy.current) { setError("Still preparing the last photos -- add more once they show up."); return; }
     setError(null);
@@ -1776,28 +1902,40 @@ export default function BatchUploadPage() {
     const incoming = Array.from(files);
     const fileArray = incoming.slice(0, room);
     const skipped = incoming.length - fileArray.length;
+    beginIntake(fileArray.length);
+    const gen = uploadGen.current;
+    // Items can be split or joined while the photos get ready: find the item
+    // again by a photo in it, not by its place in the list.
+    const anchor = groups[gIdx]?.[0];
 
     try {
       const startIndex = photos.length;
-      photoCountRef.current = Math.max(photoCountRef.current, startIndex + fileArray.length);
-      pickBusy.current = true;
-      const resized = await compressFiles(fileArray, (k, photo) => startBackgroundUploads([{ idx: startIndex + k, photo }])).finally(() => { pickBusy.current = false; });
+      const { photos: resized, failed } = await compressFiles(fileArray, startIndex);
+      if (gen !== uploadGen.current) return;
+      if (resized.length === 0) throw new Error("it couldn't be read. Pick it again.");
+      photoCountRef.current = Math.max(photoCountRef.current, startIndex + resized.length);
       const newIndices = resized.map((_, k) => startIndex + k);
       // Uploads that finished while the rest were preparing: keep their URL.
       setPhotos((prev) => [...prev, ...resized.map((p, k) => (!p.url && uploadedPhotoUrls.current[startIndex + k] ? { ...p, url: uploadedPhotoUrls.current[startIndex + k] } : p))]);
       startBackgroundUploads(resized.map((photo, k) => ({ idx: startIndex + k, photo })));
       setGroups((prev) => {
         const next = prev.map((g) => [...g]);
-        next[gIdx] = [...next[gIdx], ...newIndices];
+        const found = anchor === undefined ? -1 : next.findIndex((g) => g.includes(anchor));
+        const at = found >= 0 ? found : Math.min(gIdx, next.length - 1);
+        if (at < 0) return prev;
+        next[at] = [...next[at], ...newIndices];
         return next;
       });
       // On the results screen the item's draft gets the new photos too.
       if (step === "results") markEdited(gIdx);
+      if (failed > 0) setError(unreadNote(failed));
       if (skipped > 0) {
         setError(`Added ${fileArray.length} photo${fileArray.length === 1 ? "" : "s"} -- ${skipped} more couldn't fit under the ${MAX_PHOTOS}-photo batch limit and ${skipped === 1 ? "was" : "were"} skipped.`);
       }
     } catch (err) {
-      setError(`Could not add photo: ${(err as Error).message}`);
+      if (gen === uploadGen.current) setError(`Could not add photo: ${(err as Error).message}`);
+    } finally {
+      if (gen === uploadGen.current) endIntake();
     }
   }
 
@@ -2453,6 +2591,27 @@ export default function BatchUploadPage() {
             const c = detectCursor++;
             if (chunkDone[c]) continue;
             const chunk = chunks[c];
+            // Already asked while the photos were getting ready?
+            const early = earlyCards.current.parts.get(partKey(photos.slice(chunk.start, chunk.start + chunk.count)));
+            if (early) {
+              prepared += chunk.count;
+              sending++;
+              showProgress();
+              const found = await Promise.race([
+                early,
+                new Promise<null>((res) => searchCtl.signal.addEventListener("abort", () => res(null), { once: true })),
+              ]);
+              if (stopped()) throw new Error(STOPPED);
+              if (skipped) throw new Error(SKIP);
+              if (found) {
+                chunkMarkers[c] = found.map((m) => ({ index: m.index + chunk.start, code: m.code }));
+                detectDone++;
+                checked += chunk.count;
+                showProgress();
+                continue;
+              }
+              prepared -= chunk.count;
+            }
             // Dec 17 (Sel's 159-photo batch): a part never waits for the full
             // ~1 MB uploads. Photos already uploaded go as links; otherwise the
             // phone sends its small 512 px copies (~50 KB, what the AI reads at
@@ -2504,7 +2663,7 @@ export default function BatchUploadPage() {
           // The full photo uploads pause while the search sends its small
           // copies (uploads already going finish; auto-resumes after 3 min).
           const releaseUploads = holdPhotoUploads();
-          skipCardSearch.current = () => { skipped = true; searchCtl.abort(); };
+          skipCardSearch.current = () => { skipped = true; searchCtl.abort(); dropEarlyCards(); };
           setCardSearchOn(true);
           try {
             await Promise.all(
@@ -3268,6 +3427,7 @@ export default function BatchUploadPage() {
   useEffect(() => {
     if (step !== "upload" || photos.length === 0 || !cardsForBatch || !speed.autoStart) return;
     if (anyManualMarks || cameraOpen || recoveredBatch !== false || handoff) return;
+    if (adding || pickerOpen) return; // more photos on their way: starting now would leave them out
     if (autoTriedFor.current === photos.length) return;
     const t = window.setTimeout(() => {
       autoTriedFor.current = photos.length;
@@ -3275,7 +3435,7 @@ export default function BatchUploadPage() {
     }, 1500);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-armed only by the photo count / switches
-  }, [photos.length, step, cardsForBatch, speed.autoStart, anyManualMarks, cameraOpen, recoveredBatch, handoff]);
+  }, [photos.length, step, cardsForBatch, speed.autoStart, anyManualMarks, cameraOpen, recoveredBatch, handoff, adding, pickerOpen]);
 
   // One analysed item -> its shipping estimate, store shelf (free keyword
   // match, then AI if on) and price lookup, right away (speed plan P1-2).
@@ -5171,18 +5331,10 @@ export default function BatchUploadPage() {
         </div>
       )}
 
-      <input
-        ref={addPhotoInput}
-        type="file"
-        accept="image/*"
-        multiple
-        className="hidden"
-        onChange={(e) => {
-          const files = e.target.files;
-          const gIdx = addPhotoTargetGroup;
-          if (gIdx !== null) handleAddPhotosToGroup(gIdx, files);
-          e.target.value = "";
-        }}
+      <PhotoPickerInput
+        inputRef={addPhotoInput}
+        disabled={adding}
+        onFiles={(files) => { if (addPhotoTargetGroup !== null) void handleAddPhotosToGroup(addPhotoTargetGroup, files); }}
       />
 
       {error && (
@@ -5202,11 +5354,7 @@ export default function BatchUploadPage() {
         </div>
       )}
 
-      {preparing && preparing.total > 1 && (
-        <div className="card p-3 mb-4 text-sm flex items-center gap-2" role="status" data-testid="preparing">
-          <Loader2 className="w-4 h-4 animate-spin" /> Preparing photos {preparing.done}/{preparing.total}… uploads start as each one is ready
-        </div>
-      )}
+      <IntakeProgress store={intake} showPhotos={step === "upload" && photos.length === 0} saved={uploadProgress.done} />
 
       {leftOutShots.length > 0 && (
         <div className="card p-3 mb-4 text-sm flex items-start gap-2" role="status" data-testid="left-out-shots">
@@ -5286,7 +5434,7 @@ export default function BatchUploadPage() {
             type="button"
             onClick={() => setCameraOpen(true)}
             className="card w-full flex items-center gap-3 p-4 mb-3 text-left"
-            disabled={photos.length >= MAX_PHOTOS || !!handoff}
+            disabled={photos.length >= MAX_PHOTOS || !!handoff || adding}
           >
             <span className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "color-mix(in srgb, var(--accent) 14%, var(--bg-surface))" }}>
               <Camera className="w-5 h-5" style={{ color: "var(--accent)" }} />
@@ -5317,16 +5465,16 @@ export default function BatchUploadPage() {
             onClick={() => fileInput.current?.click()}
             role="button"
             tabIndex={0}
+            aria-disabled={adding || undefined}
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.current?.click(); } }}
-            className="card border-dashed text-center py-10 lg:py-16 mb-4 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            className={`card border-dashed text-center py-10 lg:py-16 mb-4 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]${adding ? " hidden" : ""}`}
           >
-            <input
-              ref={fileInput}
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden"
-              onChange={(e) => handleFilesSelected(e.target.files)}
+            <PhotoPickerInput
+              inputRef={fileInput}
+              disabled={adding}
+              onOpen={() => setPickerOpen(true)}
+              onClosed={() => setPickerOpen(false)}
+              onFiles={(files) => void handleFilesSelected(files)}
             />
             <CloudUpload className="w-7 h-7 mx-auto text-[var(--text-secondary)] mb-2" />
             <p className="text-sm text-[var(--text-secondary)]">
@@ -5335,6 +5483,7 @@ export default function BatchUploadPage() {
               Pick every photo of every item, in the order you shot them
               <span className="hidden lg:block mt-2">On a computer: click to choose files, drag them here, or paste with ⌘V / Ctrl+V</span>
             </p>
+            <p className="lg:hidden text-xs mt-3 px-6" style={{ color: "var(--text-tertiary)" }} data-testid="pick-tip">{PICK_TIP}</p>
           </div>
           </PhotoDropZone>
 
@@ -5443,7 +5592,7 @@ export default function BatchUploadPage() {
               <button
                 onClick={() => void handleGroupPhotos().then((r) => (r?.clean ? handleAnalyzeBatch(r.groups) : undefined))}
                 className="btn btn-primary w-full min-h-[52px] text-[15px]"
-                disabled={!!handoff}
+                disabled={!!handoff || adding}
               >
                 <Sparkles className="w-4 h-4" />
                 Make drafts
@@ -5451,7 +5600,7 @@ export default function BatchUploadPage() {
               <p className="text-xs text-center mt-1.5" style={{ color: "var(--text-tertiary)" }}>
                 {anyManualMarks || cardsForBatch ? "Drafts start right away when every item is clear; you only check the groups when something's unsure." : "You'll get a quick look at the groups first."}
               </p>
-              {bgAvailable && (
+              {bgAvailable && !adding && (
                 <BackgroundHandoff
                   label="Finish without me (keeps going if I close the app)"
                   note={anyManualMarks ? "Uses your markers. You won't review the groups first." : cardsForBatch ? "The server splits by your SKU cards, then analyzes each item. Anything it isn't sure about waits in Drafts for a look." : "AI groups the photos on the server, then analyzes each item. You won't review the groups first — fix any mix-ups in the drafts."}

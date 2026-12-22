@@ -6,6 +6,7 @@ import OnboardingChecklist from "@/components/OnboardingChecklist";
 import { SyncIndicator, UnlinkedAlert } from "@/components/SyncStatus";
 import HealthAlert from "@/components/HealthAlert";
 import StorageAlert from "@/components/StorageAlert";
+import PhotoPickerInput from "@/components/PhotoPickerInput";
 import ContinueBatchCard from "@/components/ContinueBatchCard";
 import ApprovalsHomeCard from "@/components/approvals/ApprovalsHomeCard";
 import ScheduledHomeCard from "@/components/ScheduledHomeCard";
@@ -444,18 +445,7 @@ export default function DashboardPage() {
           >
             <ImagePlus className="w-4 h-4" />
             Upload
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                const files = Array.from(e.target.files ?? []);
-                if (!files.length) return;
-                setPendingPhotos("batch", files);
-                router.push("/batch-upload");
-              }}
-            />
+            <PhotoPickerInput onFiles={(files) => { setPendingPhotos("batch", files); router.push("/batch-upload"); }} />
           </label>
         </div>
 
