@@ -28,7 +28,7 @@ export default function IntakeProgress({ store, showPhotos, saved }: { store: In
           {showPhotos && (
             <p className="text-sm tabular-nums mt-1" style={{ color: "var(--text-secondary)" }}>{Math.min(saved, s.total)} of {s.total} saved</p>
           )}
-          <p className="text-xs mt-3" style={{ color: "var(--text-tertiary)" }}>Keep Listflow open. Saving finishes in the background.</p>
+          <p className="text-xs mt-3" style={{ color: "var(--text-tertiary)" }}>Keep Listflow open. Each photo is kept as soon as it&apos;s ready.</p>
         </div>
       </div>
       {showPhotos && (

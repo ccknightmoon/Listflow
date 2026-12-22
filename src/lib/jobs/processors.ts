@@ -45,11 +45,12 @@ import { cachedOwnSales } from "@/lib/own-sales-cache";
 import { findDuplicates, type DupRow } from "@/lib/duplicates";
 import { selectAllRows } from "@/lib/db-pages";
 import type { Processor, ProcessorContext } from "./worker";
+import { isUsersPhotoUrl } from "./server";
 import { processPrice, type PriceJobDeps } from "./price-job";
 import { createPriceBatcher, keepAutoAcceptShare, reviseListingFloor } from "@/lib/ebay-price";
 import { invalidateListings } from "@/lib/ebay-listings";
 import { loadSellingWordsPrompt } from "@/lib/selling-words-server";
-import { backstopDecision, BACKSTOP_RECHECK_MS, type SessionStatus } from "@/lib/batch-session";
+import { backstopDecision, groupBackstopDecision, BACKSTOP_RECHECK_MS, HEARTBEAT_STALE_MS, photoIdOf, type SessionStatus } from "@/lib/batch-session";
 import { aheadInLine, MAX_TURN_WAIT_MS, type LineEntry } from "@/lib/sku-order";
 
 export interface DraftWriter {
@@ -127,6 +128,12 @@ export interface ProcessorDeps {
   batchSession?(userId: string, sessionId: string): Promise<SessionStatus | null | undefined>;
   /** A backstop the server takes over becomes a normal job (shown in the tray / Batches). */
   takeOverBackstop?(job: Job): Promise<void>;
+  /**
+   * Takes a quiet batch over: its photos move into this job, then its server
+   * copy is closed, in one step that fails if the page came back. Returns the
+   * job's new input, or null (page is back, or a photo isn't uploaded).
+   */
+  takeOverBatch?(job: Job, sessionId: string): Promise<Record<string, unknown> | null>;
   env?: Record<string, string | undefined>;
 }
 
@@ -380,7 +387,55 @@ export async function processPublish(job: Job, _ctx: ProcessorContext, deps: Pro
 // ---------- group: a whole batch of photos -> items, then one analyze job per item ----------
 const CHUNK_MS_RESERVE = 20_000;
 
+/** Production deps.takeOverBatch. Safe to run again after a crash at any line. */
+export async function takeOverBatch(db: SupabaseClient, job: Job, sessionId: string, now = Date.now()): Promise<Record<string, unknown> | null> {
+  const save = async (input: Record<string, unknown>) => {
+    const { error } = await db.from("listing_jobs").update({ input }).eq("id", job.id).eq("user_id", job.user_id);
+    if (error) throw new Error(error.message);
+  };
+  const { data, error } = await db.from("batch_sessions").select("closed_at, state").eq("id", sessionId).eq("user_id", job.user_id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  const { backstop, ...rest } = job.input;
+  const state = (data.state ?? {}) as { photos?: unknown; serverFinish?: { cards?: unknown } | null; takenBy?: unknown };
+  let taken = rest;
+  if (data.closed_at) {
+    if (state.takenBy !== job.batch_id) return null;
+  } else {
+    const photos = (Array.isArray(state.photos) ? state.photos : []) as Array<{ url?: unknown; takenAt?: unknown; fileTime?: unknown }>;
+    const photoUrls = photos.map((p) => p?.url).filter((u): u is string => isUsersPhotoUrl(u, job.user_id));
+    if (!state.serverFinish || !photos.length || photoUrls.length !== photos.length) return null;
+    // One clock for the whole batch, like the screen (groupingTimes).
+    const clock = (["takenAt", "fileTime"] as const).find((k) => photos.every((p) => typeof p[k] === "number"));
+    taken = { ...rest, photoUrls, ...(state.serverFinish.cards ? { cards: true, ...(clock ? { times: photos.map((p) => p[clock]) } : {}) } : {}) };
+    // Photos are safe in the job BEFORE the batch's copy is let go.
+    await save({ ...taken, backstop });
+    const at = new Date(now).toISOString();
+    const { data: closed, error: cErr } = await db.from("batch_sessions")
+      .update({ closed_at: at, updated_at: at, state: { takenBy: job.batch_id, takenIds: photos.map(photoIdOf).filter(Boolean) } })
+      .eq("id", sessionId).eq("user_id", job.user_id).is("closed_at", null)
+      .in("step", ["upload", "grouping"]).lt("heartbeat_at", new Date(now - HEARTBEAT_STALE_MS).toISOString())
+      .select("id");
+    if (cErr) throw new Error(cErr.message);
+    if (!closed?.length) return null; // the page came back meanwhile
+  }
+  const input = { ...taken, tookOver: true };
+  await save(input);
+  return input;
+}
+
 export async function processGroup(job: Job, ctx: ProcessorContext, deps: ProcessorDeps): Promise<Outcome> {
+  // Safe to leave (Dec 22, 2026): waits while the batch page is alive, sorts
+  // and reads the batch here only if the page went quiet before it could.
+  const waiting = (job.input.backstop as { sessionId?: unknown } | undefined)?.sessionId;
+  if (typeof waiting === "string") {
+    const session = deps.batchSession ? await deps.batchSession(job.user_id, waiting).catch(() => undefined) : undefined;
+    const decision = groupBackstopDecision(session, job.batch_id, job.created_at, Date.now());
+    if (decision === "skip") return { type: "done", result: { skipped: "Sorted in the app" } };
+    const input = decision === "run" ? await deps.takeOverBatch?.(job, waiting) : null;
+    if (!input) return { type: "later", ms: BACKSTOP_RECHECK_MS };
+    job = { ...job, input };
+  }
   const urls = photoUrlsOf(job.input);
   if (urls.length === 0) return { type: "dead", error: "No uploaded photos to group." };
   if (!deps.apiKey) return { type: "dead", error: "OPENAI_API_KEY is not configured on the server." };
@@ -676,16 +731,17 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     fetchImageBase64: fetchOwnPhotoBase64,
     ebayConnection: (userId) => ebayConnectionForUser(db, userId),
     batchSession: async (userId, sessionId) => {
-      const { data, error } = await db.from("batch_sessions").select("closed_at, heartbeat_at, done_keys").eq("id", sessionId).eq("user_id", userId).maybeSingle();
+      const { data, error } = await db.from("batch_sessions").select("closed_at, heartbeat_at, done_keys, step, serverFinish:state->serverFinish, takenBy:state->>takenBy").eq("id", sessionId).eq("user_id", userId).maybeSingle();
       if (error) return undefined;
       if (!data) return null;
-      return { closed: !!data.closed_at, heartbeatAt: (data.heartbeat_at as string | null) ?? null, doneKeys: (data.done_keys as string[] | null) ?? [] };
+      return { closed: !!data.closed_at, heartbeatAt: (data.heartbeat_at as string | null) ?? null, doneKeys: (data.done_keys as string[] | null) ?? [], step: data.step as string | null, serverFinish: !!data.serverFinish, takenBy: (data.takenBy as string | null) ?? null };
     },
     takeOverBackstop: async (job) => {
       const rest = { ...job.input };
       delete rest.backstop;
       await db.from("listing_jobs").update({ input: { ...rest, tookOver: true } }).eq("id", job.id).eq("user_id", job.user_id);
     },
+    takeOverBatch: (job, sessionId) => takeOverBatch(db, job, sessionId),
     async publish(ctx, draftId, opts) {
       const res = await publishDraft({ ...ctx, supabase: db }, { draftId, ...(opts?.verifyOnly ? { verifyOnly: true } : {}), ...(opts?.scheduleAt ? { scheduleAt: opts.scheduleAt } : {}) });
       return { status: res.status, json: (await res.json()) as Record<string, unknown> };

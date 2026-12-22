@@ -14,7 +14,7 @@ const shared = vi.hoisted(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fake.supabase.co";
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_fake";
-  return { uploads: [] as string[], uploadMs: 2, prepMs: 0, recovery: { snap: null as unknown } };
+  return { uploads: [] as string[], uploadMs: 2, prepMs: 0, recovery: { snap: null as unknown }, router: { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() } };
 });
 const uploads = shared.uploads;
 vi.mock("@/lib/storage", async (orig) => {
@@ -72,7 +72,7 @@ vi.mock("@/lib/batch-recovery", async (orig) => {
     clearBatchRecovery: vi.fn(async () => { shared.recovery.snap = null; }),
   };
 });
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() }), usePathname: () => "/batch-upload", useSearchParams: () => new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ useRouter: () => shared.router, usePathname: () => "/batch-upload", useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/confirm", () => ({ confirmAction: vi.fn(async () => true), registerConfirmHost: vi.fn() }));
 
 import { setPendingPhotos } from "@/lib/pending-photos";
@@ -116,6 +116,8 @@ beforeEach(() => {
   uploads.length = 0;
   shared.uploadMs = 2;
   shared.prepMs = 0;
+  shared.router.push.mockClear();
+  shared.router.replace.mockClear();
   recovery.snap = null;
   Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
   Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
@@ -514,6 +516,128 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     await act(async () => { pick(batchFiles(2, 2, "last")); });
     await until(() => uploads.length >= 6, "next pick uploads");
   }, 30_000);
+
+  // ---- Safe to leave (Dec 22): the app closed at each point ----
+  const leaveLine = () => host.querySelector('[data-testid="leave-status"]')?.textContent ?? "";
+  const itemsOf = (d: Record<string, unknown>) => new Set([...decodeURIComponent(JSON.stringify(d.photoUrls ?? d.photo_urls)).matchAll(/ITEM:(\d+)/g)].map((m) => m[1]));
+  const expectRightDrafts = (n: number) => {
+    expect(savedDrafts().length).toBe(n);
+    for (const d of savedDrafts()) {
+      const items = itemsOf(d);
+      expect(items.size).toBe(1);
+      expect(d.customSku ?? d.custom_sku).toBe(String(2000 + Number([...items][0])));
+    }
+  };
+
+  it("app killed while photos get ready: the ready ones are kept, nothing starts, picking again adds only the missing ones", async () => {
+    start();
+    shared.prepMs = 250;
+    const files = batchFiles(8, 3, "last");
+    setPendingPhotos("batch", files);
+    mount();
+    const saved = () => recovery.snap as { photos: unknown[]; partialPick?: { ready: number; total: number } } | null;
+    await until(() => (saved()?.photos.length ?? 0) >= 4, "photos kept while the pick is still coming in");
+    unmount(); // killed: no events
+    const kept = saved()!.photos.length;
+    expect(kept).toBeLessThan(32);
+    expect(saved()!.partialPick).toMatchObject({ ready: kept, total: 32 });
+    shared.prepMs = 0;
+    mount();
+    await until(() => !!host.querySelector('[data-testid="partial-pick"]'), "cut-off note");
+    expect(text()).toContain(`${kept} of 32`);
+    await settle(50, 45); // longer than the auto-start wait
+    expect(savedDrafts().length).toBe(0);
+    await act(async () => { pick(files); });
+    await until(() => !host.querySelector('[data-testid="partial-pick"]') && !host.querySelector('[data-testid="preparing"]'), "second pick in");
+    await settle(20, 10);
+    if (!savedDrafts().length && buttons(/Make drafts/)[0] && !buttons(/Make drafts/)[0].disabled) await click(buttons(/Make drafts/)[0], "Make drafts");
+    await until(() => savedDrafts().length >= 8, "8 drafts", 30_000);
+    await settle(20, 20);
+    expectRightDrafts(8);
+    for (const d of savedDrafts()) expect(((d.photoUrls ?? d.photo_urls) as string[]).length).toBe(3); // none doubled, none missing
+  }, 60_000);
+
+  it("all photos uploaded, then the phone dies: the server takes the batch over once; reopening shows it on Batches", async () => {
+    start({ queue: true, cardHang: true });
+    setPendingPhotos("batch", batchFiles(6, 3, "last"));
+    mount();
+    await until(() => /Safe to leave now/.test(leaveLine()), "safe to leave", 30_000);
+    expect(server.takeOver(0)).toBe("wait"); // the page is alive
+    unmount();
+    expect(server.takeOver()).toBe("run");
+    const j = server.jobs.find((x) => x.kind === "group")!;
+    expect((j.input.photoUrls as string[]).length).toBe(24);
+    expect(j.input.cards).toBe(true);
+    expect(new Set(j.input.photoUrls as string[]).size).toBe(24);
+    mount();
+    await until(() => shared.router.replace.mock.calls.length > 0, "sent to Batches");
+    expect(shared.router.replace).toHaveBeenCalledWith(`/batches?batch=${j.batch_id}`);
+    await settle(30, 30);
+    expect(server.aiCalls).toBe(0); // never read here too
+    expect(savedDrafts().length).toBe(0);
+    expect(recovery.snap).toBeNull();
+  }, 60_000);
+
+  it("the server took over while the app was only in the background: the page lets go", async () => {
+    start({ queue: true, cardHang: true });
+    setPendingPhotos("batch", batchFiles(4, 2, "last"));
+    mount();
+    await until(() => /Safe to leave now/.test(leaveLine()), "safe to leave", 30_000);
+    expect(server.takeOver()).toBe("run");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await until(() => shared.router.push.mock.calls.some((c) => String(c[0]).startsWith("/batches?batch=")), "sent to Batches");
+    await settle(30, 20);
+    expect(server.aiCalls).toBe(0);
+    expect(recovery.snap).toBeNull();
+  }, 60_000);
+
+  it("back in time: the page finishes the batch itself and the server stands down", async () => {
+    start({ queue: true });
+    setPendingPhotos("batch", batchFiles(5, 3, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 5, "5 drafts", 30_000);
+    await settle(20, 10);
+    expect(server.takeOver()).not.toBe("run");
+    expectRightDrafts(5);
+  }, 60_000);
+
+  it("the server can't be told to stand down (weak signal): nothing is read twice, Analyze can be tapped again", async () => {
+    const opts = { queue: true, claimFails: true };
+    start(opts);
+    setPendingPhotos("batch", batchFiles(3, 3, "last"));
+    shared.uploadMs = 1;
+    mount();
+    await until(() => /Weak signal: couldn't start/.test(text()) , "claim refused", 30_000);
+    expect(savedDrafts().length).toBe(0);
+    server.setOpts({ claimFails: false });
+    await click(buttons(/Analyze|Make drafts/)[0], "Analyze again");
+    await until(() => savedDrafts().length >= 3, "3 drafts", 30_000);
+    await settle(20, 20);
+    expectRightDrafts(3);
+    expect(server.aiCalls).toBe(3);
+  }, 60_000);
+
+  it("Stop during the SKU card search: the server doesn't sort it either", async () => {
+    start({ queue: true, cardHang: true });
+    setPendingPhotos("batch", batchFiles(4, 3, "last"));
+    mount();
+    await until(() => /Safe to leave now/.test(leaveLine()), "safe to leave", 30_000);
+    await until(() => buttons(/^Stop/).length > 0, "Stop button", 30_000);
+    await click(buttons(/^Stop/)[0], "Stop");
+    await settle(50, 80);
+    expect(leaveLine()).toMatch(/Your photos are saved/);
+    expect(server.takeOver()).toBe("wait");
+  }, 60_000);
+
+  it("while photos are still uploading it says to keep the app open", async () => {
+    start({ queue: true, cardHang: true });
+    shared.uploadMs = 400;
+    setPendingPhotos("batch", batchFiles(4, 3, "last"));
+    mount();
+    await until(() => /Keep Listflow open/.test(leaveLine()), "keep open");
+    expect(leaveLine()).toMatch(/of 16 photos saved/);
+    await until(() => /Safe to leave now/.test(leaveLine()), "then safe", 30_000);
+  }, 60_000);
 
   it("time-grouped batch (SKU cards off): analysis starts while the groups are checked, Analyze reuses it (no double AI)", async () => {
     start({ analyzeMs: 20, speed: { autoStart: true, skuCardMode: "off" } });

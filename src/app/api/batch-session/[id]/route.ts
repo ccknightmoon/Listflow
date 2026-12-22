@@ -7,6 +7,12 @@ export const runtime = "nodejs";
 
 type Params = { params: Promise<{ id: string }> };
 
+/** The server took this batch over (its page went quiet): which queue batch, and which photos it has. */
+function takenOver(state: unknown): { takenBy?: string; takenIds?: string[] } {
+  const s = (state ?? {}) as { takenBy?: unknown; takenIds?: unknown };
+  return typeof s.takenBy === "string" ? { takenBy: s.takenBy, takenIds: Array.isArray(s.takenIds) ? (s.takenIds as string[]) : [] } : {};
+}
+
 // GET -> one unfinished batch's saved copy (opening it from the Batches list).
 export async function GET(_req: NextRequest, { params }: Params) {
   const auth = await requireUser();
@@ -20,13 +26,13 @@ export async function GET(_req: NextRequest, { params }: Params) {
     .eq("user_id", auth.user.id)
     .maybeSingle();
   if (error) return NextResponse.json({ session: null, error: error.message }, { status: 500 });
-  if (!data || data.closed_at) return NextResponse.json({ session: null });
+  if (!data || data.closed_at) return NextResponse.json({ session: null, ...takenOver(data?.state) });
   return NextResponse.json({ session: { id: data.id, state: data.state, savedAt: data.saved_at, heartbeatAt: data.heartbeat_at, updatedAt: data.updated_at } });
 }
 
 // PUT { state?, doneKeys?, step?, itemCount?, savedAt? }
 //   With state: saves the batch copy (and says the page is alive).
-//   Without state: heartbeat only (and doneKeys if sent).
+//   Without state: heartbeat only (and doneKeys / step if sent).
 // Never reopens a closed batch.
 export async function PUT(req: NextRequest, { params }: Params) {
   const auth = await requireUser();
@@ -46,6 +52,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
   const patch: Record<string, unknown> = { heartbeat_at: now, updated_at: now };
   if (doneKeys) patch.done_keys = doneKeys;
   const hasState = body.state && typeof body.state === "object" && !Array.isArray(body.state);
+  if (typeof body.step === "string") patch.step = body.step.slice(0, 20);
   let filled: Record<string, string> = {};
   if (hasState) {
     // Photos the stored copy already has upload links for keep them (and the
@@ -67,7 +74,6 @@ export async function PUT(req: NextRequest, { params }: Params) {
       }
     }
     patch.state = body.state;
-    if (typeof body.step === "string") patch.step = body.step.slice(0, 20);
     if (typeof body.itemCount === "number" && Number.isFinite(body.itemCount)) patch.item_count = Math.max(0, Math.floor(body.itemCount));
     if (typeof body.savedAt === "number" && Number.isFinite(body.savedAt)) patch.saved_at = new Date(body.savedAt).toISOString();
   }
@@ -82,6 +88,8 @@ export async function PUT(req: NextRequest, { params }: Params) {
     .select("id");
   if (uErr) return NextResponse.json({ error: uErr.message }, { status: 500 });
   if (updated?.length) return NextResponse.json(Object.keys(filled).length ? { ok: true, filled } : { ok: true });
+  const { data: closed } = await auth.supabase.from("batch_sessions").select("state").eq("id", id).eq("user_id", auth.user.id).not("closed_at", "is", null).maybeSingle();
+  if (closed) return NextResponse.json({ ok: false, ...takenOver(closed.state) });
   if (!hasState) return NextResponse.json({ ok: false, missing: true });
 
   const { error: iErr } = await auth.supabase

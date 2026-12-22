@@ -38,6 +38,8 @@ export interface ServerPhoto {
   fileTime?: number | null;
   coverScore?: number;
   hash?: string | null;
+  pid?: string;
+  srcSize?: number;
 }
 
 /** What the batch page keeps on the server (and in IndexedDB) beyond the old snapshot. */
@@ -52,11 +54,25 @@ export interface SessionExtras {
   backstopKeys?: string[];
   /** Item indices the server took over (hand-off), shown as "Finishing on the server". */
   handedOff?: number[];
+  /** Every photo is uploaded and nothing waits for the seller: the server may sort and read the batch if the page goes quiet. */
+  serverFinish?: { cards: boolean } | null;
+}
+
+/**
+ * Which photo this is, in every copy of a batch. `hash` is only a look-alike
+ * fingerprint (two SKU cards, or two shots of one shirt, can share it), so
+ * photos carry their own `pid`; the hash is for photos from before Dec 22.
+ */
+export function photoIdOf(p: unknown): string | null {
+  const o = p as { pid?: unknown; hash?: unknown } | null;
+  if (!o || typeof o !== "object") return null;
+  if (typeof o.pid === "string" && o.pid) return o.pid;
+  return typeof o.hash === "string" && o.hash ? o.hash : null;
 }
 
 export type SessionSnapshot = BatchRecoverySnapshot & SessionExtras;
 
-type PhotoLike = { url?: string; mediaType?: string; previewUrl?: string; takenAt?: number | null; fileTime?: number | null; coverScore?: number; hash?: string | null };
+type PhotoLike = { url?: string; mediaType?: string; previewUrl?: string; takenAt?: number | null; fileTime?: number | null; coverScore?: number; hash?: string | null; pid?: string; srcSize?: number };
 
 /** The phone copy -> the server copy: no photo files, only their storage links. */
 export function toServerSnapshot(s: SessionSnapshot): SessionSnapshot {
@@ -68,6 +84,8 @@ export function toServerSnapshot(s: SessionSnapshot): SessionSnapshot {
     ...(p.fileTime != null ? { fileTime: p.fileTime } : {}),
     ...(typeof p.coverScore === "number" ? { coverScore: p.coverScore } : {}),
     ...(p.hash ? { hash: p.hash } : {}),
+    ...(p.pid ? { pid: p.pid } : {}),
+    ...(p.srcSize ? { srcSize: p.srcSize } : {}),
   }));
   return { ...s, photos };
 }
@@ -84,12 +102,12 @@ export function fromServerSnapshot(s: SessionSnapshot, localPhotos?: unknown[]):
   // take their bytes from the phone copy instead of dropping them (Dec 14).
   const onPhone = new Map<string, Record<string, unknown>>();
   for (const lp of (localPhotos ?? []) as Array<Record<string, unknown>>) {
-    const h = typeof lp?.hash === "string" ? lp.hash : null;
+    const h = photoIdOf(lp);
     if (h && lp.blob) onPhone.set(h, lp);
   }
   const fromPhone = (p: PhotoLike) => {
-    const h = (p as { hash?: unknown })?.hash;
-    return typeof h === "string" ? onPhone.get(h) : undefined;
+    const h = photoIdOf(p);
+    return h ? onPhone.get(h) : undefined;
   };
   const keep: number[] = [];
   const newIndex = new Map<number, number>();
@@ -140,6 +158,34 @@ export interface SessionStatus {
   closed: boolean;
   heartbeatAt: string | null;
   doneKeys: string[];
+  step?: string | null;
+  /** The page's word that the server may finish this batch (see SessionExtras.serverFinish). */
+  serverFinish?: boolean;
+  /** Queue batch that took this batch over. */
+  takenBy?: string | null;
+}
+
+/**
+ * What a waiting GROUP backstop does now (Dec 22, 2026): all photos are
+ * uploaded, but the page still has to sort them into items. "run" only when
+ * the page went quiet and nothing in the batch waits for the seller.
+ */
+export function groupBackstopDecision(session: SessionStatus | null | undefined, batchId: string, jobCreatedAt: string, now: number): BackstopDecision {
+  if (session?.closed) return session.takenBy === batchId ? "run" : "skip"; // taken by this job on an earlier try
+  if (session?.step === "review" || session?.step === "results") return "skip"; // sorted: waits for the seller, or each item has its own backstop
+  if (now - Date.parse(jobCreatedAt) > BACKSTOP_MAX_WAIT_MS) return "skip";
+  if (!session || !session.serverFinish) return "wait";
+  const beat = session.heartbeatAt ? Date.parse(session.heartbeatAt) : 0;
+  return now - beat < HEARTBEAT_STALE_MS ? "wait" : "run";
+}
+
+/**
+ * The server took this batch over: the photos on this phone it doesn't have
+ * (added after its last copy) as a batch of their own, or null when it has all.
+ */
+export function leftoverPhotos<T>(photos: T[], takenIds: readonly string[]): T[] {
+  const has = new Set(takenIds);
+  return photos.filter((p) => { const id = photoIdOf(p); return !id || !has.has(id); });
 }
 
 export type BackstopDecision = "skip" | "wait" | "run";
@@ -248,23 +294,25 @@ export function sessionCard(
  * Photos already uploaded stay uploaded (Dec 14: a frozen phone never told
  * the server copy its 147 upload links, so a reopen uploaded all 149 again
  * on a weak signal). Incoming photos without a link get the link the stored
- * copy has for the same photo (same `hash`). Returns the filled list and
- * the links filled, by photo hash (the phone adopts those and skips the upload).
+ * copy has for the same photo (see photoIdOf). Returns the filled list and
+ * the links filled, by photo id (the phone adopts those and skips the upload).
  */
 export function keepKnownUrls(incoming: unknown[], stored: unknown[]): { photos: unknown[]; filled: Record<string, string> } {
   const known = new Map<string, string>();
   for (const p of stored) {
-    const o = p as { hash?: unknown; url?: unknown } | null;
-    if (o && typeof o.hash === "string" && o.hash && typeof o.url === "string" && o.url) known.set(o.hash, o.url);
+    const o = p as { url?: unknown } | null;
+    const id = photoIdOf(p);
+    if (o && id && typeof o.url === "string" && o.url) known.set(id, o.url);
   }
   const filled: Record<string, string> = {};
   if (known.size === 0) return { photos: incoming, filled };
   const photos = incoming.map((p) => {
-    const o = p as { hash?: unknown; url?: unknown } | null;
+    const o = p as { url?: unknown } | null;
     if (!o || typeof o !== "object" || (typeof o.url === "string" && o.url)) return p;
-    const url = typeof o.hash === "string" ? known.get(o.hash) : undefined;
+    const id = photoIdOf(p);
+    const url = id ? known.get(id) : undefined;
     if (!url) return p;
-    filled[o.hash as string] = url;
+    filled[id!] = url;
     return { ...(o as object), url };
   });
   return { photos, filled };

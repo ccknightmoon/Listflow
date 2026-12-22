@@ -8,6 +8,7 @@
 // "CARD:1234" = a SKU card), so the fake AI / card reader can answer
 // deterministically. Used by batch-flow.e2e.test.ts.
 import { vi } from "vitest";
+import { groupBackstopDecision, HEARTBEAT_STALE_MS, photoIdOf } from "@/lib/batch-session";
 
 export type Call = { method: string; path: string; body: unknown; at: number };
 
@@ -32,6 +33,10 @@ export interface FakeServerOptions {
   noLooks?: boolean;
   /** The first N SKU card searches fail (weak signal). */
   cardFailFirst?: number;
+  /** SKU card searches never answer (the phone is closed while they run). */
+  cardHang?: boolean;
+  /** Step-only writes of the server copy (the page claiming its batch) fail. */
+  claimFails?: boolean;
 }
 
 // What each test item looks like to the fingerprint reader (photo k=0 front, 1 back, then tags).
@@ -62,7 +67,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
   const jobs: FakeJob[] = [];
   const ebayListings = new Map<string, string>(); // draftId -> itemId
   // No work lost (Dec 2026): batch_sessions rows (the server copy of a batch).
-  const sessions = new Map<string, { state: unknown; doneKeys: string[]; heartbeatAt: number; savedAt: number | null; closed: boolean; updatedAt: number }>();
+  const sessions = new Map<string, { state: unknown; doneKeys: string[]; heartbeatAt: number; savedAt: number | null; closed: boolean; updatedAt: number; step?: string }>();
   let ebayAddCalls = 0;
   let aiCalls = 0;
   let inflightAi = 0;
@@ -105,6 +110,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
       if ((body as { read?: boolean }).read) {
         return json(200, { cards: images.map((im, index) => ({ index, code: unb64(im.data).slice(5), sure: true })) });
       }
+      if (opts.cardHang) return new Promise<Response>(() => {});
       if (cardFailed < (opts.cardFailFirst ?? 0)) { cardFailed++; return json(500, { error: "dropped" }); }
       const markers = images.flatMap((im, index) => {
         const t = unb64(im.data);
@@ -138,11 +144,16 @@ export function makeServer(opts: FakeServerOptions = {}) {
     if (sm) {
       const cur = sessions.get(sm[1]);
       if (method === "DELETE") { if (cur) { cur.closed = true; cur.state = {}; } return json(200, { ok: true }); }
-      const b = (body ?? {}) as { state?: unknown; doneKeys?: string[]; savedAt?: number };
-      if (cur?.closed) return json(200, { ok: false });
+      const st = (cur?.state ?? {}) as { takenBy?: string; takenIds?: string[] };
+      const taken = cur?.closed && st.takenBy ? { takenBy: st.takenBy, takenIds: st.takenIds } : {};
+      if (method === "GET") return json(200, cur && !cur.closed ? { session: { id: sm[1], state: cur.state, savedAt: cur.savedAt ? new Date(cur.savedAt).toISOString() : null } } : { session: null, ...taken });
+      const b = (body ?? {}) as { state?: unknown; doneKeys?: string[]; savedAt?: number; step?: string };
+      if (opts.claimFails && b.step && !b.state) return json(500, { error: "weak signal" });
+      if (cur?.closed) return json(200, { ok: false, ...taken });
       if (!cur && !b.state) return json(200, { ok: false, missing: true });
       const next = cur ?? { state: {}, doneKeys: [], heartbeatAt: 0, savedAt: null, closed: false, updatedAt: 0 };
       if (b.state) { next.state = JSON.parse(JSON.stringify(b.state)); next.savedAt = b.savedAt ?? null; }
+      if (b.step) next.step = b.step;
       if (b.doneKeys) next.doneKeys = b.doneKeys;
       next.heartbeatAt = Date.now(); next.updatedAt = Date.now() + ++seq;
       sessions.set(sm[1], next);
@@ -189,6 +200,9 @@ export function makeServer(opts: FakeServerOptions = {}) {
       if (!opts.queue) return json(200, { available: false });
       if (p === "/api/jobs/enqueue") {
         const b = body as { batchId: string; items?: Array<{ key: string; photoUrls: string[]; sku?: string }>; backstop?: { sessionId: string } };
+        if (b.backstop && !b.items && !jobs.some((j) => j.batch_id === b.batchId && j.kind === "group")) {
+          jobs.push({ id: `j${++seq}`, batch_id: b.batchId, item_key: "batch", kind: "group", status: "queued", input: { photoUrls: [], backstop: b.backstop }, attempts: 0, run_after: new Date(Date.now() + 60_000).toISOString() });
+        }
         for (const it of b.items ?? []) {
           const existing = jobs.find((j) => j.batch_id === b.batchId && j.item_key === it.key && j.kind === "analyze");
           if (!existing) {
@@ -235,6 +249,22 @@ export function makeServer(opts: FakeServerOptions = {}) {
     return json(404, { error: `fake server: no route ${method} ${p}` });
   }
 
+  /** What the server does with a waiting sort job after `quietMs` without a word from the page (rules: groupBackstopDecision). */
+  function takeOver(quietMs = HEARTBEAT_STALE_MS + 1): "none" | "skip" | "wait" | "run" {
+    const j = jobs.find((x) => x.kind === "group" && x.status === "queued" && x.input.backstop);
+    if (!j) return "none";
+    const s = sessions.get(j.batch_id);
+    const state = (s?.state ?? {}) as { photos?: Array<{ url?: string }>; serverFinish?: unknown };
+    const d = groupBackstopDecision(s && { closed: s.closed, heartbeatAt: new Date(s.heartbeatAt).toISOString(), doneKeys: [], step: s.step, serverFinish: !!state.serverFinish }, j.batch_id, new Date().toISOString(), Date.now() + quietMs);
+    if (d === "skip") j.status = "done";
+    if (d !== "run" || !s) return d;
+    const photos = state.photos ?? [];
+    j.input = { photoUrls: photos.map((p) => p.url), tookOver: true, ...(state.serverFinish as object) };
+    s.closed = true;
+    s.state = { takenBy: j.batch_id, takenIds: photos.map(photoIdOf) };
+    return d;
+  }
+
   /** Runs due server publish jobs the way the worker would (auto-list re-checks included). */
   async function runServerJobs(now = Date.now()) {
     for (const j of jobs) {
@@ -266,7 +296,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
   });
 
   return {
-    calls, drafts, jobs, ebayListings, sessions, fetchImpl, runServerJobs, route,
+    calls, drafts, jobs, ebayListings, sessions, fetchImpl, runServerJobs, takeOver, setOpts: (o: FakeServerOptions) => { Object.assign(opts, o); }, route,
     get ebayAddCalls() { return ebayAddCalls; },
     get aiCalls() { return aiCalls; },
     get maxInflightAi() { return maxInflightAi; },
