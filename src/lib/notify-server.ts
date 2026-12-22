@@ -5,6 +5,7 @@
 // as one combined alert. Every alert is logged in notification_queue.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendPush } from "@/lib/push";
+import { getServiceClient } from "@/lib/supabase-service";
 import { parseSchedule, localClock } from "@/lib/automation-schedule";
 import { combinedMessage, flushDue, resolveNotifications, routeAlert, type AlertType, type NotificationPrefs, type QueuedAlert } from "@/lib/notifications";
 
@@ -26,6 +27,15 @@ function localDayStartIso(now: number, timeZone: string): string {
   return d.toISOString();
 }
 
+// Sellers can only READ notification_queue (RLS, migration 073), so the row
+// is written with the service client. Alerts raised from a seller's own
+// session (a sale seen by the sync that runs when the app opens) used to be
+// refused by the database, and one meant for the roundup was lost (Dec 21,
+// 2026). user_id is always the caller's own, checked by the caller.
+function queueWriter(db: SupabaseClient): SupabaseClient {
+  try { return getServiceClient(); } catch { return db; /* no service key here (tests, local) */ }
+}
+
 export interface NotifyOpts {
   /** Same key never alerts twice (e.g. "offer:123"). */
   dedup?: string;
@@ -33,6 +43,8 @@ export interface NotifyOpts {
   now?: number;
   ctx?: SellerAlertContext;
   send?: typeof sendPush;
+  /** Client that may write notification_queue (tests). */
+  writer?: SupabaseClient;
 }
 
 export async function notify(db: SupabaseClient, userId: string, type: AlertType, msg: AlertMessage, opts: NotifyOpts = {}): Promise<{ route: "now" | "queue" | "drop" | "dup"; sent?: number }> {
@@ -52,7 +64,7 @@ export async function notify(db: SupabaseClient, userId: string, type: AlertType
     delivered: route === "now" ? "now" : route === "drop" ? "off" : null,
     sent_at: route === "queue" ? null : new Date(now).toISOString(),
   };
-  const ins = await db.from("notification_queue").insert(row).select("id").maybeSingle();
+  const ins = await (opts.writer ?? queueWriter(db)).from("notification_queue").insert(row).select("id").maybeSingle();
   if (ins.error) {
     if (ins.error.code === "23505") return { route: "dup" };
     // Table missing / DB hiccup: never lose a right-away alert.

@@ -374,7 +374,11 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     setPendingPhotos("batch", batchFiles(8, 2, "last"));
     mount();
     await until(() => buttons(/6 couldn't be read · Retry/).length > 0, "6 failed");
+    // Items 7 and 8 start only once one of the first 6 (read at once) is back,
+    // so wait for every first read before counting the retries.
+    await until(() => server.aiCalls >= 8, "all 8 first reads");
     const before = server.aiCalls;
+    expect(before).toBe(8);
     const inflightBefore = server.maxInflightAi;
     await click(buttons(/6 couldn't be read · Retry/)[0], "Retry failed");
     await until(() => savedDrafts().length >= 8, "all 8 drafts");
