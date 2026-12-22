@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
+import { nextInRun } from "@/lib/card-search";
 
 export const runtime = "nodejs";
 
@@ -10,6 +11,15 @@ export const runtime = "nodejs";
 export async function GET(req: NextRequest) {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
+  // ?next=1: the number after the seller's newest run of SKUs (Dec 22: a
+  // batch with no SKU photos is numbered in one tap; the seller sees and can
+  // change the start). Only a suggestion: nothing is saved here.
+  if (new URL(req.url).searchParams.get("next") === "1") {
+    const { data, error } = await auth.supabase.from("drafts").select("custom_sku").eq("user_id", auth.user.id)
+      .not("custom_sku", "is", null).order("created_at", { ascending: false }).limit(60);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ next: nextInRun(((data ?? []) as { custom_sku: string | null }[]).map((r) => r.custom_sku)) }, { headers: { "Cache-Control": "no-store" } });
+  }
   const codes = [...new Set((new URL(req.url).searchParams.get("codes") ?? "").split(",").map((s) => s.trim()).filter((s) => /^[\w-]{1,50}$/.test(s)))].slice(0, 300);
   if (!codes.length) return NextResponse.json({ used: [] }, { headers: { "Cache-Control": "no-store" } });
   const { data, error } = await auth.supabase.from("drafts").select("id, custom_sku").eq("user_id", auth.user.id).in("custom_sku", codes);
