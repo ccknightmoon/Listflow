@@ -11,7 +11,7 @@ const TABS = [
   { href: "/offers", label: "Offers" },
   { href: "/messages", label: "Messages" },
   { href: "/returns", label: "Returns" },
-  { href: "/feedback", label: "Feedback" },
+  { href: "/feedback", label: "Reviews" },
   { href: "/ship", label: "To ship" },
 ] as const;
 

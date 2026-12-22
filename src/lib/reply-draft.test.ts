@@ -26,3 +26,16 @@ describe("buyer details never reach the AI", () => {
     expect(buildReplyPrompt({ question: "Does it fit a 40 chest?", buyer: "bob" })).toContain("Does it fit a 40 chest?");
   });
 });
+
+describe("review replies", () => {
+  it("uses listing facts, bans promises and hides the buyer's name", async () => {
+    const { buildReviewReplyPrompt } = await import("./reply-draft");
+    const p = buildReviewReplyPrompt({ question: "bob_77 here, what size?", buyer: "bob_77", rating: "POSITIVE", size: "M" });
+    expect(p).toContain("Tagged size: M");
+    expect(p).toMatch(/promise refunds/);
+    expect(p).not.toContain("bob_77");
+  });
+  it("strips links", () => {
+    expect(cleanReply("Thanks! https://x.com/a")).toBe("Thanks!");
+  });
+});

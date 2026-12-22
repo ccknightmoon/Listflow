@@ -3,33 +3,44 @@ import { requireUser } from "@/lib/auth";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { EBAY_FEEDBACK_SCOPE, hasScope } from "@/lib/ebay-oauth";
-import { fetchAwaitingFeedback, fetchReceivedFeedback, needsReply, replyDraft } from "@/lib/ebay-feedback";
+import { fetchAwaitingFeedback } from "@/lib/ebay-feedback";
+import { reviewCounts } from "@/lib/review-replies";
+import { loadReviews, markReviewDone, reviewCards } from "@/lib/reviews-server";
+import { invalidateDashboardSummary } from "@/lib/dashboard-summary";
 
 export const runtime = "nodejs";
 
-// Plan item 28: Buyers -> Feedback. Neutral/negative feedback (last 90 days)
-// that still needs a reply, with a reply draft, plus how many buyers are
-// still waiting for feedback from you. 200 with flags for every problem
-// (apiFetch throws on non-2xx and loses the body).
-export async function GET() {
+// Buyers -> Reviews: the newest reviews (up to 200) with a suggested reply
+// for each. ?refresh=1 reads eBay again. canLeave = eBay's feedback
+// permission is on, which only leaving feedback FOR buyers needs. 200 with
+// flags for every problem (apiFetch throws on non-2xx and loses the body).
+export async function GET(req: Request) {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
   const connection = await requireEbayConnection(auth);
   if (!connection) return NextResponse.json({ error: "eBay not connected.", connect: true });
-  if (!hasScope(connection.grantedScopes, EBAY_FEEDBACK_SCOPE)) return NextResponse.json({ needsPermission: true });
-  if (!connection.ebayUserId) return NextResponse.json({ error: "Listflow doesn't know your eBay username yet. Reconnect eBay in Settings." });
+  const fresh = new URL(req.url).searchParams.get("refresh") === "1";
+  const canLeave = hasScope(connection.grantedScopes, EBAY_FEEDBACK_SCOPE);
   return ebayContext.run(connection, async () => {
     try {
-      const [received, awaiting] = await Promise.all([fetchReceivedFeedback(connection.ebayUserId as string), fetchAwaitingFeedback().catch(() => null)]);
-      const open = needsReply(received).map((f) => ({ ...f, draft: replyDraft(f) }));
-      const counts = { positive: 0, neutral: 0, negative: 0 };
-      for (const f of received) counts[f.commentType.toLowerCase() as keyof typeof counts]++;
-      return NextResponse.json({ open, counts, awaiting: awaiting?.length ?? null });
+      const [list, awaiting] = await Promise.all([loadReviews(connection, { fresh }), canLeave ? fetchAwaitingFeedback().catch(() => null) : null]);
+      return NextResponse.json({ reviews: await reviewCards(auth.supabase, auth.user.id, list), counts: reviewCounts(list), awaiting: awaiting?.length ?? null, canLeave });
     } catch (e) {
       const msg = (e as Error).message;
-      if (msg === "NEEDS_PERMISSION") return NextResponse.json({ needsPermission: true });
       console.error("GET /api/ebay/feedback:", msg);
-      return NextResponse.json({ error: "Couldn't load feedback from eBay right now. Try again in a moment." });
+      if (/auth|token|expired|scope/i.test(msg)) return NextResponse.json({ error: "Your eBay connection needs to be refreshed.", reconnect: true });
+      return NextResponse.json({ error: "Couldn't load reviews from eBay right now. Try again in a moment." });
     }
   });
+}
+
+// PATCH {feedbackId, done}: "No reply needed" (or its Undo). Listflow only; nothing on eBay changes.
+export async function PATCH(req: Request) {
+  const auth = await requireUser();
+  if (!auth.user) return auth.unauthorized;
+  const b = (await req.json().catch(() => null)) as { feedbackId?: unknown; done?: unknown } | null;
+  if (typeof b?.feedbackId !== "string" || !/^[\w-]{1,64}$/.test(b.feedbackId) || typeof b.done !== "boolean") return NextResponse.json({ error: "Missing review." }, { status: 400 });
+  if (!(await markReviewDone(auth.supabase, auth.user.id, b.feedbackId, b.done))) return NextResponse.json({ error: "Couldn't save that. Try again." }, { status: 500 });
+  invalidateDashboardSummary(auth.user.id);
+  return NextResponse.json({ ok: true });
 }

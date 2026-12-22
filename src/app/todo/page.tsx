@@ -12,7 +12,7 @@ import { ALERT_LABELS, type AlertType } from "@/lib/notifications";
 interface Item { id: number; type: AlertType; title: string; body: string; url: string; created_at: string; sent_at: string | null }
 
 // What to act on first: things that expire or have a deadline.
-const ORDER: AlertType[] = ["offers", "ship", "approvals", "returns", "questions", "sale", "pace", "weekly", "didIt", "vacation", "storage"];
+const ORDER: AlertType[] = ["offers", "ship", "approvals", "returns", "questions", "reviews", "reviewReady", "sale", "pace", "weekly", "didIt", "vacation", "storage"];
 
 function ago(iso: string): string {
   const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));

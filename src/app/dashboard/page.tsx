@@ -39,6 +39,7 @@ const DISPLAY_NAME_CACHE_KEY = "dashboard:displayName";
 const TREND_SALES_CACHE_KEY = "dashboard:trendSales";
 const PENDING_OFFERS_CACHE_KEY = "dashboard:pendingOffers";
 const BUYER_QUESTIONS_CACHE_KEY = "dashboard:buyerQuestions";
+const REVIEWS_CACHE_KEY = "dashboard:reviewsToAnswer";
 const STALE_LISTINGS_CACHE_KEY = "dashboard:staleListings";
 const NEWLY_STALE_CACHE_KEY = "dashboard:newlyStale";
 const DRAFT_GAPS_CACHE_KEY = "dashboard:draftGaps";
@@ -61,6 +62,7 @@ interface DashboardSummaryResponse {
   shipCount?: number | null;
   pendingOffers?: number | null;
   buyerQuestions?: number | null;
+  reviewsToAnswer?: number | null;
   staleListings?: number | null;
   newlyStale?: number | null;
 }
@@ -92,6 +94,7 @@ interface HomeSnapshot {
   weekSales?: HomeSale[];
   pendingOffers?: number;
   buyerQuestions?: number;
+  reviewsToAnswer?: number;
   staleListings?: number;
   newlyStale?: number;
   draftGaps?: { photo: number; price: number };
@@ -149,6 +152,7 @@ export default function DashboardPage() {
   // cheap call, fired once when the dashboard loads), so it's fine to
   // check on every visit the same way.
   const [buyerQuestionsCount, setBuyerQuestionsCount] = useState<number | null>(() => getPageCache<number>(BUYER_QUESTIONS_CACHE_KEY) ?? null);
+  const [reviewsCount, setReviewsCount] = useState(() => getPageCache<number>(REVIEWS_CACHE_KEY) ?? 0);
   // Stale listings (30+ days active, no sale) -- every other "needs
   // attention" state already has a Dashboard tile; this one didn't, so it
   // was easy to go unnoticed unless Sel happened to open /store itself.
@@ -183,6 +187,7 @@ export default function DashboardPage() {
     if (v.weekSales) setWeekSales(v.weekSales);
     if (v.pendingOffers != null) setPendingOffersCount(v.pendingOffers);
     if (v.buyerQuestions != null) setBuyerQuestionsCount(v.buyerQuestions);
+    if (v.reviewsToAnswer != null) setReviewsCount(v.reviewsToAnswer);
     if (v.staleListings != null) setStaleListingsCount(v.staleListings);
     if (v.newlyStale != null) setNewlyStaleCount(v.newlyStale);
     if (v.draftGaps) setDraftGaps(v.draftGaps);
@@ -213,7 +218,7 @@ export default function DashboardPage() {
           clearSnapshots();
           snapshotUser.current = null;
           setStats(null); setShipCount(null); setDisplayName(null); setTrendSales(null); setWeekSales(null);
-          setPendingOffersCount(null); setBuyerQuestionsCount(null); setStaleListingsCount(null); setNewlyStaleCount(null); setDraftGaps(null);
+          setPendingOffersCount(null); setBuyerQuestionsCount(null); setReviewsCount(0); setStaleListingsCount(null); setNewlyStaleCount(null); setDraftGaps(null);
         }
         const prev = getPageCache<Stats>(STATS_CACHE_KEY);
         const keep = (v: number | null | undefined, old: number | null | undefined) =>
@@ -236,6 +241,7 @@ export default function DashboardPage() {
         apply(s.weekSales, setWeekSales, WEEK_SALES_CACHE_KEY);
         apply(s.pendingOffers, setPendingOffersCount, PENDING_OFFERS_CACHE_KEY);
         apply(s.buyerQuestions, setBuyerQuestionsCount, BUYER_QUESTIONS_CACHE_KEY);
+        apply(s.reviewsToAnswer, setReviewsCount, REVIEWS_CACHE_KEY);
         apply(s.staleListings, setStaleListingsCount, STALE_LISTINGS_CACHE_KEY);
         apply(s.newlyStale, setNewlyStaleCount, NEWLY_STALE_CACHE_KEY);
         apply(s.displayName, setDisplayName, DISPLAY_NAME_CACHE_KEY);
@@ -248,6 +254,7 @@ export default function DashboardPage() {
           weekSales: s.weekSales ?? undefined,
           pendingOffers: s.pendingOffers ?? undefined,
           buyerQuestions: s.buyerQuestions ?? undefined,
+          reviewsToAnswer: s.reviewsToAnswer ?? undefined,
           staleListings: s.staleListings ?? undefined,
           newlyStale: s.newlyStale ?? undefined,
         }, s.userId ?? null);
@@ -460,11 +467,11 @@ export default function DashboardPage() {
           <ActionTile href="/ship" icon={Truck} title="To ship" delay="d5" badge={shipCount} />
           {/* One Buyers inbox: offers + questions (tabs inside). */}
           <ActionTile
-            href={(pendingOffersCount ?? 0) === 0 && (buyerQuestionsCount ?? 0) > 0 ? "/messages" : "/offers"}
+            href={(pendingOffersCount ?? 0) > 0 ? "/offers" : (buyerQuestionsCount ?? 0) > 0 ? "/messages" : reviewsCount > 0 ? "/feedback" : "/offers"}
             icon={Users}
             title="Buyers"
             delay="d6"
-            badge={pendingOffersCount === null && buyerQuestionsCount === null ? null : (pendingOffersCount ?? 0) + (buyerQuestionsCount ?? 0)}
+            badge={pendingOffersCount === null && buyerQuestionsCount === null ? null : (pendingOffersCount ?? 0) + (buyerQuestionsCount ?? 0) + reviewsCount}
           />
           <ActionTile href="/business" icon={Briefcase} title="Business" delay="d6" />
           {/* Batches only matters once the server has had work from this
@@ -491,6 +498,7 @@ export default function DashboardPage() {
             toShip: shipCount,
             offers: pendingOffersCount,
             questions: buyerQuestionsCount,
+            reviews: reviewsCount,
             failedListings,
             draftsNeedPhoto: draftGaps?.photo ?? null,
             draftsNeedPrice: draftGaps?.price ?? null,

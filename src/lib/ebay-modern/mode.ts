@@ -38,9 +38,9 @@ export type ReadMode = "legacy" | "shadow" | "auto" | "modern";
 type Env = Record<string, string | undefined>;
 
 /** Trading calls Listflow makes that only read from eBay. */
-export const READ_CALLS = ["GetMyeBaySelling", "GetItem", "GetSellerEvents", "GetSellerTransactions", "GetBestOffers", "GetMemberMessages", "GetUser", "GetStore"] as const;
+export const READ_CALLS = ["GetMyeBaySelling", "GetItem", "GetSellerEvents", "GetSellerTransactions", "GetBestOffers", "GetMemberMessages", "GetUser", "GetStore", "GetFeedback"] as const;
 /** Trading calls that change something on eBay. */
-export const WRITE_CALLS = ["AddFixedPriceItem", "VerifyAddFixedPriceItem", "ReviseFixedPriceItem", "RelistFixedPriceItem", "EndItem", "RespondToBestOffer", "AddMemberMessageRTQ", "ReviseInventoryStatus"] as const;
+export const WRITE_CALLS = ["AddFixedPriceItem", "VerifyAddFixedPriceItem", "ReviseFixedPriceItem", "RelistFixedPriceItem", "EndItem", "RespondToBestOffer", "AddMemberMessageRTQ", "ReviseInventoryStatus", "RespondToFeedback"] as const;
 export type TradingCallName = (typeof READ_CALLS)[number] | (typeof WRITE_CALLS)[number];
 
 /** Calls whose modern version is written and tested (read-only first). */
@@ -52,6 +52,9 @@ export const MODERN_READY: ReadonlySet<TradingCallName> = new Set<TradingCallNam
 ]);
 // Not built: ReviseInventoryStatus (price-only changes, Dec 2026; stays legacy,
 // falls back to ReviseFixedPriceItem in ebay-price.ts). Modern: updateListing price only.
+// Not switched here: GetFeedback / RespondToFeedback (Reviews). The REST
+// Feedback API is built (ebay-feedback.ts) and used as soon as the seller
+// allows eBay's feedback permission; Trading only fills in without it.
 // Not built: GetBestOffers / RespondToBestOffer. eBay's guide maps the seller
 // side to the GraphQL Offer API (acceptOffer / counterOffer / declineOffer
 // with offerId + itemId), but the seller-side offer LIST query isn't
