@@ -32,6 +32,7 @@ import { fallbackToServerCopy, repairDeadPhotos } from "@/lib/photo-blob-check";
 import { withTimeout, isNetworkFailure } from "@/lib/with-timeout";
 import { completeRequired } from "@/lib/complete-required";
 import { doneKeysOf, fromServerSnapshot, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
+import { handoffAllListed } from "@/lib/finished-handoff";
 import { closeSession, createSessionSync, fetchLatestSession, fetchSessionById, type FilledUrls, type SessionPayload } from "@/lib/batch-session-client";
 import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
 import { splitHaulCost } from "@/lib/hauls";
@@ -962,8 +963,10 @@ export default function BatchUploadPage() {
           statuses = null; // offline: fall back to what this phone knew
         }
       }
+      // Finished on the server and all on eBay already: nothing to continue.
+      const allListed = await handoffAllListed(raw as SessionSnapshot | null);
       if (cancelled) return;
-      const checked = checkRecovery(raw, statuses);
+      const checked = allListed ? null : checkRecovery(raw, statuses);
       // New photos (Upload / Take photos) always start a NEW batch (Dec 2026
       // fix: they used to be mixed into the restored one -- junk "item 1"
       // drafts, wasted AI, photos landing on the wrong item). The last batch
