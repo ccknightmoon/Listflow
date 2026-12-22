@@ -30,6 +30,8 @@ import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqu
 import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
 import { fallbackToServerCopy, repairDeadPhotos } from "@/lib/photo-blob-check";
 import { withTimeout, isNetworkFailure } from "@/lib/with-timeout";
+import { BLANK_JPEG_B64, boundedImage, cardSearchLine, numberItems } from "@/lib/card-search";
+import NumberItemsCard from "@/components/NumberItemsCard";
 import { completeRequired } from "@/lib/complete-required";
 import { doneKeysOf, fromServerSnapshot, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
 import { closeSession, createSessionSync, fetchLatestSession, fetchSessionById, type FilledUrls, type SessionPayload } from "@/lib/batch-session-client";
@@ -636,6 +638,14 @@ export default function BatchUploadPage() {
   // behaviour, where only the legacy "item dividers" switch turned it on.
   const [speed, setSpeed] = useState<SpeedSettings>(SPEED_DEFAULTS);
   const skuCardsOn = speed.skuCardMode !== "off" || autoDetectDividers;
+  // Dec 22 (Sel): a batch shot with no SKU photos at all. "No SKU photos in
+  // this batch" (upload screen) or Skip on the search screen: no card search,
+  // the photos are grouped by look and the SKUs are typed or numbered after.
+  const [noCardsBatch, setNoCardsBatch] = useState(false);
+  const cardsForBatch = skuCardsOn && !noCardsBatch;
+  /** Skip the SKU card search that is running now (null when none runs). */
+  const skipCardSearch = useRef<(() => void) | null>(null);
+  const [cardSearchOn, setCardSearchOn] = useState(false);
   // Auto-list (speed plan P1-7): Settings switch AND the server switch.
   const [autoListLive, setAutoListLive] = useState(false);
   const autoListOn = speed.autoListReady && autoListLive && !speed.automationsPaused;
@@ -816,6 +826,7 @@ export default function BatchUploadPage() {
     sessionRef.current = newSession();
     aiSnapshots.current = {};
     touchedFields.current = {};
+    setNoCardsBatch(false);
     // A new batch: forget the camera's marks and early answers.
     camCards.current = new Set(); camStarts.current = new Set(); camCardOwner.current = new Map();
     camCardSku.current = {}; preAnalyzed.current = new Map(); preNotStarted.current.forEach((skip) => skip()); camPhotos.current = [];
@@ -2144,7 +2155,9 @@ export default function BatchUploadPage() {
       await mapLimit(chunks, 2, async (chunk) => {
         const key = lookChunkKey(chunk);
         if (lookAnswers.current.has(key)) return;
-        const images = await mapLimit(chunk.photos, COMPRESS_CONCURRENCY, (idx) => makeThumb(idx));
+        // Dec 22: a photo the phone can't open never holds the split up.
+        const images = await mapLimit(chunk.photos, COMPRESS_CONCURRENCY, async (idx) =>
+          (await boundedImage(() => makeThumb(idx), () => makeThumb(idx), { data: BLANK_JPEG_B64, mediaType: "image/jpeg" }, MARKER_THUMB_TIMEOUT_MS)).image);
         for (let attempt = 1; ; attempt++) {
           const ctl = new AbortController();
           const timer = setTimeout(() => ctl.abort(), 30_000);
@@ -2272,12 +2285,55 @@ export default function BatchUploadPage() {
     groupingAbort.current = stopCtl;
     const stopped = () => stopCtl.signal.aborted;
     const STOPPED = "__grouping_stopped__";
+    // The whole batch grouped by look, SKUs left blank (Split by look rules:
+    // shade, print, collar, label; close-ups and tags go with their garment).
+    // "none_found": the card search found no SKU photo (Dec 14, Sel's hoodies).
+    // "no_cards": the seller said the batch has none (Dec 22). Never starts by itself.
+    async function groupAllByLook(why: "none_found" | "no_cards"): Promise<{ groups: number[][]; clean: boolean } | null> {
+      const total = photos.length;
+      const lead = why === "no_cards" ? "No SKU photos in this batch" : "No SKU photos found";
+      let look: LookResult;
+      if (total < 2) {
+        look = { items: total ? [[0]] : [], odd: [], unsure: [] };
+      } else {
+        setGroupingProgress(`${lead} — grouping by look…`);
+        try {
+          look = await lookGroupPhotos(photos.map((_, i) => i), (done, all) => setGroupingProgress(`${lead} — grouping by look: ${done} of ${all} parts…`));
+        } catch (e) {
+          if (stopped()) { setStep("upload"); return null; }
+          setStep("upload");
+          setError(((e as Error).message || "Couldn't group by look.").replace("Tap Split by look again", "Tap Make drafts again"));
+          return null;
+        }
+      }
+      if (stopped()) { setStep("upload"); return null; }
+      const finalGroups = withCovers(look.items, photos);
+      skuByPhoto.current = {};
+      groupsRef.current = finalGroups;
+      setGroups(finalGroups);
+      setCustomSkus({});
+      setAutoFixes(null);
+      const oddWhy = { few: "very few photos", many: "a lot of photos", no_full: "no full view" } as const;
+      const odd = look.odd.map((o) => `Item ${o.item + 1} (${oddWhy[o.why]})`);
+      setGroupingNotices([
+        why === "no_cards"
+          ? `No SKU photos in this batch: these ${total} photos were grouped by look into ${finalGroups.length} items. Check each item, then type its SKU or tap Number these items.`
+          : `No SKU photos were found, so these ${total} photos were grouped by look into ${finalGroups.length} items. Check each item, then type its SKU or tap Number these items.`,
+        ...(odd.length ? [`Look closely at ${odd.join(", ")}.`] : []),
+        ...(look.unsure.length ? [`The AI wasn't sure at ${look.unsure.length} spot${look.unsure.length === 1 ? "" : "s"}; use Move to if a photo is on the wrong item.`] : []),
+      ]);
+      sessionRef.current.groupFlags = (sessionRef.current.groupFlags ?? 0) + odd.length + look.unsure.length;
+      setStep("review");
+      return { groups: finalGroups, clean: false };
+    }
 
     try {
       // Camera-roll times: group by the pauses between shots -- free for
       // clear pauses, AI only for the unclear ones (thumbnails made only
       // for those). Divider-shot detection, when on, goes first (below).
       if (!skuCardsOn && (await tryTimeGrouping(makeThumb))) return null;
+      // No SKU photos in this batch (the seller said so): straight to grouping by look.
+      if (skuCardsOn && !cardsForBatch) return await groupAllByLook("no_cards");
 
       // Small copies are made only when a step needs them (Dec 14: making
       // all 149 up front, each one a download of the server copy on a
@@ -2296,7 +2352,7 @@ export default function BatchUploadPage() {
 
       const totalPhotos = photos.length;
 
-      if (skuCardsOn) {
+      if (cardsForBatch) {
         setGroupingProgress(`Getting photos ready — 0 of ${totalPhotos}…`);
         // SKU cards (speed plan P1-1: ON by default; first or last photo). Each chunk is
         // an independent per-photo classification (unlike the
@@ -2310,10 +2366,21 @@ export default function BatchUploadPage() {
         // (was: all 149 first, with no progress shown), and a copy that never
         // finishes falls back to the small one after a few seconds.
         let prepared = 0;
-        const markerImage = (i: number): Promise<Thumbnail> =>
-          Promise.race([makeThumb(i, MARKER_SEARCH_DIM), delay(MARKER_THUMB_TIMEOUT_MS).then(() => thumbOf(i))])
-            .catch(() => thumbOf(i))
-            .finally(() => { prepared++; });
+        // Dec 22: every copy has a time limit (the old fallback could wait
+        // forever on a photo the phone couldn't open). A photo with no copy
+        // at all goes as a blank stand-in and is counted, never a hang.
+        let unreadable = 0;
+        const markerImage = async (i: number): Promise<Thumbnail> => {
+          const r = await boundedImage(
+            () => makeThumb(i, MARKER_SEARCH_DIM),
+            () => thumbOf(i),
+            { data: BLANK_JPEG_B64, mediaType: "image/jpeg" },
+            MARKER_THUMB_TIMEOUT_MS,
+          );
+          if (r.failed) unreadable++;
+          prepared++;
+          return r.image;
+        };
         const chunks: { start: number; count: number }[] = [];
         for (let start = 0; start < totalPhotos; start += GROUPING_CHUNK_SIZE) {
           chunks.push({ start, count: Math.min(GROUPING_CHUNK_SIZE, totalPhotos - start) });
@@ -2347,10 +2414,16 @@ export default function BatchUploadPage() {
         let detectCursor = 0;
         let detectDone = 0;
         let sending = 0;
+        let retrying = 0;
+        // Requests stop on Stop and on Skip ("No SKU photos in this batch").
+        const searchCtl = new AbortController();
+        stopCtl.signal.addEventListener("abort", () => searchCtl.abort(), { once: true });
+        let skipped = false;
+        const SKIP = "__card_search_skipped__";
         const showProgress = () => {
-          if (stopped()) return;
+          if (stopped() || skipped) return;
           if (checked === 0 && sending === 0) setGroupingProgress(`Getting photos ready — ${Math.min(prepared, totalPhotos)} of ${totalPhotos}…`);
-          else setGroupingProgress(`Finding SKU cards — ${checked} of ${totalPhotos} photos checked…`);
+          else setGroupingProgress(cardSearchLine(checked, totalPhotos, retrying));
         };
         // Photos already uploaded go as their links (the server reads them
         // from storage); only a part with an unsent photo sends pictures.
@@ -2362,7 +2435,7 @@ export default function BatchUploadPage() {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ ...payload, fingerprint: false }),
-              signal: stopCtl.signal,
+              signal: searchCtl.signal,
               timeoutMs: DIVIDER_CHUNK_TIMEOUT_MS,
             }
           );
@@ -2372,6 +2445,7 @@ export default function BatchUploadPage() {
         async function detectWorker() {
           while (detectCursor < chunks.length) {
             if (stopped()) throw new Error(STOPPED);
+            if (skipped) throw new Error(SKIP);
             const c = detectCursor++;
             if (chunkDone[c]) continue;
             const chunk = chunks[c];
@@ -2382,9 +2456,10 @@ export default function BatchUploadPage() {
             const links = Array.from({ length: chunk.count }, (_, k) => linkOf(chunk.start + k));
             const payload = links.every((u): u is string => !!u && u.startsWith("/api/photos/"))
               ? (prepared += chunk.count, { urls: links as string[] })
-              : { images: await Promise.all(Array.from({ length: chunk.count }, (_, k) => markerImage(chunk.start + k))) };
+              : { images: await mapLimit(Array.from({ length: chunk.count }, (_, k) => chunk.start + k), COMPRESS_CONCURRENCY, markerImage) };
             showProgress();
             if (stopped()) throw new Error(STOPPED);
+            if (skipped) throw new Error(SKIP);
             sending++;
             showProgress();
             let data: Awaited<ReturnType<typeof detectChunk>> | null = null;
@@ -2395,10 +2470,17 @@ export default function BatchUploadPage() {
                 data = await detectChunk(payload);
               } catch (e) {
                 if (stopped()) throw new Error(STOPPED);
+                if (skipped) throw new Error(SKIP);
                 const why = (e as { data?: { error?: string } }).data?.error ?? (e as Error).message;
                 // No credit, signed out, or the AI usage limit: retrying can't help, say so.
                 if (looksOutOfCredit(why) || (e as { status?: number }).status === 401 || /usage limit|safety limit/i.test(why)) throw new Error(why);
-                if (attempt < DIVIDER_CHUNK_ATTEMPTS - 1) await new Promise((r) => setTimeout(r, attempt === 0 ? 2000 : 6000));
+                if (attempt < DIVIDER_CHUNK_ATTEMPTS - 1) {
+                  retrying++;
+                  showProgress();
+                  await new Promise((r) => setTimeout(r, attempt === 0 ? 2000 : 6000));
+                  retrying--;
+                  if (skipped) throw new Error(SKIP);
+                }
               }
             }
             if (!data) {
@@ -2418,22 +2500,33 @@ export default function BatchUploadPage() {
           // The full photo uploads pause while the search sends its small
           // copies (uploads already going finish; auto-resumes after 3 min).
           const releaseUploads = holdPhotoUploads();
+          skipCardSearch.current = () => { skipped = true; searchCtl.abort(); };
+          setCardSearchOn(true);
           try {
             await Promise.all(
               Array.from({ length: Math.min(DIVIDER_DETECT_CONCURRENCY, chunks.length) }, () => detectWorker())
             );
+          } catch (e) {
+            if ((e as Error).message !== SKIP) throw e;
           } finally {
             releaseUploads();
+            skipCardSearch.current = null;
+            setCardSearchOn(false);
           }
           if (stopped()) throw new Error(STOPPED);
           // App health line: how long the search took and what it couldn't check.
           reportClientError(
-            unread.length ? "grouping.cards_unread" : "grouping.cards_done",
-            new Error(`SKU card search: ${totalPhotos} photos, ${unread.length} not checked, ${Math.round((Date.now() - groupingStart) / 1000)} s`),
-            { photos: totalPhotos, unread: unread.length },
+            skipped ? "grouping.cards_skipped" : unread.length ? "grouping.cards_unread" : "grouping.cards_done",
+            new Error(`SKU card search: ${totalPhotos} photos, ${skipped ? "skipped by the seller" : `${unread.length} not checked`}, ${unreadable} unreadable, ${Math.round((Date.now() - groupingStart) / 1000)} s`),
+            { photos: totalPhotos, unread: unread.length, unreadable, skipped },
             "warning",
           );
-          if (unread.length === totalPhotos) throw new Error("Couldn't check the photos for SKU cards. Check your signal, then tap Make drafts again — or tap Finish without me.");
+          // Skipped ("No SKU photos in this batch"): group by look, no SKUs.
+          if (skipped) {
+            setNoCardsBatch(true);
+            return await groupAllByLook("no_cards");
+          }
+          if (unread.length === totalPhotos) throw new Error("Couldn't check the photos for SKU cards (weak signal). No SKU photos in this batch? Tick \"No SKU photos in this batch\" and tap Make drafts. Otherwise check your signal and tap Make drafts again, or tap Finish without me.");
         }
 
         const markers = chunkMarkers.flat();
@@ -2445,7 +2538,7 @@ export default function BatchUploadPage() {
         // SKU photos (Sel's 159-photo batch, 90 unchecked).
         if (unread.length > 0) {
           setStep("upload");
-          setError(`The signal dropped while looking for SKU photos (${unread.length} of ${totalPhotos} photos not checked). Tap Make drafts again to check just those.`);
+          setError(`The signal dropped while looking for SKU photos (${unread.length} of ${totalPhotos} photos not checked). Tap Make drafts again to check just those, or tick "No SKU photos in this batch" if it has none.`);
           return null;
         }
 
@@ -2563,36 +2656,8 @@ export default function BatchUploadPage() {
           return { groups: finalMarkerGroups, clean };
         }
         // No SKU photo in the whole batch (Dec 14, Sel's hoodies): group by
-        // look instead of stopping (Split by look rules: shade, print, collar,
-        // label; close-ups and tags go with their garment). SKUs are left
-        // blank and nothing starts by itself.
-        if (totalPhotos >= 2) {
-          setGroupingProgress("No SKU photos found — grouping by look…");
-          let look: LookResult;
-          try {
-            look = await lookGroupPhotos(photos.map((_, i) => i), (done, total) => setGroupingProgress(`No SKU photos found — grouping by look: ${done} of ${total} parts…`));
-          } catch (e) {
-            setStep("upload");
-            setError(((e as Error).message || "Couldn't group by look.").replace("Tap Split by look again", "Tap Make drafts again"));
-            return null;
-          }
-          const finalGroups = withCovers(look.items, photos);
-          skuByPhoto.current = {};
-          groupsRef.current = finalGroups;
-          setGroups(finalGroups);
-          setCustomSkus({});
-          setAutoFixes(null);
-          const why = { few: "very few photos", many: "a lot of photos", no_full: "no full view" } as const;
-          const odd = look.odd.map((o) => `Item ${o.item + 1} (${why[o.why]})`);
-          setGroupingNotices([
-            `No SKU photos were found, so these ${totalPhotos} photos were grouped by look into ${finalGroups.length} items. Check each item, then type its SKU.`,
-            ...(odd.length ? [`Look closely at ${odd.join(", ")}.`] : []),
-            ...(look.unsure.length ? [`The AI wasn't sure at ${look.unsure.length} spot${look.unsure.length === 1 ? "" : "s"}; use Move to if a photo is on the wrong item.`] : []),
-          ]);
-          sessionRef.current.groupFlags = (sessionRef.current.groupFlags ?? 0) + odd.length + look.unsure.length;
-          setStep("review");
-          return { groups: finalGroups, clean: false };
-        }
+        // look instead of stopping (see groupAllByLook).
+        if (totalPhotos >= 2) return await groupAllByLook("none_found");
         setStep("upload");
         if (!opts.auto || totalPhotos >= 4) setError(NO_MARKERS_MESSAGE);
         return null;
@@ -2602,7 +2667,7 @@ export default function BatchUploadPage() {
       }
 
       // (Divider shots on but none found:) group by the pauses between shots.
-      if (skuCardsOn && (await tryTimeGrouping((idx) => thumbOf(idx)))) return null;
+      if (cardsForBatch && (await tryTimeGrouping((idx) => thumbOf(idx)))) return null;
 
       const finalGroups: number[][] = [];
       let pending: number[] = [];
@@ -3123,7 +3188,7 @@ export default function BatchUploadPage() {
             setHandoff(`Uploading photos ${Math.min(uploaded, total)}/${total} — keep the app open until this finishes…`);
           });
           const sku = skuForItem(i, groups);
-          withUrls.push({ key: String(i).padStart(4, "0"), photoUrls: urls, ...(sku ? { sku } : {}), skuCards: skuCardsOn });
+          withUrls.push({ key: String(i).padStart(4, "0"), photoUrls: urls, ...(sku ? { sku } : {}), skuCards: cardsForBatch });
         }
         const r = await enqueueItems(batchId, withUrls);
         if (r.available === false) throw new Error(r.message || "Background processing isn't available.");
@@ -3150,6 +3215,7 @@ export default function BatchUploadPage() {
       // the in-app camera's "Next item"), else the pauses between shots.
       let known: number[][] | null = null;
       if (anyManualMarks) known = buildGroupsFromDividers(manualDividers, newItemStarts, photos.length);
+      // (A batch with no SKU photos goes to the server's look-alike grouping, cards off.)
       else if (!skuCardsOn) {
         setHandoff("Grouping by when each photo was taken…");
         const byTime = await groupByTime(makeThumb).catch(() => null);
@@ -3176,7 +3242,7 @@ export default function BatchUploadPage() {
         const urls = await ensurePhotoUrls(all, (d) => setHandoff(`Uploading photos ${d}/${all.length} — keep the app open until this finishes…`));
         // SKU cards: the server reads them with the same rules as this screen,
         // and holds any item it isn't sure about for a look (never moves photos).
-        const r = await enqueueGroup(batchId, urls, { cards: skuCardsOn, times: groupingTimes(photos) });
+        const r = await enqueueGroup(batchId, urls, { cards: cardsForBatch, times: groupingTimes(photos) });
         if (r.available === false) throw new Error(r.message || "Background processing isn't available.");
       }
       window.dispatchEvent(new Event("listflow:jobs-started"));
@@ -3196,7 +3262,7 @@ export default function BatchUploadPage() {
   // Settings: SKU card Off, or "Start analysing by itself" off, = old flow.
   const autoTriedFor = useRef(0);
   useEffect(() => {
-    if (step !== "upload" || photos.length === 0 || !skuCardsOn || !speed.autoStart) return;
+    if (step !== "upload" || photos.length === 0 || !cardsForBatch || !speed.autoStart) return;
     if (anyManualMarks || cameraOpen || recoveredBatch !== false || handoff) return;
     if (autoTriedFor.current === photos.length) return;
     const t = window.setTimeout(() => {
@@ -3205,7 +3271,7 @@ export default function BatchUploadPage() {
     }, 1500);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-armed only by the photo count / switches
-  }, [photos.length, step, skuCardsOn, speed.autoStart, anyManualMarks, cameraOpen, recoveredBatch, handoff]);
+  }, [photos.length, step, cardsForBatch, speed.autoStart, anyManualMarks, cameraOpen, recoveredBatch, handoff]);
 
   // One analysed item -> its shipping estimate, store shelf (free keyword
   // match, then AI if on) and price lookup, right away (speed plan P1-2).
@@ -3334,7 +3400,7 @@ export default function BatchUploadPage() {
       if (!items.length) return;
       const batchId = serverBatchId.current ?? crypto.randomUUID();
       // Only items the browser actually accepted are the server's now (big batches go in several beacons).
-      const sentKeys = new Set(beaconEnqueue(batchId, items.map(({ key, photoUrls, sku }) => ({ key, photoUrls, ...(sku ? { sku } : {}), skuCards: skuCardsOn }))));
+      const sentKeys = new Set(beaconEnqueue(batchId, items.map(({ key, photoUrls, sku }) => ({ key, photoUrls, ...(sku ? { sku } : {}), skuCards: cardsForBatch }))));
       const sent = items.filter((it) => sentKeys.has(it.key));
       if (!sent.length) return;
       serverBatchId.current = batchId;
@@ -3353,6 +3419,37 @@ export default function BatchUploadPage() {
   function skuForItem(i: number, groupList: number[][] = groupsRef.current): string | undefined {
     const sku = customSkus[i] || (groupList[i] ?? []).map((idx) => skuByPhoto.current[idx]).find(Boolean);
     return sku && /^[A-Za-z0-9]{1,50}$/.test(sku) ? sku : undefined;
+  }
+  // "Number these items" (Dec 22): a batch with no SKU photos gets its SKUs
+  // in one tap, in item order, from the start the seller typed.
+  const unnumbered = skuCardsOn && groups.length > 0 && (noCardsBatch || !groups.some((_, i) => !!skuForItem(i)))
+    ? groups.map((g, i) => (g.length > 0 && listStatus[i] !== "listed" && !skuForItem(i) ? i : -1)).filter((i) => i >= 0)
+    : [];
+  async function numberBatchItems(start: string): Promise<string | null> {
+    const first = start.trim();
+    if (!/^\d{1,9}$/.test(first)) return "Type a number to start from.";
+    const ask: string[] = [];
+    for (let k = 0; k < groups.length + 40; k++) ask.push(String(Number(first) + k).padStart(first.length, "0"));
+    let taken = new Set<string>();
+    try {
+      const u = await apiFetch<{ used?: Array<{ sku: string }> }>(`/api/drafts/skus?codes=${encodeURIComponent(ask.join(","))}`, { timeoutMs: 10_000 });
+      taken = new Set((u.used ?? []).map((x) => x.sku));
+    } catch {
+      return "Couldn't check which numbers are free. Check your signal and try again.";
+    }
+    // Items that keep what they have: a SKU already, already listed, or empty.
+    const keep: Record<number, string | undefined> = {};
+    groups.forEach((g, i) => { keep[i] = skuForItem(i) ?? (g.length === 0 || listStatus[i] === "listed" ? `__skip${i}` : undefined); });
+    const out = numberItems(first, groups.length, keep, taken);
+    if (!out) return "Type a number to start from.";
+    const changed = unnumbered.filter((i) => out[i] && !out[i].startsWith("__skip"));
+    setCustomSkus((prev) => {
+      const next = { ...prev };
+      for (const i of changed) next[i] = out[i];
+      return next;
+    });
+    for (const i of changed) { touchField(i, "sku"); markEdited(i); }
+    return null;
   }
   async function flushBackstops(): Promise<void> {
     backstopTimer.current = null;
@@ -3392,7 +3489,7 @@ export default function BatchUploadPage() {
       void Promise.all(g.map((idx) => waitForPhotoUrl(idx, 180_000))).then((urls) => {
         if (urls.some((u) => !u)) return; // photos never uploaded: nothing the server could do
         if (!resultsRef.current[i]?.pending) return; // already finished here
-        backstopBuffer.current.push({ i, key, photoUrls: urls as string[], sku: skuForItem(i, groupList), skuCards: skuCardsOn });
+        backstopBuffer.current.push({ i, key, photoUrls: urls as string[], sku: skuForItem(i, groupList), skuCards: cardsForBatch });
         if (!backstopTimer.current) backstopTimer.current = window.setTimeout(() => void flushBackstops(), 1500);
       });
     }
@@ -5321,6 +5418,22 @@ export default function BatchUploadPage() {
                   );
                 })}
               </div>
+              {skuCardsOn && !anyManualMarks && (
+                <label className="card p-3 mb-3 flex items-center gap-3 text-sm cursor-pointer" data-testid="no-sku-batch">
+                  <input
+                    type="checkbox"
+                    className="w-5 h-5 shrink-0"
+                    checked={noCardsBatch}
+                    onChange={(e) => { setNoCardsBatch(e.target.checked); markerSearch.current = null; }}
+                  />
+                  <span>
+                    <b>No SKU photos in this batch</b>
+                    <span className="block text-xs" style={{ color: "var(--text-tertiary)" }}>
+                      Skips the SKU search and groups the photos by look. You type the SKUs after, or number them in one tap.
+                    </span>
+                  </span>
+                </label>
+              )}
               <button
                 onClick={() => void handleGroupPhotos().then((r) => (r?.clean ? handleAnalyzeBatch(r.groups) : undefined))}
                 className="btn btn-primary w-full min-h-[52px] text-[15px]"
@@ -5330,12 +5443,12 @@ export default function BatchUploadPage() {
                 Make drafts
               </button>
               <p className="text-xs text-center mt-1.5" style={{ color: "var(--text-tertiary)" }}>
-                {anyManualMarks || skuCardsOn ? "Drafts start right away when every item is clear; you only check the groups when something's unsure." : "You'll get a quick look at the groups first."}
+                {anyManualMarks || cardsForBatch ? "Drafts start right away when every item is clear; you only check the groups when something's unsure." : "You'll get a quick look at the groups first."}
               </p>
               {bgAvailable && (
                 <BackgroundHandoff
                   label="Finish without me (keeps going if I close the app)"
-                  note={anyManualMarks ? "Uses your markers. You won't review the groups first." : skuCardsOn ? "The server splits by your SKU cards, then analyzes each item. Anything it isn't sure about waits in Drafts for a look." : "AI groups the photos on the server, then analyzes each item. You won't review the groups first — fix any mix-ups in the drafts."}
+                  note={anyManualMarks ? "Uses your markers. You won't review the groups first." : cardsForBatch ? "The server splits by your SKU cards, then analyzes each item. Anything it isn't sure about waits in Drafts for a look." : "AI groups the photos on the server, then analyzes each item. You won't review the groups first — fix any mix-ups in the drafts."}
                   busy={handoff}
                   onClick={handleGroupInBackground}
                 />
@@ -5351,6 +5464,17 @@ export default function BatchUploadPage() {
           <p className="text-sm text-[var(--text-secondary)]">
             {groupingProgress || "AI is grouping your photos by item..."}
           </p>
+          {/* Dec 22 (Sel): a batch with no SKU photos must never sit here. */}
+          {cardSearchOn && (
+            <button
+              type="button"
+              data-testid="skip-card-search"
+              className="btn btn-primary w-full min-h-[48px] mt-5 text-sm"
+              onClick={() => skipCardSearch.current?.()}
+            >
+              No SKU photos in this batch — skip
+            </button>
+          )}
           {/* A way out (Dec 14: Sel waited 40+ minutes on this screen). */}
           <button
             type="button"
@@ -5374,6 +5498,7 @@ export default function BatchUploadPage() {
       {step === "review" && (
         <>
           <BatchTimingsPanel timings={timingsSnap} upload={uploadProgress} />
+          {unnumbered.length > 0 && <NumberItemsCard missing={unnumbered.length} onApply={numberBatchItems} />}
           <ul className="text-sm text-[var(--text-secondary)] mb-4 flex flex-col gap-1.5" data-testid="group-hints">
             <li><b>Photos in the wrong item?</b> Tap <b>Select</b> on the item, tap the photos (or tap one and press and hold another to pick everything between), then <b>New item</b>, <b>Move to</b> or <b>Take off</b>.</li>
             <li><b>One item split in two?</b> Tap <b>⋯</b> on the second one, then Join.</li>
@@ -5460,6 +5585,7 @@ export default function BatchUploadPage() {
                   <p className="text-xs text-[var(--text-secondary)]">
                     Item {gIdx + 1} &middot; {group.length} photo
                     {group.length !== 1 ? "s" : ""}
+                    {customSkus[gIdx] && <b className="text-[var(--text-primary)]" data-testid="review-sku"> &middot; SKU {customSkus[gIdx]}</b>}
                     {group.length > MAX_ANALYSIS_PHOTOS && (
                       <span style={{ color: "var(--danger)" }}>
                         {" "}
@@ -5825,6 +5951,7 @@ export default function BatchUploadPage() {
           )}
           <AIDisclaimer />
           <BatchTimingsPanel timings={timingsSnap} publishSpans={publishSpans} upload={uploadProgress} />
+          {unnumbered.length > 0 && <NumberItemsCard missing={unnumbered.length} onApply={numberBatchItems} />}
           {results.length > 1 && (
             <>
               <div className="flex items-center justify-between gap-2">
