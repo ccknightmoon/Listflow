@@ -103,6 +103,7 @@ import { blobToBase64, cropPhotoBlob, processPhoto } from "@/lib/photo-pipeline-
 import CropSheet from "@/components/CropSheet";
 import { DECODE_CONCURRENCY, photoKey } from "@/lib/photo-pipeline";
 import { duplicateMessage, STRONG_DUPLICATE, type DupMatch } from "@/lib/duplicates";
+import { SKU_CLASH_TEXT } from "@/lib/sku-holder";
 import { buildSkuGroups, inferCardPosition, skuSplitNotice, type Marker } from "@/lib/sku-markers";
 import { type Fingerprint } from "@/lib/photo-fingerprint";
 import { suspectText, type Suspect } from "@/lib/split-check";
@@ -3992,7 +3993,9 @@ export default function BatchUploadPage() {
           const sku = payload.customSku;
           // apiFetch turns a 409 into a friendly line; the server's own words are in .data.error.
           const said = `${(e as Error).message ?? ""} ${(e as { data?: { error?: unknown } }).data?.error ?? ""}`;
-          if (!sku || !/SKU is already used|custom_sku/i.test(said)) throw e;
+          // The server's wording changed on Dec 15 ("SKU 1817 is on another draft…"),
+          // which silently broke this fallback (Dec 20): match both.
+          if (!sku || !(SKU_CLASH_TEXT.test(said) || (e as { data?: { skuHolder?: unknown } }).data?.skuHolder)) throw e;
           const res = await send({ ...payload, customSku: undefined });
           setCustomSkus((prev) => (prev[index] === sku ? { ...prev, [index]: "" } : prev));
           setSkuNotes((prev) => ({ ...prev, [index]: `SKU ${sku} is already on another item (its card was probably misread), so this one was saved without a SKU. Type the right SKU.` }));

@@ -25,7 +25,7 @@ export interface FakeServerOptions {
   /** The first N items analysed fail (like a rate limit); later calls work. */
   aiFailFirst?: number;
   /** Enforce one draft per SKU like the real database (409 on a repeat). */
-  uniqueSku?: boolean | "raw";
+  uniqueSku?: boolean | "raw" | "holder";
   /** First (thumbnail) read of a card: true code -> what the reader says. The sharp re-read gets it right. */
   misreadCards?: Record<string, string>;
   /** The fingerprint reader returns nothing (older answers / failed reads). */
@@ -156,7 +156,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
     }
     if (p === "/api/drafts" && method === "POST") {
       const sku = (body as { customSku?: string }).customSku;
-      if (opts.uniqueSku && sku && [...drafts.values()].some((d) => (d.customSku ?? d.custom_sku) === sku)) return opts.uniqueSku === "raw" ? json(500, { error: 'duplicate key value violates unique constraint "drafts_custom_sku_unique"' }) : json(409, { error: "That SKU is already used by another draft. Choose a different SKU." });
+      if (opts.uniqueSku && sku && [...drafts.values()].some((d) => (d.customSku ?? d.custom_sku) === sku)) return opts.uniqueSku === "raw" ? json(500, { error: 'duplicate key value violates unique constraint "drafts_custom_sku_unique"' }) : opts.uniqueSku === "holder" ? json(409, { error: `SKU ${sku} is on another draft that isn't listed: "Old tee".`, skuHolder: { id: "x", title: "Old tee", canTake: true } }) : json(409, { error: "That SKU is already used by another draft. Choose a different SKU." });
       const id = `00000000-0000-4${String(gen).padStart(3, "0")}-8000-${String(++seq).padStart(12, "0")}`;
       drafts.set(id, { ...(body as object), id, updated_at: new Date().toISOString() });
       return json(200, { id, draft: { id } });
