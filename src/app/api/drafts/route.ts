@@ -7,6 +7,7 @@ import { draftPhotosMixed } from "@/lib/item-specifics";
 import { trashDrafts } from "@/lib/draft-trash";
 import { skuTakenMessage } from "@/lib/sku-holder";
 import { freeSkuFromCopy } from "@/lib/sku-clash-server";
+import { parseSaveId, sameSavedItem } from "@/lib/draft-save-id";
 import { serviceDb } from "@/lib/jobs/supabase-store";
 
 // isHeavy/shippingCost mirror the same fields POST /api/ebay/list already
@@ -206,7 +207,22 @@ export async function POST(req: NextRequest) {
   const invalid = draftBodyError(body);
   if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
   let row: Record<string, unknown> = draftRowFromBody(auth.user.id, body);
+  // The batch page names the draft itself, so a save whose answer got lost
+  // and is sent again never makes a second draft (src/lib/draft-save-id.ts).
+  const saveId = parseSaveId((body as { saveId?: unknown }).saveId);
+  if (saveId) row.id = saveId;
   let { data, error } = await auth.supabase.from("drafts").insert([row]).select();
+  if (error?.code === "23505" && saveId) {
+    const { data: mine } = await auth.supabase.from("drafts").select("*").eq("id", saveId).eq("user_id", auth.user.id).maybeSingle();
+    if (mine && sameSavedItem(mine.photo_urls as string[] | null, row.photo_urls as string[] | null)) {
+      return NextResponse.json({ draft: mine, alreadySaved: true });
+    }
+    // The id is taken by something else (a photo that moved items): let the database pick one.
+    if (!error.message.toLowerCase().includes("custom_sku")) {
+      delete row.id;
+      ({ data, error } = await auth.supabase.from("drafts").insert([row]).select());
+    }
+  }
   // Before migrations 027/035 are applied (item_specifics, best_offer_floor)
   // save everything else rather than failing the whole draft.
   for (let tries = 0; error && tries < 5; tries++) {

@@ -41,6 +41,7 @@ import { completeRequired } from "@/lib/complete-required";
 import { doneKeysOf, fromServerSnapshot, leftoverPhotos, photoIdOf, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
 import { handoffAllListed } from "@/lib/finished-handoff";
 import { closeSession, createSessionSync, fetchLatestSession, fetchSessionById, fetchTakenOver, type FilledUrls, type SessionPayload, type TakenOver } from "@/lib/batch-session-client";
+import { draftSaveId } from "@/lib/draft-save-id";
 import { alreadyPicked, leaveStatus } from "@/lib/safe-to-leave";
 import { handoffMessage, itemsToHandOff } from "@/lib/handoff";
 import { splitHaulCost } from "@/lib/hauls";
@@ -633,6 +634,8 @@ export default function BatchUploadPage() {
   const [leftOutShots, setLeftOutShots] = useState<File[]>([]);
   // Items left mid-analysis by a reload / crash, resumed once (see the effect below).
   const [resumePending, setResumePending] = useState<number[] | null>(null);
+  // Read, but closed before their price came back: priced after a reload.
+  const [resumePrices, setResumePrices] = useState<number[] | null>(null);
   // Draft ids readable synchronously (a queued save must not create a second draft).
   const draftIdRef = useRef<Record<number, string>>({});
   // Review edits waiting to be written to their drafts (edit sync).
@@ -1267,6 +1270,10 @@ export default function BatchUploadPage() {
         // (before this, they spun on "Analyzing item…" forever).
         const stuck = (snapshot.results as AiResult[]).map((r, i) => (r?.pending && !handedOff.current.has(i) ? i : -1)).filter((i) => i >= 0);
         if (hasGroups && stuck.length) setResumePending(stuck);
+        // Items whose price was still being looked up used to keep a guessed
+        // price for good after a reload (Dec 23).
+        const unpriced = (snapshot.results as AiResult[]).map((r, i) => (r && !r.pending && !r.error && !r.pricing && !snapshot.customPrices?.[i] && !listed[i] && !removedRef.current[i] && !handedOff.current.has(i) ? i : -1)).filter((i) => i >= 0);
+        if (hasGroups && unpriced.length) setResumePrices(unpriced);
       }
       recoveryHydrated.current = true;
     }).catch(() => {
@@ -3911,6 +3918,18 @@ export default function BatchUploadPage() {
     if (!result.pricing || result.pricing.noData) void pricingLimiter.current.run(() => fetchOnePricing(result, i));
   }
 
+  useEffect(() => {
+    if (!resumePrices) return;
+    setResumePrices(null);
+    for (const i of resumePrices) {
+      void pricingLimiter.current.run(async () => {
+        const r = resultsRef.current[i];
+        if (r && !r.pricing) await fetchOnePricing(r, i);
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per restore
+  }, [resumePrices]);
+
   // Speed plan P2: called as the page is hidden. Items mid-analysis whose
   // photos are uploaded go to the server queue (sendBeacon survives the
   // page being suspended); the page then leaves them alone.
@@ -4640,7 +4659,19 @@ export default function BatchUploadPage() {
           return res;
         }
       };
-      if (id) {
+      let update = !!id;
+      if (!id) {
+        const data = await skuSafe((body) => apiFetch<{ draft?: { id?: string; updated_at?: string }; alreadySaved?: boolean }>("/api/drafts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, saveId: draftSaveId(photos, group) }),
+        }));
+        id = data.draft?.id ?? "";
+        if (data.draft?.updated_at) draftUpdatedAt.current[index] = data.draft.updated_at;
+        // An earlier save got through but its answer was lost: bring that draft up to date.
+        update = !!id && data.alreadySaved === true;
+      }
+      if (update) {
         const data = await skuSafe((body) => apiFetch<{ draft?: { updated_at?: string }; alreadyListed?: boolean; url?: string }>(`/api/drafts/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -4653,14 +4684,6 @@ export default function BatchUploadPage() {
           if (!silent) setSaveStatus((prev) => ({ ...prev, [index]: "saved" }));
           return id;
         }
-        if (data.draft?.updated_at) draftUpdatedAt.current[index] = data.draft.updated_at;
-      } else {
-        const data = await skuSafe((body) => apiFetch<{ draft?: { id?: string; updated_at?: string } }>("/api/drafts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }));
-        id = data.draft?.id ?? "";
         if (data.draft?.updated_at) draftUpdatedAt.current[index] = data.draft.updated_at;
       }
 

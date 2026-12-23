@@ -17,6 +17,8 @@ export interface FakeServerOptions {
   analyzeMs?: number;
   /** Server queue available (/api/jobs/*). */
   queue?: boolean;
+  /** Price lookups never answer (the app is closed while they run). */
+  priceHang?: boolean;
   /** Changes to the price answer. */
   pricing?: Record<string, unknown>;
   /** Settings -> Listing speed. */
@@ -166,6 +168,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
       sessions.set(sm[1], next);
       return json(200, { ok: true });
     }
+    if (p === "/api/pricing/suggest" && opts.priceHang) return new Promise<Response>(() => {});
     if (p === "/api/pricing/suggest") return json(200, { suggestedPrice: 24.99, avgSold: 25, activeRangeLow: 20, activeRangeHigh: 30, sellOdds: "High", comparableSoldCount: 0, comparableActiveCount: 8, priceSource: "comps", priceSourceLabel: "From 8 eBay listings", ...(opts.pricing ?? {}) });
     if (p === "/api/drafts/duplicates") return json(200, { matches: [] });
     if (p === "/api/drafts/skus") {
@@ -177,9 +180,10 @@ export function makeServer(opts: FakeServerOptions = {}) {
       return json(200, { items: ids.map((id) => { const d = drafts.get(id); return { id, exists: !!d, ebayListingId: (d?.ebay_listing_id as string) ?? null, updatedAt: (d?.updated_at as string) ?? null }; }) });
     }
     if (p === "/api/drafts" && method === "POST") {
-      const sku = (body as { customSku?: string }).customSku;
+      const { customSku: sku, saveId } = body as { customSku?: string; saveId?: string };
+      if (saveId && drafts.has(saveId)) return json(200, { draft: drafts.get(saveId), alreadySaved: true });
       if (opts.uniqueSku && sku && [...drafts.values()].some((d) => (d.customSku ?? d.custom_sku) === sku)) return opts.uniqueSku === "raw" ? json(500, { error: 'duplicate key value violates unique constraint "drafts_custom_sku_unique"' }) : opts.uniqueSku === "holder" ? json(409, { error: `SKU ${sku} is on another draft that isn't listed: "Old tee".`, skuHolder: { id: "x", title: "Old tee", canTake: true } }) : json(409, { error: "That SKU is already used by another draft. Choose a different SKU." });
-      const id = `00000000-0000-4${String(gen).padStart(3, "0")}-8000-${String(++seq).padStart(12, "0")}`;
+      const id = saveId ?? `00000000-0000-4${String(gen).padStart(3, "0")}-8000-${String(++seq).padStart(12, "0")}`;
       drafts.set(id, { ...(body as object), id, updated_at: new Date().toISOString() });
       return json(200, { id, draft: { id } });
     }
