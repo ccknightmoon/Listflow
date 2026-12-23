@@ -1,7 +1,8 @@
 // When a photo was taken, from its EXIF data (browser-safe, no deps).
 //
 // Used to group camera-roll uploads by the pauses between shots (see
-// src/lib/time-grouping.ts). Must run on the ORIGINAL file: compressing
+// src/lib/time-grouping.ts). Reads JPEG and HEIC.
+// Must run on the ORIGINAL file: compressing
 // through a canvas drops EXIF. Reads only the first 256 KB.
 //
 // Returns milliseconds on a "camera clock" (DateTimeOriginal has no time
@@ -11,8 +12,14 @@ const HEAD_BYTES = 256 * 1024;
 
 export async function readCaptureTimeMs(file: Blob): Promise<number | null> {
   try {
-    const buf = await file.slice(0, HEAD_BYTES).arrayBuffer();
-    return parseJpegCaptureTime(new DataView(buf));
+    const view = new DataView(await file.slice(0, HEAD_BYTES).arrayBuffer());
+    const jpeg = parseJpegCaptureTime(view);
+    if (jpeg !== null) return jpeg;
+    // iPhone originals (HEIC), e.g. AirDropped to a Mac: the EXIF block is an
+    // item of its own somewhere in the file, found through the index up front.
+    const at = findHeicExif(view);
+    if (!at) return null;
+    return parseHeicExif(new DataView(await file.slice(at.offset, at.offset + Math.min(at.length, HEAD_BYTES)).arrayBuffer()));
   } catch {
     return null;
   }
@@ -33,6 +40,76 @@ export function parseJpegCaptureTime(view: DataView): number | null {
     off += 2 + size;
   }
   return null;
+}
+
+const fourcc = (v: DataView, o: number) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+
+/** Child boxes of an ISO media file between two offsets: [type, body start, end]. */
+function boxes(v: DataView, from: number, to: number): Array<[string, number, number]> {
+  const out: Array<[string, number, number]> = [];
+  let o = from;
+  while (o + 8 <= to) {
+    let size = v.getUint32(o);
+    let head = 8;
+    if (size === 1) {
+      if (o + 16 > to) break;
+      size = v.getUint32(o + 8) * 2 ** 32 + v.getUint32(o + 12);
+      head = 16;
+    } else if (size === 0) size = to - o;
+    if (size < head) break;
+    out.push([fourcc(v, o + 4), o + head, Math.min(o + size, to)]);
+    o += size;
+  }
+  return out;
+}
+
+/** Where a HEIC/HEIF file keeps its EXIF block (from its first bytes), or null. */
+export function findHeicExif(v: DataView): { offset: number; length: number } | null {
+  if (v.byteLength < 12 || fourcc(v, 4) !== "ftyp") return null;
+  const meta = boxes(v, 0, v.byteLength).find(([t]) => t === "meta");
+  if (!meta) return null;
+  const inside = boxes(v, meta[1] + 4, meta[2]); // meta, iinf, infe and iloc start with version + flags
+  const iinf = inside.find(([t]) => t === "iinf");
+  const iloc = inside.find(([t]) => t === "iloc");
+  if (!iinf || !iloc) return null;
+  let exifId = -1;
+  for (const [t, b] of boxes(v, iinf[1] + (v.getUint8(iinf[1]) === 0 ? 6 : 8), iinf[2])) {
+    const ver = t === "infe" ? v.getUint8(b) : 0;
+    if (ver < 2) continue;
+    const id = ver === 2 ? v.getUint16(b + 4) : v.getUint32(b + 4);
+    if (fourcc(v, b + (ver === 2 ? 8 : 10)) === "Exif") { exifId = id; break; }
+  }
+  if (exifId < 0) return null;
+  let o = iloc[1];
+  const ver = v.getUint8(o);
+  const sizes = v.getUint16(o + 4);
+  const offSize = sizes >> 12, lenSize = (sizes >> 8) & 15, baseSize = (sizes >> 4) & 15, idxSize = ver === 0 ? 0 : sizes & 15;
+  o += 6;
+  const num = (n: number) => {
+    let x = 0;
+    for (let i = 0; i < n; i++) x = x * 256 + v.getUint8(o++);
+    return x;
+  };
+  const count = num(ver < 2 ? 2 : 4);
+  for (let i = 0; i < count; i++) {
+    const id = num(ver < 2 ? 2 : 4);
+    const method = ver === 0 ? 0 : num(2) & 15;
+    num(2); // data reference
+    const base = num(baseSize);
+    const extents = num(2);
+    for (let e = 0; e < extents; e++) {
+      num(idxSize);
+      const off = num(offSize), length = num(lenSize);
+      if (id === exifId) return method === 0 && length > 0 ? { offset: base + off, length } : null;
+    }
+  }
+  return null;
+}
+
+/** The time from a HEIC EXIF block (4 bytes say where its TIFF part starts). */
+export function parseHeicExif(v: DataView): number | null {
+  if (v.byteLength < 12) return null;
+  return parseTiff(v, 4 + v.getUint32(0), v.byteLength);
 }
 
 function parseTiff(view: DataView, tiff: number, end: number): number | null {

@@ -76,6 +76,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => shared.router, usePathname:
 vi.mock("@/lib/confirm", () => ({ confirmAction: vi.fn(async () => true), registerConfirmHost: vi.fn() }));
 
 import { setPendingPhotos } from "@/lib/pending-photos";
+import { leftBatch } from "@/lib/left-batch";
 import BatchUploadPage from "./page";
 
 let root: Root | null = null;
@@ -98,10 +99,16 @@ function mount() {
   root = createRoot(host);
   act(() => root!.render(createElement(BatchUploadPage)));
 }
-function unmount() {
+/** Left the page inside the app (Home, Drafts...): the tab lives on. */
+function leave() {
   act(() => root?.unmount());
   root = null;
   host?.remove();
+}
+/** The app is gone: nothing of it runs on. */
+function unmount() {
+  leave();
+  leftBatch.set(null);
 }
 const text = () => host.textContent ?? "";
 const buttons = (re: RegExp) => [...host.querySelectorAll("button")].filter((b) => re.test(b.textContent ?? ""));
@@ -641,6 +648,75 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(leaveLine()).toMatch(/Your photos are saved/);
     expect(server.takeOver()).toBe("wait");
   }, 60_000);
+
+  // Dec 23, 2026: Sel left the batch page after 8 s; 72 of 73 photos finished
+  // uploading and every link was lost, so nothing ever finished that batch.
+  it("left for Home while photos upload: every link is kept and the server finishes the batch", async () => {
+    start({ queue: true, cardHang: true });
+    shared.uploadMs = 150;
+    setPendingPhotos("batch", batchFiles(6, 3, "last")); // 24 photos
+    mount();
+    await until(() => uploads.length >= 3 && uploads.length < 20, "some uploaded");
+    leave();
+    const latest = () => [...server.sessions.values()].at(-1)?.state as { photos?: Array<{ url?: string }> } | undefined;
+    await until(() => (latest()?.photos ?? []).filter((p) => p.url).length === 24, "24 links on the server copy");
+    await until(() => server.jobs.some((j) => j.kind === "group"), "sorting job queued");
+    expect(uploads.length).toBe(24);
+    expect(new Set(uploads).size).toBe(24); // none twice
+    expect(server.takeOver()).toBe("run");
+    expect((server.jobs.find((j) => j.kind === "group")!.input.photoUrls as string[]).length).toBe(24);
+    expect(server.aiCalls).toBe(0);
+  }, 60_000);
+
+  it("left for Home in the middle of a pick, then back: nothing lost, drafts made once", async () => {
+    start({ queue: true });
+    shared.prepMs = 60;
+    shared.uploadMs = 40;
+    setPendingPhotos("batch", batchFiles(5, 3, "last")); // 20 photos
+    mount();
+    await until(() => uploads.length >= 2, "pick under way");
+    leave();
+    await settle(20, 3);
+    mount(); // back before it's done
+    await until(() => savedDrafts().length >= 5, "5 drafts", 30_000);
+    await settle(20, 10);
+    expect(server.drafts.size).toBe(5);
+    expect(analyzeCalls().length).toBe(5);
+    expect(uploads.length).toBeLessThanOrEqual(26); // 20 photos + at most the 6 under way when the page came back
+    expect(server.takeOver()).not.toBe("run");
+  }, 60_000);
+
+  it("left, then new photos: the old batch still finishes by itself, the new one is its own", async () => {
+    start({ queue: true, cardHang: true });
+    shared.uploadMs = 150;
+    setPendingPhotos("batch", batchFiles(5, 3, "last"));
+    mount();
+    await until(() => uploads.length >= 2, "first batch uploading");
+    leave();
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => /last batch keeps going/.test(text()), "says so");
+    await until(() => [...server.sessions.values()].some((s) => ((s.state as { photos?: Array<{ url?: string }> }).photos ?? []).filter((p) => p.url).length === 20), "old batch fully saved", 30_000);
+    await until(() => [...server.sessions.values()].some((s) => ((s.state as { photos?: unknown[] }).photos ?? []).length === 6), "new batch separate", 30_000);
+    expect(server.jobs.filter((j) => j.kind === "group").length).toBeGreaterThanOrEqual(1);
+  }, 60_000);
+
+  it("500 photos in one pick: all drafts made, full-size pictures let go once uploaded", async () => {
+    start({ analyzeMs: 1 });
+    const made = new Set<string>();
+    const mk = URL.createObjectURL, rv = URL.revokeObjectURL;
+    URL.createObjectURL = (b: Blob) => { const u = mk(b); made.add(u); return u; };
+    URL.revokeObjectURL = (u: string) => { made.delete(u); rv(u); };
+    setPendingPhotos("batch", batchFiles(125, 3, "last")); // 500 photos
+    mount();
+    await until(() => savedDrafts().length >= 125, "125 drafts", 150_000);
+    await settle(30, 60);
+    expect(server.drafts.size).toBe(125);
+    expect(uploads.length).toBe(new Set(uploads).size);
+    const kept = (recovery.snap as { photos: Array<{ blob?: Blob }> }).photos.filter((p) => p.blob).length;
+    expect(kept).toBe(0);
+    expect(made.size).toBeLessThanOrEqual(520); // the small pictures only (was 1,000)
+  }, 200_000);
 
   it("while photos are still uploading it says to keep the app open", async () => {
     start({ queue: true, cardHang: true });

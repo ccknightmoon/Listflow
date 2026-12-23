@@ -96,6 +96,8 @@ import { joinLookAnswers, lookChunkKey, lookChunks, retryableLookError, type Loo
 import { Z } from "@/lib/z-layers";
 import { makeMainPhoto, moveInside, removePicked, togglePick } from "@/lib/card-photo-select";
 import { makeCover, moveTo, moveWithin, newItemFrom, pickRange, pickRest, putBack, skuMaps, splitBefore, takeOff, type ReviewLayout } from "@/lib/review-select";
+import { createLeftBatch, leftBatch, type LeftBatch } from "@/lib/left-batch";
+import { keepAwake } from "@/lib/keep-awake";
 import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery, type DraftServerStatus } from "@/lib/batch-recovery";
 import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
@@ -267,6 +269,12 @@ const THUMB_QUALITY = 0.5;
 // small worker pool (COMPRESS_CONCURRENCY / UPLOAD_CONCURRENCY) instead of
 // all at once, so a big pick doesn't spike phone memory.
 const MAX_PHOTOS = 500;
+/**
+ * Bigger batches let go of a photo's full-size picture once it's uploaded
+ * (Dec 23, 2026): 500 photos kept ~550 MB in memory, enough for iPhone Safari
+ * to restart the page. The small copy stays; the full one is the server copy.
+ */
+const KEEP_FULL_PHOTOS_MAX = 150;
 const REMOVED_ELSEWHERE = "This item was deleted on another device, so it wasn't saved again. Restore it from the Recycle bin if you still need it.";
 const COMPRESS_CONCURRENCY = DECODE_CONCURRENCY;
 /** Picked files looked at together (screenshot check + time taken; no decoding). */
@@ -470,6 +478,10 @@ export default function BatchUploadPage() {
   const [skuCardOpen, setSkuCardOpen] = useState<number | null>(null);
   // Full-screen photo viewer (tap any photo).
   const [viewer, setViewer] = useState<{ photos: string[]; index: number } | null>(null);
+  const [cropTarget, setCropTarget] = useState<{ idx: number; source: Blob; current: Blob | undefined; box: CoverBox | null } | null>(null);
+  /** A photo is open full screen: its picture isn't swapped underneath it. */
+  const lookingAtPhoto = useRef(false);
+  useEffect(() => { lookingAtPhoto.current = !!viewer || !!cropTarget; }, [viewer, cropTarget]);
   const openViewer = (list: string[], index: number) => { if (list.length) setViewer({ photos: list, index: Math.max(0, Math.min(index, list.length - 1)) }); };
   // Non-blocking "check these" notes from grouping (photos the AI skipped
   // and the server auto-placed). Cleared when a new batch is grouped.
@@ -598,6 +610,8 @@ export default function BatchUploadPage() {
   /** Photos of the pick coming in now that are ready: in the phone copy before the pick is done. */
   const staged = useRef<{ photos: SlotImage[]; total: number } | null>(null);
   const stageTimer = useRef<number | null>(null);
+  /** Set once the seller left this page inside the app: the batch goes on without it (left-batch.ts). */
+  const left = useRef<LeftBatch | null>(null);
   // The last pick was cut off (app closed while photos were getting ready).
   const [partialPick, setPartialPick] = useState<{ ready: number; total: number } | null>(null);
   /** The seller tapped Stop: nothing sorts this batch until they say so. */
@@ -817,6 +831,8 @@ export default function BatchUploadPage() {
   const uploadedPhotoUrls = useRef<Record<number, string>>({});
   // Auto photo fix: uploaded originals behind fixed photos (photoIdx -> URL).
   const uploadedOriginalUrls = useRef<Record<number, string>>({});
+  /** Originals on their way up early (big batches). */
+  const originalUploads = useRef<Set<number>>(new Set());
   // Background uploads (Volume Phase 1): each photo starts uploading as
   // soon as it's compressed, UPLOAD_CONCURRENCY at a time with retries.
   // uploadPromises lets analysis/save wait for an in-flight upload instead
@@ -1029,10 +1045,28 @@ export default function BatchUploadPage() {
       const v = new URLSearchParams(window.location.search).get("session");
       return v && /^[0-9a-f-]{36}$/i.test(v) ? v : null;
     })();
-    void Promise.all([
+    // Left this page inside the app a moment ago: its uploads are still going.
+    // Take the batch back first, or let it finish by itself when new photos
+    // start another one (freshStart is set right after this effect).
+    const goingOn = leftBatch.get();
+    let keptGoing = false;
+    void Promise.resolve().then(async () => {
+      if (!goingOn) return;
+      if (freshStart.current) { goingOn.leavePhoneCopy(); keptGoing = true; return; }
+      await goingOn.takeBack();
+      // Its server sorting job may be waiting: reading the items here claims the batch first.
+      groupBackstopFor.current = goingOn.sessionId;
+      if (leftBatch.get() === goingOn) leftBatch.set(null);
+    }).then(() => Promise.all([
       loadBatchRecovery().catch(() => null),
       wanted ? fetchSessionById(wanted).then((s) => s ?? fetchLatestSession()) : fetchLatestSession(),
-    ]).then(async ([local, server]) => {
+    ])).then(async ([local, server]) => {
+      if (keptGoing && (server?.id === goingOn?.sessionId || (local as SessionSnapshot | null)?.sessionId === goingOn?.sessionId)) {
+        if (cancelled) return;
+        setParkedNote("Your last batch keeps going by itself: its photos are still uploading while you work on this one. You'll find it on Batches.");
+        recoveryHydrated.current = true;
+        return;
+      }
       // The server took this phone's batch over while the app was closed: it's
       // on Batches now. Photos it never got start a batch of their own.
       let localIn = local as SessionSnapshot | null;
@@ -1252,12 +1286,13 @@ export default function BatchUploadPage() {
   function stagePhoto(photo: SlotImage) {
     if (!staged.current) return;
     staged.current.photos.push(photo);
+    if (left.current) { left.current.addPhoto(photo); return; }
     if (stageTimer.current !== null) return;
     stageTimer.current = window.setTimeout(() => { stageTimer.current = null; flushStaged(); }, 1500);
   }
   function flushStaged() {
     const st = staged.current;
-    if (!st?.photos.length || !recoveryHydrated.current || !buildSnapshot.current) return;
+    if (left.current || !st?.photos.length || !recoveryHydrated.current || !buildSnapshot.current) return;
     const snap = buildSnapshot.current();
     const first = snap.photos.length - st.photos.length;
     // Uploaded already: the server copy is enough, no need to write its bytes too.
@@ -1268,13 +1303,95 @@ export default function BatchUploadPage() {
     void saveBatchRecovery({ ...snap, photos: kept } as SessionSnapshot).catch(() => {});
   }
   const [cameraFinishing, setCameraFinishing] = useState(false);
+  // The page is closing but the app isn't (Home, Drafts...): uploads and a
+  // pick still coming in go on in this tab, saved by left-batch.ts instead
+  // of by React, and the server sorts the batch once every photo is up.
+  const leaveInfo = useRef<{ goes: boolean; cards: boolean }>({ goes: false, cards: false });
+  const leavePage = useRef<() => void>(() => {});
+  leavePage.current = () => {
+    if (left.current || !recoveryHydrated.current || sessionClosed.current || serverTook.current || !buildSnapshot.current) return;
+    const snap = buildSnapshot.current();
+    const picking = !!staged.current;
+    if (!snap.photos.length && !picking) return;
+    const list = (snap.photos as SlotImage[]).map((p, i) => (!p.url && uploadedPhotoUrls.current[i] ? { ...p, url: uploadedPhotoUrls.current[i] } : p));
+    const { goes, cards } = leaveInfo.current;
+    if (!picking && !goes && list.every((p) => !!p.url)) return; // nothing left to carry on
+    // Sorting can't finish without the page (its pictures are gone): stop paying for it.
+    if (snap.step === "grouping") groupingAbort.current?.abort();
+    left.current = createLeftBatch({
+      snapshot: { ...snap, photos: list },
+      picking,
+      finish: goes ? { cards } : null,
+      savePhone: (x) => saveBatchRecovery(x),
+      saveServer: (x) => {
+        sessionSync.current.schedule(sessionIdRef.current, () => ({ state: toServerSnapshot(x), doneKeys: doneKeysOf(x.results), step: x.step, itemCount: x.groups.length, savedAt: x.savedAt ?? Date.now() }));
+        return sessionSync.current.flush();
+      },
+      arm: (sid) => enqueueGroupBackstop(sid).then((res) => !!res?.available),
+      upload: (missing) => {
+        const all = [...photosForRetry.current, ...(staged.current?.photos ?? leftPick.current)];
+        startBackgroundUploads(missing.filter((i) => all[i]).map((i) => ({ idx: i, photo: all[i] })));
+      },
+      stopUploads: () => { uploadGen.current++; },
+    });
+    leftBatch.set(left.current);
+  };
+  /** The pick that finished after the page was left (its photos never reached React). */
+  const leftPick = useRef<SlotImage[]>([]);
   // Nothing in this batch waits for the seller and every photo is uploaded:
   // the server may sort and read it if the app is closed. null = not (yet).
   const serverFinish = useMemo(() => {
     const goesByItself = step === "grouping" || (step === "upload" && cardsForBatch && speed.autoStart && recoveredBatch === false);
     const waits = adding || pickerOpen || cameraOpen || cameraFinishing || !!handoff || anyManualMarks || !!partialPick || sortingStopped;
+    leaveInfo.current = {
+      goes: bgAvailable !== false && goesByItself && !(cameraOpen || cameraFinishing || handoff || anyManualMarks || partialPick || sortingStopped),
+      cards: cardsForBatch,
+    };
     return bgAvailable === true && goesByItself && !waits && photos.length > 0 && photos.every((p) => !!p.url && !!p.pid) ? { cards: cardsForBatch } : null;
   }, [step, cardsForBatch, speed.autoStart, recoveredBatch, adding, pickerOpen, cameraOpen, cameraFinishing, handoff, anyManualMarks, partialPick, sortingStopped, bgAvailable, photos]);
+  // Screen stays on while photos are getting ready or uploading: a locked phone stops both.
+  const sending = adding || (online && photos.length > 0 && uploadProgress.done + uploadProgress.failed < uploadProgress.total);
+  useEffect(() => (sending ? keepAwake() : undefined), [sending]);
+  // Big batch: uploaded photos give their full-size picture back (KEEP_FULL_PHOTOS_MAX).
+  useEffect(() => {
+    if (photos.length <= KEEP_FULL_PHOTOS_MAX || adding || viewer || cropTarget) return;
+    const t = window.setTimeout(() => {
+      const freed: string[] = [];
+      const next = photosForRetry.current.map((p, i) => {
+        const url = p.url;
+        if (!url || !p.thumbUrl || !(p.blob || p.originalBlob)) return p;
+        const keepOriginal = p.originalBlob && !uploadedOriginalUrls.current[i];
+        if (!p.blob && keepOriginal) return p;
+        if (p.previewUrl.startsWith("blob:")) freed.push(p.previewUrl);
+        return { ...p, blob: undefined, previewUrl: url, ...(keepOriginal ? {} : { originalBlob: undefined }) };
+      });
+      if (next.every((p, i) => p === photosForRetry.current[i])) return;
+      const before = photosForRetry.current;
+      setPhotos((prev) => (prev === before ? next : prev.map((p, i) => (p === before[i] ? next[i] : p))));
+      window.setTimeout(() => { for (const u of freed) { previewUrls.current.delete(u); URL.revokeObjectURL(u); } }, 1000);
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [photos, adding, viewer, cropTarget]);
+  // ...and the untouched copies of auto-fixed photos are uploaded early
+  // (saving the draft would do it anyway), so they can be let go too.
+  useEffect(() => {
+    if (photos.length <= KEEP_FULL_PHOTOS_MAX || adding || !photos.every((p) => !!p.url)) return;
+    const gen = uploadGen.current;
+    photos.forEach((p, i) => {
+      const orig = p.originalBlob;
+      if (!orig || uploadedOriginalUrls.current[i] || originalUploads.current.has(i)) return;
+      originalUploads.current.add(i);
+      void uploadLimiter.current
+        .run(async () => {
+          if (gen !== uploadGen.current || uploadedOriginalUrls.current[i]) return;
+          const url = await uploadThumbnail(orig, { key: `${photoKey(batchKey.current, i)}-orig` });
+          if (gen !== uploadGen.current) return;
+          uploadedOriginalUrls.current[i] ??= url;
+          setPhotos((prev) => prev.map((x, k) => (k === i && x.originalBlob === orig ? { ...x, originalBlob: undefined } : x)));
+        })
+        .catch(() => { if (gen === uploadGen.current) originalUploads.current.delete(i); }); // kept in memory; the draft save tries again
+    });
+  }, [photos, adding]);
   const recoveryLatest = useRef<(() => Parameters<typeof saveBatchRecovery>[0]) | null>(null);
   const flushRecovery = useRef<() => void>(() => {});
   flushRecovery.current = () => {
@@ -1343,6 +1460,7 @@ export default function BatchUploadPage() {
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", onLeave);
       flushRecovery.current(); // leaving the page inside the app
+      leavePage.current();
     };
   }, []);
 
@@ -1665,6 +1783,7 @@ export default function BatchUploadPage() {
     batchKey.current = Date.now().toString(36);
     uploadedPhotoUrls.current = {};
     uploadedOriginalUrls.current = {};
+    originalUploads.current = new Set();
     uploadPromises.current = {};
     setUploadProgress({ done: 0, failed: 0, total: 0 });
     timingsRef.current = newTimings();
@@ -1701,7 +1820,20 @@ export default function BatchUploadPage() {
         .then((url) => {
           if (gen !== uploadGen.current || !url) return undefined;
           uploadedPhotoUrls.current[idx] = url;
-          setPhotos((prev) => (prev[idx] && !prev[idx].url ? prev.map((p, i) => (i === idx ? { ...p, url } : p)) : prev));
+          left.current?.setUrl(idx, url);
+          // Still getting the rest of a big pick ready: this one's full picture can go now.
+          const st = staged.current;
+          if (st && st.total > KEEP_FULL_PHOTOS_MAX && st.photos.includes(photo) && photo.thumbUrl) {
+            const old = photo.previewUrl;
+            photo.url = url;
+            photo.blob = undefined;
+            photo.previewUrl = url;
+            if (old.startsWith("blob:")) { previewUrls.current.delete(old); URL.revokeObjectURL(old); }
+          }
+          // Big batch: the full picture goes as soon as it's uploaded (an auto-fixed photo's original a bit later).
+          const free = !st && photosForRetry.current.length > KEEP_FULL_PHOTOS_MAX && !lookingAtPhoto.current && photosForRetry.current[idx]?.blob === photo.blob && !!photo.blob && !!photo.thumbUrl;
+          setPhotos((prev) => (prev[idx] && !prev[idx].url ? prev.map((p, i) => (i === idx ? { ...p, url, ...(free ? { blob: undefined, previewUrl: url } : {}) } : p)) : prev));
+          if (free && photo.previewUrl.startsWith("blob:")) window.setTimeout(() => { previewUrls.current.delete(photo.previewUrl); URL.revokeObjectURL(photo.previewUrl); }, 1000);
           setUploadProgress((p) => ({ ...p, done: p.done + 1 }));
           bumpTimings();
           return url;
@@ -1974,6 +2106,7 @@ export default function BatchUploadPage() {
       const { photos: resized, failed } = await compressFiles(fileArray, startIndex, times, startIndex === 0);
       if (cleared()) return;
       if (resized.length === 0) throw new Error("none of them could be read. Pick them again.");
+      if (left.current) leftPick.current = resized;
       staged.current = null;
       setPartialPick(null);
       setSortingStopped(false);
@@ -2000,6 +2133,10 @@ export default function BatchUploadPage() {
     } catch (err) {
       if (!cleared()) setError(`Could not process photos: ${(err as Error).message}`);
     } finally {
+      if (left.current) {
+        leftPick.current = staged.current?.photos ?? leftPick.current;
+        left.current.pickDone();
+      }
       if (!cleared()) staged.current = null;
       // Same update as setPhotos: the previews hand over to the real grid.
       if (!cleared()) endIntake();
@@ -3609,18 +3746,18 @@ export default function BatchUploadPage() {
     return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", beat); };
   }, [serverFinish]);
   onServerTook.current = (t) => {
-    if (serverTook.current || step === "review" || step === "results") return;
+    if (left.current || serverTook.current || step === "review" || step === "results") return;
     serverTook.current = true;
     groupingAbort.current?.abort();
     recoveryLatest.current = null;
     if (recoveryWriteTimer.current !== null) { window.clearTimeout(recoveryWriteTimer.current); recoveryWriteTimer.current = null; }
     sessionSync.current.cancel();
     sessionClosed.current = true;
-    const left = leftoverPhotos(photosForRetry.current, t.photoIds);
+    const rest = leftoverPhotos(photosForRetry.current, t.photoIds);
     void (async () => {
       const snap = buildSnapshot.current?.();
       await clearBatchRecovery().catch(() => {});
-      if (left.length && snap) await saveBatchRecovery({ ...snap, step: "upload", photos: left, groups: [], results: [], sessionId: crypto.randomUUID(), savedAt: Date.now(), serverFinish: null } as SessionSnapshot).catch(() => {});
+      if (rest.length && snap) await saveBatchRecovery({ ...snap, step: "upload", photos: rest, groups: [], results: [], sessionId: crypto.randomUUID(), savedAt: Date.now(), serverFinish: null } as SessionSnapshot).catch(() => {});
       window.dispatchEvent(new Event("listflow:jobs-started"));
       router.push(`/batches?batch=${t.batchId}`);
     })();
@@ -3658,17 +3795,21 @@ export default function BatchUploadPage() {
     if (result.mixedItems === true || result.mixedItems === "true") return;
     if (autoCropped.current.has(idx)) return;
     autoCropped.current.add(idx);
-    const src = photosForRetry.current[idx]?.blob;
-    if (!src) return; // older recovered photos have no Blob to crop
     // An upload already on its way finishes first, so its link is the uncropped photo.
     const pending = uploadPromises.current[idx];
     if (pending) await pending.catch(() => undefined);
+    const held = photosForRetry.current[idx]?.blob;
+    const link = photosForRetry.current[idx]?.url ?? uploadedPhotoUrls.current[idx];
+    // Big batches let go of the full picture: crop the server copy. Older
+    // recovered photos (small batches) stay as they are.
+    const src = held ?? (link && photosForRetry.current.length > KEEP_FULL_PHOTOS_MAX ? await fetch(link).then((x) => (x.ok ? x.blob() : null), () => null) : null);
+    if (!src) return;
     const out = await cropPhotoBlob(src, (w, h) => coverCropRect(box, w, h), { thumbDim: THUMB_DIMENSION });
     if (!out) return;
     // Only the main photo: the seller may have picked another cover meanwhile.
     if (!groupsRef.current.some((g) => g[0] === idx)) return;
     try {
-      await applyCroppedPhoto(idx, src, out, "fit");
+      await applyCroppedPhoto(idx, held, out, "fit", src);
     } catch {
       // the photo stays as it was
     }
@@ -3682,16 +3823,18 @@ export default function BatchUploadPage() {
   async function applyCroppedPhoto(idx: number, src: Blob | undefined, out: { blob: Blob; thumb: Blob | null }, tag: string, uncropped: Blob | undefined = src) {
     const url = await retry(() => uploadThumbnail(out.blob, { key: `${photoKey(batchKey.current, idx)}-${tag}` }), 3);
     const now = photosForRetry.current[idx];
-    if (!now || now.blob !== src) return;
+    // The full picture may have been let go meanwhile (big batch): still the same photo.
+    const changed = (p: SlotImage) => !!p.blob && p.blob !== src;
+    if (!now || changed(now)) return;
     const oldUrl = uploadedPhotoUrls.current[idx] ?? now.url;
     // Auto-fixed or already-cropped photos keep their untouched original; others keep this one.
-    const hadOriginal = !!(now.originalBlob || now.original);
+    const hadOriginal = !!(now.originalBlob || now.original || uploadedOriginalUrls.current[idx]);
     if (!hadOriginal && oldUrl) uploadedOriginalUrls.current[idx] = oldUrl;
     uploadedPhotoUrls.current[idx] = url;
     uploadPromises.current[idx] = Promise.resolve(url);
     const previewUrl = URL.createObjectURL(out.blob);
     const thumbUrl = out.thumb ? URL.createObjectURL(out.thumb) : undefined;
-    setPhotos((prev) => prev.map((p, k) => (k !== idx || p.blob !== src ? p : {
+    setPhotos((prev) => prev.map((p, k) => (k !== idx || changed(p) ? p : {
       ...p,
       blob: out.blob,
       previewUrl,
@@ -3706,7 +3849,6 @@ export default function BatchUploadPage() {
   }
   // Crop screen (Select bar, 1 photo picked). Starts from the photo before
   // any crop, so an auto-crop can be widened again.
-  const [cropTarget, setCropTarget] = useState<{ idx: number; source: Blob; current: Blob | undefined; box: CoverBox | null } | null>(null);
   async function openCrop(idx: number) {
     const p = photosForRetry.current[idx];
     if (!p) return;
@@ -3915,6 +4057,7 @@ export default function BatchUploadPage() {
 
   // groupsArg: the auto-start passes the groups it just made (state hasn't re-rendered yet).
   async function handleAnalyzeBatch(groupsArg?: number[][]) {
+    if (left.current) return; // the page is gone: the server reads this batch
     const groups = groupsArg ?? groupsRef.current ?? [];
     setError(null);
     // The server may be waiting to sort this batch itself (safe to leave):
@@ -4389,9 +4532,10 @@ export default function BatchUploadPage() {
         const orig = photos[photoIdx]?.original;
         const origBlob = photos[photoIdx]?.originalBlob;
         const fixedUrl = uploadOutcomes[k];
-        if ((!orig && !origBlob) || typeof fixedUrl !== "string") return;
+        const sent = uploadedOriginalUrls.current[photoIdx];
+        if ((!orig && !origBlob && !sent) || typeof fixedUrl !== "string") return;
         try {
-          const url = uploadedOriginalUrls.current[photoIdx] ?? (await uploadThumbnail(origBlob ?? (await fromBlobUrl(orig!)), { key: `${photoKey(batchKey.current, photoIdx)}-orig` }));
+          const url = sent ?? (await uploadThumbnail(origBlob ?? (await fromBlobUrl(orig!)), { key: `${photoKey(batchKey.current, photoIdx)}-orig` }));
           uploadedOriginalUrls.current[photoIdx] = url;
           photoOriginals[fixedUrl] = url;
         } catch {
