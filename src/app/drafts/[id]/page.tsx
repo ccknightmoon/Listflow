@@ -12,6 +12,7 @@ import { locationFor, showsLocationField } from "@/lib/storage-locations";
 import OwnSalesPanel from "@/components/OwnSalesPanel";
 import VoiceNote from "@/components/VoiceNote";
 import CrossListPanel from "@/components/CrossListPanel";
+import { showCrossList } from "@/lib/crosslist";
 import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 import StoreIntroHint from "@/components/StoreIntroHint";
 import { checkPriceAndFloor, moneyText, parseMoneyText } from "@/lib/offer-floor";
@@ -1888,7 +1889,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         </div>
       </div>
 
-      {extras && (
+      {extras && showCrossList(extras.crosslisted) && (
         <CrossListPanel
           key={`x-${id}`}
           draftId={id}

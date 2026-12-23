@@ -6,7 +6,10 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/inventory", useRouter: 
 
 import { setPageCache } from "@/lib/page-cache";
 import ScheduledView from "./inventory/ScheduledView";
-import ScheduledHomeCard from "./ScheduledHomeCard";
+import NeedsAttention from "./NeedsAttention";
+import { scheduledLine } from "@/lib/use-scheduled-line";
+
+const zero = { toShip: 0, offers: 0, questions: 0, failedListings: 0, draftsNeedPhoto: 0, draftsNeedPrice: 0, stale: 0 };
 
 const soon = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
 const rows = [
@@ -15,15 +18,15 @@ const rows = [
 ];
 
 describe("Scheduled screens", () => {
-  it("Home card shows the count and links to the Scheduled list", () => {
-    setPageCache("home:scheduled", rows);
-    const html = renderToString(createElement(ScheduledHomeCard)).replace(/<!-- -->/g, "");
+  it("Home's to-do list has a quiet line with the count that opens the Scheduled list", () => {
+    const html = renderToString(createElement(NeedsAttention, { counts: zero, scheduled: scheduledLine(rows, new Date()) })).replace(/<!-- -->/g, "");
     expect(html).toContain("2 scheduled");
     expect(html).toContain('href="/inventory?status=scheduled"');
+    expect(html).toContain("All caught up"); // scheduled items aren't jobs
   });
-  it("Home card is hidden when nothing waits", () => {
-    setPageCache("home:scheduled", []);
-    expect(renderToString(createElement(ScheduledHomeCard))).toBe("");
+  it("Home says nothing about it when nothing waits", () => {
+    expect(scheduledLine([], new Date())).toBeNull();
+    expect(renderToString(createElement(NeedsAttention, { counts: zero, scheduled: null }))).not.toContain("scheduled");
   });
   it("Scheduled list shows SKUs first, opens the editor back to the list, and offers to reorder times", () => {
     setPageCache("inventory:scheduled", rows);

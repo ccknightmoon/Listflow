@@ -70,6 +70,11 @@ function LearnedFixesList() {
   );
 }
 
+/** Which automation cards can do anything right now. */
+export function usableAutomations(d: Pick<AutomationResponse, "autoOffersLive" | "live">): { offers: boolean; drops: boolean; promoted: boolean } {
+  return { offers: d.autoOffersLive !== false, drops: !d.live || d.live.drops || d.live.sales, promoted: !d.live || d.live.promoted };
+}
+
 export default function AutomationSettings() {
   const [data, setData] = useState<AutomationResponse | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -109,6 +114,10 @@ export default function AutomationSettings() {
   const sched = data.schedule ?? DEFAULT_SCHEDULE;
   const setA = (patch: Partial<AutoOfferSettings>) => a && void save({ autoOffers: patch }, { ...data, autoOffers: { ...a, ...patch } });
 
+  // A card whose server side is off for the whole app does nothing, so it
+  // isn't shown (the owner's list of app-wide switches is at the bottom).
+  const { offers: offersShown, drops: dropsShown, promoted: promotedShown } = usableAutomations(data);
+
   return (
     <div className="flex flex-col gap-3" data-testid="automation-settings">
       {data.paused && (
@@ -121,6 +130,7 @@ export default function AutomationSettings() {
       <AutomationScheduleCard schedule={data.schedule} recommended={data.recommendedHours ?? RECOMMENDED_HOURS} onChange={saveSchedule} lastRuns={data.lastRuns} />
 
       {/* Automatic offers to watchers */}
+      {offersShown && a && (
       <div className="card p-3">
         <div className="flex items-center gap-3">
           <div className="flex-1">
@@ -128,12 +138,9 @@ export default function AutomationSettings() {
             <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>Once a day around {hourLabel(sched.offersHour)}, send an offer to people watching your items. If they don&apos;t buy, the next offer a week later is 5% deeper (once). Never below the item&apos;s floor or cost.</p>
             <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Tip: if eBay&apos;s own &ldquo;automated offers to watchers&rdquo; is on in Seller Hub (Marketing → Offers), turn it off there so buyers don&apos;t get two offers.</p>
           </div>
-          {a && <Switch label="Automatic offers" checked={a.enabled} onChange={(v) => setA({ enabled: v })} />}
+          <Switch label="Automatic offers" checked={a.enabled} onChange={(v) => setA({ enabled: v })} />
         </div>
-        {!a ? (
-          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Not available yet.</p>
-        ) : (
-          <div className="mt-3 flex flex-col gap-2 text-xs" style={{ opacity: a.enabled ? 1 : 0.6 }}>
+        <div className="mt-3 flex flex-col gap-2 text-xs" style={{ opacity: a.enabled ? 1 : 0.6 }}>
             <label className="flex items-center gap-2">Discount
               <select className="input py-1" value={a.percent} onChange={(e) => setA({ percent: Number(e.target.value) })}>
                 {[5, 10, 15, 20, 25, 30].map((p) => <option key={p} value={p}>{p}%</option>)}
@@ -155,9 +162,6 @@ export default function AutomationSettings() {
             <p className="text-[11px] p-2 rounded" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)" }}>
               eBay also has its own &ldquo;Send automated offers&rdquo; (Seller Hub → Active listings). Don&apos;t use both on the same items, or buyers get two offers. Items need a floor or a cost so Listflow knows the lowest safe price.
             </p>
-            {!data.autoOffersLive && (
-              <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Switched off for the whole app right now, so this only shows a preview. Nothing is sent.</p>
-            )}
             <button type="button" className="btn text-xs py-1.5 px-2.5 self-start" disabled={previewing} onClick={() => void runPreview()}>
               {previewing ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Preview what would be sent (sends nothing)
             </button>
@@ -179,11 +183,12 @@ export default function AutomationSettings() {
                 )}
               </div>
             )}
-          </div>
-        )}
+        </div>
       </div>
+      )}
 
       {/* Price drops for aging items */}
+      {dropsShown && data.aging && (
       <div className="card p-3" data-testid="aging-settings">
         <div className="flex items-center gap-3">
           <div className="flex-1">
@@ -192,23 +197,20 @@ export default function AutomationSettings() {
               Once a day around {hourLabel(sched.morningHour)}: {(data.aging?.steps ?? []).map((st) => `${st.days} days → ${st.percent}% off`).join(", ") || "30/45/60 days → 10/15/20% off"} (one step at a time, at least 2 weeks apart, oldest items first, off the original price). Never below the floor or cost; an item with neither uses a safe floor of 70% of its price (75% from $50).
             </p>
           </div>
-          {data.aging && <Switch label="Price drops" checked={data.aging.enabled} onChange={(v) => void save({ aging: { enabled: v } }, { ...data, aging: { ...data.aging!, enabled: v } })} />}
+          <Switch label="Price drops" checked={data.aging.enabled} onChange={(v) => void save({ aging: { enabled: v } }, { ...data, aging: { ...data.aging!, enabled: v } })} />
         </div>
-        {data.aging === null || data.aging === undefined ? (
-          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Not available yet.</p>
-        ) : (
           <div className="mt-2 flex flex-col gap-1 text-xs" style={{ opacity: data.aging.enabled ? 1 : 0.6 }}>
             <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "price"} onChange={() => void save({ aging: { mode: "price" } }, { ...data, aging: { ...data.aging!, mode: "price" } })} /> Lower the price quietly</label>
             <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "mixed"} onChange={() => void save({ aging: { mode: "mixed" } }, { ...data, aging: { ...data.aging!, mode: "mixed" } })} /> Both (Recommended): quiet drops until 90 days, then an eBay sale buyers see as a crossed-out &ldquo;was&rdquo; price (needs the extra eBay permission; otherwise quiet drops)</label>
-            <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "sale"} onChange={() => void save({ aging: { mode: "sale" } }, { ...data, aging: { ...data.aging!, mode: "sale" } })} /> Run an eBay sale instead (buyers see the strikethrough “was” price; 14 days, then at least 30 days at full price before the next sale, so the “was” price is always real; needs the extra eBay permission)</label>
+            {(data.live?.sales !== false || data.aging.mode === "sale") && <label className="flex items-center gap-2"><input type="radio" name="dropmode" checked={data.aging.mode === "sale"} onChange={() => void save({ aging: { mode: "sale" } }, { ...data, aging: { ...data.aging!, mode: "sale" } })} /> Run an eBay sale instead (buyers see the strikethrough “was” price; 14 days, then at least 30 days at full price before the next sale, so the “was” price is always real; needs the extra eBay permission)</label>}
             <LadderEditor steps={data.aging.steps} onSave={(steps) => save({ aging: { steps } }, { ...data, aging: { ...data.aging!, steps } })} />
-            <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>See exactly what would change under Business → Aging stock.</p>
-            {data.live && !(data.aging.mode === "price" ? data.live.drops : data.aging.mode === "sale" ? data.live.sales : data.live.drops || data.live.sales) && (
-              <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{data.aging.mode === "price" ? "Price drops are" : "eBay sales are"} switched off for the whole app right now, so no prices change.</p>
+            <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>See exactly what would change under Business → Aging &amp; prices.</p>
+            {data.live && !(data.aging.mode === "price" ? data.live.drops : data.aging.mode === "sale" ? data.live.sales : true) && (
+              <p className="text-xs" style={{ color: "var(--warning-text)" }}>This kind of drop isn&apos;t available right now, so no prices change. Pick another one.</p>
             )}
           </div>
-        )}
       </div>
+      )}
 
       {/* Safe floor for items with neither a floor nor a cost (review item 4) */}
       {data.defaultFloor !== undefined && (
@@ -234,6 +236,7 @@ export default function AutomationSettings() {
       {data.offerAutoAcceptPct !== undefined && <AutoAcceptCard data={data} save={save} />}
 
       {/* Promoted listings */}
+      {promotedShown && data.promoted && (
       <div className="card p-3" data-testid="promoted-settings">
         <div className="flex items-center gap-3">
           <div className="flex-1">
@@ -243,32 +246,29 @@ export default function AutomationSettings() {
               at {data.promoted?.adRate ?? 3}% a $30 sale (with shipping) costs ${(30 * (data.promoted?.adRate ?? 3) / 100).toFixed(2)}.
             </p>
           </div>
-          {data.promoted && <Switch label="Promoted listings" checked={data.promoted.enabled} onChange={(v) => void save({ promoted: { enabled: v } }, { ...data, promoted: { ...data.promoted!, enabled: v } })} />}
+          <Switch label="Promoted listings" checked={data.promoted.enabled} onChange={(v) => void save({ promoted: { enabled: v } }, { ...data, promoted: { ...data.promoted!, enabled: v } })} />
         </div>
-        {data.promoted ? (
           <label className="flex items-center gap-2 text-xs mt-2">Ad rate
             <select className="input py-1" value={data.promoted.adRate} onChange={(e) => void save({ promoted: { adRate: Number(e.target.value) } }, { ...data, promoted: { ...data.promoted!, adRate: Number(e.target.value) } })}>
               {[2, 2.5, 3, 4, 5, 6, 8, 10].map((r) => <option key={r} value={r}>{r}%</option>)}
             </select>
-            {data.live && !data.live.promoted && <span style={{ color: "var(--text-tertiary)" }}>(switched off for the whole app right now, so nothing is promoted)</span>}
           </label>
-        ) : (
-          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Not available yet.</p>
-        )}
       </div>
+      )}
 
       {/* Learn my fixes */}
+      {data.learnFixes !== null && (
       <div className="card p-3 flex items-center gap-3">
         <div className="flex-1">
           <p className="text-sm font-medium">Learn my fixes</p>
           <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
             When you correct the same AI value twice (e.g. brand &ldquo;Polo RL&rdquo; → &ldquo;Polo Ralph Lauren&rdquo;), new items get your fix automatically. Brand, color, material, style, pattern, type, neckline, sleeve and fit only — never size, condition or price.
           </p>
-          {data.learnFixes === null && <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>Not available yet.</p>}
-          {data.learnFixes !== null && <LearnedFixesList />}
+          <LearnedFixesList />
         </div>
-        {data.learnFixes !== null && <Switch label="Learn my fixes" checked={data.learnFixes} onChange={(v) => void save({ learnFixes: v }, { ...data, learnFixes: v })} />}
+        <Switch label="Learn my fixes" checked={data.learnFixes} onChange={(v) => void save({ learnFixes: v }, { ...data, learnFixes: v })} />
       </div>
+      )}
       {data.switches && (
         <details className="text-[11px]" data-testid="server-switches">
           <summary>App-wide switches (for the app owner)</summary>
