@@ -17,6 +17,8 @@ export interface FakeServerOptions {
   analyzeMs?: number;
   /** Server queue available (/api/jobs/*). */
   queue?: boolean;
+  /** Changes to the price answer. */
+  pricing?: Record<string, unknown>;
   /** Settings -> Listing speed. */
   speed?: Record<string, unknown>;
   /** AUTO_LIST_ENABLED=1 on the server. */
@@ -159,7 +161,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
       sessions.set(sm[1], next);
       return json(200, { ok: true });
     }
-    if (p === "/api/pricing/suggest") return json(200, { suggestedPrice: 24.99, avgSold: 25, activeRangeLow: 20, activeRangeHigh: 30, sellOdds: "High", comparableSoldCount: 0, comparableActiveCount: 8, priceSource: "comps", priceSourceLabel: "From 8 eBay listings" });
+    if (p === "/api/pricing/suggest") return json(200, { suggestedPrice: 24.99, avgSold: 25, activeRangeLow: 20, activeRangeHigh: 30, sellOdds: "High", comparableSoldCount: 0, comparableActiveCount: 8, priceSource: "comps", priceSourceLabel: "From 8 eBay listings", ...(opts.pricing ?? {}) });
     if (p === "/api/drafts/duplicates") return json(200, { matches: [] });
     if (p === "/api/drafts/skus") {
       const codes = (new URL(`http://x${path}`).searchParams.get("codes") ?? "").split(",");

@@ -167,7 +167,7 @@ export default function PhotoViewer({
 
   const btn = "w-11 h-11 rounded-full flex items-center justify-center text-white bg-black/50 hover:bg-black/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white";
   const node = (
-    <div className="fixed inset-0 bg-black select-none" style={{ zIndex: zIndex ?? Z.sheet }} role="dialog" aria-modal="true" aria-label={`${alt} ${i + 1} of ${n}`} data-testid="photo-viewer">
+    <div className="fixed inset-0 bg-black select-none" style={{ zIndex: zIndex ?? Z.sheet }} role="dialog" aria-modal="true" aria-label={`${alt} ${i + 1} of ${n}`} data-testid="photo-viewer" data-lf-step="viewer">
       <div
         ref={stage}
         className="absolute inset-0 flex items-center justify-center overflow-hidden"

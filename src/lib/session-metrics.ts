@@ -27,6 +27,14 @@ export const FIELD_LABELS: Record<ReviewField, string> = {
   category: "eBay category", specifics: "Item specifics", measurements: "Measurements", package: "Package",
 };
 
+/** Where on the listing screens a tap landed (Dec 23: the review and the photo viewer used to count for no item). */
+export const SESSION_STEPS = ["photos", "grouping", "list", "review", "viewer", "edit"] as const;
+export type SessionStep = (typeof SESSION_STEPS)[number];
+export const STEP_LABELS: Record<SessionStep, string> = {
+  photos: "Adding photos", grouping: "Item check", list: "Results list", review: "Review", viewer: "Looking at photos", edit: "Fixing fields",
+};
+export type StepTotals = Partial<Record<SessionStep, { taps: number; ms: number }>>;
+
 export type ItemSnapshot = Partial<Record<ReviewField, string>>;
 
 export interface ItemMetrics {
@@ -50,6 +58,10 @@ export interface SessionState {
   batchActiveMs: number;
   items: Record<number, ItemMetrics>;
   photos: number;
+  /** Taps and attention per screen. */
+  steps?: StepTotals;
+  /** How many of `taps` were keys typed on a keyboard. */
+  keys?: number;
   /** Grouping: spots the split self-check flagged, and moves/splits/merges Sel made on the group screen. */
   groupFlags?: number;
   groupFixes?: number;
@@ -74,12 +86,18 @@ function itemOf(s: SessionState, i: number): ItemMetrics {
   return (s.items[i] ??= { taps: 0, activeMs: 0 });
 }
 
-/** One tap/keypress. `item` = the card it landed on (null = not a card). */
-export function recordInteraction(s: SessionState, now: number, item: number | null): void {
+/** One tap/keypress. `item` = the card it landed on (null = not a card), `at` = which screen, and whether it was a key. */
+export function recordInteraction(s: SessionState, now: number, item: number | null, at: { step?: SessionStep; key?: boolean } = {}): void {
   const gap = s.lastAt === null ? 0 : Math.max(0, Math.min(ATTENTION_GAP_CAP_MS, now - s.lastAt));
   s.lastAt = now;
   s.taps++;
   s.activeMs += gap;
+  if (at.key) s.keys = (s.keys ?? 0) + 1;
+  if (at.step) {
+    const t = ((s.steps ??= {})[at.step] ??= { taps: 0, ms: 0 });
+    t.taps++;
+    t.ms += gap;
+  }
   if (item !== null && Number.isInteger(item) && item >= 0) {
     const m = itemOf(s, item);
     m.taps++;
@@ -141,6 +159,9 @@ export interface SessionSummary {
   /** Items that showed "Ready to list" when they came in, and how many of those were still changed. */
   readyItems?: number;
   readyCorrected?: number;
+  /** Taps and attention per screen, and how many of the taps were typed keys. */
+  steps?: StepTotals;
+  keys?: number;
 }
 
 /** Pure: the numbers App health shows ("Last session: X s/item, Y taps/item"). */
@@ -163,6 +184,8 @@ export function summarizeSession(s: SessionState, now = Date.now()): SessionSumm
     tapsPerItem: n ? Math.round((s.taps / n) * 10) / 10 : null,
     itemsCorrected: done.filter((m) => (m.fields ?? []).length > 0).length,
     corrected,
+    ...(s.steps && Object.keys(s.steps).length ? { steps: s.steps } : {}),
+    ...(s.keys ? { keys: s.keys } : {}),
     ...(s.groupFlags ? { groupFlags: s.groupFlags } : {}),
     ...(s.groupFixes ? { groupFixes: s.groupFixes } : {}),
     ...(s.groupAutoFixes ? { groupAutoFixes: s.groupAutoFixes } : {}),
@@ -190,6 +213,13 @@ export function parseSessionSummary(body: unknown): SessionSummary | null {
     const v = num(c[f], 2000);
     if (v) corrected[f] = Math.round(v);
   }
+  const steps: StepTotals = {};
+  const st = (o.steps ?? {}) as Record<string, unknown>;
+  for (const k of SESSION_STEPS) {
+    const v = (st[k] ?? {}) as Record<string, unknown>;
+    const t = num(v.taps, 100_000), ms = num(v.ms, 24 * 3_600_000);
+    if (t && ms !== null) steps[k] = { taps: Math.round(t), ms: Math.round(ms) };
+  }
   const startedAt = typeof o.startedAt === "string" && !Number.isNaN(Date.parse(o.startedAt)) ? o.startedAt : new Date().toISOString();
   return {
     sessionId: o.sessionId,
@@ -205,6 +235,8 @@ export function parseSessionSummary(body: unknown): SessionSummary | null {
     tapsPerItem: items ? Math.round((taps / items) * 10) / 10 : null,
     itemsCorrected: Math.round(num(o.itemsCorrected, 2000) ?? 0),
     corrected,
+    ...(Object.keys(steps).length ? { steps } : {}),
+    ...(num(o.keys, 100_000) ? { keys: Math.round(num(o.keys, 100_000)!) } : {}),
     ...(num(o.groupFlags, 2000) ? { groupFlags: Math.round(num(o.groupFlags, 2000)!) } : {}),
     ...(num(o.groupFixes, 5000) ? { groupFixes: Math.round(num(o.groupFixes, 5000)!) } : {}),
     ...(num(o.groupAutoFixes, 5000) ? { groupAutoFixes: Math.round(num(o.groupAutoFixes, 5000)!) } : {}),
@@ -232,6 +264,29 @@ export function sessionLine(s: Pick<SessionSummary, "msPerItem" | "tapsPerItem" 
   if (!s.items || s.msPerItem === null || s.tapsPerItem === null) return "no items finished";
   const sec = s.msPerItem < 10_000 ? (s.msPerItem / 1000).toFixed(1) : String(Math.round(s.msPerItem / 1000));
   return `${sec} s/item, ${s.tapsPerItem} taps/item`;
+}
+
+/** "Review 12 taps · 40 s, Fixing fields 5 taps · 20 s" per item, longest first. "" = not measured. */
+export function stepsLine(s: Pick<SessionSummary, "steps" | "items">): string {
+  if (!s.steps || !s.items) return "";
+  return (Object.entries(s.steps) as Array<[SessionStep, { taps: number; ms: number }]>)
+    .sort((a, b) => b[1].ms - a[1].ms)
+    .map(([k, v]) => {
+      const n = Math.round((v.taps / s.items) * 10) / 10;
+      return `${STEP_LABELS[k]} ${n} tap${n === 1 ? "" : "s"} · ${Math.round(v.ms / s.items / 1000)} s`;
+    })
+    .join(", ");
+}
+
+/**
+ * Listflow tidied an item by itself (filled a required field, cleaned a value):
+ * move the AI's answer along so it doesn't count as the seller's correction.
+ * Fields the seller had already changed keep the old answer.
+ */
+export function carryAutoFix(ai: ItemSnapshot, before: ItemSnapshot, after: ItemSnapshot): ItemSnapshot {
+  const out = { ...ai };
+  for (const f of REVIEW_FIELDS) if (norm(ai[f]) === norm(before[f]) && f in after) out[f] = after[f];
+  return out;
 }
 
 /** "Price 3, Size 1" (most-corrected first). */

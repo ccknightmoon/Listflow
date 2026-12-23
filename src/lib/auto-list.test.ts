@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { attentionFields, autoListGate, countdown, AUTO_LIST_MIN_SCORE, type AutoListInput } from "./auto-list";
+import { attentionFields, autoListGate, countdown, readyCheck, withReadyCheck, AUTO_LIST_MIN_SCORE, type AutoListInput, type ReadyInput } from "./auto-list";
 import { AUTO_LIST_DELAY_MS, SPEED_DEFAULTS } from "./speed-settings";
 import { assessConfidence } from "./confidence";
 
@@ -55,5 +55,42 @@ describe("auto-list gate (speed plan P1-7)", () => {
     expect(page).toContain('data-ready-compact="true"');
     expect(page).toContain("ready now");
     expect(readFileSync("src/app/api/settings/speed/route.ts", "utf8")).toContain('autoListLive: process.env.AUTO_LIST_ENABLED === "1"');
+  });
+});
+
+describe("Ready means ready (Dec 23)", () => {
+  const ok: ReadyInput = { confidence: sure, blockers: [], priceOk: true, priceSource: "own", ownCount: 3, sellerPriced: false, duplicate: false, hasSku: true, requireSku: true };
+  it("nothing left to do = Ready", () => {
+    expect(readyCheck(ok)).toEqual({ ready: true, reasons: [] });
+    expect(withReadyCheck(sure, readyCheck(ok))).toBe(sure);
+  });
+  it("names the one thing to check", () => {
+    const cases: Array<[Partial<ReadyInput>, string]> = [
+      [{ hasSku: false }, "No SKU"],
+      [{ priceSource: "estimate" }, "Price"],
+      [{ priceSource: "kind" }, "Price"],
+      [{ priceWarning: "Too low?" }, "Price"],
+      [{ weightOff: "5 lb is heavy for a tee" }, "Weight"],
+      [{ duplicate: true }, "Duplicate"],
+      [{ blockers: ["Set a price"], priceOk: false }, "Price"],
+    ];
+    for (const [patch, field] of cases) {
+      const c = readyCheck({ ...ok, ...patch });
+      expect(c.ready).toBe(false);
+      expect(c.reasons.map((r) => r.field)).toEqual([field]);
+      expect(withReadyCheck(sure, c)).toMatchObject({ ready: false, status: "needs-look" });
+    }
+  });
+  it("a price the seller typed or confirmed is not a guess", () => {
+    expect(readyCheck({ ...ok, priceSource: "estimate", priceWarning: "Too low?", sellerPriced: true }).ready).toBe(true);
+  });
+  it("sellers who don't use SKU cards don't need a SKU", () => {
+    expect(readyCheck({ ...ok, hasSku: false, requireSku: false }).ready).toBe(true);
+  });
+  it("a low score with nothing blocking still says why", () => {
+    const low = assessConfidence({ photoCount: 1 });
+    const c = readyCheck({ ...ok, confidence: low });
+    expect(c.ready).toBe(false);
+    expect(c.reasons.length).toBeGreaterThan(0);
   });
 });

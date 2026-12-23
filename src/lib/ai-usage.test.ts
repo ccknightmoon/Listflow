@@ -13,15 +13,15 @@ import { aiUsageWarning } from "./use-ai-usage-warning";
 beforeEach(() => __resetAiUsageForTests());
 
 describe("AI usage limits", () => {
-  it("uses 10k/month and a daily safety limit", () => {
-    expect(MONTHLY_AI_CALL_LIMIT).toBe(10_000);
-    expect(DAILY_AI_CALL_LIMIT).toBe(600);
+  it("uses 40k/month and a daily safety limit", () => {
+    expect(MONTHLY_AI_CALL_LIMIT).toBe(40_000);
+    expect(DAILY_AI_CALL_LIMIT).toBe(2_000);
   });
 
   it("calls v2 with both limits and reports a daily stop", async () => {
     const rpc = vi.fn(async () => ({ data: [{ allowed: false, remaining: 0, reason: "day", month_used: 900, day_used: 600 }], error: null }));
     const r = await checkAndConsumeWith(rpc, "u1", 1);
-    expect(rpc).toHaveBeenCalledWith("check_and_consume_ai_usage_v2", expect.objectContaining({ p_daily_limit: 600, p_monthly_limit: 10_000 }));
+    expect(rpc).toHaveBeenCalledWith("check_and_consume_ai_usage_v2", expect.objectContaining({ p_daily_limit: 2_000, p_monthly_limit: 40_000 }));
     expect(r).toMatchObject({ allowed: false, reason: "day", message: AI_DAILY_LIMIT_MESSAGE });
   });
 
