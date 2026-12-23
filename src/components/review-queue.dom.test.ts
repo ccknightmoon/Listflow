@@ -165,4 +165,63 @@ describe("ReviewQueue", () => {
     await approve();
     expect(onSavePrice).toHaveBeenCalledWith("x", 50, 28, true);
   });
+
+  // Dec 23: proof beside what was read, and tap to fix.
+  const proofItem = (): ReviewItem => ({ ...item("x"), brand: "Gilda", size: "L", condition: "Excellent used", sku: "1755", floorPercent: 80, floor: 16, flaws: "small stain on cuff", measurements: "Measurements: Pit to pit: 22 in.", tagPhoto: { src: "tag.jpg" }, skuPhoto: { src: "sku.jpg" }, sizeOptions: ["M", "L", "XL"] });
+  const mount = () => { host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host); };
+  const $ = (sel: string) => host.querySelector(sel) as HTMLElement;
+
+  it("shows the tag and SKU photos, flaws and measurements; opening one changes nothing", async () => {
+    mount();
+    const onSaveFacts = vi.fn(async () => null), onSetCover = vi.fn();
+    render([proofItem()], {}, { onSaveFacts, onSetCover });
+    expect($('[data-testid="proof-tag"] img').getAttribute("src")).toBe("tag.jpg");
+    expect($('[data-testid="proof-sku"] img').getAttribute("src")).toBe("sku.jpg");
+    expect($('[data-testid="review-details"]').textContent).toContain("small stain on cuff");
+    await act(async () => { $('[data-testid="proof-sku"]').click(); });
+    expect(document.body.innerHTML).not.toContain("Make main photo");
+    expect(onSaveFacts).not.toHaveBeenCalled();
+    expect(onSetCover).not.toHaveBeenCalled();
+  });
+
+  it("no copy of the tag photo loads: it goes away, the chips stay", async () => {
+    mount();
+    render([proofItem()], {}, { onSaveFacts: async () => null });
+    await act(async () => { $('[data-testid="proof-tag"] img').dispatchEvent(new Event("error")); });
+    expect($('[data-testid="proof-tag"]')).toBeNull();
+    expect($('[data-testid="review-chips"]').textContent).toContain("Gilda");
+  });
+
+  it("tap to fix: size and condition save on pick, brand on Save; an error stays on the card", async () => {
+    mount();
+    const onSaveFacts = vi.fn<(id: string, p: Record<string, string>) => Promise<string | null>>(async () => null);
+    render([proofItem()], {}, { onSaveFacts });
+    const choose = async (label: string, v: string) => act(async () => {
+      const el = $(`select[aria-label="${label}"]`) as HTMLSelectElement;
+      el.value = v; el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await choose("Size", "XL");
+    await choose("Condition", "Fair - notable flaws");
+    expect(onSaveFacts.mock.calls).toEqual([["x", { size: "XL" }], ["x", { condition: "Fair - notable flaws" }]]);
+    onSaveFacts.mockResolvedValueOnce("No connection.");
+    await act(async () => { $('[aria-label="Change brand"]').click(); });
+    const input = $('[data-testid="review-fact-edit"] input') as HTMLInputElement;
+    expect(input.value).toBe("Gilda");
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Gildan"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    const saveBtn = () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Save")!;
+    await act(async () => { saveBtn().click(); });
+    expect(text()).toContain("No connection.");
+    await act(async () => { saveBtn().click(); });
+    expect(onSaveFacts).toHaveBeenLastCalledWith("x", { brand: "Gildan" });
+    expect($('[data-testid="review-fact-edit"]')).toBeNull();
+  });
+
+  it("+$5 moves the price and the floor with it; saved on Approve", async () => {
+    mount();
+    const onSavePrice = vi.fn(async () => null);
+    render([proofItem()], {}, { onSavePrice });
+    await act(async () => { [...host.querySelectorAll("button")].find((b) => b.textContent === "+$5")!.click(); });
+    await act(async () => { [...host.querySelectorAll("button")].find((b) => /Approve/.test(b.textContent ?? ""))!.click(); });
+    expect(onSavePrice).toHaveBeenCalledWith("x", 25, 19.99, false);
+  });
 });

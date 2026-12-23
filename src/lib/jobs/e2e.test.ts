@@ -209,6 +209,15 @@ describe("background pipeline (mocked AI + eBay)", () => {
     expect(drafts.rows.size).toBe(1);
   });
 
+  it("a finished item says which photo is its tag and which is its SKU (review card, Dec 23)", async () => {
+    const { store, drain, deps } = setup();
+    const read = deps.analyze;
+    deps.analyze = async (...a) => { const r = await read(...a); return { ...r, enriched: { ...r.enriched, tagPhotos: [1] } }; };
+    await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "0", kind: "analyze", input: { photoUrls: [photo(0), photo(1)], skuPhoto: photo(2) } }]);
+    await drain();
+    expect(store.jobs[0].result).toMatchObject({ tagPhoto: photo(1), skuPhoto: photo(2) });
+  });
+
   it("a worker that dies mid-job: the lease expires, the job is picked up again, still one draft", async () => {
     const { store, drafts, clock, drain, deps } = setup();
     await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "0", kind: "analyze", input: { photoUrls: [photo(0)] } }]);

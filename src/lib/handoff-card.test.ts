@@ -8,8 +8,9 @@ const analysis = { suggestedTitle: "Vintage Leather Fringe Jacket", itemType: "J
 
 describe("handoffCard", () => {
   it("turns a finished job into the card's answer, price, SKU and the server's photo order", () => {
-    const c = handoffCard({ draft_id: "d1", result: { price: 64.99, floor: 52, sku: "1772", card: { analysis, pricing: { suggestedPrice: 64.99 }, photoOrder: ["/p/6.jpg", "/p/4.jpg", "/p/5.jpg"], cost: null, storeCategory: { id: "123", name: "Jackets" } } } }, [4, 5, 6], urlOf);
+    const c = handoffCard({ draft_id: "d1", result: { price: 64.99, floor: 52, sku: "1772", tagPhoto: "/p/5.jpg", card: { analysis, pricing: { suggestedPrice: 64.99 }, photoOrder: ["/p/6.jpg", "/p/4.jpg", "/p/5.jpg"], cost: null, storeCategory: { id: "123", name: "Jackets" } } } }, [4, 5, 6], urlOf);
     expect(c).toMatchObject({ draftId: "d1", order: [6, 4, 5], price: "64.99", floor: "52", sku: "1772", cost: null, storeCategory: { id: "123" } });
+    expect(c!.result.tagPhotoId).toBe(5);
     expect(c!.result.suggestedTitle).toBe("Vintage Leather Fringe Jacket");
     expect((c!.result as { pricing?: unknown }).pricing).toEqual({ suggestedPrice: 64.99 });
   });

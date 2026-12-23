@@ -34,7 +34,7 @@ export interface JobRow {
   status: "queued" | "running" | "done" | "dead" | "canceled";
   attempts: number;
   max_attempts: number;
-  result: { title?: string; thumbnail?: string | null; price?: number; floor?: number | null; sku?: string | null; card?: HandoffCardData; autoList?: { scheduled?: boolean } | null; from?: number | null; to?: number; listingId?: string; ready?: boolean; reasons?: string[]; url?: string | null; items?: number } | null;
+  result: { title?: string; thumbnail?: string | null; price?: number; floor?: number | null; sku?: string | null; tagPhoto?: string; skuPhoto?: string; card?: HandoffCardData; autoList?: { scheduled?: boolean } | null; from?: number | null; to?: number; listingId?: string; ready?: boolean; reasons?: string[]; url?: string | null; items?: number } | null;
   draft_id: string | null;
   error: string | null;
   created_at: string;
@@ -77,7 +77,7 @@ async function post(path: string, body: unknown) {
 }
 
 export const kickJobs = () => post("/api/jobs/kick", {}).catch(() => null);
-export const enqueueItems = (batchId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }[]) => post("/api/jobs/enqueue", { batchId, items });
+export const enqueueItems = (batchId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean; skuPhoto?: string }[]) => post("/api/jobs/enqueue", { batchId, items });
 
 /**
  * Speed plan P2: hand items to the server as the page is being hidden
@@ -103,7 +103,7 @@ export function beaconChunks<T>(items: T[], wrap: (chunk: T[]) => string, max = 
   if (cur.length) out.push(cur);
   return out;
 }
-export function beaconEnqueue(batchId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }[]): string[] {
+export function beaconEnqueue(batchId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean; skuPhoto?: string }[]): string[] {
   markJobsStarted();
   if (!items.length) return [];
   const sent: string[] = [];
@@ -131,7 +131,7 @@ export function beaconEnqueue(batchId: string, items: { key: string; photoUrls: 
   return sent;
 }
 /** No work lost (Dec 2026): items the page is analysing itself, kept on the server as backstops. */
-export const enqueueBackstops = (batchId: string, sessionId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean }[]) =>
+export const enqueueBackstops = (batchId: string, sessionId: string, items: { key: string; photoUrls: string[]; sku?: string; skuCards?: boolean; skuPhoto?: string }[]) =>
   post("/api/jobs/enqueue", { batchId, items, backstop: { sessionId } });
 /** All photos uploaded, not sorted into items yet: the server does it if this page goes quiet. One per batch (its id = the session's). */
 export const enqueueGroupBackstop = (sessionId: string) => post("/api/jobs/enqueue", { batchId: sessionId, group: {}, backstop: { sessionId } });

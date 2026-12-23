@@ -1,7 +1,7 @@
 "use client";
 
 import { confirmSkuIfLive } from "@/lib/sku-confirm-client";
-import { Suspense, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { loadSnapshot, saveSnapshot } from "@/lib/persisted-snapshot";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -18,6 +18,9 @@ import ReviewQueue, { type SkuSaveResult } from "@/components/ReviewQueue";
 import CheckPhotosSheet from "@/components/CheckPhotosSheet";
 import BatchItemsList from "@/components/BatchItemsList";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
+import { applyQuickFacts, sizeChoices, type QuickFacts } from "@/lib/quick-facts";
+import { draftPatchFor, factsOfDraft, type DraftFactsRow, type ReviewFacts } from "@/lib/review-facts";
+import type { AspectDef } from "@/lib/item-specifics";
 import { draftIdsToList, loadDecisions, reviewItemsFromJobs, saveDecisions, type Decisions } from "@/lib/review-queue";
 
 const TONE: Record<string, string> = { busy: "var(--accent)", ok: "var(--success)", warn: "var(--warning-text)", bad: "var(--danger)", muted: "var(--text-secondary)" };
@@ -143,8 +146,15 @@ function BatchesInner() {
   // device. "List all Ready" = server-Ready items not held back + approved.
   const [skus, setSkus] = useState<Record<string, string | null>>({});
   const [titles, setTitles] = useState<Record<string, string>>({});
+  // Brand, size, condition, flaws, measurements and photos, from the draft itself.
+  const [facts, setFacts] = useState<Record<string, ReviewFacts>>({});
+  // eBay's fields for each item's category, as the AI read left them.
+  const defsFor = useMemo(() => new Map(jobs.flatMap((j) => {
+    const defs = (j.result?.card?.analysis as { aspectDefs?: AspectDef[] } | undefined)?.aspectDefs;
+    return j.draft_id && Array.isArray(defs) ? [[j.draft_id, defs] as const] : [];
+  })), [jobs]);
   const reviewItems = reviewItemsFromJobs(jobs).map((it) => {
-    const x = it.draftId in skus ? { ...it, sku: skus[it.draftId] } : it;
+    const x = { ...it, ...facts[it.draftId], ...(it.draftId in skus ? { sku: skus[it.draftId] } : {}), ...(defsFor.has(it.draftId) ? { sizeOptions: sizeChoices(defsFor.get(it.draftId)) } : {}) };
     return titles[it.draftId] ? { ...x, title: titles[it.draftId] } : x;
   });
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -173,7 +183,8 @@ function BatchesInner() {
           try {
             const r = await fetch(`/api/drafts/${id}`);
             if (!r.ok) return [id, null] as const;
-            const j = (await r.json()) as { draft?: { custom_sku?: string | null } };
+            const j = (await r.json()) as { draft?: DraftFactsRow & { custom_sku?: string | null } };
+            if (j.draft && !stopped) { const f = factsOfDraft(j.draft); setFacts((p) => ({ ...p, [id]: f })); }
             return [id, j.draft?.custom_sku ?? null] as const;
           } catch { return [id, null] as const; }
         }));
@@ -207,6 +218,24 @@ function BatchesInner() {
       return null;
     } catch {
       return "Couldn't save the title — check your connection.";
+    }
+  };
+  const saveFacts = async (draftId: string, patch: QuickFacts): Promise<string | null> => {
+    try {
+      // Read it fresh, change it, and save only if nothing else changed it meanwhile.
+      const cur = await fetch(`/api/drafts/${draftId}`, { cache: "no-store" });
+      const d = ((await cur.json().catch(() => ({}))) as { draft?: DraftFactsRow }).draft;
+      if (!cur.ok || !d) return "Couldn't open this draft. Try again.";
+      const next = applyQuickFacts({ brand: d.brand, size: d.size, condition: d.condition, title: d.title ?? "", aspects: d.item_specifics?.aspects ?? {} }, patch, defsFor.get(draftId));
+      if ("error" in next) return next.error;
+      const body = draftPatchFor(d, next);
+      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!res.ok) return ((await res.json().catch(() => ({}))) as { error?: string }).error || "Couldn't save that.";
+      setFacts((p) => ({ ...p, [draftId]: { ...p[draftId], brand: next.brand, size: next.size, condition: next.condition } }));
+      if (next.title !== (d.title ?? "")) setTitles((p) => ({ ...p, [draftId]: next.title }));
+      return null;
+    } catch {
+      return "Couldn't save that — check your connection.";
     }
   };
   const closeReview = () => {
@@ -393,6 +422,7 @@ function BatchesInner() {
           onSavePrice={savePrice}
           onSaveSku={saveSku}
           onSaveTitle={saveTitle}
+          onSaveFacts={saveFacts}
           startAt={startAt}
           editHref={(id) => `/drafts/${id}?from=${encodeURIComponent(`/batches?batch=${current.batchId}&review=${id}`)}`}
           listing={busy === "publish"}

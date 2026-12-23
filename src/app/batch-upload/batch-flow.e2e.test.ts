@@ -1006,6 +1006,25 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(server.drafts.size).toBe(2); // updated, never a second draft
   }, 60_000);
 
+  it("tap to fix on the review card: brand and condition reach the draft and eBay's field (Dec 23)", async () => {
+    start();
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 2, "2 drafts");
+    await settle(20, 5);
+    await click(buttons(/Review/)[0], "Review");
+    await until(() => !!host.querySelector('[data-testid="review-chips"]'), "review card");
+    expect(host.querySelector('[data-testid="proof-sku"]')).not.toBeNull(); // the SKU photo beside the number
+    const cond = host.querySelector<HTMLSelectElement>('select[aria-label="Condition"]')!;
+    await act(async () => { cond.value = "Fair - notable flaws"; cond.dispatchEvent(new Event("change", { bubbles: true })); });
+    await click(host.querySelector<HTMLButtonElement>('[aria-label="Change brand"]')!, "brand chip");
+    const input = host.querySelector<HTMLInputElement>('[data-testid="review-fact-edit"] input')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Russell"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await click(buttons(/^Save$/)[0], "Save");
+    await until(() => savedDrafts().some((d) => d.brand === "Russell" && d.condition === "Fair - notable flaws" && JSON.stringify(d.itemSpecifics ?? d.item_specifics).includes('"Brand":["Russell"]')), "fix written to the draft", 10_000);
+    expect(server.drafts.size).toBe(2);
+  }, 60_000);
+
   // ---- templates (Settings -> Listing speed) ----
   it("templates: the item type's fixed specifics fill empty ones (AI wins) and its floor % sets the floor", async () => {
     start({ speed: { autoStart: true, templates: { "t-shirt": { floorPercent: 70, specifics: { Department: "Unisex Adults", Theme: "Sports" } } } } });
