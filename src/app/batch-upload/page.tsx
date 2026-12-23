@@ -1058,10 +1058,17 @@ export default function BatchUploadPage() {
       // Its server sorting job may be waiting: reading the items here claims the batch first.
       groupBackstopFor.current = goingOn.sessionId;
       if (leftBatch.get() === goingOn) leftBatch.set(null);
-    }).then(() => Promise.all([
-      loadBatchRecovery().catch(() => null),
-      wanted ? fetchSessionById(wanted).then((s) => s ?? fetchLatestSession()) : fetchLatestSession(),
-    ])).then(async ([local, server]) => {
+    }).then(async () => {
+      // The server says which batch is still unfinished, from what's on eBay
+      // now, and whether the one on this phone is a leftover (Dec 23).
+      const phone = (await loadBatchRecovery().catch(() => null)) as SessionSnapshot | null;
+      const [latest, asked] = await Promise.all([fetchLatestSession(phone), wanted ? fetchSessionById(wanted) : null]);
+      if (latest.phoneOver && phone?.sessionId !== goingOn?.sessionId) {
+        await clearBatchRecovery().catch(() => {});
+        return [null, asked ?? latest.session] as const;
+      }
+      return [phone, asked ?? latest.session] as const;
+    }).then(async ([local, server]) => {
       if (keptGoing && (server?.id === goingOn?.sessionId || (local as SessionSnapshot | null)?.sessionId === goingOn?.sessionId)) {
         if (cancelled) return;
         setParkedNote(`Your last batch keeps going by itself${stillUploading ? ": its photos are still uploading while you work on this one" : ": its photos are all uploaded"}. You'll find it on Batches.`);
@@ -1154,7 +1161,7 @@ export default function BatchUploadPage() {
           setParkedNote("Your last batch was set aside, and its items keep going into Drafts. This is a new batch. To add photos to the last one instead, open it from Batches.");
         }
         // Home keeps a way back to it for a few days (ContinueBatchCard).
-        rememberParkedBatch(checked.unfinished);
+        rememberParkedBatch(checked.unfinished, Date.now(), Object.values(ids).filter(Boolean));
         recoveryHydrated.current = true;
         return;
       }

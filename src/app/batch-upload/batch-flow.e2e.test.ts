@@ -717,6 +717,24 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(text()).not.toMatch(/last batch/);
   }, 60_000);
 
+  it("the server closed the batch this phone still holds (all listed, Dec 23): new photos start clean and it never comes back", async () => {
+    start({ queue: true, cardHang: true });
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => [...server.sessions.values()].some((s) => ((s.state as { photos?: Array<{ url?: string }> }).photos ?? []).filter((p) => p.url).length === 9), "uploaded and saved");
+    unmount();
+    const [old] = [...server.sessions.keys()];
+    Object.assign(server.sessions.get(old)!, { closed: true, state: {} });
+    mount();
+    await settle(20, 20);
+    expect(host.querySelectorAll("img").length).toBe(0); // the old photos are not opened again
+    unmount();
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => [...server.sessions.values()].some((s) => !s.closed && ((s.state as { photos?: unknown[] }).photos ?? []).length === 6), "new batch saved");
+    expect(text()).not.toMatch(/last batch/);
+  }, 60_000);
+
   it("500 photos in one pick: all drafts made, full-size pictures let go once uploaded", async () => {
     start({ analyzeMs: 1 });
     const made = new Set<string>();

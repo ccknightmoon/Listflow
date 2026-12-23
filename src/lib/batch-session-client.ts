@@ -5,6 +5,7 @@
 // retried by the next one, and nothing here ever blocks the page.
 import { clearBatchRecovery, loadBatchRecovery } from "@/lib/batch-recovery";
 import { leftBatch } from "@/lib/left-batch";
+import { phoneCopyIsOver, type PhoneBatchCheck } from "@/lib/finished-batches";
 import { SESSION_MAX_BYTES, type SessionCard, type SessionSnapshot } from "@/lib/batch-session";
 
 export interface ServerSession {
@@ -15,17 +16,54 @@ export interface ServerSession {
   updatedAt: string;
 }
 
-export async function fetchLatestSession(): Promise<ServerSession | null> {
+/**
+ * The batch to carry on with, and whether the one this phone holds is over
+ * (finished or closed: `phoneOver`). The server decides from what is on eBay.
+ */
+export async function fetchLatestSession(phone?: { sessionId?: string; savedAt?: number } | null): Promise<{ session: ServerSession | null; phoneOver: boolean }> {
+  const none = { session: null, phoneOver: false };
   try {
-    const res = await fetch("/api/batch-session", { cache: "no-store" });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { session?: ServerSession | null };
+    await sendWaitingCloses();
+    const q = phone?.sessionId ? `?phone=${encodeURIComponent(phone.sessionId)}` : "";
+    const res = await fetch(`/api/batch-session${q}`, { cache: "no-store" });
+    const waiting = new Set(readCloses().map((c) => c.id));
+    const closedHere = !!phone?.sessionId && waiting.has(phone.sessionId);
+    if (!res.ok) return { ...none, phoneOver: closedHere };
+    const json = (await res.json()) as { session?: ServerSession | null; phone?: PhoneBatchCheck };
     const s = json.session;
-    if (!s || !s.state || typeof s.state !== "object") return null;
-    return s;
+    const session = s && s.state && typeof s.state === "object" && !waiting.has(s.id) ? s : null;
+    return { session, phoneOver: closedHere || phoneCopyIsOver(json.phone, phone?.savedAt) };
   } catch {
-    return null;
+    return none;
   }
+}
+
+// A close that never arrived (weak signal, app shut) left the finished batch
+// open on the server, and it came back days later. Each close is remembered
+// on the phone until the server confirms it.
+const CLOSES_KEY = "listflow:closing-batches";
+type Close = { id: string; hide?: boolean };
+function readCloses(): Close[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(CLOSES_KEY) ?? "[]") as Close[];
+    return Array.isArray(v) ? v.filter((c) => typeof c?.id === "string") : [];
+  } catch { return []; }
+}
+function writeCloses(list: Close[]) {
+  try {
+    if (list.length) localStorage.setItem(CLOSES_KEY, JSON.stringify(list.slice(-20)));
+    else localStorage.removeItem(CLOSES_KEY);
+  } catch { /* private mode */ }
+}
+async function sendClose(c: Close): Promise<void> {
+  try {
+    const res = await fetch(`/api/batch-session/${c.id}${c.hide ? "?hide=1" : ""}`, { method: "DELETE", keepalive: true, signal: AbortSignal.timeout(5000) });
+    if (res.ok) writeCloses(readCloses().filter((x) => x.id !== c.id));
+  } catch { /* tried again next time */ }
+}
+/** Sends the closes that didn't arrive. */
+async function sendWaitingCloses(): Promise<void> {
+  await Promise.all(readCloses().map(sendClose));
 }
 
 export interface TakenOver { batchId: string; photoIds: string[] }
@@ -108,7 +146,9 @@ async function put(id: string, body: unknown, keepalive = false, onFilled?: (f: 
 
 /** Closes a batch. `hide` = taken off the Batches list (else it stays under Completed). */
 export function closeSession(id: string, opts: { hide?: boolean } = {}): void {
-  void fetch(`/api/batch-session/${id}${opts.hide ? "?hide=1" : ""}`, { method: "DELETE", keepalive: true }).catch(() => {});
+  const c: Close = { id, ...(opts.hide ? { hide: true } : {}) };
+  writeCloses([...readCloses().filter((x) => x.id !== id), c]);
+  void sendClose(c);
 }
 
 /** Taken off the Batches list: stop its uploads and clear this phone's copy too, else it comes back on the batch page. */
