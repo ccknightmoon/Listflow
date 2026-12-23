@@ -1044,10 +1044,9 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     start();
     setPendingPhotos("batch", batchFiles(2, 2, "last"));
     mount();
+    // One review screen: it opens by itself, no list to get past first.
+    await until(() => !!host.querySelector('[data-testid="review-chips"]'), "review card by itself");
     await until(() => savedDrafts().length >= 2, "2 drafts");
-    await settle(20, 5);
-    await click(buttons(/Review/)[0], "Review");
-    await until(() => !!host.querySelector('[data-testid="review-chips"]'), "review card");
     expect(host.querySelector('[data-testid="proof-sku"]')).not.toBeNull(); // the SKU photo beside the number
     const cond = host.querySelector<HTMLSelectElement>('select[aria-label="Condition"]')!;
     await act(async () => { cond.value = "Fair - notable flaws"; cond.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -1064,14 +1063,13 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     setPendingPhotos("batch", batchFiles(2, 2, "last"));
     mount();
     await until(() => savedDrafts().length >= 2, "2 drafts");
-    await until(() => buttons(/Review & list/).length > 0, "Review & list");
     const type = (el: HTMLTextAreaElement | null, v: string) => act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, v);
       el!.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const $ = <T extends Element>(q: string) => document.querySelector<T>(q);
     // Review card: type, then straight to Approve.
-    await click(buttons(/Review & list/)[0], "Review & list");
+    await until(() => !!$('[data-testid="review-title"]'), "review card by itself");
     await click($<HTMLButtonElement>('[data-testid="review-title"]')!, "title");
     await type($('[data-testid="review-title-edit"] textarea'), "Title typed in the review");
     await click($<HTMLButtonElement>('[aria-label="Change brand"]')!, "brand chip");
@@ -1081,7 +1079,7 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect($('[data-testid="review-title"]')!.textContent).not.toContain("Title typed in the review"); // on the next card
     await click(document.querySelector<HTMLButtonElement>('[aria-label="Previous item"]')!, "back one");
     expect($('[data-testid="review-title"]')!.textContent).toContain("Title typed in the review");
-    await click(document.querySelector<HTMLButtonElement>('[aria-label="Close review"]')!, "Close");
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="See all items"]')!, "See all");
     // List row: type and leave it open.
     await until(() => !!$('[data-testid="full-title"]'), "list row");
     const rows = document.querySelectorAll<HTMLButtonElement>('[data-testid="full-title"]');
@@ -1090,6 +1088,18 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect($('[data-testid="title-edit"]')).not.toBeNull(); // the row stays put
     await until(() => savedDrafts().some((d) => d.title === "Title typed in the list"), "list title in the draft", 10_000);
     expect(savedDrafts().map((d) => d.title).sort()).toEqual(["Title typed in the list", "Title typed in the review"]);
+  }, 60_000);
+
+  it("See all shows the list, and the review doesn't jump back over it (Dec 23)", async () => {
+    start();
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => !!host.querySelector('[data-testid="review-chips"]'), "review card by itself");
+    await click(host.querySelector<HTMLButtonElement>('[aria-label="See all items"]')!, "See all");
+    await until(() => savedDrafts().length >= 3, "3 drafts");
+    await settle(20, 5);
+    expect(host.querySelector('[data-testid="review-chips"]')).toBeNull();
+    expect(host.querySelector('[data-testid="results-body"]')).not.toBeNull();
   }, 60_000);
 
   // ---- templates (Settings -> Listing speed) ----

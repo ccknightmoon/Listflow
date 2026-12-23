@@ -18,6 +18,7 @@ import BatchCamera, { type CapturedShot } from "@/components/BatchCamera";
 import ReviewQueue from "@/components/ReviewQueue";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import type { Decisions, ProofPhoto, ReviewItem } from "@/lib/review-queue";
+import { shouldOpenReview } from "@/lib/review-queue";
 import { applyQuickFacts, invalidAfter, sizeChoices, tagPhotoNumbers } from "@/lib/quick-facts";
 import PhotoDropZone from "@/components/PhotoDropZone";
 import PhotoPickerInput from "@/components/PhotoPickerInput";
@@ -5015,6 +5016,10 @@ export default function BatchUploadPage() {
   // over this batch's saved drafts. Approve / hold back, fix a price on the
   // card, then List — the same listing path as "List all".
   const [queueOpen, setQueueOpen] = useState(false);
+  const [reviewOpened, setReviewOpened] = useState(false);
+  // The seller is already working in the list: the review doesn't jump over it.
+  const listInUse = useRef(false);
+  useEffect(() => { if (step !== "results") listInUse.current = false; }, [step]);
   // Opening Review & list checks the phone copies first: iPhone can drop
   // them while the batch sits open (Dec 17: every picture "?"). Dead ones
   // switch to their server copy everywhere on the page.
@@ -5718,11 +5723,24 @@ export default function BatchUploadPage() {
 
   // Built once per render (was 3x: two on the button, one for the queue).
   const reviewNow = step === "results" ? reviewItemsNow() : [];
+  // One review screen (Dec 23): it opens by itself, the list is behind "See all".
+  const pendingReads = results.filter((r) => r?.pending).length;
+  if (step !== "results") {
+    if (reviewOpened) setReviewOpened(false);
+  } else if (shouldOpenReview({
+    opened: reviewOpened, usingList: queueOpen || editSheet !== null || listInUse.current, busy: listingAll || savingAll,
+    needsNumbers: unnumbered.length > 0, items: reviewNow, decisions: queueDecisions, firstDraftId: draftIds[0] ?? null, pending: pendingReads,
+  })) {
+    setReviewOpened(true);
+    setQueueOpen(true);
+  }
   const doneSummary = batchDoneSummary(step === "results" && !listingAll ? results.map((r, i) => ({
     error: !!r?.error, pending: !!r?.pending, inLot: !!lotOf[i], status: listStatus[i] ?? "idle",
     scheduledFor: scheduledFor[i] ?? null,
     price: (() => { const n = Number(priceTextFor(i)); return Number.isFinite(n) ? n : null; })(),
   })) : []);
+  // Everything went on eBay while the review was open (auto-list, another tap): on to the summary.
+  if (queueOpen && doneSummary.show && reviewNow.length === 0) setQueueOpen(false);
   const doneView = doneSummary.show && !showAllDone && !queueOpen;
 
   return (
@@ -6536,7 +6554,8 @@ export default function BatchUploadPage() {
         />
       )}
       {step === "results" && (
-        <div className="flex flex-col gap-4" hidden={doneView} data-testid="results-body">
+        <div className="flex flex-col gap-4" hidden={doneView} data-testid="results-body"
+          onPointerDownCapture={() => { listInUse.current = true; }} onFocusCapture={() => { listInUse.current = true; }}>
           {showAllDone && doneSummary.show && (
             <button type="button" className="btn w-full min-h-[44px]" onClick={() => setShowAllDone(false)}>Back to summary</button>
           )}
@@ -7794,6 +7813,9 @@ export default function BatchUploadPage() {
             return null;
           }}
           listing={listingAll}
+          hasList
+          pending={pendingReads}
+          unread={results.filter((r) => r?.error).length}
           onListAll={(ids, scheduleAt) => {
             const idx = ids.map(queueIndexOf).filter((i) => i >= 0);
             setQueueOpen(false);
