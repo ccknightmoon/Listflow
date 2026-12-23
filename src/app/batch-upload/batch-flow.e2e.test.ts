@@ -701,6 +701,22 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(server.jobs.filter((j) => j.kind === "group").length).toBeGreaterThanOrEqual(1);
   }, 60_000);
 
+  it("left, taken off the Batches list, then new photos: the old batch is gone and nothing says otherwise", async () => {
+    start({ queue: true, cardHang: true });
+    shared.uploadMs = 30;
+    setPendingPhotos("batch", batchFiles(5, 3, "last"));
+    mount();
+    await until(() => uploads.length >= 2, "first batch uploading");
+    leave();
+    await until(() => server.sessions.size === 1, "first batch saved");
+    const { removeBatch } = await import("@/lib/batch-session-client");
+    await removeBatch([...server.sessions.keys()][0]);
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => [...server.sessions.values()].some((s) => ((s.state as { photos?: unknown[] }).photos ?? []).length === 6), "new batch saved", 30_000);
+    expect(text()).not.toMatch(/last batch/);
+  }, 60_000);
+
   it("500 photos in one pick: all drafts made, full-size pictures let go once uploaded", async () => {
     start({ analyzeMs: 1 });
     const made = new Set<string>();

@@ -670,3 +670,7 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - `readCaptureTimeMs` reads HEIC too (iPhone originals AirDropped to a Mac); before this they fell back to file dates and shot order could be wrong.
 - iPhone photo screen, what helps (WebKit source, not yet timed on a real iPhone): photos are handed over one at a time, HEIC is converted to JPEG unless the seller picks Options → Format → Current ON that screen (no `accept` value does it), iCloud-only photos download first, and each extra tap on the check starts another full copy. `PickTipSheet` (src/lib/pick-tip.ts) says so once per iPhone before the photo screen opens, and again after a lost, empty or slow converted pick. `photos.handed_over` logs file types, so HEIC vs JPEG waits can be compared.
 
+
+### Dec 23, 2026: first 196-photo pick from the iPhone
+- Records: 130 s on the iPhone's photo screen, ready in 33 s, cards searched in 9 s, 21 drafts ~95 s after the hand-over (all JPEG, HEIC not tried). The tip says "around 2 minutes for 200 (a rough guess)": one measurement.
+- Taking a batch off the Batches list uses `removeBatch` (batch-session-client.ts): it also ends the left batch (`leftBatch.drop`) and clears the phone copy. Before, new photos still said "Your last batch keeps going… still uploading".

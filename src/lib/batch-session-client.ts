@@ -3,6 +3,8 @@
 // (see batch-session.ts). Writes are throttled (at most one every few
 // seconds, never later than that after a change), a failed write is simply
 // retried by the next one, and nothing here ever blocks the page.
+import { clearBatchRecovery, loadBatchRecovery } from "@/lib/batch-recovery";
+import { leftBatch } from "@/lib/left-batch";
 import { SESSION_MAX_BYTES, type SessionCard, type SessionSnapshot } from "@/lib/batch-session";
 
 export interface ServerSession {
@@ -107,6 +109,14 @@ async function put(id: string, body: unknown, keepalive = false, onFilled?: (f: 
 /** Closes a batch. `hide` = taken off the Batches list (else it stays under Completed). */
 export function closeSession(id: string, opts: { hide?: boolean } = {}): void {
   void fetch(`/api/batch-session/${id}${opts.hide ? "?hide=1" : ""}`, { method: "DELETE", keepalive: true }).catch(() => {});
+}
+
+/** Taken off the Batches list: stop its uploads and clear this phone's copy too, else it comes back on the batch page. */
+export async function removeBatch(id: string): Promise<void> {
+  leftBatch.drop(id);
+  closeSession(id, { hide: true });
+  const local = (await loadBatchRecovery().catch(() => null)) as SessionSnapshot | null;
+  if (local?.sessionId === id) await clearBatchRecovery().catch(() => {});
 }
 
 /** Throttled writer for one batch. */

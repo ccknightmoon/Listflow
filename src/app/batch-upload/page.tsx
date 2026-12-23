@@ -1050,9 +1050,10 @@ export default function BatchUploadPage() {
     // start another one (freshStart is set right after this effect).
     const goingOn = leftBatch.get();
     let keptGoing = false;
+    let stillUploading = false;
     void Promise.resolve().then(async () => {
       if (!goingOn) return;
-      if (freshStart.current) { goingOn.leavePhoneCopy(); keptGoing = true; return; }
+      if (freshStart.current) { goingOn.leavePhoneCopy(); keptGoing = true; stillUploading = goingOn.busy(); return; }
       await goingOn.takeBack();
       // Its server sorting job may be waiting: reading the items here claims the batch first.
       groupBackstopFor.current = goingOn.sessionId;
@@ -1063,7 +1064,7 @@ export default function BatchUploadPage() {
     ])).then(async ([local, server]) => {
       if (keptGoing && (server?.id === goingOn?.sessionId || (local as SessionSnapshot | null)?.sessionId === goingOn?.sessionId)) {
         if (cancelled) return;
-        setParkedNote("Your last batch keeps going by itself: its photos are still uploading while you work on this one. You'll find it on Batches.");
+        setParkedNote(`Your last batch keeps going by itself${stillUploading ? ": its photos are still uploading while you work on this one" : ": its photos are all uploaded"}. You'll find it on Batches.`);
         recoveryHydrated.current = true;
         return;
       }

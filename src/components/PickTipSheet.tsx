@@ -31,7 +31,7 @@ export default function PickTipSheet() {
       <ol className="space-y-4 text-sm list-decimal pl-5">
         <li><b>Tap Options on the photo screen, then Format, then Current.</b> Your iPhone can then skip converting every photo.</li>
         <li><b>Select all your photos and tap the check once.</b> Every extra tap starts the copying again and makes it slower.</li>
-        <li><b>Keep the phone open until that screen closes by itself.</b> It shows no progress, but it is working. Listflow takes over right after.</li>
+        <li><b>Keep the phone open until that screen closes by itself.</b> It shows no progress, but it is working. 200 photos can take around 2 minutes (a rough guess). Then Listflow opens and shows a progress bar.</li>
       </ol>
     </Sheet>
   );
