@@ -13,7 +13,7 @@ import { loadLearnedRules, loadTitleFixes } from "@/lib/learned-fixes-server";
 import { titleFixesPromptText } from "@/lib/learned-fixes";
 import { loadSellerHistory } from "@/lib/seller-history-server";
 import type { HistoryLookup } from "@/lib/seller-history";
-import { checkAndConsumeAiUsage, type UsageCheckResult } from "@/lib/ai-usage";
+import { AI_LIMIT_WAITING_DAY, AI_LIMIT_WAITING_MONTH, checkAndConsumeAiUsage, msUntilLimitReset, type UsageCheckResult } from "@/lib/ai-usage";
 import { buildDraftPayload } from "@/lib/draft-payload";
 import { logStepTiming, type TimingStep } from "@/lib/step-timing";
 import { PRESETS_DEFAULT, type ShippingPresetSettings } from "@/lib/shipping-presets";
@@ -33,7 +33,8 @@ import { applyChunk, initialGroupingState, isGroupingDone, nextChunk, type Group
 import type { Job, JobKind, JobStore, NewJob, Outcome } from "./types";
 import { parseSpeedSettings, defaultCostFor, floorPercentFor, templateFor, applyTemplateSpecifics, AUTO_LIST_DELAY_MS, type SpeedSettings } from "@/lib/speed-settings";
 import { decidePrice, floorFromPercent, type AutopilotPrice, type HouseInput } from "@/lib/price-autopilot";
-import { autoListGate } from "@/lib/auto-list";
+import { autoListGate, readyCheck } from "@/lib/auto-list";
+import { skuRequired } from "@/lib/sku-assign";
 import { getListingReadiness } from "@/lib/listing-readiness";
 import { checkPriceAndFloor, withPriceCheck } from "@/lib/offer-floor";
 import type { OwnSummary } from "@/lib/own-sales-pricing";
@@ -164,6 +165,19 @@ export function outOfCreditOutcome(job: Job, deps: Pick<ProcessorDeps, "creditAl
     : { type: "dead", error: OUT_OF_CREDIT_MESSAGE };
 }
 
+// ---------- AI usage limit reached (Dec 23, 2026) ----------
+// The daily safety limit used to fail the rest of a big batch for good. Now
+// the job waits for the reset (no attempt used, finished parts kept) and
+// carries on by itself. Only a month limit more than two days away stops it.
+export const LIMIT_WAIT_MAX_MS = 48 * 3_600_000;
+export function aiLimitOutcome(job: Pick<Job, "id">, usage: Pick<UsageCheckResult, "message" | "reason">, result?: Record<string, unknown>, now = Date.now()): Outcome {
+  const wait = usage.reason ? msUntilLimitReset(usage.reason, now) : Infinity;
+  if (!usage.reason || wait > LIMIT_WAIT_MAX_MS) return { type: "dead", error: usage.message, ...(result ? { result } : {}) };
+  // Spread over the first 10 minutes, so a whole batch doesn't start in one second.
+  const spread = [...job.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 600, 0) * 1000;
+  return { type: "later", ms: wait + 5_000 + spread, error: usage.reason === "day" ? AI_LIMIT_WAITING_DAY : AI_LIMIT_WAITING_MONTH, ...(result ? { result } : {}) };
+}
+
 // ---------- analyze: photos -> AI (Pass A/B, category, specifics, title) -> price -> draft ----------
 export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: ProcessorDeps): Promise<Outcome> {
   const userId = job.user_id;
@@ -195,7 +209,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
   const r: Record<string, unknown> = { ...(job.result ?? {}) };
   if (!r.analysis) {
     const usage = await deps.checkAiUsage(userId, 1);
-    if (!usage.allowed) return { type: "dead", error: usage.message };
+    if (!usage.allowed) return aiLimitOutcome(job, usage);
     const conn = await deps.ebayConnection(userId).catch(() => null);
     const runWithEbay = conn ? <T,>(fn: () => Promise<T>) => ebayContext.run(conn, fn) : null;
     try {
@@ -283,7 +297,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       return { type: "retry", error: `Saving the draft failed: ${errMsg(e)}` };
     }
     // Never auto-lists: the seller just reorganised this batch by hand.
-    const conf = currentConfidence(analysis, urls.length);
+    const check = await serverReady(job, replaceId, analysis, payload, r.pricing as AutopilotPrice | null, speed, sku ?? null, deps);
     return {
       type: "done",
       draftId: replaceId,
@@ -293,8 +307,8 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
         price: payload.suggestedPrice,
         floor: payload.bestOfferFloor,
         reread: true,
-        ready: conf.ready,
-        reasons: [...(skuNoteIn ? [skuNoteIn] : []), ...conf.reasons.filter((x) => x.blocking).map((x) => x.message)].slice(0, 5),
+        ready: check.ready,
+        reasons: [...(skuNoteIn ? [skuNoteIn] : []), ...check.reasons].slice(0, 5),
         timings: r.timings,
       },
     };
@@ -315,7 +329,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
   } catch (e) {
     return { type: "retry", error: `Saving the draft failed: ${errMsg(e)}` };
   }
-  const conf = currentConfidence(analysis, urls.length);
+  const check = await serverReady(job, draftId, analysis, payload, r.pricing as AutopilotPrice | null, speed, skuNote ? null : sku ?? null, deps);
   const auto = speed ? await scheduleAutoList(job, draftId, analysis, payload, r.pricing as AutopilotPrice | null, speed, deps).catch(() => null) : null;
   return {
     type: "done",
@@ -337,8 +351,8 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
         cost: payload.costBasis ?? null,
         storeCategory: payload.storeCategoryId ? { id: payload.storeCategoryId, name: payload.storeCategoryName ?? "" } : null,
       },
-      ready: conf.ready,
-      reasons: [...(groupCheck ? [groupCheck] : []), ...(skuNote ? [skuNote] : []), ...(skuNoteIn ? [skuNoteIn] : []), ...conf.reasons.filter((x) => x.blocking).map((x) => x.message)].slice(0, 5),
+      ready: check.ready && !groupCheck,
+      reasons: [...(groupCheck ? [groupCheck] : []), ...(skuNote ? [skuNote] : []), ...(skuNoteIn ? [skuNoteIn] : []), ...check.reasons].slice(0, 5),
       timings: r.timings,
     },
   };
@@ -453,7 +467,7 @@ export async function processGroup(job: Job, ctx: ProcessorContext, deps: Proces
   while (!isGroupingDone(state, urls.length)) {
     if (ctx.deadline - ctx.now() < CHUNK_MS_RESERVE) return { type: "continue", result: { ...carry, grouping: state } };
     const usage = await deps.checkAiUsage(job.user_id, 1);
-    if (!usage.allowed) return { type: "dead", error: usage.message, result: { ...carry, grouping: state } };
+    if (!usage.allowed) return aiLimitOutcome(job, usage, { ...carry, grouping: state });
     const chunk = nextChunk(state, urls.length);
     const chunkUrls = await deps.resolveImages(chunk.map((i) => ({ url: urls[i] })), job.user_id);
     const parts: GroupImagePart[] = chunkUrls.map((img) => ({ type: "image_url", image_url: { url: img.url as string, detail: "low" } }));
@@ -494,7 +508,7 @@ async function processCardGroup(job: Job, ctx: ProcessorContext, deps: Processor
   while (scan.cursor < total) {
     if (ctx.deadline - ctx.now() < CHUNK_MS_RESERVE) return { type: "continue", result: { cardScan: scan } };
     const usage = await deps.checkAiUsage(job.user_id, 1);
-    if (!usage.allowed) return { type: "dead", error: usage.message, result: { cardScan: scan } };
+    if (!usage.allowed) return aiLimitOutcome(job, usage, { cardScan: scan });
     const chunk = nextCardChunk(scan, total);
     let answer: CardDetectResult | null = null;
     try {
@@ -606,7 +620,7 @@ async function processLookGroup(job: Job, ctx: ProcessorContext, deps: Processor
     if (!deps.lookChunk) break;
     if (ctx.deadline - ctx.now() < CHUNK_MS_RESERVE) return { type: "continue", result: { look: state } };
     const usage = await deps.checkAiUsage(job.user_id, 1);
-    if (!usage.allowed) return { type: "dead", error: usage.message, result: { look: state } };
+    if (!usage.allowed) return aiLimitOutcome(job, usage, { look: state });
     const chunk = chunks[c];
     try {
       const resolved = await deps.resolveImages(chunk.photos.map((i) => ({ url: urls[i] })), job.user_id);
@@ -833,6 +847,38 @@ export function autoListLive(env: Record<string, string | undefined> = process.e
   return env.AUTO_LIST_ENABLED === "1";
 }
 
+type ReadyPayload = { suggestedPrice?: number | null; bestOfferFloor?: number | null };
+
+/** The listing checks shared by Ready and auto-list, on what was just saved. */
+function draftChecks(job: Job, analysis: AiResult, payload: ReadyPayload) {
+  const photoCount = photoUrlsOf(job.input).length;
+  const pc = checkPriceAndFloor(payload.suggestedPrice ?? null, payload.bestOfferFloor ?? null);
+  const readiness = getListingReadiness({
+    photoCount, title: analysis.suggestedTitle, price: pc.price, bestOfferFloor: payload.bestOfferFloor ?? null, condition: analysis.condition,
+    shippingMode: "calculated", missingRequiredSpecifics: analysis.missingRequired, categoryNeedsReview: analysis.categoryNeedsReview,
+    categoryIssues: analysis.issues, invalidSpecifics: (analysis as { invalidSpecifics?: Array<{ name: string; value: string }> }).invalidSpecifics,
+    // A high-risk brand never auto-lists: the seller confirms it's genuine first.
+    brand: analysis.brand ?? null, description: analysis.description ?? null, authenticityChecked: false,
+    mixedPhotos: isMixedResult(analysis),
+  });
+  return { pc, readiness, confidence: withPriceCheck(currentConfidence(analysis, photoCount), pc) };
+}
+
+/** The same Ready rule as the batch screen (readyCheck), for the item that was just saved. */
+async function serverReady(
+  job: Job, draftId: string, analysis: AiResult, payload: ReadyPayload, pricing: AutopilotPrice | null, speed: SpeedSettings | null, sku: string | null, deps: ProcessorDeps,
+): Promise<{ ready: boolean; reasons: string[] }> {
+  const { pc, readiness, confidence } = draftChecks(job, analysis, payload);
+  // A lookup that failed isn't a duplicate: say nothing rather than guess.
+  const dups = deps.duplicates ? await deps.duplicates(job.user_id, { title: analysis.suggestedTitle ?? null, brand: analysis.brand ?? null, size: analysis.size ?? null }, draftId).catch(() => 0) : 0;
+  const check = readyCheck({
+    confidence, blockers: readiness.blockers, priceOk: pc.ok, sellerPriced: false, duplicate: dups > 0, hasSku: !!sku,
+    requireSku: skuRequired(speed?.skuCardMode ?? "off", typeof job.input.sku === "string" && !!job.input.sku),
+    priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, houseCount: pricing?.houseCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: pricing?.priceWarning,
+  });
+  return { ready: check.ready, reasons: check.reasons.map((x) => x.message) };
+}
+
 /**
  * After an analyze job saved its draft: if Sel turned auto-list on (Settings
  * AND AUTO_LIST_ENABLED=1, automations not paused) and the item passes the
@@ -845,19 +891,10 @@ export async function scheduleAutoList(
   pricing: AutopilotPrice | null, speed: SpeedSettings, deps: ProcessorDeps,
 ): Promise<{ scheduled: boolean; reasons: string[] }> {
   if (!speed.autoListReady || !autoListLive(deps.env) || speed.automationsPaused) return { scheduled: false, reasons: ["Auto-list is off"] };
-  const urls = photoUrlsOf(job.input);
-  const pc = checkPriceAndFloor(payload.suggestedPrice ?? null, payload.bestOfferFloor ?? null);
-  const readiness = getListingReadiness({
-    photoCount: urls.length, title: analysis.suggestedTitle, price: pc.price, bestOfferFloor: payload.bestOfferFloor ?? null, condition: analysis.condition,
-    shippingMode: "calculated", missingRequiredSpecifics: analysis.missingRequired, categoryNeedsReview: analysis.categoryNeedsReview,
-    categoryIssues: analysis.issues, invalidSpecifics: (analysis as { invalidSpecifics?: Array<{ name: string; value: string }> }).invalidSpecifics,
-    // A high-risk brand never auto-lists: the seller confirms it's genuine first.
-    brand: analysis.brand ?? null, description: analysis.description ?? null, authenticityChecked: false,
-    mixedPhotos: isMixedResult(analysis),
-  });
+  const { pc, readiness, confidence } = draftChecks(job, analysis, payload);
   const dups = deps.duplicates ? await deps.duplicates(job.user_id, { title: analysis.suggestedTitle ?? null, brand: analysis.brand ?? null, size: analysis.size ?? null }, draftId).catch(() => 1) : 1;
   const gate = autoListGate({
-    confidence: withPriceCheck(currentConfidence(analysis, urls.length), pc), blockers: readiness.blockers, priceOk: pc.ok,
+    confidence, blockers: readiness.blockers, priceOk: pc.ok,
     priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, houseCount: pricing?.houseCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: pricing?.priceWarning,
     duplicate: dups > 0, ebayCheck: "ok", hasSku: !!payload.customSku, requireSku: job.input.skuCards === true, listedOrListing: false, undone: false,
   });

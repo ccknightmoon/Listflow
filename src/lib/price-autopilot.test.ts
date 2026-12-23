@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { decidePrice, floorFromPercent, toNinetyNine } from "./price-autopilot";
+import { decidePrice, floorFromPercent, floorPercentOf, followFloor, toNinetyNine } from "./price-autopilot";
 import { planBulkFloors, bulkFloorLive } from "./bulk-floor";
 import { applyBulkFloors } from "./bulk-floor-server";
 import { buildTradingItemXml } from "./trading-listing";
@@ -117,5 +117,22 @@ describe("floorForNewPrice (price drop never strands the floor)", () => {
     expect(floorForNewPrice(20, 30, 24)).toBe(15.99); // 80%
     expect(floorForNewPrice(20, 30, 20)).toBe(12.99); // 66.7% of 20 = 13.33 -> 12.99
     expect(floorForNewPrice(4, 30, 24, 5)).toBeNull(); // cost above price: no Best Offer
+  });
+});
+
+describe("the lowest offer follows the price (Dec 23)", () => {
+  it("keeps its % when the price goes up or down", () => {
+    expect(followFloor({ price: "50", floor: "23.99", pct: 80 })).toBe("39.99");
+    expect(followFloor({ price: "20", floor: "23.99", pct: 80 })).toBe("15.99");
+  });
+  it("no offers stays no offers, a half-typed price changes nothing, and it never goes under the cost", () => {
+    expect(followFloor({ price: "50", floor: "", pct: 80 })).toBe("");
+    expect(followFloor({ price: "", floor: "23.99", pct: 80 })).toBe("23.99");
+    expect(followFloor({ price: "20", floor: "23.99", pct: 80, cost: 18 })).toBe("18");
+  });
+  it("reads the % off a saved floor", () => {
+    expect(floorPercentOf(40, 30)).toBe(75);
+    expect(floorPercentOf(40, null)).toBeNull();
+    expect(floorPercentOf(0, 30)).toBeNull();
   });
 });

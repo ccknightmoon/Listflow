@@ -101,7 +101,7 @@ import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
 import TitleCounter from "@/components/TitleCounter";
 import { reportSession, reportTiming } from "@/lib/timing-report";
-import { correctedFields, newSession, recordInteraction, recordItemDone, reviewSnapshot, summarizeSession, type ItemSnapshot, type ReviewField, type SessionState } from "@/lib/session-metrics";
+import { carryAutoFix, correctedFields, newSession, recordInteraction, recordItemDone, reviewSnapshot, summarizeSession, type ItemSnapshot, type ReviewField, type SessionState, type SessionStep } from "@/lib/session-metrics";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
 import { fillFromPreset, packageOverrideFor, presetFor, weightLooksOff } from "@/lib/shipping-presets";
 import { aiCoverIndex, coverCropRect, parseCoverBox, pickCover, withCoverFirst, type CoverBox } from "@/lib/photo-enhance";
@@ -120,7 +120,7 @@ import { NO_SKU_MESSAGE, skuRequired } from "@/lib/sku-assign";
 import { confirmSkuIfLive } from "@/lib/sku-confirm-client";
 import { applyTemplateSpecifics, defaultCostFor, floorPercentFor, parseSpeedSettings, SPEED_DEFAULTS, templateFor, type SpeedSettings } from "@/lib/speed-settings";
 import { floorFromPercent, type AutopilotPrice } from "@/lib/price-autopilot";
-import { attentionFields, autoListGate, countdown } from "@/lib/auto-list";
+import { autoListGate, countdown, readyCheck, withReadyCheck } from "@/lib/auto-list";
 import { AUTO_LIST_DELAY_MS } from "@/lib/speed-settings";
 import { parseMoneyText } from "@/lib/offer-floor";
 import { trackServerPublish, type ServerPublishState } from "@/lib/server-publish-track";
@@ -208,6 +208,8 @@ function groupingTimes(photos: SlotImage[]): Array<number | null> | null {
 // per-item error string on top of the shared AI analysis fields.
 interface AiResult extends BaseAiResult {
   pricing?: PriceSuggestion;
+  /** The price the server saved for an item it finished: Listflow's, not typed by the seller. */
+  serverPrice?: string;
   error?: string;
   // Set on the placeholder rows handleAnalyzeBatch fills `results` with
   // before an item has actually been analyzed, so its card can show a
@@ -664,6 +666,8 @@ export default function BatchUploadPage() {
   // (first or last photo of each item); "off" in Settings restores the old
   // behaviour, where only the legacy "item dividers" switch turned it on.
   const [speed, setSpeed] = useState<SpeedSettings>(SPEED_DEFAULTS);
+  const speedRef = useRef(speed);
+  useEffect(() => { speedRef.current = speed; }, [speed]);
   const skuCardsOn = speed.skuCardMode !== "off" || autoDetectDividers;
   // Dec 22 (Sel): a batch shot with no SKU photos at all. "No SKU photos in
   // this batch" (upload screen) or Skip on the search screen: no card search,
@@ -892,8 +896,16 @@ export default function BatchUploadPage() {
     camCards.current = new Set(); camStarts.current = new Set(); camCardOwner.current = new Map();
     camCardSku.current = {}; preAnalyzed.current = new Map(); preNotStarted.current.forEach((skip) => skip()); camPhotos.current = [];
   }
+  const lastTouched = useRef<number | null>(null);
+  const stepRef = useRef(step);
+  useEffect(() => { stepRef.current = step; }, [step]);
   function touchField(i: number, f: ReviewField) {
     (touchedFields.current[i] ??= new Set()).add(f);
+  }
+  /** Listflow changed item i by itself: not a correction by the seller. */
+  function carryFix(i: number, before: AiResult, after: AiResult) {
+    const ai = aiSnapshots.current[i];
+    if (ai) aiSnapshots.current[i] = carryAutoFix(ai, reviewSnapshot(before), reviewSnapshot(after));
   }
   // Remember the AI's first answer for each item (before any edit).
   useEffect(() => {
@@ -906,9 +918,24 @@ export default function BatchUploadPage() {
   useEffect(() => {
     const onInteract = (e: Event) => {
       try {
-        const card = (e.target as Element | null)?.closest?.('[id^="result-item-"]');
-        const n = card ? Number(card.id.slice("result-item-".length)) : NaN;
-        recordInteraction(sessionRef.current, Date.now(), Number.isInteger(n) ? n : null);
+        const el = e.target as Element | null;
+        const card = el?.closest?.('[id^="result-item-"]');
+        // The review and the photo viewer sit outside the cards (Dec 23):
+        // the review names its draft, and the viewer belongs to the item
+        // that was touched last.
+        const area = el?.closest?.("[data-lf-step]");
+        const screen = (area?.getAttribute("data-lf-step") ?? null) as SessionStep | null;
+        const draft = area?.getAttribute("data-lf-draft");
+        let item: number | null = card ? Number(card.id.slice("result-item-".length)) : null;
+        if (item === null && draft) { const k = queueIndexOf(draft); item = k >= 0 ? k : null; }
+        if (item === null && screen === "viewer") item = lastTouched.current;
+        if (item !== null && !Number.isInteger(item)) item = null;
+        lastTouched.current = item;
+        const st = stepRef.current;
+        recordInteraction(sessionRef.current, Date.now(), item, {
+          step: screen ?? (st === "upload" ? "photos" : st === "results" ? "list" : "grouping"),
+          key: e.type === "keydown",
+        });
       } catch {
         /* measuring must never break a tap */
       }
@@ -3783,7 +3810,8 @@ export default function BatchUploadPage() {
       for (const i of changed) next[i] = out[i];
       return next;
     });
-    for (const i of changed) { touchField(i, "sku"); markEdited(i); }
+    // Numbering is a step of its own, not a mistake the seller fixed.
+    for (const i of changed) markEdited(i);
     return null;
   }
   async function flushBackstops(): Promise<void> {
@@ -4517,6 +4545,7 @@ export default function BatchUploadPage() {
     });
     const idx = Object.keys(fixes).map(Number);
     if (!idx.length) return;
+    for (const i of idx) carryFix(i, results[i], fixes[i]);
     setResults((prev) => prev.map((r, i) => (fixes[i] && prev[i] === results[i] ? fixes[i] : r)));
     for (const i of idx) if (draftIdRef.current[i]) queueEditSync(i);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- queueEditSync only touches refs
@@ -4793,16 +4822,26 @@ export default function BatchUploadPage() {
     const preset = presetFor(r.itemType, r.suggestedTitle, shippingPresets);
     return weightLooksOff(fillFromPreset(r.packageOverride, preset).fields.weightOz, preset);
   };
-  const isReadyItem = (i: number) => {
-    const r = results[i];
-    return !!r && !r.error && !r.pending && currentConfidence(r, groups[i]?.length).ready && priceCheckFor(i).ok && !!gateFor(i)?.readiness.ready && !weightOffFor(i);
+  const isReadyItem = (i: number) => !!gateFor(i)?.check.ready;
+  // The seller's own price (typed, "Price is right", or approved in the
+  // review), not the one Listflow suggested or the server saved by itself.
+  const sellerPriced = (i: number): boolean => {
+    const draftId = draftIds[i] ?? draftIdRef.current[i];
+    if (draftId && queueDecisions[draftId] === "approve") return true;
+    return customPrices[i] !== undefined && customPrices[i] !== results[i]?.serverPrice;
   };
+  function confirmPrice(i: number) {
+    const text = priceTextFor(i);
+    setResults((prev) => prev.map((r, j) => (j === i && r.serverPrice !== undefined ? { ...r, serverPrice: undefined } : r)));
+    setCustomPrices((prev) => ({ ...prev, [i]: text }));
+  }
   // Measuring (speed review, Dec 18): was each item "Ready to list" when its
   // AI answer first showed? Compared later with what the seller changed, to
   // learn when Ready can be trusted. Recorded once per item, never shown.
   useEffect(() => {
     results.forEach((r, i) => {
-      if (!r || r.pending || r.error || i in readyAtStart.current) return;
+      // Wait for the price: until it's in, no item can be Ready.
+      if (!r || r.pending || r.error || !r.pricing || i in readyAtStart.current) return;
       try { readyAtStart.current[i] = isReadyItem(i); } catch { /* measuring only */ }
     });
   });
@@ -4923,7 +4962,10 @@ export default function BatchUploadPage() {
         price: parseMoneyText(priceTextFor(i)),
         floor: parseMoneyText(floorTextFor(i)),
         ready: isReadyItem(i),
-        reasons: g ? [...new Set([...g.readiness.blockers, ...g.confidence.reasons.filter((x) => x.blocking || x.points >= 15).map((x) => `${x.field}: ${x.message}`)])] : [],
+        floorTyped: customFloors[i] !== undefined,
+        floorPercent: floorPercentFor(speed, r.itemType),
+        cost: costs[i] ? parseMoneyText(costs[i]) : null,
+        reasons: g ? [...new Set([...g.check.reasons.map((x) => x.message), ...g.confidence.reasons.filter((x) => x.points >= 15).map((x) => x.message)])] : [],
       });
     });
     return out;
@@ -4953,12 +4995,18 @@ export default function BatchUploadPage() {
     });
     const ap = (r.pricing ?? {}) as AutopilotPrice;
     const confidence = withPriceCheck(currentConfidence(r, group.length), pc);
+    const duplicate = (dupMatches[i]?.length ?? 0) > 0 && !dupDismissed[i];
     return {
+      check: readyCheck({
+        confidence, blockers: readiness.blockers, priceOk: pc.ok, sellerPriced: sellerPriced(i), duplicate, weightOff: weightOffFor(i),
+        hasSku: !!skuForItem(i), requireSku: skuCardsOn && skuRequired(speed.skuCardMode, Object.keys(skuCardInfo).length > 0),
+        priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount, houseCount: ap.houseCount, comparableActiveCount: ap.comparableActiveCount, priceWarning: ap.priceWarning,
+      }),
       readiness,
       confidence,
       gate: autoListGate({
         confidence, blockers: readiness.blockers, priceOk: pc.ok, priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount, houseCount: ap.houseCount,
-        comparableActiveCount: ap.comparableActiveCount, priceWarning: ap.priceWarning, duplicate: (dupMatches[i]?.length ?? 0) > 0 && !dupDismissed[i],
+        comparableActiveCount: ap.comparableActiveCount, priceWarning: ap.priceWarning, duplicate,
         ebayCheck: checkStatus[i]?.state, hasSku: !!customSkus[i], requireSku: skuCardsOn,
         listedOrListing: listStatus[i] === "listed" || listStatus[i] === "listing" || listStatus[i] === "saving", undone: autoUndone.current.has(i),
       }),
@@ -5247,12 +5295,18 @@ export default function BatchUploadPage() {
         for (const { i, c } of cards) if (c.order) coverChosen.current.add(i);
         setResults((prev) => {
           const next = [...prev];
-          for (const { i, c } of cards) next[i] = c.result;
+          for (const { i, c } of cards) next[i] = { ...c.result, ...(c.price ? { serverPrice: c.price } : {}) };
           resultsRef.current = next;
           return next;
         });
         const pick = (key: "price" | "floor" | "sku" | "cost") => Object.fromEntries(cards.filter(({ c }) => c[key]).map(({ i, c }) => [i, c[key] as string]));
-        const prices = pick("price"), floors = pick("floor"), skus = pick("sku"), costsIn = pick("cost");
+        const prices = pick("price"), floors = pick("floor");
+        // The floor the server worked out by itself keeps following the price; only a different one stays put.
+        for (const { i, c } of cards) {
+          const auto = floorFromPercent(parseMoneyText(c.price ?? ""), floorPercentFor(speedRef.current, c.result.itemType), c.cost ? parseMoneyText(c.cost) : null);
+          if (auto !== null && parseMoneyText(c.floor ?? "") === auto) delete floors[i];
+        }
+        const skus = pick("sku"), costsIn = pick("cost");
         if (Object.keys(prices).length) setCustomPrices((prev) => ({ ...prev, ...prices }));
         if (Object.keys(floors).length) setCustomFloors((prev) => ({ ...prev, ...floors }));
         if (Object.keys(skus).length) setCustomSkus((prev) => ({ ...skus, ...prev }));
@@ -6775,10 +6829,12 @@ export default function BatchUploadPage() {
             });
             const locked = isCardLocked(saveStatus[i], listStatus[i]);
             const storeIssue = storeCategoryConflict({ title: result.suggestedTitle, itemType: result.itemType }, storeCategoryChoice[i]);
-            const itemConfidence = withPriceCheck(currentConfidence(result, group.length), priceCheck);
+            const check = gateFor(i)?.check ?? { ready: false, reasons: [] };
+            const itemConfidence = withReadyCheck(withPriceCheck(currentConfidence(result, group.length), priceCheck), check);
             const waitMs = autoListAt[i] !== undefined ? autoListAt[i] : null; // due time (ms); the countdown ticks itself
-            const weightOff = weightOffFor(i);
-            const itemReady = itemConfidence.ready && readiness.ready && priceCheck.ok && !weightOff;
+            const itemReady = check.ready;
+            const needs = [...new Set(check.reasons.map((r) => r.field))];
+            const priceIsGuess = check.reasons.some((r) => r.field === "Price") && priceCheck.ok && !sellerPriced(i);
             // Simpler cards (Dec 7): a Ready item shows photo, title and price;
             // everything else opens with "Edit details". Items that need a look
             // open fully so the fields to fix are in view.
@@ -6786,7 +6842,6 @@ export default function BatchUploadPage() {
 
             // Speed plan P1-7: Ready items fold to one line on the review screen.
             if (((reviewView === "attention" && itemReady && !expandedReady.has(i)) || closedCards.has(i)) && listStatus[i] !== "error") {
-              const rowNeeds = itemReady ? [] : attentionFields(itemConfidence, readiness.blockers, [...((suggestion as AutopilotPrice).priceWarning ? ["Price"] : []), ...(weightOff ? ["Weight"] : [])]);
               const title = result.suggestedTitle || `Item ${i + 1}`;
               const tLen = (result.suggestedTitle ?? "").length;
               const editing = titleEdit?.i === i;
@@ -6809,7 +6864,7 @@ export default function BatchUploadPage() {
                       </p>
                     ) : (
                       <p className="text-xs font-semibold" style={{ color: "var(--warning-text)" }} data-testid="row-needs">
-                        Needs a look{rowNeeds.length ? `: ${rowNeeds.slice(0, 3).join(", ")}` : ""}{customSkus[i] ? ` · SKU ${customSkus[i]}` : ""}
+                        Needs a look{needs.length ? `: ${needs.slice(0, 3).join(", ")}` : ""}{customSkus[i] ? ` · SKU ${customSkus[i]}` : ""}
                       </p>
                     )}
                   </div>
@@ -6900,8 +6955,6 @@ export default function BatchUploadPage() {
                 </div>
               );
             }
-            const needs = itemReady ? [] : attentionFields(itemConfidence, readiness.blockers, (suggestion as AutopilotPrice).priceWarning ? ["Price"] : []);
-
             return (
               <div key={i} id={`result-item-${i}`} className="card overflow-hidden">
                 <div className="flex items-start">
@@ -7348,7 +7401,9 @@ export default function BatchUploadPage() {
                       }))}
                       onChange={(aspects, meta) => {
                         markEdited(i);
-                        setResults((prev) => prev.map((r, j) => (j === i ? { ...r, itemSpecifics: aspects, missingRequired: meta.missingRequired, categoryId: meta.categoryId ?? r.categoryId } : r)));
+                        const change = (r: AiResult): AiResult => ({ ...r, itemSpecifics: aspects, missingRequired: meta.missingRequired, categoryId: meta.categoryId ?? r.categoryId });
+                        if (meta.auto && results[i]) carryFix(i, results[i], change(results[i]));
+                        setResults((prev) => prev.map((r, j) => (j === i ? change(r) : r)));
                       }}
                     />
                   ) : null)}
@@ -7364,8 +7419,14 @@ export default function BatchUploadPage() {
                     onFloorChange={(v) => { markEdited(i); setCustomFloors((prev) => ({ ...prev, [i]: v })); }}
                     suggestedPrice={suggestion.suggestedPrice > 0 ? suggestion.suggestedPrice : null}
                     suggestedFloor={floorFromPercent(suggestion.suggestedPrice > 0 ? suggestion.suggestedPrice : null, floorPercentFor(speed, result.itemType)) ?? defaultFloorFor(suggestion.suggestedPrice, suggestion.floorPrice)}
+                    floorFollows={customFloors[i] === undefined}
                     disabled={locked}
                   />
+                  {priceIsGuess && !locked && (
+                    <button type="button" className="btn text-sm min-h-[44px] mb-2" onClick={() => confirmPrice(i)} data-testid="price-is-right">
+                      <Check className="w-4 h-4" /> ${priceTextFor(i, suggestion)} is right
+                    </button>
+                  )}
                   <div className="flex items-baseline gap-2 mb-2 flex-wrap">
                     {(suggestion as AutopilotPrice).priceSourceLabel && (
                       <p className="text-xs text-[var(--text-tertiary)]" data-testid="price-source">{(suggestion as AutopilotPrice).priceSourceLabel} · floor {floorPercentFor(speed, result.itemType)}%</p>
@@ -7529,11 +7590,12 @@ export default function BatchUploadPage() {
             if (d) next[draftId] = d; else delete next[draftId];
             return next;
           })}
-          onSavePrice={async (draftId, price, floor) => {
+          onSavePrice={async (draftId, price, floor, floorTyped) => {
             const i = queueIndexOf(draftId);
             if (i < 0) return "This item isn't in the batch any more.";
             setCustomPrices((prev) => ({ ...prev, [i]: moneyText(price) }));
-            setCustomFloors((prev) => ({ ...prev, [i]: floor == null ? "" : moneyText(floor) }));
+            // A floor that only moved with the price keeps following it.
+            if (floorTyped) setCustomFloors((prev) => ({ ...prev, [i]: floor == null ? "" : moneyText(floor) }));
             markEdited(i);
             return null;
           }}

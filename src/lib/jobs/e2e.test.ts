@@ -137,7 +137,7 @@ function setup() {
     },
     analyze: analyzeAndEnrich,
     resolveImages: async (images) => images,
-    price: async () => ({ suggestedPrice: 24, avgSold: 25, activeRangeLow: 10, activeRangeHigh: 40, sellOdds: "Medium", comparableSoldCount: 0, comparableActiveCount: 8 }),
+    price: async () => ({ suggestedPrice: 24, avgSold: 25, activeRangeLow: 10, activeRangeHigh: 40, sellOdds: "Medium", comparableSoldCount: 0, comparableActiveCount: 8, priceSource: "comps" }),
     fetchImageBase64: async () => undefined,
     ebayConnection: async (userId) => ({ userId, ebayUserId: "seller", refreshToken: "x", policies: {} }),
     publish: (ctx, draftId) => ebay.publish(ctx, draftId),
@@ -223,7 +223,7 @@ describe("background pipeline (mocked AI + eBay)", () => {
     expect(visionCalls).toBe(1);
   });
 
-  it("dead-letters after 3 failed attempts (Needs a look) and respects the AI cap", async () => {
+  it("dead-letters after 3 failed attempts (Needs a look), and waits out the daily AI limit", async () => {
     const { store, drain, deps, clock } = setup();
     deps.analyze = async () => {
       throw new Error("OpenAI 500");
@@ -238,7 +238,15 @@ describe("background pipeline (mocked AI + eBay)", () => {
     deps.checkAiUsage = async () => ({ allowed: false, remaining: 0, reason: "day", message: "You've reached today's AI safety limit (600 calls). It resets at midnight UTC." });
     await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "1", kind: "analyze", input: { photoUrls: [photo(1)] } }]);
     await drain();
-    expect(store.jobs[1]).toMatchObject({ status: "dead", error: expect.stringContaining("today's AI safety limit") });
+    // Dec 23: it waits for the reset instead of failing, with no attempt used, then finishes.
+    expect(store.jobs[1]).toMatchObject({ status: "queued", attempts: 0, error: expect.stringContaining("finishes by itself") });
+    expect(Date.parse(store.jobs[1].run_after)).toBeGreaterThan(clock.t);
+
+    // This month's limit, weeks away: waiting makes no sense, so it says so.
+    deps.checkAiUsage = async () => ({ allowed: false, remaining: 0, message: "You've reached this month's AI usage limit. It resets on the 1st." });
+    await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "2", kind: "analyze", input: { photoUrls: [photo(2)] } }]);
+    await drain();
+    expect(store.jobs[2]).toMatchObject({ status: "dead", error: expect.stringContaining("this month's AI usage limit") });
   });
 
   it("ignores photo URLs that aren't our own storage", async () => {

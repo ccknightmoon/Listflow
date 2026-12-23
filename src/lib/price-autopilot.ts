@@ -10,6 +10,7 @@
 import type { PriceSuggestion } from "@/lib/pricing";
 import type { OwnSummary } from "@/lib/own-sales-pricing";
 import type { HouseSummary } from "@/lib/house-prices";
+import { moneyText, parseMoneyText } from "@/lib/offer-floor";
 
 /** own = own sales; house = own similar listings; kind = own listings of this kind; comps = eBay listings. */
 export type PriceSource = "own" | "house" | "kind" | "comps" | "estimate";
@@ -57,6 +58,24 @@ export function floorFromPercent(price: number | null | undefined, pct: number, 
   if (typeof cost === "number" && Number.isFinite(cost) && cost > f) f = Math.round(cost * 100) / 100;
   if (f < 0.99 || f >= price) return null;
   return Math.round(f * 100) / 100;
+}
+
+/**
+ * The lowest offer after the price changed on a card where the seller hasn't
+ * typed a lowest offer (Dec 23, 2026: raising a price used to keep the old
+ * one). Same % of the new price. "" (no offers) stays "", and a price that
+ * can't be read yet leaves it alone.
+ */
+export function followFloor(o: { price: string; floor: string; pct: number | null | undefined; cost?: number | null }): string {
+  if (!o.floor.trim() || !o.pct) return o.floor;
+  const next = floorFromPercent(parseMoneyText(o.price), o.pct, o.cost);
+  return next === null ? o.floor : moneyText(next);
+}
+
+/** The % of the price a saved lowest offer is (null = no offers, or it makes no sense). */
+export function floorPercentOf(price: number | null | undefined, floor: number | null | undefined): number | null {
+  if (!price || !floor || floor >= price) return null;
+  return (floor / price) * 100;
 }
 
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;

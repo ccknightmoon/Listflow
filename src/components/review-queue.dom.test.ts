@@ -137,4 +137,32 @@ describe("ReviewQueue", () => {
     expect(onDecide).not.toHaveBeenCalled();
     expect(text()).toContain("New title x");
   });
+
+  const setVal = (el: HTMLInputElement, v: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const box = (label: RegExp) => [...host.querySelectorAll("input")].find((x) => label.test(x.getAttribute("aria-label") ?? "")) as HTMLInputElement;
+  const approve = async () => { const b = [...host.querySelectorAll("button")].find((x) => /Approve/.test(x.textContent ?? "")); await act(async () => { b!.click(); }); };
+
+  it("raising the price moves the lowest offer too (Dec 23)", async () => {
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    const onSavePrice = vi.fn(async () => null);
+    render([{ ...item("x"), price: 30, floor: 23.99, floorPercent: 80 }], {}, { onSavePrice });
+    setVal(box(/^Price$/), "50");
+    expect(box(/Lowest/).value).toBe("39.99");
+    await approve();
+    expect(onSavePrice).toHaveBeenCalledWith("x", 50, 39.99, false);
+  });
+
+  it("a lowest offer you typed stays put", async () => {
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    const onSavePrice = vi.fn(async () => null);
+    render([{ ...item("x"), price: 30, floor: 23.99, floorPercent: 80 }], {}, { onSavePrice });
+    setVal(box(/Lowest/), "28");
+    setVal(box(/^Price$/), "50");
+    expect(box(/Lowest/).value).toBe("28");
+    await approve();
+    expect(onSavePrice).toHaveBeenCalledWith("x", 50, 28, true);
+  });
 });
