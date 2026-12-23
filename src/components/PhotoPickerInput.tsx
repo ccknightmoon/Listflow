@@ -16,14 +16,18 @@ import { EMPTY_PICK_NOTE, LONG_PICK_MS } from "@/lib/photo-intake";
 import { keepAwake } from "@/lib/keep-awake";
 import { pickClosed, pickOpened } from "@/lib/pick-watch";
 import { reportClientError } from "@/lib/report-error";
+import { describeFiles } from "@/lib/photo-intake";
+import { pickTip, pickTipAgain, pickTipDue, wasSlowConversion } from "@/lib/pick-tip";
 
-export default function PhotoPickerInput({ onFiles, onOpen, onClosed, inputRef, disabled }: {
+export default function PhotoPickerInput({ onFiles, onOpen, onClosed, inputRef, disabled, tip = true }: {
   onFiles: (files: File[]) => void;
   onOpen?: () => void;
   /** Picker closed, with or without photos. Not every iOS version tells us. */
   onClosed?: () => void;
   inputRef?: RefObject<HTMLInputElement | null>;
   disabled?: boolean;
+  /** Explain the iPhone's photo screen first, once per phone (off for small picks). */
+  tip?: boolean;
 }) {
   const openedAt = useRef<number | null>(null);
   const awake = useRef<(() => void) | null>(null);
@@ -40,6 +44,7 @@ export default function PhotoPickerInput({ onFiles, onOpen, onClosed, inputRef, 
       pickClosed();
       if (waited >= LONG_PICK_MS) {
         showPickNote(EMPTY_PICK_NOTE);
+        pickTipAgain();
         reportClientError("photos.pick_empty", new Error(`Photo screen open ${Math.round(waited / 1000)} s, no photos came back`), { waitedMs: waited }, "warning");
       }
       closed.current?.();
@@ -55,7 +60,13 @@ export default function PhotoPickerInput({ onFiles, onOpen, onClosed, inputRef, 
       multiple
       disabled={disabled}
       className="hidden"
-      onClick={() => {
+      onClick={(e) => {
+        if (tip && pickTipDue()) {
+          const el = e.currentTarget;
+          e.preventDefault(); // the tip's own button opens the photo screen
+          pickTip.open(() => el.click());
+          return;
+        }
         openedAt.current = Date.now();
         awake.current?.();
         awake.current = keepAwake();
@@ -71,7 +82,8 @@ export default function PhotoPickerInput({ onFiles, onOpen, onClosed, inputRef, 
         awake.current?.();
         pickClosed();
         // Logged the moment they arrive: "photos.picked" comes only once every photo is ready.
-        if (files.length >= 20) reportClientError("photos.handed_over", new Error(`${files.length} photos handed over after ${waited === null ? "?" : Math.round(waited / 1000)} s`), { files: files.length, waitedMs: waited }, "warning");
+        if (files.length >= 20) reportClientError("photos.handed_over", new Error(`${files.length} photos handed over after ${waited === null ? "?" : Math.round(waited / 1000)} s`), { files: files.length, waitedMs: waited, ...describeFiles(files) }, "warning");
+        if (wasSlowConversion(files, waited)) pickTipAgain();
         onClosed?.();
         if (files.length) onFiles(files);
       }}

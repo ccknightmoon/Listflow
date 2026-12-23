@@ -102,4 +102,4 @@ export function describeFiles(files: ReadonlyArray<{ type: string; size: number 
 export const LONG_PICK_MS = 45_000;
 export const EMPTY_PICK_NOTE =
   "No photos came through. If you tapped the check, your iPhone couldn't copy one of them (often one that's only in iCloud). Check your connection and pick them again.";
-export const PICK_TIP = "Big batch? After you tap the check, your iPhone copies every photo before it closes that screen. Tap it once and wait.";
+export const PICK_TIP = "Big batch? After you tap the check, your iPhone copies every photo before it closes that screen. Tap it once and wait. For more speed, tap Options on that screen, then Format, then Current.";

@@ -5664,6 +5664,7 @@ export default function BatchUploadPage() {
 
       <PhotoPickerInput
         inputRef={addPhotoInput}
+        tip={false}
         disabled={adding}
         onFiles={(files) => { if (addPhotoTargetGroup !== null) void handleAddPhotosToGroup(addPhotoTargetGroup, files); }}
       />
