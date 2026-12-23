@@ -18,6 +18,7 @@ import { formatMoney } from "@/lib/format";
 import PriceFloorFields from "@/components/PriceFloorFields";
 import StoreIntroHint from "@/components/StoreIntroHint";
 import PhotoViewer from "@/components/PhotoViewer";
+import { floorPercentOf, followFloor } from "@/lib/price-autopilot";
 import { checkPriceAndFloor, moneyText } from "@/lib/offer-floor";
 import {
   nextUndecided, swipeDecision, willList, draftIdsToList, stableOrder,
@@ -32,8 +33,8 @@ interface Props {
   items: ReviewItem[];
   decisions: Decisions;
   onDecide: (draftId: string, d: Decision | null) => void;
-  /** Saves a new price + Best Offer floor (null = no offers); returns an error message or null. */
-  onSavePrice: (draftId: string, price: number, floor: number | null) => Promise<string | null>;
+  /** Saves a new price + Best Offer floor (null = no offers; floorTyped = the seller typed it, not just moved by the price); returns an error message or null. */
+  onSavePrice: (draftId: string, price: number, floor: number | null, floorTyped: boolean) => Promise<string | null>;
   /** scheduleAt (ISO) = eBay puts them live at that time instead of now. */
   onListAll: (draftIds: string[], scheduleAt?: string) => void;
   /** Swap photo k with the main photo (batch upload). Only from the photo viewer's "Make main photo". */
@@ -82,10 +83,12 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [priceInput, setPriceInput] = useState("");
   const [floorInput, setFloorInput] = useState("");
+  // Typed on this card: the floor stops following the price.
+  const [floorTyped, setFloorTyped] = useState(false);
   const [priceError, setPriceError] = useState<string | null>(null);
   const [savingPrice, setSavingPrice] = useState(false);
   // What was last saved per draft this session (price + floor).
-  const [prices, setPrices] = useState<Record<string, { price: number; floor: number | null }>>({});
+  const [prices, setPrices] = useState<Record<string, { price: number; floor: number | null; floorTyped: boolean }>>({});
   // Final step: List now, or Schedule… (pick a time).
   const [scheduling, setScheduling] = useState(false);
   const [customTime, setCustomTime] = useState("");
@@ -127,7 +130,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
   if ((item?.draftId ?? null) !== prevCardId) { setPrevCardId(item?.draftId ?? null); setViewerAt(null); }
   const newSinceOpen = Math.max(0, items.length - openedCount);
   const undecidedLeft = items.filter((i) => !decisions[i.draftId]).length;
-  const saved = useMemo(() => (item ? prices[item.draftId] ?? { price: item.price, floor: item.floor ?? null } : null), [item, prices]);
+  const saved = useMemo(() => (item ? prices[item.draftId] ?? { price: item.price, floor: item.floor ?? null, floorTyped: !!item.floorTyped } : null), [item, prices]);
   const priceCheck = checkPriceAndFloor(priceInput, floorInput);
 
   // eBay's own check, run quietly for this card and the next one (one at a
@@ -165,6 +168,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     setPriceFor(item.draftId);
     setPriceInput(moneyText(saved?.price ?? null));
     setFloorInput(moneyText(saved?.floor ?? null));
+    setFloorTyped(!!saved?.floorTyped);
     setPriceError(null);
   }
 
@@ -196,13 +200,13 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
       const f = priceCheck.floor;
       if (p !== saved?.price || f !== (saved?.floor ?? null)) {
         setSavingPrice(true);
-        const err = await onSavePrice(item.draftId, p, f);
+        const err = await onSavePrice(item.draftId, p, f, floorTyped);
         setSavingPrice(false);
         if (err) {
           setPriceError(err);
           return;
         }
-        setPrices((prev) => ({ ...prev, [item.draftId]: { price: p, floor: f } }));
+        setPrices((prev) => ({ ...prev, [item.draftId]: { price: p, floor: f, floorTyped } }));
         // The saved price changed what eBay sees: the old result no longer
         // applies (null = hide it; the real List checks again).
         setEbayChecks((prev) => ({ ...prev, [item.draftId]: null }));
@@ -211,7 +215,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     onDecide(item.draftId, d);
     advance();
     }
-  }, [item, priceCheck, saved, onSavePrice, onDecide, advance]);
+  }, [item, priceCheck, saved, floorTyped, onSavePrice, onDecide, advance]);
 
   useEffect(() => {
     if (!open || paused || viewerAt !== null) return;
@@ -238,7 +242,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
   const hint = dx > 40 ? "approve" : dx < -40 ? "hold" : null;
 
   return (
-    <div className="fixed inset-0 flex flex-col" style={{ zIndex: Z.sheet, background: "var(--bg-page)" }} role="dialog" aria-modal="true" aria-label="Review items">
+    <div className="fixed inset-0 flex flex-col" style={{ zIndex: Z.sheet, background: "var(--bg-page)" }} role="dialog" aria-modal="true" aria-label="Review items" data-lf-step="review" data-lf-draft={item?.draftId}>
       {item && viewerAt !== null && (
         <PhotoViewer
           photos={item.fullPhotos?.length ? item.fullPhotos : item.photos?.length ? item.photos : item.thumbnail ? [item.thumbnail] : []}
@@ -337,8 +341,13 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
               className="mt-3"
               price={priceInput}
               floor={floorInput}
-              onPriceChange={(v) => { setPriceInput(v); setPriceError(null); }}
-              onFloorChange={(v) => { setFloorInput(v); setPriceError(null); }}
+              onPriceChange={(v) => {
+                setPriceInput(v);
+                if (!floorTyped) setFloorInput((f) => followFloor({ price: v, floor: f, pct: item.floorPercent ?? floorPercentOf(saved?.price, saved?.floor), cost: item.cost }));
+                setPriceError(null);
+              }}
+              onFloorChange={(v) => { setFloorInput(v); setFloorTyped(true); setPriceError(null); }}
+              floorFollows={!floorTyped}
               disabled={savingPrice}
             />
             {priceError && <span className="text-xs mt-1 block" style={{ color: "var(--danger)" }} role="alert">{priceError}</span>}

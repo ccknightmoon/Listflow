@@ -13,6 +13,8 @@ type Props = {
   /** AI suggestions, shown as hints + "use suggested" taps. */
   suggestedPrice?: number | null;
   suggestedFloor?: number | null;
+  /** The floor moves with the price (the seller hasn't typed one). */
+  floorFollows?: boolean;
   disabled?: boolean;
   className?: string;
   /** Unique per card, for label/input ids. */
@@ -24,7 +26,7 @@ type Props = {
  * side with big number-pad inputs. Inline errors come from the same rules
  * the drafts API and the eBay publish path use (src/lib/offer-floor.ts).
  */
-export default function PriceFloorFields({ price, floor, onPriceChange, onFloorChange, suggestedPrice, suggestedFloor, disabled, className, idPrefix }: Props) {
+export default function PriceFloorFields({ price, floor, onPriceChange, onFloorChange, suggestedPrice, suggestedFloor, floorFollows, disabled, className, idPrefix }: Props) {
   const check = checkPriceAndFloor(price, floor);
   const errColor = { color: "var(--danger)" };
   const hint = { color: "var(--text-tertiary)" };
@@ -82,7 +84,7 @@ export default function PriceFloorFields({ price, floor, onPriceChange, onFloorC
           </button>
         ) : (
           <p className="text-[11px] mt-1" style={hint}>
-            {check.floor != null ? "Offers below this are auto-declined" : "Blank = no Best Offer"}
+            {check.floor != null && floorFollows ? "Moves with the price" : check.floor != null ? "Offers below this are auto-declined" : "Blank = no Best Offer"}
           </p>
         )}
       </div>

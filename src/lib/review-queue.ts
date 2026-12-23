@@ -17,6 +17,12 @@ export interface ReviewItem {
   price: number | null;
   /** Best Offer floor saved with the draft (null = no offers). */
   floor?: number | null;
+  /** The seller typed this floor: it stays put when the price changes. */
+  floorTyped?: boolean;
+  /** Settings % for this kind of item (missing = the saved floor's own %). */
+  floorPercent?: number | null;
+  /** What the seller paid: the floor never goes under it. */
+  cost?: number | null;
   /** Server's verdict when the draft was made. */
   ready: boolean;
   /** The flagged fields (blocking reasons), in plain English. */

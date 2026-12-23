@@ -40,6 +40,75 @@ export interface AutoListGate {
   reasons: string[];
 }
 
+type PriceBacking = Pick<AutoListInput, "priceSource" | "ownCount" | "houseCount" | "comparableActiveCount">;
+
+/** Real numbers behind the suggested price: 2+ own sales, 3+ own similar listings, or 3+ eBay listings. */
+export function isPriceBacked(i: PriceBacking): boolean {
+  return (i.priceSource === "own" && (i.ownCount ?? 0) >= 2)
+    || (i.priceSource === "house" && (i.houseCount ?? 0) >= 3)
+    || (i.priceSource === "comps" && (i.comparableActiveCount ?? 0) >= MIN_COMPS_FOR_AUTO);
+}
+
+export interface ReadyInput extends PriceBacking {
+  confidence: Confidence;
+  /** getListingReadiness(...).blockers */
+  blockers: string[];
+  priceOk: boolean;
+  priceWarning?: string;
+  /** The seller typed or confirmed this price, so it isn't a guess any more. */
+  sellerPriced: boolean;
+  duplicate: boolean;
+  hasSku: boolean;
+  requireSku: boolean;
+  /** Ship weight far off its type (weightLooksOff), in words. */
+  weightOff?: string | null;
+}
+
+export interface ReadyCheck {
+  ready: boolean;
+  /** What to check, in plain words, most important first. Empty when ready. */
+  reasons: Array<{ field: string; message: string }>;
+}
+
+/**
+ * "Ready to list" (Dec 23, 2026), one rule for the batch screen, the review
+ * and the server queue: nothing left for the seller to fix or decide. Before,
+ * Ready ignored a missing SKU and a price that was only a guess, so "Ready"
+ * items stopped at List. eBay's own check is not part of it.
+ */
+export function readyCheck(i: ReadyInput): ReadyCheck {
+  const reasons: ReadyCheck["reasons"] = [];
+  const add = (field: string, message: string) => { if (!reasons.some((r) => r.message === message)) reasons.push({ field, message }); };
+  if (i.requireSku && !i.hasSku) add("No SKU", "No SKU yet: type it in");
+  for (const r of i.confidence.reasons) if (r.blocking) add(r.field, r.message);
+  for (const b of i.blockers) {
+    const field = blockerField(b);
+    // The same problem often comes from both checks: say it once.
+    if (!reasons.some((r) => r.field === field)) add(field, b);
+  }
+  if (!i.priceOk && !reasons.some((r) => /price|floor/i.test(r.field))) add("Price", "Price or lowest offer needs fixing");
+  if (!i.sellerPriced) {
+    if (i.priceWarning) add("Price", i.priceWarning);
+    else if (!isPriceBacked(i)) add("Price", "The price is a guess: check it");
+  }
+  if (i.weightOff) add("Weight", i.weightOff);
+  if (i.duplicate) add("Duplicate", "Looks like something you already have");
+  if (!i.confidence.ready && !reasons.length) {
+    for (const r of [...i.confidence.reasons].sort((a, b) => b.points - a.points)) if (r.points > 0) add(r.field, r.message);
+  }
+  return { ready: i.confidence.ready && reasons.length === 0, reasons };
+}
+
+/** The confidence badge for a card, telling the same story as readyCheck. */
+export function withReadyCheck(c: Confidence, check: ReadyCheck): Confidence {
+  if (check.ready) return c;
+  const own = new Set(check.reasons.map((r) => r.message));
+  return {
+    ...c, ready: false, status: "needs-look",
+    reasons: [...check.reasons.map((r) => ({ ...r, blocking: true, points: 0 })), ...c.reasons.filter((r) => !own.has(r.message))],
+  };
+}
+
 export function autoListGate(i: AutoListInput): AutoListGate {
   const reasons: string[] = [];
   if (i.listedOrListing) reasons.push("Already listed");
@@ -47,10 +116,7 @@ export function autoListGate(i: AutoListInput): AutoListGate {
   if (!i.confidence.ready || i.confidence.score < AUTO_LIST_MIN_SCORE) reasons.push(`Confidence ${i.confidence.score} (needs ${AUTO_LIST_MIN_SCORE})`);
   for (const b of i.blockers) reasons.push(b);
   if (!i.priceOk) reasons.push("Price or floor needs fixing");
-  const priceBacked = (i.priceSource === "own" && (i.ownCount ?? 0) >= 2)
-    || (i.priceSource === "house" && (i.houseCount ?? 0) >= 3)
-    || (i.priceSource === "comps" && (i.comparableActiveCount ?? 0) >= MIN_COMPS_FOR_AUTO);
-  if (!priceBacked) reasons.push("Price isn't backed by your sales, 3+ of your similar listings, or 3+ eBay listings");
+  if (!isPriceBacked(i)) reasons.push("Price isn't backed by your sales, 3+ of your similar listings, or 3+ eBay listings");
   if (i.priceWarning) reasons.push("Price flagged");
   if (i.duplicate) reasons.push("Looks like something you already have");
   if (i.requireSku && !i.hasSku) reasons.push("No SKU");
@@ -59,19 +125,21 @@ export function autoListGate(i: AutoListInput): AutoListGate {
   return { ok: preOk && i.ebayCheck === "ok", needsEbayCheck: preOk && i.ebayCheck === undefined, reasons };
 }
 
+function blockerField(b: string): string {
+  if (/price|floor/i.test(b)) return "Price";
+  if (/category/i.test(b)) return "Category";
+  if (/specific/i.test(b)) return "Specifics";
+  if (/title/i.test(b)) return "Title";
+  if (/photo/i.test(b)) return "Photos";
+  return b.split(" ").slice(0, 3).join(" ");
+}
+
 /** Fields to look at on a "needs a look" card, most important first (deduped). */
 export function attentionFields(confidence: Confidence, blockers: string[], extra: string[] = []): string[] {
   const out: string[] = [];
   const add = (s: string) => { if (s && !out.includes(s)) out.push(s); };
   for (const r of [...confidence.reasons].sort((a, b) => Number(b.blocking) - Number(a.blocking) || b.points - a.points)) add(r.field);
-  for (const b of blockers) {
-    if (/price|floor/i.test(b)) add("Price");
-    else if (/category/i.test(b)) add("Category");
-    else if (/specific/i.test(b)) add("Specifics");
-    else if (/title/i.test(b)) add("Title");
-    else if (/photo/i.test(b)) add("Photos");
-    else add(b.split(" ").slice(0, 3).join(" "));
-  }
+  for (const b of blockers) add(blockerField(b));
   for (const e of extra) add(e);
   return out;
 }

@@ -330,6 +330,19 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(server.drafts.size).toBe(4);
   }, 60_000);
 
+  it("a guessed price isn't Ready until the seller says it's right (Dec 23)", async () => {
+    start({ pricing: { priceSource: "kind", comparableActiveCount: 0, priceSourceLabel: "Your usual price" } });
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 2, "2 drafts");
+    await until(() => host.querySelectorAll("[data-testid=price-is-right]").length === 2, "both cards ask about the price");
+    expect(buttons(/List \d+ ready now/i).length).toBe(0);
+    expect(text()).toContain("The price is a guess: check it");
+    await click(host.querySelector<HTMLButtonElement>("[data-testid=price-is-right]")!, "Price is right");
+    await until(() => host.querySelectorAll("[data-testid=price-is-right]").length === 1, "one left");
+    await until(() => buttons(/List 1 ready now/i).length > 0, "the confirmed one is Ready");
+  }, 60_000);
+
   // Regression (Dec 4): with 4+ items, 2 of List all's 3 workers ran past the
   // end of the list after an await, the whole action threw and -- on the
   // server path -- nothing was ever handed to the server ("Listing…" forever).

@@ -31,7 +31,7 @@ export default function SpecificsEditor({
   highlight,
 }: {
   aspects: Aspects;
-  onChange: (next: Aspects, meta: { categoryId: string | null; missingRequired: string[] }) => void;
+  onChange: (next: Aspects, meta: { categoryId: string | null; missingRequired: string[]; /** Listflow tidied the values by itself, not the seller. */ auto?: boolean }) => void;
   categoryPath?: string | null;
   categoryNeedsReview?: boolean;
   /** Self-check contradictions to show (title vs category vs Type…). */
@@ -100,7 +100,7 @@ export default function SpecificsEditor({
     if (normalizedFor.current === key) return;
     normalizedFor.current = key;
     const n = normalizeSpecifics(aspects, defs, { title, itemType, photoFeatures: [] });
-    if (n.changed) onChange(n.aspects, { categoryId: catId, missingRequired: n.missingRequired });
+    if (n.changed) onChange(n.aspects, { categoryId: catId, missingRequired: n.missingRequired, auto: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per category/defs load, by design
   }, [defs, catId, disabled]);
 

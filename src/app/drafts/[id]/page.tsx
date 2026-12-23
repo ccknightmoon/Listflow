@@ -14,7 +14,8 @@ import VoiceNote from "@/components/VoiceNote";
 import CrossListPanel from "@/components/CrossListPanel";
 import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 import StoreIntroHint from "@/components/StoreIntroHint";
-import { checkPriceAndFloor, moneyText } from "@/lib/offer-floor";
+import { checkPriceAndFloor, moneyText, parseMoneyText } from "@/lib/offer-floor";
+import { floorPercentOf, followFloor } from "@/lib/price-autopilot";
 import Sheet from "@/components/Sheet";
 import PhotoDropZone from "@/components/PhotoDropZone";
 import CompsPanel from "@/components/CompsPanel";
@@ -221,6 +222,12 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const [price, setPrice] = useState("");
   // Best Offer floor ("" = no offers).
   const [floor, setFloor] = useState("");
+  // The lowest offer moves with the price (same %) until it's typed by hand.
+  const [floorPct, setFloorPct] = useState<number | null>(null);
+  const changePrice = (v: string) => {
+    setPrice(v);
+    setFloor((f) => followFloor({ price: v, floor: f, pct: floorPct, cost: parseMoneyText(cost) }));
+  };
   const priceCheck = checkPriceAndFloor(price, floor);
   const [cost, setCost] = useState(""); // cost_basis (migration 017, src/lib/profit.ts)
   // Settings → Item costs: the box shows only for "Per item" (default) or when this draft already has a cost.
@@ -327,6 +334,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         setFlaws(str(d.flaws));
         setPrice(d.suggested_price != null ? String(d.suggested_price) : "");
         setFloor(d.best_offer_floor != null && d.best_offer_floor !== "" ? moneyText(Number(d.best_offer_floor)) : "");
+        setFloorPct(floorPercentOf(Number(d.suggested_price), Number(d.best_offer_floor)));
         setCost(d.cost_basis != null ? String(d.cost_basis) : "");
         setAuthChecked((d as { authenticity_checked?: boolean | null }).authenticity_checked === true);
         setExtras({
@@ -1048,7 +1056,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         body: JSON.stringify({ title, brand, condition, isHeavy, itemType, size }),
       });
       if (!data.noData) {
-        if (data.suggestedPrice) setPrice(String(data.suggestedPrice));
+        if (data.suggestedPrice) changePrice(String(data.suggestedPrice));
         setDraft((prev) => prev ? {
           ...prev,
           avg_sold: data.avgSold ?? prev.avg_sold,
@@ -1760,11 +1768,12 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           idPrefix="draft"
           price={price}
           floor={floor}
-          onPriceChange={setPrice}
-          onFloorChange={setFloor}
+          onPriceChange={changePrice}
+          onFloorChange={(v) => { setFloorPct(null); setFloor(v); }}
+          floorFollows={floorPct !== null}
         />
-        <CompsPanel draftId={id} title={title} brand={brand} size={size} condition={condition} onUsePrice={(p) => setPrice(String(p))} />
-        <OwnSalesPanel title={title} brand={brand} itemType={itemType} size={size} onUsePrice={(p) => setPrice(String(p))} />
+        <CompsPanel draftId={id} title={title} brand={brand} size={size} condition={condition} onUsePrice={(p) => changePrice(String(p))} />
+        <OwnSalesPanel title={title} brand={brand} itemType={itemType} size={size} onUsePrice={(p) => changePrice(String(p))} />
         {(costTracking === "per_item" || cost !== "") && (
         <div>
           <label className="text-xs text-[var(--text-secondary)] mb-1 block">Cost (what you paid, optional)</label>
