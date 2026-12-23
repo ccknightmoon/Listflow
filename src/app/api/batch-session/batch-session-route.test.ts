@@ -131,6 +131,11 @@ describe("batch server copy", () => {
     m.tables.drafts[0].ebay_listing_id = "1";
     expect((await get()).session).toBeNull();
   });
+  it("a batch the server took over isn't called finished: the page finds it on Batches, and keeps photos the server never got", async () => {
+    seed(S1, 1, { takenBy: "b9", takenIds: ["x"] }, { closed_at: hoursAgo(0) });
+    expect((await getFor(S1)).phone).toEqual({ state: "unknown", at: null });
+    expect(await getOne(S1)).toMatchObject({ session: null, takenBy: "b9", takenIds: ["x"] });
+  });
   it("rejects bad ids", async () => {
     const res = await PUT(new Request("http://x", { method: "PUT", body: "{}" }) as never, { params: Promise.resolve({ id: "nope" }) });
     expect(res.status).toBe(400);
