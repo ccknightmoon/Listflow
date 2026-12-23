@@ -52,18 +52,18 @@ export default function PriceFloorFields({ price, floor, onPriceChange, onFloorC
           style={{ minHeight: 48 }}
         />
         {check.priceError ? (
-          <p className="text-[11px] mt-1" style={errColor} role="alert">{check.priceError}</p>
+          <p className="text-xs mt-1" style={errColor} role="alert">{check.priceError}</p>
         ) : showSuggestedPrice ? (
-          <button type="button" className="text-[11px] mt-1 underline" style={hint} disabled={disabled} onClick={() => onPriceChange(String(suggestedPrice))}>
+          <button type="button" className="text-xs mt-1 underline" style={hint} disabled={disabled} onClick={() => onPriceChange(String(suggestedPrice))}>
             Suggested ${suggestedPrice}
           </button>
         ) : (
-          <p className="text-[11px] mt-1" style={hint}>What buyers pay</p>
+          <p className="text-xs mt-1" style={hint}>What buyers pay</p>
         )}
       </div>
       <div>
         <label htmlFor={`${idPrefix}-floor`} className="text-xs font-medium text-[var(--text-secondary)] mb-1 block">
-          Lowest offer (floor)
+          Lowest offer
         </label>
         <CurrencyInput
           id={`${idPrefix}-floor`}
@@ -77,13 +77,13 @@ export default function PriceFloorFields({ price, floor, onPriceChange, onFloorC
           style={{ minHeight: 48 }}
         />
         {check.floorError ? (
-          <p className="text-[11px] mt-1" style={errColor} role="alert">{check.floorError}</p>
+          <p className="text-xs mt-1" style={errColor} role="alert">{check.floorError}</p>
         ) : showSuggestedFloor ? (
-          <button type="button" className="text-[11px] mt-1 underline" style={hint} disabled={disabled} onClick={() => onFloorChange(String(suggestedFloor))}>
+          <button type="button" className="text-xs mt-1 underline" style={hint} disabled={disabled} onClick={() => onFloorChange(String(suggestedFloor))}>
             Suggested ${suggestedFloor}
           </button>
         ) : (
-          <p className="text-[11px] mt-1" style={hint}>
+          <p className="text-xs mt-1" style={hint}>
             {check.floor != null && floorFollows ? "Moves with the price" : check.floor != null ? "Offers below this are auto-declined" : "Blank = no Best Offer"}
           </p>
         )}

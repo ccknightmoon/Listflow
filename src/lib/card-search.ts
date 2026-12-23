@@ -32,7 +32,7 @@ export async function boundedImage<T>(
 
 /** Progress line for the card search (shows retries, so a weak signal never looks frozen). */
 export function cardSearchLine(checked: number, total: number, retrying: number): string {
-  const base = `Finding SKU cards — ${checked} of ${total} photos checked…`;
+  const base = `Finding SKU photos — ${checked} of ${total} photos checked…`;
   return retrying > 0 ? `${base} Weak signal, trying again…` : base;
 }
 

@@ -40,7 +40,7 @@ export function StoreIntroHintView({ text, className = "" }: { text: string; cla
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="text-[11px] inline-flex items-center gap-1"
+        className="text-xs inline-flex items-center gap-1"
         style={{ color: "var(--text-tertiary)" }}
         aria-expanded={open}
       >
@@ -49,7 +49,7 @@ export function StoreIntroHintView({ text, className = "" }: { text: string; cla
       </button>
       {open && (
         <p
-          className="text-[11px] mt-1 p-2 rounded-lg leading-relaxed whitespace-pre-line"
+          className="text-xs mt-1 p-2 rounded-lg leading-relaxed whitespace-pre-line"
           style={{ background: "var(--glass)", color: "var(--text-secondary)" }}
         >
           {text.trim()}

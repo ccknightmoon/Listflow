@@ -63,7 +63,7 @@ export default function Toast({ message, type = "info", onClose }: ToastProps) {
             type="button"
             aria-label="Dismiss notification"
             onClick={onClose}
-            className="shrink-0 opacity-70 hover:opacity-100 transition-opacity"
+            className="relative shrink-0 opacity-70 hover:opacity-100 transition-opacity before:content-[''] before:absolute before:-inset-3.5"
             style={{ color: "var(--text-primary)" }}
           >
             ×

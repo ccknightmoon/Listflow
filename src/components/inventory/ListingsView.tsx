@@ -273,7 +273,7 @@ export default function ListingsView() {
         body: JSON.stringify(body),
       });
       if (data.error) {
-        setError(data.error ?? "Failed to delist");
+        setError(data.error ?? "Couldn't end the listing");
       } else {
         setListings((prev) => prev.filter((l) => l.listingId !== listing.listingId));
         window.dispatchEvent(new Event("listflow:counts-changed"));
@@ -678,7 +678,7 @@ export default function ListingsView() {
         <Link
           href="/dashboard"
           aria-label="Back to Home"
-          className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center flex-none lg:hidden"
+          className="w-11 h-11 rounded-[11px] flex items-center justify-center flex-none lg:hidden"
           style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
         >
           <ArrowLeft className="w-4 h-4" />
@@ -697,7 +697,7 @@ export default function ListingsView() {
             <p className="text-xs text-[var(--text-secondary)]">
               {tab === "active" ? "All active eBay listings" : "Recently ended, unsold listings"}
               {" · "}
-              <Link href="/inventory?status=scheduled" className="underline" style={{ color: "var(--accent)" }}>Scheduled</Link>
+              <Link href="/inventory?status=scheduled" className="underline" style={{ color: "var(--accent-text)" }}>Scheduled</Link>
             </p>
           )}
           </>)}
@@ -706,7 +706,7 @@ export default function ListingsView() {
           selectMode ? (
             <button onClick={() => { setSelectMode(false); setSelected(new Set()); }} className="text-sm text-[var(--text-secondary)] lg:hidden">Cancel</button>
           ) : (
-            <button onClick={() => setSelectMode(true)} className="text-sm lg:hidden" style={{ color: "var(--accent)" }}>Select</button>
+            <button onClick={() => setSelectMode(true)} className="text-sm lg:hidden" style={{ color: "var(--accent-text)" }}>Select</button>
           )
         )}
       </div>
@@ -1010,7 +1010,7 @@ export default function ListingsView() {
                   )}
                   <span className="truncate font-medium" title={l.title}>{l.title}</span>
                   {l.status !== "ended" && isStale(l.startTime) && (
-                    <span className="flex-none px-1.5 py-0.5 rounded-full text-[10px] font-semibold" style={{ background: "var(--warning-bg)", color: "var(--danger)", border: "1px solid var(--warning-border)" }}>Stale</span>
+                    <span className="flex-none px-1.5 py-0.5 rounded-full text-xs font-semibold" style={{ background: "var(--warning-bg)", color: "var(--danger)", border: "1px solid var(--warning-border)" }}>Stale</span>
                   )}
                 </div>
               ),
@@ -1023,7 +1023,7 @@ export default function ListingsView() {
                 l.status === "ended" ? (
                   <span className="tabular-nums">{l.price != null ? formatMoney(l.price) : "—"}</span>
                 ) : (
-                  <button type="button" tabIndex={-1} onClick={() => setPriceFor([l])} title="Change price" className="tabular-nums font-semibold rounded-md px-1.5 py-0.5 hover:bg-[var(--accent-tint)] hover:text-[var(--accent)]">
+                  <button type="button" tabIndex={-1} onClick={() => setPriceFor([l])} title="Change price" className="tabular-nums font-semibold rounded-md px-1.5 py-0.5 hover:bg-[var(--accent-tint)] hover:text-[var(--accent-text)]">
                     {l.price != null ? formatMoney(l.price) : "Set price"}
                   </button>
                 ),
@@ -1115,7 +1115,7 @@ export default function ListingsView() {
                     </div>
                   ) : (
                     <p
-                      className={`text-xs text-[var(--text-secondary)] mt-0.5 ${l.status === "ended" ? "" : "cursor-pointer hover:text-[var(--accent)]"}`}
+                      className={`text-xs text-[var(--text-secondary)] mt-0.5 ${l.status === "ended" ? "" : "cursor-pointer hover:text-[var(--accent-text)]"}`}
                       onClick={
                         l.status === "ended"
                           ? undefined
@@ -1127,11 +1127,11 @@ export default function ListingsView() {
                       {l.status === "ended"
                         ? (l.endTime ? ` · Ended ${timeAgo(l.endTime)}` : " · Ended")
                         : (l.startTime ? ` · Listed ${timeAgo(l.startTime)}` : "")}
-                      {l.price == null && l.status !== "ended" && <span className="ml-1 opacity-40 text-[10px]">edit</span>}
+                      {l.price == null && l.status !== "ended" && <span className="ml-1 opacity-40 text-xs">edit</span>}
                       {l.status !== "ended" && (() => {
                         return isStale(l.startTime) ? (
                           <span
-                            className="inline-flex items-center ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold align-middle"
+                            className="inline-flex items-center ml-1.5 px-1.5 py-0.5 rounded-full text-xs font-semibold align-middle"
                             style={{ background: "var(--warning-bg)", color: "var(--danger)", border: "1px solid var(--warning-border)" }}
                           >
                             Stale
@@ -1164,7 +1164,7 @@ export default function ListingsView() {
                       onClick={() => handleRelist(l)}
                       disabled={relisting.has(l.listingId)}
                       className="tap flex items-center gap-1 text-xs flex-1 justify-center py-1 disabled:opacity-50"
-                      style={{ color: "var(--accent)" }}
+                      style={{ color: "var(--accent-text)" }}
                     >
                       {relisting.has(l.listingId) ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1223,7 +1223,7 @@ export default function ListingsView() {
           ))}
           {shownCount < sorted.length && (
             <div ref={setMoreRef} className="py-3 text-center">
-              <button type="button" className="btn text-xs min-h-[44px] px-4" onClick={() => setShown({ n: shownCount + ROW_PAGE, for: sorted })}>
+              <button type="button" className="btn text-sm min-h-[44px] px-4" onClick={() => setShown({ n: shownCount + ROW_PAGE, for: sorted })}>
                 Show more ({(sorted.length - shownCount).toLocaleString("en-US")} left)
               </button>
             </div>

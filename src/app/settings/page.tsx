@@ -3,7 +3,7 @@
 import { clearSnapshots } from "@/lib/persisted-snapshot";
 import { clearOfflineCaches } from "@/lib/sw-register";
 import { confirmAction } from "@/lib/confirm";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { createBrowserClient } from "@supabase/ssr";
 import {
@@ -30,10 +30,13 @@ import {
   Images,
   Package,
   Activity,
+  ChevronDown,
   ChevronRight,
   AlertTriangle,
   Heart,
 } from "lucide-react";
+import Fold from "@/components/Fold";
+import Switch from "@/components/Switch";
 import AutomationSettings from "@/components/AutomationSettings";
 import SpeedSettingsCard, { QuickSwitches } from "@/components/SpeedSettings";
 import AppHealth from "@/components/AppHealth";
@@ -121,7 +124,7 @@ export default function SettingsPage() {
   }, []);
 
   function openGroup(id: GroupId) {
-    window.history.pushState({ lfSettings: id }, "", `/settings?s=${id}`);
+    window.history.pushState({ lfSettings: id }, "", `/settings?s=${id}`); // no ?open=: that's only for links
     setGroup(id);
     window.scrollTo(0, 0);
   }
@@ -663,7 +666,7 @@ export default function SettingsPage() {
             type="button"
             onClick={closeGroup}
             aria-label="Back to Settings"
-            className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center flex-none"
+            className="w-11 h-11 rounded-[11px] flex items-center justify-center flex-none"
             style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
           >
             <ArrowLeft className="w-4 h-4" />
@@ -672,7 +675,7 @@ export default function SettingsPage() {
           <Link
             href="/dashboard"
             aria-label="Back to Home"
-            className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center flex-none lg:hidden"
+            className="w-11 h-11 rounded-[11px] flex items-center justify-center flex-none lg:hidden"
             style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
           >
             <ArrowLeft className="w-4 h-4" />
@@ -700,12 +703,12 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d1"
-        group="appearance" title="Appearance"
-        description="Accent color follows you to every device. Theme is per device; System matches your phone."
+        group="appearance" title="Appearance" open
+        description="Accent color, light or dark."
         icon={Palette}
       >
         <p className="text-xs font-semibold text-[var(--text-secondary)] mb-2.5">Accent color</p>
-        <div className="flex items-center gap-2.5 mb-2">
+        <div className="flex flex-wrap items-center gap-2.5 mb-2">
           {ACCENT_PRESETS.map((preset) => (
             <button
               key={preset.value}
@@ -731,7 +734,7 @@ export default function SettingsPage() {
           style={{ background: "var(--glass-strong)", border: "1px solid var(--glass-line)" }}
         >
           <div className="flex-1 rounded-xl px-3 py-2" style={{ background: "var(--accent-tint)" }}>
-            <p className="text-[9px] font-bold uppercase tracking-wide" style={{ color: "var(--accent-soft)" }}>This week</p>
+            <p className="text-xs font-bold uppercase tracking-wide" style={{ color: "var(--accent-soft)" }}>This week</p>
             <p className="font-display font-extrabold text-base mt-0.5" style={{ color: "var(--text-primary)" }}>$284</p>
           </div>
           <div
@@ -747,21 +750,21 @@ export default function SettingsPage() {
           <OptionCard
             icon={Sun}
             title="Light"
-            description="The classic white background, all the time."
+            description="Always light."
             selected={theme === "light"}
             onClick={() => handleThemeSelect("light")}
           />
           <OptionCard
             icon={Moon}
             title="Dark"
-            description="A dark background, easier on the eyes in low light."
+            description="Always dark."
             selected={theme === "dark"}
             onClick={() => handleThemeSelect("dark")}
           />
           <OptionCard
             icon={MonitorSmartphone}
             title="System"
-            description="Match this device's own setting, and switch automatically if it changes."
+            description="Same as this device."
             selected={theme === "system"}
             onClick={() => handleThemeSelect("system")}
           />
@@ -769,40 +772,41 @@ export default function SettingsPage() {
       </SettingsSection>
 
       {/* One Photos card (plan item 10, was three). */}
-      <SettingsSection delay="d2b" group="photos" title="Photos" description="How new photos are prepared, how they show when you edit, and how storage is kept free." icon={Images}>
+      <SettingsSection delay="d2b" group="photos" title="Photos" open description="Auto-fix, editing layout and storage." icon={Images}>
         <PhotoFixSettings />
-        <h3 className="text-sm font-medium mt-5 mb-2">Editing layout</h3>
+        <Fold plain title="Editing layout" summary={photoEditorLayout === "carousel" ? "One photo at a time" : "All photos at once"}>
         <div className="flex flex-col gap-3">
           <OptionCard
             icon={Images}
             title="Carousel — swipe one row"
-            description="Best for focused editing on a phone."
+            description="One photo at a time."
             selected={photoEditorLayout === "carousel"}
             onClick={() => void handlePhotoLayoutSelect("carousel")}
           />
           <OptionCard
             icon={Images}
             title="Overview — show all photos"
-            description="See 2–3 rows at once and reorder, delete, or undo."
+            description="Two or three rows at once."
             selected={photoEditorLayout === "grid"}
             onClick={() => void handlePhotoLayoutSelect("grid")}
           />
         </div>
         {photoLayoutSaving && <p className="text-xs mt-2 text-[var(--text-secondary)]"><Loader2 className="inline w-3 h-3 animate-spin" /> Saving...</p>}
         {photoLayoutSaved && <p className="text-xs mt-2" style={{ color: "var(--success)" }}><Check className="inline w-3 h-3" /> Saved</p>}
-        <h3 className="text-sm font-medium mt-5 mb-1">Storage</h3>
-        <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>Free storage is 1 GB. Listed items&apos; photos can be cleared from Listflow&apos;s storage after a while, since eBay hosts its own copies.</p>
-        <PhotoCleanupSettings />
+        </Fold>
+        <Fold plain linkId="photo-storage" title="Photo storage" summary="Listed items’ photos are cleared here; eBay keeps its own copies.">
+          <PhotoCleanupSettings />
+        </Fold>
       </SettingsSection>
 
-      <SettingsSection delay="d2b" group="photos" title="iPhone shortcut" description="Take photos with the normal Camera app, tap one shortcut, and drafts build by themselves." icon={Images}>
+      <SettingsSection delay="d2b" group="photos" title="iPhone shortcut" description="Send photos from the Camera app; drafts build by themselves." icon={Images}>
         <ShortcutCard />
       </SettingsSection>
 
       <SettingsSection
         delay="d3"
-        group="listing" title="Listing speed"
-        description="SKU cards, starting by itself, default lowest offer, auto-listing and costs."
+        group="listing" title="Listing speed" open
+        description="SKU photos, lowest offer and templates."
         icon={ScanLine}
       >
         <SpeedSettingsCard onSkuModeChange={(m) => { if (m === "off" && autoDetectDividers) handleAutoDetectToggle(false); }} />
@@ -813,8 +817,9 @@ export default function SettingsPage() {
       <SettingsSection
         delay="d4"
         group="listing" title="Store intro"
-        description="Shown at the bottom of every eBay description, after the item details."
+        description="At the bottom of every eBay description."
         icon={MessageSquareText}
+        forceOpen={!!introError}
         action={<Switch checked={introEnabled} disabled={introSaving} onChange={handleIntroToggle} label="Store intro on" />}
       >
         <AutoGrowTextarea
@@ -859,15 +864,17 @@ export default function SettingsPage() {
         description="Say “See photos for measurements.” instead of listing them."
         icon={Ruler}
         action={<Switch checked={measSeePhotos} disabled={measSaving} onChange={handleMeasToggle} label="Measurements: see photos" />}
+        forceOpen={!!measError}
       >
-        {measError && <p className="text-xs" style={{ color: "var(--danger)" }} role="alert">{measError}</p>}
+        {measError ? <p className="text-xs" style={{ color: "var(--danger)" }} role="alert">{measError}</p> : null}
       </SettingsSection>
 
       <SettingsSection
         delay="d4"
         group="listing" title="Shipping & returns notes"
-        description="Added at the bottom of every eBay description, under “Shipping & returns”. Leave it empty or turn it off to leave that section out."
+        description="At the bottom of every eBay description."
         icon={FileText}
+        forceOpen={!!footerError}
         action={footerToggleAvailable ? <Switch checked={footerOn} disabled={footerToggleSaving} onChange={handleFooterToggle} label="Include in listings" /> : undefined}
       >
         <p className="text-xs mb-2" style={{ color: footerOn && footer.trim() ? "var(--text-secondary)" : "var(--text-tertiary)" }} data-testid="footer-status">
@@ -893,8 +900,8 @@ export default function SettingsPage() {
 
       <SettingsSection
         delay="d5"
-        group="ebay" title="eBay Connection"
-        description="Your eBay seller account and the policies new listings use."
+        group="ebay" title="eBay Connection" open
+        description="Your account and the policies new listings use."
         icon={Store}
       >
         {ebayBanner && (
@@ -923,7 +930,7 @@ export default function SettingsPage() {
                 Connect your eBay account to start listing.
               </p>
             </div>
-            <a href="/api/ebay/connect" className="btn btn-primary text-xs px-3 py-1.5">Connect</a>
+            <a href="/api/ebay/connect" className="btn btn-primary text-sm px-3 py-1.5">Connect</a>
           </div>
         ) : (
           <div className="flex flex-col gap-3">
@@ -932,7 +939,7 @@ export default function SettingsPage() {
               <div className="flex-1">
                 <p className="text-sm font-medium">Connected</p>
               </div>
-              <a href="/api/ebay/connect" className="btn text-xs px-3 py-1.5">Reconnect</a>
+              <a href="/api/ebay/connect" className="btn text-sm px-3 py-1.5">Reconnect</a>
             </div>
             <EbayPermissionsCard />
             <AutoImportSettings />
@@ -988,28 +995,28 @@ export default function SettingsPage() {
         )}
       </SettingsSection>
 
-      <SettingsSection delay="d5" group="ebay" title="eBay Store plan" description="Read from eBay by itself. Used to work out listing fees." icon={Store}>
+      <SettingsSection delay="d5" group="ebay" title="eBay Store plan" description="Used to work out listing fees." icon={Store}>
         <StorePlanCard />
       </SettingsSection>
 
       <SettingsSection
         delay="d6"
         group="listing" title="Store category suggestions"
-        description="Every item gets a free keyword-match suggestion from your store shelves. AI adds a smarter pick for one extra AI call per item. You can always tap the category chip to change it."
+        description="Every item gets a suggestion. You can always change it."
         icon={Tags}
       >
         <div className="flex flex-col gap-3">
           <OptionCard
             icon={Tags}
             title="Off — keyword match only"
-            description="Default. Every item still gets a free suggestion by matching its title against your category names -- no AI usage spent. You can always pick a different category yourself."
+            description="Free. Matches the title to your category names."
             selected={!aiStoreCategory}
             onClick={() => handleAiStoreCategoryToggle(false)}
           />
           <OptionCard
             icon={Sparkles}
             title="On — AI suggestions too"
-            description="Adds one AI call per item that picks from your real category list based on the item's full details, replacing the keyword guess when it finds a better fit."
+            description="Smarter picks from your own list. Uses one more AI call per item."
             selected={aiStoreCategory}
             onClick={() => handleAiStoreCategoryToggle(true)}
           />
@@ -1033,7 +1040,7 @@ export default function SettingsPage() {
       <SettingsSection
         delay="d7"
         group="health" title="Backup fee estimate"
-        description={`Used only when eBay hasn't reported a sale's real fee. Standard is ${EBAY_STANDARD_FEE_PERCENT}% plus the per-order fee; enter your own rate if yours differs.`}
+        description={`Only used until eBay reports a sale's real fee. Standard is ${EBAY_STANDARD_FEE_PERCENT}%.`}
         icon={DollarSign}
       >
         <div className="flex items-center gap-2">
@@ -1063,7 +1070,7 @@ export default function SettingsPage() {
               handleSaveFeePercent(parsed);
             }}
             disabled={feePercentSaving || (feePercentInput.trim() === "" ? savedFeePercentOverride === null : Number(feePercentInput) === savedFeePercentOverride)}
-            className="btn btn-primary text-xs px-3 py-2 flex-none"
+            className="btn btn-primary text-sm px-3 py-2 flex-none"
           >
             {feePercentSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Save"}
           </button>
@@ -1087,10 +1094,14 @@ export default function SettingsPage() {
         )}
       </SettingsSection>
 
+      <SettingsSection delay="d8" group="alerts" title="Phone alerts" open description="What alerts you, and when." icon={Activity}>
+        <NotificationsSettings />
+      </SettingsSection>
+
       <SettingsSection
         delay="d8"
         group={EMAIL_DIGEST_LIVE ? "alerts" : "hidden"} title="Email alerts"
-        description="One email a day when something needs you: an order to ship, an offer, a buyer question or a stale listing."
+        description="One email a day when something needs you."
         icon={Mail}
       >
         {!EMAIL_DIGEST_LIVE ? (
@@ -1150,41 +1161,39 @@ export default function SettingsPage() {
         </>)}
       </SettingsSection>
 
-      <SettingsSection delay="d8" group="health" title="App health" description="Is everything working? Last eBay sync, imports, today's self-check and any recent problems — in plain English." icon={Activity}>
+      <SettingsSection delay="d8" group="health" title="App health" open description="Is everything working?" icon={Activity}>
         <AppHealth />
       </SettingsSection>
 
-      <SettingsSection delay="d8" group="shipping" title="Shipping presets" description="Weight and package by item type, filled in on new items. On by default; anything you type on an item wins." icon={Package}>
+      <SettingsSection delay="d8" group="shipping" title="Shipping presets" description="Weight and box by item type, filled in for you." icon={Package}>
         <ShippingPresetsCard />
       </SettingsSection>
 
-      <SettingsSection delay="d8" group="shipping" title="Combined shipping" description="Buy 2 / Buy 3 only works if a buyer of 2+ items pays shipping once. This checks your eBay setting." icon={Package}>
+      <SettingsSection delay="d8" group="shipping" title="Combined shipping" description="Checks that buyers of 2+ items pay shipping once." icon={Package}>
         <CombinedShippingCard />
       </SettingsSection>
 
-      <SettingsSection delay="d8" group="shipping" title="Top Rated Plus check" description="Listings with 1-day handling and 30-day free returns get a badge in search and 10% off fees. This checks your eBay policies." icon={Package}>
+      <SettingsSection delay="d8" group="shipping" title="Top Rated Plus check" description="A search badge and 10% off fees, if your policies fit." icon={Package}>
         <TopRatedPlusCard />
       </SettingsSection>
 
-      <SettingsSection delay="d8" group="shipping" title="Overseas buyers" description="Sell to buyers in other countries through eBay International Shipping. Buyers always pay the shipping." icon={Package}>
+      <SettingsSection delay="d8" group="shipping" title="Overseas buyers" description="Sell abroad through eBay. Buyers pay the shipping." icon={Package}>
         <OverseasBuyersCard />
       </SettingsSection>
 
-      <SettingsSection delay="d8" group="shipping" title="Thank-you card" description="A 4x6 card with your logo, a note and your coupon. Print it right after the shipping label from To ship." icon={Heart}>
+      <SettingsSection delay="d8" group="shipping" title="Thank-you card" description="Your logo, a note and a discount code, on a 4x6 label." icon={Heart}>
         <ThankYouCardSettings />
       </SettingsSection>
 
-      <SettingsSection delay="d8" group="shipping" title="Storage & pick list" description="Where your items live, so To-ship can tell you where to grab each one. Off by default." icon={Package}>
+      <SettingsSection delay="d8" group="shipping" title="Storage & pick list" description="Where each item is kept, shown when you ship." icon={Package}>
         <StorageSettingsCard />
       </SettingsSection>
 
-      <SettingsSection delay="d8" group="automation" title="Automation" description="Things Listflow can do for you on a schedule. All off until you turn them on." icon={Sparkles}>
+      <SettingsSection delay="d8" group="automation" title="Automation" open description="Off until you turn them on." icon={Sparkles}>
         <AutomationSettings />
-        <SmartRelistSettings />
-        <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
+        <div className="mt-3 flex flex-col gap-3">
+          <SmartRelistSettings />
           <VolumeDiscountCard />
-        </div>
-        <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
           <RepeatCouponCard />
         </div>
       </SettingsSection>
@@ -1193,15 +1202,11 @@ export default function SettingsPage() {
         <WeeklySummarySettings />
       </SettingsSection>
 
-      <SettingsSection delay="d8" group="alerts" title="Phone alerts" description="Pick what alerts you, and when. Your daily roundup sends the rest as one alert." icon={Activity}>
-        <NotificationsSettings />
-      </SettingsSection>
-
       <SettingsSection delay="d8" group="listing" title="AI" description="How the AI fills new items." icon={Sparkles}>
         <AiHistorySettings />
       </SettingsSection>
 
-      <SettingsSection delay="d8" group="health" title="Listing accuracy" description="Test the listing AI against your own live listings (read-only — nothing on eBay changes)." icon={Sparkles}>
+      <SettingsSection delay="d8" group="health" title="Listing accuracy" description="Test the AI on your own listings. Changes nothing on eBay." icon={Sparkles}>
         <Link href="/benchmark" className="btn text-sm">Open the accuracy benchmark</Link>
       </SettingsSection>
 
@@ -1211,7 +1216,7 @@ export default function SettingsPage() {
         </SettingsSection>
       )}
 
-      <SettingsSection delay="d8" group="account" title="Account" icon={UserCircle}>
+      <SettingsSection delay="d8" group="account" title="Account" open icon={UserCircle}>
         <button
           onClick={handleSignOut}
           disabled={signingOut}
@@ -1259,7 +1264,7 @@ type GroupId = "ebay" | "listing" | "photos" | "shipping" | "automation" | "aler
 
 const GROUPS: { id: GroupId; title: string; summary: string; icon: React.ElementType }[] = [
   { id: "ebay", title: "eBay", summary: "Connection, policies, imports", icon: Store },
-  { id: "listing", title: "Listing", summary: "SKU cards, lowest offer, descriptions, categories", icon: ScanLine },
+  { id: "listing", title: "Listing", summary: "SKU photos, lowest offer, descriptions, categories", icon: ScanLine },
   { id: "photos", title: "Photos", summary: "Auto-fix, editing layout, storage", icon: Images },
   { id: "shipping", title: "Shipping & storage", summary: "Weight presets, pick list, thank-you card", icon: Truck },
   { id: "automation", title: "Automation", summary: "Offers, price drops, relisting, multi-buy", icon: Sparkles },
@@ -1309,7 +1314,7 @@ function SettingsMenu({ onOpen, ebay, healthProblems }: { onOpen: (id: GroupId) 
           className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
           style={{ background: "color-mix(in srgb, var(--accent) 14%, var(--bg-surface))" }}
         >
-          <Icon className="w-[18px] h-[18px]" style={{ color: "var(--accent)" }} />
+          <Icon className="w-[18px] h-[18px]" style={{ color: "var(--accent-text)" }} />
         </span>
         <span className="flex-1 min-w-0">
           <span className="block text-[15px] font-semibold text-[var(--text-primary)]">{g.title}</span>
@@ -1352,7 +1357,7 @@ function SettingsMenu({ onOpen, ebay, healthProblems }: { onOpen: (id: GroupId) 
       </nav>
 
       <div className="flex items-center justify-center gap-5 text-sm mb-3">
-        <button type="button" onClick={() => onOpen("account")} className="text-[var(--text-secondary)] underline-offset-2 hover:underline">
+        <button type="button" onClick={() => onOpen("account")} className="min-h-[44px] text-[var(--text-secondary)] underline-offset-2 hover:underline">
           Account &amp; sign out
         </button>
       </div>
@@ -1360,6 +1365,14 @@ function SettingsMenu({ onOpen, ebay, healthProblems }: { onOpen: (id: GroupId) 
   );
 }
 
+/** "Thank-you card" -> "thank-you-card": the name used in ?open= links. */
+function sectionSlug(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+/** One card in the open group. Most fold to a title and one line; the ones a
+ *  seller uses every week start open (`open`). A link can open one with
+ *  ?open=<name>. What's inside is built the first time it's opened. */
 function SettingsSection({
   group,
   title,
@@ -1368,6 +1381,8 @@ function SettingsSection({
   children,
   delay,
   action,
+  open: startOpen = false,
+  forceOpen = false,
 }: {
   group: GroupId;
   title: string;
@@ -1377,27 +1392,60 @@ function SettingsSection({
   delay?: string;
   /** Right side of the title row (e.g. an On/Off switch). */
   action?: React.ReactNode;
+  open?: boolean;
+  /** Something inside needs to be seen (an error). */
+  forceOpen?: boolean;
 }) {
-  const open = useContext(OpenGroupContext);
-  if (open !== group) return null;
+  const openGroup = useContext(OpenGroupContext);
+  const slug = sectionSlug(title);
+  const contentId = useId();
+  const ref = useRef<HTMLElement>(null);
+  const [tapped, setTapped] = useState<boolean | null>(null);
+  const [linked, setLinked] = useState(false);
+  const [built, setBuilt] = useState(startOpen);
+  const shown = openGroup === group;
+  useEffect(() => {
+    if (!shown) { setLinked(false); setTapped(null); return; }
+    if (new URLSearchParams(window.location.search).get("open") !== slug) return;
+    setLinked(true);
+    ref.current?.scrollIntoView({ block: "start" });
+  }, [shown, slug]);
+  if (!shown) return null;
+  const isOpen = forceOpen || (tapped ?? (startOpen || linked));
+  const head = (
+    <>
+      <span
+        className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
+        style={{ background: "color-mix(in srgb, var(--accent) 14%, var(--bg-surface))" }}
+      >
+        <Icon className="w-[18px] h-[18px]" style={{ color: "var(--accent-text)" }} />
+      </span>
+      <span className="flex-1 min-w-0">
+        <span className="block text-[15px] font-semibold text-[var(--text-primary)]">{title}</span>
+        {description && <span className="block text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">{description}</span>}
+      </span>
+    </>
+  );
   return (
-    <section id={title === "App health" ? "app-health" : undefined} className={`card stagger p-4 mb-4 ${delay ?? ""}`}>
-      <div className={`flex items-start gap-3 ${children ? "mb-3" : ""}`}>
-        <div
-          className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
-          style={{ background: "color-mix(in srgb, var(--accent) 14%, var(--bg-surface))" }}
-        >
-          <Icon className="w-[18px] h-[18px]" style={{ color: "var(--accent)" }} />
-        </div>
-        <div className="flex-1 pt-1 min-w-0">
-          <p className="text-sm font-semibold text-[var(--text-primary)]">{title}</p>
-          {description && (
-            <p className="text-xs text-[var(--text-tertiary)] mt-1 leading-relaxed">{description}</p>
-          )}
-        </div>
-        {action && <div className="pt-1.5 flex-shrink-0">{action}</div>}
+    <section ref={ref} id={slug} className={`card stagger px-4 py-2 mb-3 scroll-mt-4 ${delay ?? ""}`}>
+      <div className="flex items-center gap-3">
+        {children ? (
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            aria-controls={isOpen || built ? contentId : undefined}
+            onClick={() => { setBuilt(true); setTapped(!isOpen); }}
+            className="flex-1 min-w-0 min-h-[52px] flex items-center gap-3 text-left"
+          >
+            {head}
+            <ChevronDown className={`w-4 h-4 flex-none text-[var(--text-tertiary)] transition-transform ${isOpen ? "rotate-180" : ""}`} aria-hidden />
+          </button>
+        ) : (
+          <div className="flex-1 min-w-0 min-h-[52px] flex items-center gap-3">{head}</div>
+        )}
+        {action && <div className="flex-shrink-0">{action}</div>}
       </div>
-      {children}
+      {children && (isOpen || built) && <div id={contentId} hidden={!isOpen} className="pt-2 pb-2">{children}</div>}
     </section>
   );
 }
@@ -1455,27 +1503,6 @@ function PolicyPicker({
   );
 }
 
-function Switch({ checked, disabled, onChange, label }: { checked: boolean; disabled?: boolean; onChange: (next: boolean) => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className="relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors disabled:opacity-60"
-      style={{ background: checked ? "var(--accent)" : "var(--border)" }}
-    >
-      <span
-        className="inline-block h-5 w-5 rounded-full bg-white shadow transition-transform"
-        style={{ transform: checked ? "translateX(22px)" : "translateX(2px)" }}
-      />
-      <span className="sr-only">{checked ? "On" : "Off"}</span>
-    </button>
-  );
-}
-
 function OptionCard({
   icon: Icon,
   title,
@@ -1495,11 +1522,11 @@ function OptionCard({
       className="card p-4 text-left flex gap-3 items-start active:scale-[.98]"
       style={{ border: selected ? "2px solid var(--accent)" : undefined, transitionTimingFunction: "var(--spring)" }}
     >
-      <Icon className="w-5 h-5 mt-0.5 flex-shrink-0" style={{ color: selected ? "var(--accent)" : "var(--text-secondary)" }} />
+      <Icon className="w-5 h-5 mt-0.5 flex-shrink-0" style={{ color: selected ? "var(--accent-text)" : "var(--text-secondary)" }} />
       <div className="flex-1">
         <div className="flex items-center gap-2">
           <p className="text-sm font-medium">{title}</p>
-          {selected && <Check className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />}
+          {selected && <Check className="w-3.5 h-3.5" style={{ color: "var(--accent-text)" }} />}
         </div>
         <p className="text-xs text-[var(--text-secondary)] mt-0.5">{description}</p>
       </div>

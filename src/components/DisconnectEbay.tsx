@@ -30,7 +30,7 @@ export default function DisconnectEbay({ onDone }: { onDone?: () => void }) {
   }
   return (
     <div className="text-xs">
-      <button type="button" className="btn text-xs px-3 py-1.5" style={{ color: "var(--danger)" }} onClick={go} disabled={busy}>
+      <button type="button" className="btn text-sm px-3 py-1.5" style={{ color: "var(--danger)" }} onClick={go} disabled={busy}>
         {busy ? "Disconnecting…" : "Disconnect eBay"}
       </button>
       {msg && (

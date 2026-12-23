@@ -20,7 +20,7 @@ const VERDICT_COLOR: Record<OfferVerdict, string> = {
 export function VerdictPill({ verdict }: { verdict: OfferVerdict }) {
   const c = VERDICT_COLOR[verdict];
   return (
-    <span data-testid="offer-verdict" className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide"
+    <span data-testid="offer-verdict" className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide"
       style={{ background: `color-mix(in srgb, ${c} 16%, var(--bg-surface))`, color: c, border: `1px solid color-mix(in srgb, ${c} 40%, transparent)` }}>
       {VERDICT_LABEL[verdict]}
     </span>
@@ -43,7 +43,7 @@ export function PastSalesLine({ comps, onOpen }: { comps: OfferComps | null; onO
       <span className="flex items-center gap-1 text-xs font-medium">
         {line} <ChevronRight className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-tertiary)" }} />
       </span>
-      <span className="block text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+      <span className="block text-xs" style={{ color: "var(--text-tertiary)" }}>
         {comps.tier && comps.confidence ? `${TIER_LABEL[comps.tier]} · ${CONFIDENCE_LABEL[comps.confidence]}` : "Only one sale, so it doesn't change the advice"}
       </span>
     </button>
@@ -62,8 +62,8 @@ export function PriceBar({ comps, floor, asking, offer }: { comps: OfferComps | 
         <div className="absolute top-0 bottom-0 rounded-full" style={{ left: `${p.low * 100}%`, width: `${Math.max(2, (p.high - p.low) * 100)}%`, background: "color-mix(in srgb, var(--success) 35%, transparent)" }} />
         <div className="absolute w-3 h-3 rounded-full -top-[3px]" style={{ left: `calc(${p.offer * 100}% - 6px)`, background: "var(--accent)", border: "2px solid var(--bg-surface)" }} />
       </div>
-      <div className="flex justify-between text-[10px] mt-0.5" style={{ color: "var(--text-tertiary)" }}>
-        <span>{floor != null ? `Floor $${floor.toFixed(2)}` : ""}</span>
+      <div className="flex justify-between text-xs mt-0.5" style={{ color: "var(--text-tertiary)" }}>
+        <span>{floor != null ? `Lowest offer $${floor.toFixed(2)}` : ""}</span>
         <span>Your sales</span>
         <span>{asking != null ? `Asking $${asking.toFixed(2)}` : ""}</span>
       </div>
@@ -100,10 +100,10 @@ export function PastSalesSheet({ open, onClose, comps, excluded, onExclude, onRe
                 <p className="text-xs font-semibold mt-0.5">
                   {m.approx ? "about " : ""}${m.price.toFixed(2)} <span className="font-normal" style={{ color: "var(--text-tertiary)" }}>· sold {new Date(m.soldAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</span>
                 </p>
-                <p className="text-[11px] mt-0.5" style={{ color: "var(--text-tertiary)" }}>{m.reasons.join(" · ")}{m.approx ? " · price is the listing price" : ""}</p>
+                <p className="text-xs mt-0.5" style={{ color: "var(--text-tertiary)" }}>{m.reasons.join(" · ")}{m.approx ? " · price is the listing price" : ""}</p>
               </div>
               {comps.tier && (
-                <button type="button" className="text-[11px] font-medium px-2 min-h-[36px] rounded-lg shrink-0 tap" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onClick={() => onExclude(m.listingId)}>
+                <button type="button" className="text-xs font-medium px-2 min-h-[44px] rounded-lg shrink-0 tap" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onClick={() => onExclude(m.listingId)}>
                   Not like this one
                 </button>
               )}
@@ -116,7 +116,7 @@ export function PastSalesSheet({ open, onClose, comps, excluded, onExclude, onRe
             <div className="pt-2" style={{ borderTop: "1px solid var(--border)" }}>
               <p className="text-xs font-semibold mb-1">Left out on purpose</p>
               {comps.nearMisses.map((n) => (
-                <p key={`${n.listingId}-${n.soldAt}`} className="text-[11px] mb-1" style={{ color: "var(--text-tertiary)" }}>{n.title} · ${n.price.toFixed(2)} · {n.why}</p>
+                <p key={`${n.listingId}-${n.soldAt}`} className="text-xs mb-1" style={{ color: "var(--text-tertiary)" }}>{n.title} · ${n.price.toFixed(2)} · {n.why}</p>
               ))}
             </div>
           )}

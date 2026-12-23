@@ -309,7 +309,7 @@ export default function MessagesPage() {
               <div className="flex items-start gap-3 mb-3">
                 <div className="flex-1 min-w-0">
                   {active.url ? (
-                    <a href={active.url} target="_blank" rel="noopener noreferrer" className="text-base font-semibold hover:text-[var(--accent)]">{active.title || "Listing"}</a>
+                    <a href={active.url} target="_blank" rel="noopener noreferrer" className="text-base font-semibold hover:text-[var(--accent-text)]">{active.title || "Listing"}</a>
                   ) : (
                     <p className="text-base font-semibold">General message</p>
                   )}
@@ -332,7 +332,7 @@ export default function MessagesPage() {
               />
               <ReplyHelpers key={key} autoDraft={!text.trim()} question={active.body || active.subject || ""} itemId={active.itemId} buyer={active.senderId} price={active.price} disabled={isReplying} onFill={(t, auto) => setReplyText((prev) => (auto && prev[key]?.trim() ? prev : { ...prev, [key]: t.slice(0, MAX_REPLY_LEN) }))} />
               <div className="flex items-center justify-between mt-2">
-                <span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{text.length}/{MAX_REPLY_LEN} · ⌘/Ctrl+Enter to send</span>
+                <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>{text.length}/{MAX_REPLY_LEN} · ⌘/Ctrl+Enter to send</span>
                 <button onClick={() => sendReply(active)} disabled={isReplying || !text.trim()} className="btn btn-primary text-sm px-4">
                   {isReplying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />} Send reply
                 </button>
@@ -406,7 +406,7 @@ export default function MessagesPage() {
                     />
                     <ReplyHelpers key={key} autoDraft={!text.trim()} question={q.body || q.subject || ""} itemId={q.itemId} buyer={q.senderId} price={q.price} disabled={isReplying} onFill={(t, auto) => setReplyText((prev) => (auto && prev[key]?.trim() ? prev : { ...prev, [key]: t.slice(0, MAX_REPLY_LEN) }))} />
                     <div className="flex items-center justify-between mt-2">
-                      <span className="text-[11px] text-[var(--text-tertiary)]">{text.length}/{MAX_REPLY_LEN}</span>
+                      <span className="text-xs text-[var(--text-tertiary)]">{text.length}/{MAX_REPLY_LEN}</span>
                       <div className="flex items-center gap-2">
                         <button
                           onClick={() => setOpenKey(null)}

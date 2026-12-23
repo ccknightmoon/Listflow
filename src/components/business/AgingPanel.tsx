@@ -35,13 +35,13 @@ export default function AgingPanel() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
         {(data.buckets ?? []).map((b) => (
           <button key={b.id} type="button" onClick={() => setOpen(open === b.id ? null : b.id)} className="card p-3 text-left" aria-expanded={open === b.id}>
-            <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>{b.label}</p>
+            <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{b.label}</p>
             <p className="text-lg font-medium">{b.count}</p>
-            <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{formatMoney(b.listValue)} listed · {formatMoney(b.costTiedUp)} cost{b.missingCost ? ` (+${b.missingCost} no cost)` : ""}</p>
+            <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>{formatMoney(b.listValue)} listed · {formatMoney(b.costTiedUp)} cost{b.missingCost ? ` (+${b.missingCost} no cost)` : ""}</p>
           </button>
         ))}
       </div>
-      {traffic && !traffic.available && traffic.reason && <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{traffic.reason}</p>}
+      {traffic && !traffic.available && traffic.reason && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>{traffic.reason}</p>}
       {(data.buckets ?? []).filter((b) => b.id === open).map((b) => (
         <div key={b.id} className="card p-3">
           <p className="text-sm font-medium mb-2">{b.label}</p>
@@ -59,7 +59,7 @@ export default function AgingPanel() {
                     <span>{it.price != null ? formatMoney(it.price) : "—"}</span>
                     <span style={{ color: "var(--text-tertiary)" }}>{age}d</span>
                   </div>
-                  <div className="flex flex-wrap gap-2 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                  <div className="flex flex-wrap gap-2 text-xs" style={{ color: "var(--text-secondary)" }}>
                     {t && <span>{t.impressions ?? "—"} seen in search · {t.views ?? "—"} views{t.ctr != null ? ` · ${t.ctr}% clicked` : ""}</span>}
                     {it.watchCount ? <span>{it.watchCount} watching</span> : null}
                     {hint === "price" && <span style={{ color: "var(--warning, #b45309)" }}>Lots of views, no sale → likely a price problem</span>}

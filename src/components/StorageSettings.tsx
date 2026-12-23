@@ -85,12 +85,12 @@ export function StorageSettingsView({ initial, available, onSave }: { initial: S
                 </div>
               ))}
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn text-xs py-1 px-2" onClick={() => {
+                <button type="button" className="btn text-sm py-1 px-2" onClick={() => {
                   const last = boxes[boxes.length - 1];
                   const from = last && Number.isInteger(last.to) ? last.to + 1 : 1;
                   setRows([...rows, { name: `Box ${rows.length + 1}`, from: String(from), to: String(from + 99) }]);
                 }}><Plus className="w-3 h-3" /> Add box</button>
-                <button type="button" className="btn btn-primary text-xs py-1 px-2" disabled={!boxesDirty || errors.length > 0} onClick={() => void save({ boxes })}>Save boxes</button>
+                <button type="button" className="btn btn-primary text-sm py-1 px-2" disabled={!boxesDirty || errors.length > 0} onClick={() => void save({ boxes })}>Save boxes</button>
               </div>
               {errors.length > 0 && <ul role="alert" style={{ color: "var(--danger)" }}>{errors.slice(0, 5).map((e) => <li key={e}>{e}</li>)}</ul>}
               <details>
@@ -101,7 +101,7 @@ export function StorageSettingsView({ initial, available, onSave }: { initial: S
                   <label>How many boxes<input className="input py-1 w-full" inputMode="numeric" value={gen.count} onChange={(e) => setGen({ ...gen, count: e.target.value.replace(/\D/g, "") })} /></label>
                   <label>Name prefix<input className="input py-1 w-full" value={gen.prefix} onChange={(e) => setGen({ ...gen, prefix: e.target.value })} /></label>
                 </div>
-                <button type="button" className="btn text-xs py-1 px-2 mt-2" onClick={() => {
+                <button type="button" className="btn text-sm py-1 px-2 mt-2" onClick={() => {
                   const made = generateBoxes({ startSku: Number(gen.start), perBox: Number(gen.per), count: Number(gen.count), prefix: gen.prefix });
                   if (!made.length) { setMsg("Check the numbers (all whole numbers, at least 1)."); return; }
                   setRows(toRows(made));

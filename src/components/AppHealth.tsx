@@ -121,7 +121,7 @@ export default function AppHealth() {
     return error ? (
       <div className="flex flex-col gap-2 text-sm">
         <p style={{ color: "var(--danger, #c0392b)" }}>{error}</p>
-        <button type="button" className="btn text-xs py-1.5 px-2.5 self-start" onClick={() => void load()}>Retry</button>
+        <button type="button" className="btn text-sm py-1.5 px-2.5 self-start" onClick={() => void load()}>Retry</button>
       </div>
     ) : <Loader2 className="w-4 h-4 animate-spin" />;
   }
@@ -153,7 +153,7 @@ export default function AppHealth() {
               <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: i.level === "error" ? "var(--danger, #c0392b)" : "var(--warning-text)" }} />
               <span className="flex-1">{i.text}</span>
               {i.fixable && (
-                <button type="button" className="btn text-xs py-1 px-2" disabled={fixing !== null} onClick={() => void fix(i.code)}>
+                <button type="button" className="btn text-sm py-1 px-2" disabled={fixing !== null} onClick={() => void fix(i.code)}>
                   {fixing === i.code ? <Loader2 className="w-3 h-3 animate-spin" /> : "Fix"}
                 </button>
               )}
@@ -191,7 +191,7 @@ export default function AppHealth() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn text-xs py-1.5 px-2.5" disabled={loading} onClick={() => void load()}>
+        <button type="button" className="btn text-sm py-1.5 px-2.5" disabled={loading} onClick={() => void load()}>
           {loading ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />} Check again
         </button>
         <span className="text-xs" style={sec}>Crash reports to Sentry: {sentryOn ? "on" : "off (problems still show here)"}</span>

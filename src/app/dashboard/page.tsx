@@ -315,7 +315,7 @@ export default function DashboardPage() {
         style={{ background: "var(--glass)", border: "1px solid var(--glass-line)", backdropFilter: "blur(18px)", WebkitBackdropFilter: "blur(18px)" }}
       >
         <div>
-          <p className="text-[11px] font-semibold" style={{ color: "var(--text-tertiary)" }}>
+          <p className="text-xs font-semibold" style={{ color: "var(--text-tertiary)" }}>
             {eyebrow}
             {updating && statsLoaded && <span className="ml-2 font-normal opacity-80 animate-pulse" role="status">· updating…</span>}
           </p>
@@ -413,7 +413,7 @@ function WeeklyChart({ trend, trendMax }: { trend: ReturnType<typeof bucketReven
       aria-label="Revenue by week — open Sales"
     >
       <div className="flex items-baseline justify-between mb-4">
-        <p className="text-[10.5px] font-bold tracking-wide uppercase" style={{ color: "var(--text-tertiary)" }}>Revenue by week</p>
+        <p className="text-xs font-bold tracking-wide uppercase" style={{ color: "var(--text-tertiary)" }}>Revenue by week</p>
         <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Last {trend?.totals.length ?? 4} weeks · open Sales for details</p>
       </div>
       {has ? (
@@ -424,12 +424,12 @@ function WeeklyChart({ trend, trendMax }: { trend: ReturnType<typeof bucketReven
             const label = isCurrent ? "This week" : start.toLocaleDateString("en-US", { month: "short", day: "numeric" });
             return (
               <div key={i} className="group flex-1 flex flex-col items-center justify-end gap-1.5 h-full min-w-0" title={`${label}: ${formatMoney(t)}`}>
-                <span className="text-xs font-semibold tabular-nums" style={{ color: isCurrent ? "var(--accent)" : "var(--text-secondary)" }}>{formatMoneyShort(t)}</span>
+                <span className="text-xs font-semibold tabular-nums" style={{ color: isCurrent ? "var(--accent-text)" : "var(--text-secondary)" }}>{formatMoneyShort(t)}</span>
                 <div
                   className="w-full max-w-[120px] rounded-t-md transition-opacity group-hover:opacity-100"
                   style={{ height: `${Math.max(4, (t / trendMax) * 130)}px`, background: "var(--accent)", opacity: isCurrent ? 1 : 0.5 }}
                 />
-                <span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{label}</span>
+                <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>{label}</span>
               </div>
             );
           })}

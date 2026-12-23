@@ -110,7 +110,7 @@ export function buildCrossDraft(platform: Platform, it: CrossItem): CrossDraft {
   }
   let warning: string | null = null;
   if (platform === "poshmark" && price < 15) warning = "Under $15 Poshmark keeps a flat $2.95 — often not worth it for cheap items.";
-  if (!it.cost && !it.floor) warning = (warning ? warning + " " : "") + "No cost or floor on this item, so the break-even is a guess.";
+  if (!it.cost && !it.floor) warning = (warning ? warning + " " : "") + "No cost or lowest offer on this item, so the break-even is a guess.";
   return { platform, title: clip(it.title, info.titleMax), description: clip(description, info.descMax), price, breakEven, keeps: netAfterFees(platform, price), warning };
 }
 

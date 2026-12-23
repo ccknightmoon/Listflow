@@ -24,8 +24,8 @@ export function parseSpecificsLines(text: string): Record<string, string> {
 
 export function templateSummary(t: ItemTemplate): string {
   const parts: string[] = [];
-  if (t.floorPercent) parts.push(`floor ${t.floorPercent}%`);
-  if (t.storeCategoryName) parts.push(`shelf ${t.storeCategoryName}`);
+  if (t.floorPercent) parts.push(`lowest offer ${t.floorPercent}%`);
+  if (t.storeCategoryName) parts.push(`category ${t.storeCategoryName}`);
   if (t.specifics) parts.push(Object.entries(t.specifics).map(([k, v]) => `${k}: ${v}`).join(", "));
   return parts.join(" · ") || "—";
 }
@@ -55,31 +55,30 @@ export default function TemplatesEditor({ templates, onSave }: { templates: Reco
   }
   return (
     <div className="flex flex-col gap-1.5" data-testid="templates-editor">
-      <p className="font-medium">Templates by item type</p>
-      <p className="text-xs" style={sec}>What&apos;s always the same for a type (e.g. t-shirt → Department: Men, your T-shirts shelf, floor 85%). Filled in on new items; what the AI reads on the item itself always wins.</p>
+      <p className="text-xs" style={sec}>Example: every t-shirt gets Department: Men and your T-shirts category. What the AI reads on the item always wins.</p>
       {rows.length > 0 && (
         <ul className="flex flex-col gap-1">
           {rows.map(([k, t]) => (
             <li key={k} className="flex items-start gap-2 text-xs">
               <span className="font-medium min-w-[70px]">{k}</span>
               <span className="flex-1" style={sec}>{templateSummary(t)}</span>
-              <button type="button" aria-label={`Remove ${k} template`} className="btn text-xs py-1 px-2" onClick={() => { const n = { ...templates }; delete n[k]; void onSave(n); }}><Trash2 className="w-3 h-3" /></button>
+              <button type="button" aria-label={`Remove ${k} template`} className="btn text-sm py-1 px-2" onClick={() => { const n = { ...templates }; delete n[k]; void onSave(n); }}><Trash2 className="w-3 h-3" /></button>
             </li>
           ))}
         </ul>
       )}
       <div className="grid grid-cols-2 gap-2">
         <input className="input" placeholder="Item type, e.g. t-shirt" value={type} onChange={(e) => setType(e.target.value)} />
-        <input className="input" placeholder="Floor % (optional)" inputMode="numeric" value={pct} onChange={(e) => setPct(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))} />
+        <input className="input" placeholder="Lowest offer % (optional)" inputMode="numeric" value={pct} onChange={(e) => setPct(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))} />
         {shelves.length > 0 && (
-          <select className="input col-span-2" value={shelf} onChange={(e) => setShelf(e.target.value)} aria-label="Store shelf">
-            <option value="">Store shelf (optional)</option>
+          <select className="input col-span-2" value={shelf} onChange={(e) => setShelf(e.target.value)} aria-label="Store category">
+            <option value="">Store category (optional)</option>
             {shelves.map((c) => <option key={c.id} value={c.id}>{c.path || c.name}</option>)}
           </select>
         )}
         <textarea className="input col-span-2 text-xs" rows={2} placeholder={"Specifics, one per line (optional)\nDepartment: Men"} value={spec} onChange={(e) => setSpec(e.target.value)} />
       </div>
-      <button type="button" className="btn text-xs py-1 px-2 self-start" disabled={!costKey(type)} onClick={add}><Plus className="w-3 h-3" /> Save template</button>
+      <button type="button" className="btn text-sm py-1 px-2 self-start" disabled={!costKey(type)} onClick={add}><Plus className="w-3 h-3" /> Save template</button>
     </div>
   );
 }

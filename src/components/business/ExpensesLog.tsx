@@ -72,7 +72,7 @@ export default function ExpensesLog({ thisYear }: { thisYear: number }) {
         <input className="input py-1" type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value)} aria-label="Date" />
         <input className="input py-1 w-24" inputMode="decimal" placeholder={kind === "mileage" ? "Miles" : "$ amount"} value={value} onChange={(e) => setValue(e.target.value)} aria-label={kind === "mileage" ? "Miles" : "Amount"} />
         <input className="input py-1 flex-1 min-w-[8rem]" placeholder="Note (optional)" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note" />
-        <button type="button" className="btn btn-primary text-xs py-1.5 px-3" disabled={busy || !value.trim()} onClick={() => void add()}>Add</button>
+        <button type="button" className="btn btn-primary text-sm py-1.5 px-3" disabled={busy || !value.trim()} onClick={() => void add()}>Add</button>
       </div>
       {err && <p className="text-xs" style={{ color: "var(--danger)" }}>{err}</p>}
       <div className="flex items-center gap-2">

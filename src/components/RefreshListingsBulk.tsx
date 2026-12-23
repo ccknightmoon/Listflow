@@ -201,7 +201,7 @@ export default function RefreshListingsBulk({ mode = "refresh" }: { mode?: "refr
           </p>
         ) : (
         <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>
-          Each item is re-checked with today&apos;s rules (title, description, specifics, measurements, weight, condition text, store shelf, photos). Nothing is sent until you tap Update. Price and category changes stay unticked unless you tick them. Same item numbers, watchers and sales.
+          Each item is re-checked with today&apos;s rules (title, description, specifics, measurements, weight, condition text, store category, photos). Nothing is sent until you tap Update. Price and category changes stay unticked unless you tick them. Same item numbers, watchers and sales.
         </p>
         )}
         {!fix && (
@@ -245,17 +245,17 @@ export default function RefreshListingsBulk({ mode = "refresh" }: { mode?: "refr
                       {it.plan ? (isOpen ? <ChevronDown className="w-3 h-3 inline" /> : <ChevronRight className="w-3 h-3 inline" />) : null}
                       {it.sku ? <span style={{ color: "var(--text-tertiary)" }}>SKU {it.sku} · </span> : null}
                       {it.title}
-                      {it.imported && !fix ? <span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}> · from the eBay app</span> : null}
+                      {it.imported && !fix ? <span className="text-xs" style={{ color: "var(--text-tertiary)" }}> · from the eBay app</span> : null}
                     </p>
                     {fix && fixInfo[it.id] && (
-                      <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+                      <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
                         {fixInfo[it.id].price ? `$${fixInfo[it.id].price!.toFixed(2)} · ` : ""}Missing {fixInfo[it.id].missing.join(" and ")}
                       </p>
                     )}
                     {mode === "fix" && it.plan && !it.ticks.includes("brandSize") && (
                       noTag.has(it.id)
-                        ? <span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Marked: no tag. It won&apos;t come up here again.</span>
-                        : <span role="button" tabIndex={0} className="text-[11px] underline" onClick={(e) => { e.stopPropagation(); void markNoTag(it.id); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); void markNoTag(it.id); } }}>No tag on this item (stop asking)</span>
+                        ? <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>Marked: no tag. It won&apos;t come up here again.</span>
+                        : <span role="button" tabIndex={0} className="text-xs underline" onClick={(e) => { e.stopPropagation(); void markNoTag(it.id); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); void markNoTag(it.id); } }}>No tag on this item (stop asking)</span>
                     )}
                     {it.plan && it.ticks.includes("title") && it.title2 && it.title2 !== it.title && (
                       <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>→ {it.title2}</p>
@@ -265,7 +265,7 @@ export default function RefreshListingsBulk({ mode = "refresh" }: { mode?: "refr
                     </p>
                   </button>
                   {(it.status === "error" || it.status === "plan-error" || it.status === "conflict") && !running && (
-                    <button type="button" className="btn text-xs px-2 py-1" onClick={() => (it.status === "error" && it.plan ? void runSend([it]) : void planOne(it.id, it.imported))}>
+                    <button type="button" className="btn text-sm px-2 py-1" onClick={() => (it.status === "error" && it.plan ? void runSend([it]) : void planOne(it.id, it.imported))}>
                       <RotateCw className="w-3 h-3 inline" /> Retry
                     </button>
                   )}

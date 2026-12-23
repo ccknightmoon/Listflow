@@ -236,7 +236,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     if (!item) return;
     if (d === "approve" && (!priceCheck.ok || priceCheck.price == null)) {
       setDrag(null);
-      setPriceError(priceCheck.priceError ? `${priceCheck.priceError} Fix it to approve this one.` : "Fix the offer floor to approve this one.");
+      setPriceError(priceCheck.priceError ? `${priceCheck.priceError} Fix it to approve this one.` : "Fix the lowest offer to approve this one.");
       return;
     }
     if (!(await saveTyped()) || !(await saveTypedPrice())) { setDrag(null); return; }
@@ -358,7 +358,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
                     data-testid="review-thumb"
                     className="relative shrink-0 rounded-md overflow-hidden"
                     style={{ outline: k === 0 ? "2px solid var(--accent)" : undefined }}>
-                    {k === 0 && <span className="absolute bottom-0 left-0 right-0 text-[9px] font-semibold text-center text-white bg-black/60 leading-tight">Main</span>}
+                    {k === 0 && <span className="absolute bottom-0 left-0 right-0 text-xs font-semibold text-center text-white bg-black/60 leading-tight">Main</span>}
                     {/* eslint-disable-next-line @next/next/no-img-element -- local preview */}
                     <img src={u} onError={nextSourceOnError(sourceChain(u, item.photoAlts?.[k]))} alt="" draggable={false} decoding="async" className="w-12 h-12 object-cover" />
                   </button>
@@ -380,7 +380,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             {coverNote?.draftId === item.draftId && (
               <p className="text-xs mb-2 flex items-center gap-2" role="status" data-testid="cover-changed">
                 <span style={{ color: "var(--text-secondary)" }}>Main photo changed.</span>
-                <button type="button" className="underline font-semibold min-h-[36px]" style={{ color: "var(--accent)" }} onClick={() => { onSetCover?.(item.draftId, coverNote.k); setCoverNote(null); }}>Undo</button>
+                <button type="button" className="underline font-semibold min-h-[44px]" style={{ color: "var(--accent-text)" }} onClick={() => { onSetCover?.(item.draftId, coverNote.k); setCoverNote(null); }}>Undo</button>
               </p>
             )}
             <TitleLine key={`t-${item.draftId}`} title={item.title} onLeave={onLeaveCard} onSave={onSaveTitle ? async (v) => {
@@ -449,11 +449,11 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             )}
             <StoreIntroHint className="mt-2" />
             {onEdit ? (
-              <button type="button" onClick={() => void leaveCard(() => onEdit(item.draftId))} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent)" }}>
+              <button type="button" onClick={() => void leaveCard(() => onEdit(item.draftId))} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent-text)" }}>
                 <Pencil className="w-3 h-3" /> Fix other fields<span className="hidden lg:inline"> (E)</span>
               </button>
             ) : (
-              <Link href={hrefFor(item.draftId)} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); void leaveCard(() => router.push(hrefFor(item.draftId))); }} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent)" }}>
+              <Link href={hrefFor(item.draftId)} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); void leaveCard(() => router.push(hrefFor(item.draftId))); }} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent-text)" }}>
                 <Pencil className="w-3 h-3" /> Fix other fields in the editor<span className="hidden lg:inline"> (E)</span>
               </Link>
             )}
@@ -512,7 +512,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
           <button type="button" className="btn btn-primary min-h-[52px] font-semibold" onClick={() => void decide("approve")} disabled={savingPrice}>
             {savingPrice ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Approve <span className="hidden lg:inline text-xs opacity-70">Enter</span>
           </button>
-{index === 0 && (<p className="col-span-2 text-center text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+{index === 0 && (<p className="col-span-2 text-center text-xs" style={{ color: "var(--text-tertiary)" }}>
             <span className="lg:hidden">Approved items list when you finish. Skipped ones stay in Drafts. Swipe right to approve, left to skip.</span>
             <span className="hidden lg:inline">Approved items list when you finish · Enter / → approve · ← skip · E editor · Esc close</span>
           </p>)}
@@ -570,7 +570,7 @@ function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, o
           );
         })}
       </div>
-      {best && <p className="text-[11px] mt-2" style={{ color: "var(--text-secondary)" }} data-testid="best-time-why">{bestTimeWhy(best)}</p>}
+      {best && <p className="text-xs mt-2" style={{ color: "var(--text-secondary)" }} data-testid="best-time-why">{bestTimeWhy(best)}</p>}
       <label className="block text-xs mt-3" style={{ color: "var(--text-secondary)" }}>
         Or pick a time
         <input type="datetime-local" className="input w-full mt-1 min-h-[44px]" value={customTime}
@@ -578,7 +578,7 @@ function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, o
           onChange={(e) => onCustom(e.target.value)} />
       </label>
       {check && !check.ok && <p className="text-xs mt-2" role="alert" style={{ color: "var(--danger)" }}>{check.error}</p>}
-      <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>eBay holds them and puts them live then. Scheduling is free. Up to 3 weeks ahead.</p>
+      <p className="text-xs mt-2" style={{ color: "var(--text-tertiary)" }}>eBay holds them and puts them live then. Scheduling is free. Up to 3 weeks ahead.</p>
       <button type="button" className="btn btn-primary w-full min-h-[48px] mt-3" disabled={!check?.ok || busy}
         onClick={() => check?.ok && onConfirm(check.iso)}>
         {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />}
@@ -945,7 +945,7 @@ function SkuLine({ sku, suggest, onSave, onLeave }: { sku: string | null | undef
     <button
       type="button" data-testid="review-sku" disabled={!onSave}
       onClick={() => { setText(shown ?? ""); setEditing(true); setErr(null); }}
-      className="mt-2 inline-flex items-center gap-2 rounded-lg px-3 min-h-[40px] text-base font-semibold"
+      className="mt-2 inline-flex items-center gap-2 rounded-lg px-3 min-h-[44px] text-base font-semibold"
       style={{ background: "var(--glass)", color: shown ? undefined : "var(--warning-text)" }}
       aria-label={shown ? `SKU ${shown}. Tap to change` : "No SKU. Tap to add one"}
     >

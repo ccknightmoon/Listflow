@@ -145,7 +145,7 @@ export function lastChanceLines(items: Array<{ price: number; startPrice: number
   const starts = items.reduce((a, i) => a + i.startPrice, 0);
   return [
     `${plural(items.length, "item")} live over a year with no watchers and no sale (${money(asking)} asking).`,
-    `Each becomes a ${LAST_CHANCE_AUCTION_DAYS}-day auction starting at your offer floor (or 60% of the price if there's no floor): ${money(starts)} in starting bids. Bids can only go up from there.`,
+    `Each becomes a ${LAST_CHANCE_AUCTION_DAYS}-day auction starting at your lowest offer (or 60% of the price if there's no lowest offer): ${money(starts)} in starting bids. Bids can only go up from there.`,
     "If an auction ends with no bids, the item goes back to Drafts at its old price and shows up in your next \"List drafts\" request. Nothing relists without your OK.",
   ];
 }

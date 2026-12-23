@@ -34,7 +34,7 @@ export function FeesView({ d, onEnd, ending, ended }: {
       )}
       <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
         {e && d.planSource === "ebay" ? `Store plan: ${e.planLabel} (read from eBay). ` : e ? `Store plan: ${e.planLabel} (from Settings, eBay didn't say). ` : ""}
-        <Link href="/settings?s=ebay" className="underline">{e ? "Change in Settings" : "Pick your Store plan in Settings"}</Link>
+        <Link href="/settings?s=ebay&open=ebay-store-plan" className="underline">{e ? "Change in Settings" : "Pick your Store plan in Settings"}</Link>
       </p>
       {left.length > 0 && (
         <div className="flex flex-col gap-2">
@@ -49,11 +49,11 @@ export function FeesView({ d, onEnd, ending, ended }: {
                   <span className="block truncate">{c.title}</span>
                   <span className="block text-xs" style={{ color: "var(--text-secondary)" }}>{usd(c.price)} · {c.reason}</span>
                 </span>
-                <button type="button" className="btn text-xs px-3 py-2" disabled={ending === c.listingId} onClick={() => onEnd(c)}>{ending === c.listingId ? "Ending…" : "End"}</button>
+                <button type="button" className="btn text-sm px-3 py-2" disabled={ending === c.listingId} onClick={() => onEnd(c)}>{ending === c.listingId ? "Ending…" : "End"}</button>
               </li>
             ))}
           </ul>
-          {left.length > 10 && <button type="button" className="btn text-xs self-start px-3 py-1" onClick={() => setAll((x) => !x)}>{all ? "Show fewer" : `Show all ${left.length}`}</button>}
+          {left.length > 10 && <button type="button" className="btn text-sm self-start px-3 py-1" onClick={() => setAll((x) => !x)}>{all ? "Show fewer" : `Show all ${left.length}`}</button>}
         </div>
       )}
       {d.note && <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{d.note}</p>}

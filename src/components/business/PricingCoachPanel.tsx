@@ -17,8 +17,8 @@ export function CoachList({ flags, onAdjust, onDismiss, busyId, empty, actionLab
           <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{f.reason}</p>
           <div className="flex items-center gap-2 mt-2">
             <span>${f.price.toFixed(2)} → <strong>${f.suggested.toFixed(2)}</strong></span>
-            <button type="button" className="btn btn-primary text-xs px-3 py-1" disabled={busyId === f.listingId} onClick={() => onAdjust(f)}>{actionLabel}</button>
-            <button type="button" className="btn text-xs px-3 py-1" onClick={() => onDismiss(f)}>Dismiss</button>
+            <button type="button" className="btn btn-primary text-sm px-3 py-1" disabled={busyId === f.listingId} onClick={() => onAdjust(f)}>{actionLabel}</button>
+            <button type="button" className="btn text-sm px-3 py-1" onClick={() => onDismiss(f)}>Dismiss</button>
           </div>
         </li>
       ))}
@@ -69,7 +69,7 @@ export default function PricingCoachPanel() {
   };
   return (
     <section className="flex flex-col gap-3">
-      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Live items priced well above what you&apos;ve sold similar ones for (same brand and type). Nothing changes unless you tap Adjust; suggestions never go under an item&apos;s offer floor or cost.</p>
+      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Live items priced well above what you&apos;ve sold similar ones for (same brand and type). Nothing changes unless you tap Adjust; suggestions never go under an item&apos;s lowest offer or cost.</p>
       {note && <p className="text-xs">{note}</p>}
       {flags === null ? <p className="text-sm">Checking your prices…</p> : <CoachList flags={flags} onAdjust={adjust} onDismiss={dismiss} busyId={busyId} />}
       {under !== null && (

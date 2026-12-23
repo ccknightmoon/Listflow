@@ -93,7 +93,7 @@ export default function PublishTray() {
       aria-live="polite"
     >
       <button type="button" className="w-full flex items-center gap-2 px-3 min-h-[44px]" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        {busy ? <Loader2 className="w-4 h-4 animate-spin" style={{ color: "var(--accent)" }} /> : s.failed ? <XCircle className="w-4 h-4" style={{ color: "var(--danger)" }} /> : <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} />}
+        {busy ? <Loader2 className="w-4 h-4 animate-spin" style={{ color: "var(--accent-text)" }} /> : s.failed ? <XCircle className="w-4 h-4" style={{ color: "var(--danger)" }} /> : <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} />}
         <span className="flex-1 text-left font-semibold">
           {busy ? `${verb} ${Math.min(s.done + 1, s.total)} of ${s.total}…` : `${s.listed} ${doneWord}${s.failed ? ` · ${s.failed} failed` : ""}`}
         </span>
@@ -115,21 +115,21 @@ export default function PublishTray() {
                 {i.status === "failed" && <span className="block truncate" style={{ color: "var(--danger)" }}>{i.error}</span>}
                 {i.status !== "failed" && i.note && <span className="block truncate tabular-nums" style={{ color: "var(--text-tertiary)" }}>{i.note}</span>}
               </span>
-              {i.status === "listing" && <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: "var(--accent)" }} />}
+              {i.status === "listing" && <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: "var(--accent-text)" }} />}
               {i.status === "queued" && <span style={{ color: "var(--text-tertiary)" }}>queued</span>}
               {i.status === "listed" && (i.url
                 ? <a href={i.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-0.5" style={{ color: "var(--success)" }}>live <ExternalLink className="w-3 h-3" /></a>
                 : <CheckCircle2 className="w-3.5 h-3.5" style={{ color: "var(--success)" }} />)}
               {i.status === "failed" && (
                 i.needsConnect || i.needsReconnect
-                  ? <a href="/api/ebay/connect" className="underline" style={{ color: "var(--accent)" }}>Reconnect</a>
+                  ? <a href="/api/ebay/connect" className="underline" style={{ color: "var(--accent-text)" }}>Reconnect</a>
                   : (
                     <span className="flex items-center gap-3">
                       {(i.kind ?? "publish") === "publish" && (
                         // Fix it first, then Retry lists it with the changes.
-                        <Link href={`/drafts/${i.draftId}`} className="underline min-h-[32px] flex items-center" style={{ color: "var(--accent)" }}>Open draft</Link>
+                        <Link href={`/drafts/${i.draftId}`} className="underline min-h-[44px] flex items-center" style={{ color: "var(--accent-text)" }}>Open draft</Link>
                       )}
-                      <button type="button" onClick={() => queue.retry(i.draftId)} className="flex items-center gap-0.5 min-h-[32px]" style={{ color: "var(--accent)" }}><RotateCw className="w-3 h-3" /> Retry</button>
+                      <button type="button" onClick={() => queue.retry(i.draftId)} className="flex items-center gap-0.5 min-h-[44px]" style={{ color: "var(--accent-text)" }}><RotateCw className="w-3 h-3" /> Retry</button>
                     </span>
                   )
               )}

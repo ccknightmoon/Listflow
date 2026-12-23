@@ -77,11 +77,11 @@ export default function BulkEditSheet({
     else onClose();
   }
 
-  const label = "text-[11px] font-semibold uppercase tracking-wide mb-1.5 block";
+  const label = "text-xs font-semibold uppercase tracking-wide mb-1.5 block";
   const seg = (active: boolean) => ({
     background: active ? "var(--accent-tint)" : "var(--glass)",
     border: `1px solid ${active ? "var(--accent)" : "var(--glass-line)"}`,
-    color: active ? "var(--accent)" : "var(--text-secondary)",
+    color: active ? "var(--accent-text)" : "var(--text-secondary)",
   });
 
   // Enter in any field applies (same rules as the Apply button).
@@ -113,7 +113,7 @@ export default function BulkEditSheet({
             <span className={label} style={{ color: "var(--text-tertiary)" }}>Price</span>
             <div className="grid grid-cols-3 gap-1.5 mb-2">
               {([["set", "Set to $"], ["add", "+/− $"], ["percent", "+/− %"]] as const).map(([m, t]) => (
-                <button key={m} type="button" className="rounded-xl text-xs font-semibold min-h-[40px]" style={seg(priceMode === m)} onClick={() => setPriceMode(priceMode === m ? "" : m)}>{t}</button>
+                <button key={m} type="button" className="rounded-xl text-xs font-semibold min-h-[44px]" style={seg(priceMode === m)} onClick={() => setPriceMode(priceMode === m ? "" : m)}>{t}</button>
               ))}
             </div>
             {priceMode && (
@@ -158,7 +158,7 @@ export default function BulkEditSheet({
             <span className={label} style={{ color: "var(--text-tertiary)" }}>Title words</span>
             <div className="grid grid-cols-4 gap-1.5 mb-2">
               {([["prepend", "Add start"], ["append", "Add end"], ["remove", "Remove"], ["replace", "Replace"]] as const).map(([m, t]) => (
-                <button key={m} type="button" className="rounded-xl text-[11px] font-semibold min-h-[40px]" style={seg(titleMode === m)} onClick={() => setTitleMode(titleMode === m ? "" : m)}>{t}</button>
+                <button key={m} type="button" className="rounded-xl text-xs font-semibold min-h-[44px]" style={seg(titleMode === m)} onClick={() => setTitleMode(titleMode === m ? "" : m)}>{t}</button>
               ))}
             </div>
             {titleMode && (

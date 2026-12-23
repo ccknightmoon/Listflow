@@ -98,7 +98,7 @@ export function dropBenefitLines(lines: DropLine[], feePercent = EBAY_STANDARD_F
   const ageText = ages.length ? `, listed ${Math.min(...ages)}–${Math.max(...ages)} days` : "";
   out.push(`${n} item${n === 1 ? "" : "s"}${ageText}${watchers ? `, ${watchers} watcher${watchers === 1 ? "" : "s"} in total` : ""}, no sale yet.`);
   out.push(`New prices total ${money(toT)} (now ${money(fromT)}). If they all sell, about ${money(net)} after eBay fees.`);
-  out.push(`You give up ${money(fromT - toT)} compared with today's prices, never below your offer floor or cost.`);
+  out.push(`You give up ${money(fromT - toT)} compared with today's prices, never below your lowest offer or cost.`);
   if (watchers) out.push("People watching these items get eBay's price-drop notice, which often brings them back.");
   if (sales) out.push(`${sales} of them go into an eBay sale, so buyers see the crossed-out price and a "% off" badge.`);
   if (record && record.drops >= 20 && record.soldWithin14 >= 5) {
@@ -118,7 +118,7 @@ export function offerBenefitLines(lines: OfferLine[], feePercent = EBAY_STANDARD
   return [
     `${n} item${n === 1 ? " has" : "s have"} people watching who haven't bought.`,
     `eBay sends them a private offer. If every offer is taken: ${money(t)} in sales, about ${money(net)} after eBay fees; you give up ${money(off)}.`,
-    "Offers only go to buyers who showed interest (watchers, eBay's own rule), never below your offer floor or cost, and the regular price stays the same.",
+    "Offers only go to buyers who showed interest (watchers, eBay's own rule), never below your lowest offer or cost, and the regular price stays the same.",
   ];
 }
 

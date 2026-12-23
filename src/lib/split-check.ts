@@ -216,7 +216,7 @@ export function suspectText(s: Suspect, codes?: Array<string | undefined>): stri
         ? `${item}: the last ${n === 1 ? "photo was" : `${n} photos were`} taken after a pause, so ${n === 1 ? "it probably belongs" : "they probably belong"} to Item ${s.group + 2}.`
         : `${item}: the first ${n === 1 ? "photo was" : `${n} photos were`} taken right after Item ${s.group}, so ${n === 1 ? "it probably belongs" : "they probably belong"} there.`;
     case "pause_inside":
-      return `${item}: a long pause in the middle. A SKU card may be missing, so this could be two items.`;
+      return `${item}: a long pause in the middle. A SKU photo may be missing, so this could be two items.`;
     case "skipped_number": {
       const c = codes?.[s.group];
       return `${item}${c ? ` (SKU ${c})` : ""}: a SKU number before it was skipped, so a card may be missing and this could be two items.`;
@@ -231,6 +231,6 @@ export function suspectText(s: Suspect, codes?: Array<string | undefined>): stri
     case "two_items":
       return s.fix?.splitAt !== undefined ? `${item}: looks like two different items. Split it where the second one starts?` : `${item}: the photos show more than one item.`;
     case "unread":
-      return `${item}: some photos couldn't be checked for SKU cards. Make sure it's one item.`;
+      return `${item}: some photos couldn't be checked for SKU photos. Make sure it's one item.`;
   }
 }

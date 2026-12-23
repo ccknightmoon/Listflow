@@ -131,7 +131,7 @@ export default function ReturnsPage() {
                     <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>Waiting on the buyer or eBay · {r.state.replace(/_/g, " ").toLowerCase()}</p>
                   )}
                   {r.comments && <p className="text-sm mt-1.5">&ldquo;{r.comments}&rdquo;</p>}
-                  <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>
+                  <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>
                     {r.openedAt ? `Opened ${new Date(r.openedAt).toLocaleDateString("en-US")}` : ""}{r.refund != null ? ` · refund ${formatMoney(r.refund)}` : ""}
                     {r.itemId ? <> · <a href={`https://www.ebay.com/itm/${r.itemId}`} target="_blank" rel="noopener noreferrer" className="underline">item</a></> : null}
                   </p>

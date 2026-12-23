@@ -154,7 +154,7 @@ export default function ApprovalsPage() {
           const done = p.items.filter((i) => i.decision !== "pending");
           return (
             <section key={p.id} className="card p-3" data-testid={`proposal-${p.kind}`}>
-              <p className="text-[11px] uppercase tracking-wide" style={{ color: "var(--text-tertiary)" }}>{APPROVAL_LABELS[p.kind]?.title ?? p.kind}{p.expires_at ? ` · good until ${when(p.expires_at)}` : ""}</p>
+              <p className="text-xs uppercase tracking-wide" style={{ color: "var(--text-tertiary)" }}>{APPROVAL_LABELS[p.kind]?.title ?? p.kind}{p.expires_at ? ` · good until ${when(p.expires_at)}` : ""}</p>
               <h2 className="text-sm font-semibold mt-0.5">{p.summary?.headline ?? `${pending.length} changes`}</h2>
               {waitingLabel(p.summary?.waitingSince) && (
                 <p className="text-xs mt-1 font-medium" style={{ color: "var(--warning, #b45309)" }}>{waitingLabel(p.summary?.waitingSince)}: some of these were first suggested earlier and are still open.</p>
@@ -201,8 +201,8 @@ export default function ApprovalsPage() {
                               return (
                                 <p className="mt-0.5">
                                   {typed != null && <span className="font-medium">Your price: ${typed.toFixed(2)} <span style={{ color: "var(--text-tertiary)" }}>(edited)</span> </span>}
-                                  <button type="button" className="underline min-h-[32px]" data-testid="edit-price" onClick={() => { setEditing(i.id); setTypedText(typed != null ? typed.toFixed(2) : d.to.toFixed(2)); }}>{typed != null ? "Change" : "Change price"}</button>
-                                  {typed != null && <button type="button" className="underline ml-2 min-h-[32px]" onClick={() => setTyped(p, i.id, null)}>Undo edit</button>}
+                                  <button type="button" className="underline min-h-[44px]" data-testid="edit-price" onClick={() => { setEditing(i.id); setTypedText(typed != null ? typed.toFixed(2) : d.to.toFixed(2)); }}>{typed != null ? "Change" : "Change price"}</button>
+                                  {typed != null && <button type="button" className="underline ml-2 min-h-[44px]" onClick={() => setTyped(p, i.id, null)}>Undo edit</button>}
                                 </p>
                               );
                             }
@@ -211,7 +211,7 @@ export default function ApprovalsPage() {
                               <div className="mt-1 flex flex-wrap items-center gap-2" data-testid="price-box">
                                 <span>$</span>
                                 <input className="input py-1 w-24 text-base" inputMode="decimal" aria-label={`New price for ${i.title}`} value={typedText} onChange={(e) => setTypedText(e.target.value)} autoFocus />
-                                <button type="button" className="btn text-xs min-h-[36px] px-3" disabled={"error" in check} onClick={async () => {
+                                <button type="button" className="btn text-sm min-h-[44px] px-3" disabled={"error" in check} onClick={async () => {
                                   if ("error" in check) return;
                                   if (bigDrop(d.from, check.price) && !(await confirmAction({ title: "That's a big drop. Are you sure?", message: `$${d.from.toFixed(2)} → $${check.price.toFixed(2)} is more than 30% off today's price.`, confirmLabel: "Yes, use it" }))) return;
                                   setTyped(p, i.id, Math.round(check.price * 100) === Math.round(d.to * 100) ? null : check.price);
@@ -248,13 +248,13 @@ export default function ApprovalsPage() {
         </section>
       )}
 
-      <p className="text-[11px] mt-6" style={{ color: "var(--text-tertiary)" }}>
+      <p className="text-xs mt-6" style={{ color: "var(--text-tertiary)" }}>
         Want Listflow to do these by itself? <Link href="/settings?s=automation" className="underline">Settings → Automation</Link> → &ldquo;Let Listflow act on its own&rdquo;.
       </p>
       {undoBar && (
         <div style={{ zIndex: Z.toast }} className="fixed left-1/2 -translate-x-1/2 bottom-6 w-[calc(100%-2.5rem)] max-w-md card p-3 flex items-center gap-3 text-sm" role="status" data-testid="undo-bar">
           <span className="flex-1">{undoBar.text}</span>
-          <button type="button" className="underline font-medium min-h-[40px]" onClick={() => { setOpenUndo(undoBar.id); setUndoBar(null); setTimeout(() => document.querySelector("[data-testid=undo-panel]")?.scrollIntoView({ behavior: "smooth", block: "center" }), 300); }}>Undo</button>
+          <button type="button" className="underline font-medium min-h-[44px]" onClick={() => { setOpenUndo(undoBar.id); setUndoBar(null); setTimeout(() => document.querySelector("[data-testid=undo-panel]")?.scrollIntoView({ behavior: "smooth", block: "center" }), 300); }}>Undo</button>
         </div>
       )}
       {toast && <Toast message={toast} onClose={() => setToast(null)} />}

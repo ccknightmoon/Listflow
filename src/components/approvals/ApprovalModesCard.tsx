@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import Fold from "@/components/Fold";
 import Switch from "@/components/Switch";
 import { confirmAction } from "@/lib/confirm";
 import { SMALL_DROP_MAX } from "@/lib/speed-settings";
@@ -46,35 +47,27 @@ export default function ApprovalModesCard() {
   }
 
   return (
-    <div className="card p-3" data-testid="approval-modes">
-      <div className="flex items-center gap-3">
-        <div className="flex-1">
-          <p className="text-sm font-medium">Let Listflow act on its own</p>
-          <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-            Off (recommended to start): before changing prices, sending offers, relisting, promoting or leaving feedback, Listflow asks you first on the <Link href="/approvals" className="underline">Approvals</Link> screen and shows what changes, why, and what it means for your money. Turn on once you trust it.
-          </p>
-        </div>
-        {modes ? <Switch label="Let Listflow act on its own" checked={allAuto(modes)} onChange={(v) => void setAll(v)} /> : <Loader2 className="w-4 h-4 animate-spin" />}
-      </div>
+    <Fold testId="approval-modes" title="Let Listflow act on its own" summary={modes && allAuto(modes) ? "On: it acts, then shows you what it did" : "Off: it asks you first (Recommended)"}
+      action={modes ? <Switch label="Let Listflow act on its own" checked={allAuto(modes)} onChange={(v) => void setAll(v)} /> : <Loader2 className="w-4 h-4 animate-spin" />}>
+      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+        When it asks, the <Link href="/approvals" className="underline">Approvals</Link> screen shows what changes, why, and what it means for your money. Or choose for each one:
+      </p>
       {modes && (
-        <details className="mt-2 text-xs">
-          <summary className="cursor-pointer">Choose for each automation</summary>
-          <ul className="mt-2 flex flex-col gap-2">
-            {APPROVAL_KINDS.map((k) => (
-              <li key={k} className="flex items-center gap-3">
-                <div className="flex-1">
-                  <p className="font-medium">{APPROVAL_LABELS[k].title}: {modes[k] === "auto" ? "Automatic" : "Ask me first"}</p>
-                  <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{APPROVAL_LABELS[k].what}{k === "price_drops" ? `. Items $${ALWAYS_ASK_OVER}+ always ask.` : ""}</p>
-                </div>
-                <Switch label={`${APPROVAL_LABELS[k].title} automatic`} checked={modes[k] === "auto"} onChange={(v) => setOne(k, v)} />
-              </li>
-            ))}
-          </ul>
-        </details>
+        <ul className="mt-2 flex flex-col gap-3 text-sm">
+          {APPROVAL_KINDS.map((k) => (
+            <li key={k} className="flex items-center gap-3">
+              <div className="flex-1">
+                <p className="font-medium">{APPROVAL_LABELS[k].title}</p>
+                <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{modes[k] === "auto" ? "Automatic" : "Asks first"}{k === "price_drops" ? `. Items $${ALWAYS_ASK_OVER}+ always ask.` : ""}</p>
+              </div>
+              <Switch label={`${APPROVAL_LABELS[k].title} automatic`} checked={modes[k] === "auto"} onChange={(v) => setOne(k, v)} />
+            </li>
+          ))}
+        </ul>
       )}
       {modes && modes.price_drops === "ask" && <SmallDropsSetting />}
-      {msg && <p className="text-[11px] mt-1" role="status">{msg}</p>}
-    </div>
+      {msg && <p className="text-xs mt-1" role="status">{msg}</p>}
+    </Fold>
   );
 }
 
@@ -96,15 +89,15 @@ function SmallDropsSetting() {
   return (
     <div className="mt-3 pt-3 border-t text-xs" style={{ borderColor: "var(--glass-line)" }} data-testid="small-drops">
       <p className="font-medium">Small price drops without asking</p>
-      <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
-        Drops of this many dollars or less (never below your offer floor, never on ${ALWAYS_ASK_OVER}+ items) go through by themselves; bigger ones still ask. 0 = always ask (default).
+      <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
+        Drops of this many dollars or less go through by themselves. 0 = always ask.
       </p>
       <div className="flex items-center gap-2 mt-1">
         <span>$</span>
         <input className="input w-20 text-base" inputMode="decimal" value={val} onChange={(e) => setVal(e.target.value)} aria-label="Small drop dollars" />
-        <button type="button" className="btn text-sm min-h-[40px]" onClick={() => void save()}>Save</button>
+        <button type="button" className="btn text-sm min-h-[44px]" onClick={() => void save()}>Save</button>
       </div>
-      {note && <p className="text-[11px] mt-1" role="status">{note}</p>}
+      {note && <p className="text-xs mt-1" role="status">{note}</p>}
     </div>
   );
 }

@@ -538,7 +538,7 @@ export function checkChanges(
   if (r.price !== undefined) {
     const p = r.price;
     if (typeof p !== "number" || !Number.isFinite(p) || p < 0.99 || p > 100_000) return { ok: false, error: "Price must be at least $0.99." };
-    if (ctx.floor !== null && p <= ctx.floor) return { ok: false, error: `Price must stay above your offer floor ($${ctx.floor.toFixed(2)}).` };
+    if (ctx.floor !== null && p <= ctx.floor) return { ok: false, error: `Price must stay above your lowest offer ($${ctx.floor.toFixed(2)}).` };
     out.price = Math.round(p * 100) / 100;
   }
   if (r.photos !== undefined) {

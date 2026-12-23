@@ -13,7 +13,7 @@ export async function maybeWarnUsage(db: SupabaseClient, now = Date.now()): Prom
   const day = new Date(now).toISOString().slice(0, 10);
   const key = `usage:${r.storage.level}:${r.downloads.level}:${day}`;
   for (const userId of usageAdmins()) {
-    const res = await notify(db, userId, "storage", { title: "Listflow space running low", body: lines.join(" "), url: "/settings?s=photos" }, { dedup: key }).catch(() => null);
+    const res = await notify(db, userId, "storage", { title: "Listflow space running low", body: lines.join(" "), url: "/settings?s=photos&open=photo-storage" }, { dedup: key }).catch(() => null);
     if (res && res.route !== "dup") {
       await logAppEvent(db, userId, { source: "cron", level: "warning", code: "storage.usage_high", message: lines.join(" ") }).catch(() => {});
     }

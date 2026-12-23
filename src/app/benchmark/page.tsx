@@ -104,7 +104,7 @@ export default function BenchmarkPage() {
   return (
     <main className="min-h-screen max-w-md lg:max-w-[1360px] mx-auto px-5 lg:px-8 pt-6 lg:pt-8 pb-16">
       <div className="flex items-center gap-3 mb-4">
-        <Link href="/settings" className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} aria-label="Back"><ArrowLeft className="w-4 h-4" /></Link>
+        <Link href="/settings" className="w-11 h-11 rounded-[11px] flex items-center justify-center" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} aria-label="Back"><ArrowLeft className="w-4 h-4" /></Link>
         <div>
           <h1 className="text-xl font-medium">Listing accuracy benchmark</h1>
           <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Read-only: compares the AI with your own live listings. Nothing on eBay changes.</p>
@@ -159,7 +159,7 @@ export default function BenchmarkPage() {
             </tbody>
           </table>
           {cmp && cmp.lines.length > 0 && <ul className="mt-2 text-xs list-disc pl-4" style={{ color: "var(--text-secondary)" }}>{cmp.lines.map((l) => <li key={l}>{l}</li>)}</ul>}
-          <p className="mt-2 text-[11px]" style={{ color: "var(--text-tertiary)" }}>Cost = OpenAI&apos;s token counts × list price (checked Dec 2026; confirm on openai.com/api/pricing). Includes the text pass. Ground truth = your own final listing on eBay. Changing the app&apos;s model is a Vercel setting (OPENAI_VISION_MODEL); this page never changes it.</p>
+          <p className="mt-2 text-xs" style={{ color: "var(--text-tertiary)" }}>Cost = OpenAI&apos;s token counts × list price (checked Dec 2026; confirm on openai.com/api/pricing). Includes the text pass. Ground truth = your own final listing on eBay. Changing the app&apos;s model is a Vercel setting (OPENAI_VISION_MODEL); this page never changes it.</p>
         </div>
       )}
 

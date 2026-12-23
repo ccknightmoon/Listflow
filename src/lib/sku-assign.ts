@@ -80,7 +80,7 @@ export async function assignSequentialSku(deps: SkuAssignDeps): Promise<SkuAssig
 // was an old one-off 13334 -- 13335, 13336 and 13337 all came from that.
 // A made-up number is never the one on the shelf, so for these sellers an
 // item with no SKU stops before listing and says so.
-export const NO_SKU_MESSAGE = "This item has no SKU. Type the number from its SKU card, then list it.";
+export const NO_SKU_MESSAGE = "This item has no SKU. Type the number from its SKU photo, then list it.";
 
 /** True when this seller's items carry their own SKU (cards first/last, or a batch where cards were found). */
 export function skuRequired(cardMode: string | null | undefined, cardsFoundInBatch = false): boolean {

@@ -53,8 +53,8 @@ export default function BottomNav() {
         className="tap flex flex-col items-center justify-center gap-0.5 min-w-[56px] min-h-[48px] rounded-xl"
         style={{ background: active ? "var(--accent-tint)" : "transparent" }}
       >
-        <Icon className="w-[22px] h-[22px]" style={{ color: active ? "var(--accent)" : "var(--text-tertiary)" }} />
-        <span className="text-[10.5px] font-medium" style={{ color: active ? "var(--accent)" : "var(--text-tertiary)" }}>{label}</span>
+        <Icon className="w-[22px] h-[22px]" style={{ color: active ? "var(--accent-text)" : "var(--text-tertiary)" }} />
+        <span className="text-xs font-medium" style={{ color: active ? "var(--accent-text)" : "var(--text-tertiary)" }}>{label}</span>
       </Link>
     );
   };
@@ -122,10 +122,10 @@ export default function BottomNav() {
           style={{ background: moreActive ? "var(--accent-tint)" : "transparent" }}
         >
           <span className="relative">
-            <MoreHorizontal className="w-[22px] h-[22px]" style={{ color: moreActive ? "var(--accent)" : "var(--text-tertiary)" }} />
+            <MoreHorizontal className="w-[22px] h-[22px]" style={{ color: moreActive ? "var(--accent-text)" : "var(--text-tertiary)" }} />
             {waiting > 0 && <span aria-hidden className="absolute -top-0.5 -right-1.5 w-2.5 h-2.5 rounded-full" style={{ background: "var(--danger)" }} />}
           </span>
-          <span className="text-[10.5px] font-medium" style={{ color: moreActive ? "var(--accent)" : "var(--text-tertiary)" }}>More</span>
+          <span className="text-xs font-medium" style={{ color: moreActive ? "var(--accent-text)" : "var(--text-tertiary)" }}>More</span>
         </button>
       </nav>
 

@@ -79,7 +79,7 @@ export function RowMenu({ actions, at, onClose, label = "Actions" }: { actions: 
     >
       {actions.map((a) => {
         const content = (<>{a.icon && <span className="w-4 h-4 flex items-center justify-center">{a.icon}</span>}{a.hint ? (
-          <span className="flex flex-col py-1.5 leading-tight"><span>{a.label}</span><span className="text-[11px] max-w-[240px]" style={{ color: "var(--text-tertiary)" }}>{a.hint}</span></span>
+          <span className="flex flex-col py-1.5 leading-tight"><span>{a.label}</span><span className="text-xs max-w-[240px]" style={{ color: "var(--text-tertiary)" }}>{a.hint}</span></span>
         ) : <span>{a.label}</span>}</>);
         const style = { color: TONE[a.tone ?? "neutral"] };
         return a.href ? (

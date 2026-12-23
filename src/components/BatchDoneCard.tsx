@@ -46,7 +46,7 @@ export default function BatchDoneCard({ summary, timeText, onFix, onShowAll, onD
         style={{ background: summary.finished ? "var(--success)" : "var(--glass-line)" }}>
         {summary.finished
           ? <Check className="w-9 h-9 text-white batch-done-check" strokeWidth={3} />
-          : <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--accent)" }} />}
+          : <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--accent-text)" }} />}
       </div>
       <p className="text-xl font-bold" data-testid="batch-done-headline">{summary.headline}</p>
       {stats && <p className="text-sm" style={{ color: "var(--text-secondary)" }}>{stats}</p>}

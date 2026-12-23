@@ -196,7 +196,7 @@ export default function ShipPage() {
 
       {pull > 0 && (
         <div className="flex justify-center -mt-2 mb-2" aria-hidden>
-          <RefreshCw className="w-5 h-5" style={{ color: "var(--accent)", opacity: pull, transform: `rotate(${pull * 270}deg)` }} />
+          <RefreshCw className="w-5 h-5" style={{ color: "var(--accent-text)", opacity: pull, transform: `rotate(${pull * 270}deg)` }} />
         </div>
       )}
       <div className="flex items-center gap-3 mb-6">
@@ -241,7 +241,7 @@ export default function ShipPage() {
             type="button"
             onClick={() => { setPickMode((v) => !v); setSlipsMode(false); }}
             aria-pressed={pickMode}
-            className="btn text-xs py-1.5 px-2.5 min-h-[36px]"
+            className="btn text-sm py-1.5 px-2.5 min-h-[44px]"
           >
             <ListChecks className="w-3.5 h-3.5" /> {pickMode ? "Normal view" : byLocation ? "Pick list (by location)" : "Pick list (by SKU)"}
           </button>
@@ -249,23 +249,23 @@ export default function ShipPage() {
             type="button"
             onClick={() => { setSlipsMode((v) => !v); setPickMode(false); }}
             aria-pressed={slipsMode}
-            className="btn text-xs py-1.5 px-2.5 min-h-[36px]"
+            className="btn text-sm py-1.5 px-2.5 min-h-[44px]"
           >
             <FileText className="w-3.5 h-3.5" /> {slipsMode ? "Normal view" : "Packing slips"}
           </button>
-          <label className="btn text-xs py-1.5 px-2.5 min-h-[36px] cursor-pointer" tabIndex={0} role="button" title="Import a tracking file (CSV) from Pirate Ship or another label site"
+          <label className="btn text-sm py-1.5 px-2.5 min-h-[44px] cursor-pointer" tabIndex={0} role="button" title="Import a tracking file (CSV) from Pirate Ship or another label site"
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.querySelector("input")?.click(); } }}>
             {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />} Tracking file
             <input type="file" accept=".csv,text/csv" className="hidden" disabled={importing} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importTrackingFile(f); }} />
           </label>
           {toShip.length > 0 && (
-            <button type="button" onClick={() => setCardsFor(cardOrders(toShip, rowKey))} className="btn text-xs py-1.5 px-2.5 min-h-[36px]" data-testid="ty-cards-all"
+            <button type="button" onClick={() => setCardsFor(cardOrders(toShip, rowKey))} className="btn text-sm py-1.5 px-2.5 min-h-[44px]" data-testid="ty-cards-all"
               title="4x6 thank-you cards for every order, in this order">
               <Heart className="w-3.5 h-3.5" /> Thank-you cards
             </button>
           )}
           {(pickMode || slipsMode) && (
-            <button type="button" onClick={() => window.print()} className="btn text-xs py-1.5 px-2.5 min-h-[36px]">
+            <button type="button" onClick={() => window.print()} className="btn text-sm py-1.5 px-2.5 min-h-[44px]">
               <Printer className="w-3.5 h-3.5" /> Print
             </button>
           )}
@@ -298,14 +298,14 @@ export default function ShipPage() {
           </p>
           {groupPickList(toShip.map((it, i) => ({ ...it, key: `${it.listingId}-${it.transactionId}-${i}`, location: it.location ?? null, sku: it.sku ?? null, title: it.title ?? "" })), storageFull).map((g) => (
             <div key={g.location ?? "all"} className="mb-2">
-              {byLocation && <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: "var(--text-tertiary)" }}>{g.location === UNASSIGNED ? (storage.mode === "sku_boxes" ? "Unassigned" : "No location") : g.location}</p>}
+              {byLocation && <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--text-tertiary)" }}>{g.location === UNASSIGNED ? (storage.mode === "sku_boxes" ? "Unassigned" : "No location") : g.location}</p>}
               <ul className="text-sm">
                 {g.rows.map((r) => (
                   <li key={r.key} className="flex items-center gap-2 py-1 border-b border-[var(--glass-line)] last:border-0">
                     <span aria-hidden>☐</span>
                     <span className="flex-1 min-w-0 truncate">{r.title || "Unknown item"}{r.qty > 1 ? ` ×${r.qty}` : ""}</span>
-                    {r.sku && <span className="text-[11px] font-mono" style={{ color: "var(--text-secondary)" }}>{r.sku}</span>}
-                    <span className="text-[11px] print:hidden" style={{ color: "var(--text-tertiary)" }}>{r.address?.name ?? ""}</span>
+                    {r.sku && <span className="text-xs font-mono" style={{ color: "var(--text-secondary)" }}>{r.sku}</span>}
+                    <span className="text-xs print:hidden" style={{ color: "var(--text-tertiary)" }}>{r.address?.name ?? ""}</span>
                   </li>
                 ))}
               </ul>
@@ -345,7 +345,7 @@ export default function ShipPage() {
       )}
 
       {!loading && items.length > 0 && ebayNote && (
-        <p className="text-[11px] mb-2" style={{ color: "var(--text-tertiary)" }} data-testid="ebay-signed-in-note">
+        <p className="text-xs mb-2" style={{ color: "var(--text-tertiary)" }} data-testid="ebay-signed-in-note">
           Print label: {ebayNote}.
         </p>
       )}
@@ -379,13 +379,13 @@ export default function ShipPage() {
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium truncate">{item.title || "Unknown item"}</p>
                   {item.cancelRequested && (
-                    <p className="text-[11px] mt-0.5 font-bold" style={{ color: "var(--danger)" }} data-testid="cancel-badge">Buyer asked to cancel: don&apos;t ship</p>
+                    <p className="text-xs mt-0.5 font-bold" style={{ color: "var(--danger)" }} data-testid="cancel-badge">Buyer asked to cancel: don&apos;t ship</p>
                   )}
                   {delistReminder(item.crosslistedOn as Platform[] | undefined) && (
-                    <p className="text-[11px] mt-0.5 font-medium" style={{ color: "var(--danger)" }} data-testid="delist-reminder">{delistReminder(item.crosslistedOn as Platform[] | undefined)}</p>
+                    <p className="text-xs mt-0.5 font-medium" style={{ color: "var(--danger)" }} data-testid="delist-reminder">{delistReminder(item.crosslistedOn as Platform[] | undefined)}</p>
                   )}
                   {(item.location || item.sku) && (
-                    <p className="text-[11px] mt-0.5 flex gap-2 flex-wrap" style={{ color: "var(--text-secondary)" }} data-testid="ship-location">
+                    <p className="text-xs mt-0.5 flex gap-2 flex-wrap" style={{ color: "var(--text-secondary)" }} data-testid="ship-location">
                       {item.sku && <span className="font-mono">SKU {item.sku}</span>}
                       {item.location && (
                         <span className="font-semibold px-1.5 rounded" style={{ background: "var(--accent-tint)", color: "var(--accent-soft)" }}>
@@ -396,7 +396,7 @@ export default function ShipPage() {
                   )}
 
                   {item.lotPieces && item.lotPieces.length > 0 && (
-                    <div className="mt-1 text-[11px]" data-testid="ship-lot-pieces" style={{ color: "var(--text-secondary)" }}>
+                    <div className="mt-1 text-xs" data-testid="ship-lot-pieces" style={{ color: "var(--text-secondary)" }}>
                       <p className="font-semibold">Lot of {item.lotPieces.length}: grab every piece</p>
                       <ul className="mt-0.5 flex flex-col gap-0.5">
                         {item.lotPieces.map((p, k) => (
@@ -418,7 +418,7 @@ export default function ShipPage() {
 
                   <div className="flex items-center gap-2 mt-1">
                     <span
-                      className="text-[11px] font-medium px-1.5 py-0.5 rounded-full"
+                      className="text-xs font-medium px-1.5 py-0.5 rounded-full"
                       style={{
                         background: isUrgent
                           ? "color-mix(in srgb, var(--danger) 16%, var(--bg-surface))"
@@ -465,7 +465,7 @@ export default function ShipPage() {
                     <button
                       type="button"
                       onClick={() => setTrackingFor(key)}
-                      className="basis-full sm:basis-auto flex items-center justify-center gap-1 min-h-[40px] px-3 text-xs font-semibold rounded-lg print:hidden"
+                      className="basis-full sm:basis-auto flex items-center justify-center gap-1 min-h-[44px] px-3 text-xs font-semibold rounded-lg print:hidden"
                       style={{ background: "var(--glass)", border: "1px solid var(--glass-line)", color: "var(--text-secondary)" }}
                       aria-label={`Add tracking for ${item.title || "this order"}`}
                     >

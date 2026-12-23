@@ -33,25 +33,25 @@ export default function ListingPaceCard() {
   return (
     <div className="card p-3" data-testid="listing-pace">
       <div className="flex items-center gap-2">
-        <TrendingUp className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+        <TrendingUp className="w-4 h-4 shrink-0" style={{ color: "var(--accent-text)" }} />
         <p className="flex-1 text-sm font-semibold">{pace.headline}</p>
-        <button type="button" className="text-[11px] underline" onClick={() => setEditing((v) => !v)}>Goal</button>
+        <button type="button" className="text-sm underline px-2 -mr-2 min-h-[44px]" onClick={() => setEditing((v) => !v)}>Goal</button>
       </div>
       {pace.goal > 0 && (
         <div className="h-2 rounded-full mt-2 overflow-hidden" style={{ background: "var(--glass-line)" }} aria-hidden>
           <div className="h-full rounded-full" style={{ width: `${pace.percent}%`, background: "var(--accent)" }} />
         </div>
       )}
-      {pace.tip && <p className="text-[12px] mt-2" style={{ color: "var(--text-secondary)" }}>{pace.tip}</p>}
+      {pace.tip && <p className="text-xs mt-2" style={{ color: "var(--text-secondary)" }}>{pace.tip}</p>}
       {editing && (
         <div className="flex items-center gap-2 mt-2 text-xs">
           <span>Listings per week</span>
           <input className="input w-20 text-base" inputMode="numeric" value={goal} onChange={(e) => setGoal(e.target.value)} aria-label="Weekly listing goal" />
-          <button type="button" className="btn text-sm min-h-[40px]" onClick={() => void saveGoal()}>Save</button>
+          <button type="button" className="btn text-sm min-h-[44px]" onClick={() => void saveGoal()}>Save</button>
         </div>
       )}
-      {note && <p className="text-[11px] mt-1" role="status">{note}</p>}
-      <Link href={href} className="text-sm mt-2 inline-flex items-center gap-1 font-medium" style={{ color: "var(--accent)" }}>
+      {note && <p className="text-xs mt-1" role="status">{note}</p>}
+      <Link href={href} className="text-sm mt-2 inline-flex items-center gap-1 font-medium" style={{ color: "var(--accent-text)" }}>
         {pace.draftsWaiting > 0 ? `Finish ${pace.draftsWaiting} draft${pace.draftsWaiting === 1 ? "" : "s"}` : "Take photos"} <ChevronRight className="w-4 h-4" />
       </Link>
     </div>

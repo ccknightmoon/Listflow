@@ -86,7 +86,7 @@ export function readyCheck(i: ReadyInput): ReadyCheck {
     // The same problem often comes from both checks: say it once.
     if (!reasons.some((r) => r.field === field)) add(field, b);
   }
-  if (!i.priceOk && !reasons.some((r) => /price|floor/i.test(r.field))) add("Price", "Price or lowest offer needs fixing");
+  if (!i.priceOk && !reasons.some((r) => /price|floor|lowest offer/i.test(r.field))) add("Price", "Price or lowest offer needs fixing");
   if (!i.sellerPriced) {
     if (i.priceWarning) add("Price", i.priceWarning);
     else if (!isPriceBacked(i)) add("Price", "The price is a guess: check it");
@@ -115,7 +115,7 @@ export function autoListGate(i: AutoListInput): AutoListGate {
   if (i.undone) reasons.push("You tapped Undo");
   if (!i.confidence.ready || i.confidence.score < AUTO_LIST_MIN_SCORE) reasons.push(`Confidence ${i.confidence.score} (needs ${AUTO_LIST_MIN_SCORE})`);
   for (const b of i.blockers) reasons.push(b);
-  if (!i.priceOk) reasons.push("Price or floor needs fixing");
+  if (!i.priceOk) reasons.push("Price or lowest offer needs fixing");
   if (!isPriceBacked(i)) reasons.push("Price isn't backed by your sales, 3+ of your similar listings, or 3+ eBay listings");
   if (i.priceWarning) reasons.push("Price flagged");
   if (i.duplicate) reasons.push("Looks like something you already have");
@@ -126,7 +126,7 @@ export function autoListGate(i: AutoListInput): AutoListGate {
 }
 
 function blockerField(b: string): string {
-  if (/price|floor/i.test(b)) return "Price";
+  if (/price|floor|lowest offer/i.test(b)) return "Price";
   if (/category/i.test(b)) return "Category";
   if (/specific/i.test(b)) return "Specifics";
   if (/title/i.test(b)) return "Title";

@@ -32,7 +32,7 @@ function Chips<T extends string>({ value, options, onChange, label }: { value: T
     <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5">
       {options.map((o) => (
         <button key={o.id} type="button" role="radio" aria-checked={value === o.id} onClick={() => onChange(o.id)}
-          className="text-xs px-3 min-h-[36px] rounded-full font-medium"
+          className="text-xs px-3 min-h-[44px] rounded-full font-medium"
           style={{ background: value === o.id ? "var(--accent)" : "var(--glass)", color: value === o.id ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>
           {o.label}
         </button>
@@ -129,7 +129,7 @@ export default function CardBackgroundSection({ value, onChange, card, couponOn,
 
   return (
     <div className="flex flex-col gap-2 rounded-lg p-3 min-w-0" style={{ border: "1px solid var(--glass-line)" }}>
-      <button type="button" className="w-full flex items-center justify-between gap-2 text-sm font-medium text-left min-h-[36px]" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid="ty-bg">
+      <button type="button" className="w-full flex items-center justify-between gap-2 text-sm font-medium text-left min-h-[44px]" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid="ty-bg">
         <span>Background art</span>
         <ChevronDown className="w-4 h-4 flex-none transition-transform" style={{ transform: open ? "rotate(180deg)" : undefined }} />
       </button>
@@ -149,7 +149,7 @@ export default function CardBackgroundSection({ value, onChange, card, couponOn,
           {mode === "one" && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs min-w-0 flex-1 basis-40" style={{ color: "var(--text-secondary)" }}>Pick a pattern. Words always get a clear space, so they stay easy to read.</p>
-              <button type="button" className="btn text-xs min-h-[36px] flex-none" onClick={surprise}><Dices className="w-3.5 h-3.5" /> Surprise me</button>
+              <button type="button" className="btn text-sm min-h-[44px] flex-none" onClick={surprise}><Dices className="w-3.5 h-3.5" /> Surprise me</button>
             </div>
           )}
 
@@ -161,7 +161,7 @@ export default function CardBackgroundSection({ value, onChange, card, couponOn,
                   const inMix = kinds.length === 0 || kinds.includes(c.id);
                   return (
                     <button key={c.id} type="button" aria-pressed={inMix} onClick={() => toggleKind(c.id)}
-                      className="text-xs px-3 min-h-[36px] rounded-full inline-flex items-center gap-1"
+                      className="text-xs px-3 min-h-[44px] rounded-full inline-flex items-center gap-1"
                       style={{ background: inMix ? "var(--accent)" : "var(--bg-surface)", color: inMix ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>
                       {inMix && <Check className="w-3 h-3" />}{c.label}
                     </button>
@@ -183,7 +183,7 @@ export default function CardBackgroundSection({ value, onChange, card, couponOn,
                   {picks.map((id, k) => (
                     <div key={id} className="relative flex-none" style={{ width: 52 }}>
                       <div className="rounded p-0.5" style={{ border: "1px solid var(--glass-line)", background: "var(--bg-surface)" }}><Swatch id={id} strength={value.strength} /></div>
-                      <span className="absolute top-0.5 left-0.5 text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center" style={{ background: "var(--accent)", color: "#fff" }}>{k + 1}</span>
+                      <span className="absolute top-0.5 left-0.5 text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center" style={{ background: "var(--accent)", color: "#fff" }}>{k + 1}</span>
                       <button type="button" aria-label={`Remove ${patternLabel(id)}`} onClick={() => togglePick(id)}
                         className="absolute -top-1 -right-1 w-6 h-6 rounded-full flex items-center justify-center" style={{ background: "var(--bg-surface)", border: "1px solid var(--glass-line)" }}>
                         <X className="w-3.5 h-3.5" />
@@ -205,7 +205,7 @@ export default function CardBackgroundSection({ value, onChange, card, couponOn,
                   const n = tabCount(c.id);
                   return (
                     <button key={c.id} type="button" role="tab" aria-selected={tab === c.id} onClick={() => setTab(c.id)}
-                      className="text-xs px-3 min-h-[36px] rounded-full flex-none whitespace-nowrap"
+                      className="text-xs px-3 min-h-[44px] rounded-full flex-none whitespace-nowrap"
                       style={{ background: tab === c.id ? "var(--accent)" : "var(--bg-surface)", color: tab === c.id ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>
                       {c.label}{n > 0 ? ` · ${n}` : ""}
                     </button>
@@ -225,9 +225,9 @@ export default function CardBackgroundSection({ value, onChange, card, couponOn,
                       {p.id === "none"
                         ? <span className="w-full aspect-square rounded flex items-center justify-center text-xs" style={{ background: "#fff", color: "#666" }}>Plain</span>
                         : <Swatch id={p.id} strength={value.strength} />}
-                      <span className="text-[11px] leading-tight break-words" style={{ color: "var(--text-secondary)" }}>{p.label}</span>
+                      <span className="text-xs leading-tight break-words" style={{ color: "var(--text-secondary)" }}>{p.label}</span>
                       {picked && (order >= 0
-                        ? <span className="absolute top-1 right-1 w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center" style={{ background: "var(--accent)", color: "#fff" }}>{order + 1}</span>
+                        ? <span className="absolute top-1 right-1 w-5 h-5 rounded-full text-xs font-bold flex items-center justify-center" style={{ background: "var(--accent)", color: "#fff" }}>{order + 1}</span>
                         : <Check className="absolute top-1 right-1 w-4 h-4 rounded-full p-0.5" style={{ background: "var(--accent)", color: "#fff" }} />)}
                     </button>
                   );
@@ -261,7 +261,7 @@ export default function CardBackgroundSection({ value, onChange, card, couponOn,
                 <canvas ref={mini} aria-label="Small preview with the pattern" style={{ width: 96, height: 144, background: "#fff", border: "1px solid var(--glass-line)", borderRadius: 4 }} />
                 <div className="flex flex-col gap-1 min-w-0">
                   {mode !== "one" && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Tap Show next under the big preview to see the others.</p>}
-                  <button type="button" className="text-xs underline min-h-[32px] text-left" onClick={() => set({ mode: "one", pattern: "none" })}>No background</button>
+                  <button type="button" className="text-xs underline min-h-[44px] text-left" onClick={() => set({ mode: "one", pattern: "none" })}>No background</button>
                 </div>
               </div>
             </>

@@ -94,7 +94,7 @@ export default function ReviewCard({ review: r, text, busy, error, onText, onPos
           <label className="text-xs font-semibold">Your reply (public)
             <textarea className="input w-full mt-1 text-sm font-normal" rows={4} maxLength={FEEDBACK_MAX} value={value} disabled={busy || thinking} onChange={(e) => onText(e.target.value)} />
           </label>
-          <p className="text-[11px] flex justify-between gap-2" style={{ color: "var(--text-tertiary)" }}>
+          <p className="text-xs flex justify-between gap-2" style={{ color: "var(--text-tertiary)" }}>
             <span>{text === undefined ? "Suggested reply. Edit anything." : "Edit anything before you post."}</span><span className="tabular-nums">{value.length}/{FEEDBACK_MAX}</span>
           </p>
           {(error || note) && <p className="text-xs" role="alert" style={{ color: "var(--danger)" }}>{error || note}</p>}
@@ -114,7 +114,7 @@ export default function ReviewCard({ review: r, text, busy, error, onText, onPos
         </div>
       )}
       {canReply && !showBox && (
-        <button type="button" className="text-sm font-semibold self-start min-h-[44px] -my-1.5" style={{ color: "var(--accent)" }} onClick={() => setOpen(true)}>{r.reason ? "Reply" : "Say thanks"}</button>
+        <button type="button" className="text-sm font-semibold self-start min-h-[44px] -my-1.5" style={{ color: "var(--accent-text)" }} onClick={() => setOpen(true)}>{r.reason ? "Reply" : "Say thanks"}</button>
       )}
     </article>
   );

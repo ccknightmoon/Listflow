@@ -12,7 +12,7 @@ type Resp = WeightReport & { enabled: boolean; financesAvailable: boolean };
 
 export function WeightsView({ d, onUse, saving, used }: { d: Resp; onUse: (key: string, oz: number) => void; saving: string | null; used: Set<string> }) {
   if (!d.financesAvailable) return <p className="text-sm">Couldn&apos;t read eBay&apos;s label costs just now. Try again later.</p>;
-  if (!d.enabled) return <p className="text-sm">Shipping presets are off. Turn them on in <Link href="/settings?s=shipping" className="underline">Settings → Shipping &amp; storage</Link> to use this.</p>;
+  if (!d.enabled) return <p className="text-sm">Shipping presets are off. Turn them on in <Link href="/settings?s=shipping&open=shipping-presets" className="underline">Settings → Shipping &amp; storage</Link> to use this.</p>;
   if (!d.rows.length) {
     return (
       <p className="text-sm">
@@ -31,7 +31,7 @@ export function WeightsView({ d, onUse, saving, used }: { d: Resp; onUse: (key: 
             </div>
             <p className="text-xs" style={r.verdict === "low" ? { color: "var(--warning-text)" } : { color: "var(--text-secondary)" }}>{r.message}</p>
             {r.suggestedOz !== null && !used.has(r.key) && (
-              <button type="button" className="btn text-xs self-start px-3 py-2" disabled={saving === r.key} onClick={() => onUse(r.key, r.suggestedOz!)}>
+              <button type="button" className="btn text-sm self-start px-3 py-2" disabled={saving === r.key} onClick={() => onUse(r.key, r.suggestedOz!)}>
                 {saving === r.key ? "Saving…" : `Use ${formatOz(r.suggestedOz)} for new listings`}
               </button>
             )}

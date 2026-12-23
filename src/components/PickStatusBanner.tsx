@@ -32,7 +32,7 @@ export default function PickStatusBanner() {
     >
       {s.adding > 0 ? (
         <>
-          <Loader2 className="w-5 h-5 animate-spin flex-none" style={{ color: "var(--accent)" }} />
+          <Loader2 className="w-5 h-5 animate-spin flex-none" style={{ color: "var(--accent-text)" }} />
           <span className="font-semibold">Adding {s.adding} photo{s.adding === 1 ? "" : "s"}…</span>
         </>
       ) : (

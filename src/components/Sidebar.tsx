@@ -85,7 +85,7 @@ export default function Sidebar() {
                 href={l.href}
                 aria-current={active ? "page" : undefined}
                 className="flex items-center gap-3 h-10 px-3 rounded-xl text-sm font-medium transition-colors hover:bg-[var(--glass)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                style={{ background: active ? "var(--accent-tint)" : undefined, color: active ? "var(--accent)" : "var(--text-secondary)" }}
+                style={{ background: active ? "var(--accent-tint)" : undefined, color: active ? "var(--accent-text)" : "var(--text-secondary)" }}
               >
                 <Icon className="w-[18px] h-[18px]" />
                 <span className="flex-1">{l.label}</span>
