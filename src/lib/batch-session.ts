@@ -126,14 +126,23 @@ export function fromServerSnapshot(s: SessionSnapshot, localPhotos?: unknown[]):
   });
   const groups = (s.groups ?? []).map((g) => g.map((i) => newIndex.get(i)).filter((i): i is number => i !== undefined));
   // SKU-card codes are keyed by photo index: renumber them the same way.
-  const oldSku = (s as { skuByPhoto?: Record<number | string, string> }).skuByPhoto;
-  const skuByPhoto = oldSku
-    ? Object.fromEntries(Object.entries(oldSku).flatMap(([k, v]) => {
+  const byNewIndex = <T,>(m: Record<number, T> | undefined) => m
+    ? Object.fromEntries(Object.entries(m).flatMap(([k, v]) => {
         const n = newIndex.get(Number(k));
         return n === undefined ? [] : [[n, v]];
       }))
     : undefined;
-  return { snapshot: { ...s, photos: restored, groups, ...(skuByPhoto ? { skuByPhoto } : {}) } as SessionSnapshot, missingPhotos };
+  const { skuByPhoto: oldSku, skuCardInfo: oldCards } = s as Pick<BatchRecoverySnapshot, "skuByPhoto" | "skuCardInfo">;
+  const skuByPhoto = byNewIndex(oldSku);
+  const skuCardInfo = byNewIndex(oldCards);
+  // So is each item's tag photo.
+  const results = Array.isArray(s.results)
+    ? s.results.map((r) => {
+        const t = (r as { tagPhotoId?: unknown } | null)?.tagPhotoId;
+        return typeof t === "number" ? { ...(r as object), tagPhotoId: newIndex.get(t) } : r;
+      })
+    : s.results;
+  return { snapshot: { ...s, results, photos: restored, groups, ...(skuByPhoto ? { skuByPhoto } : {}), ...(skuCardInfo ? { skuCardInfo } : {}) } as SessionSnapshot, missingPhotos };
 }
 
 /** Items the page has finished with (an AI answer or an error): a backstop never redoes them. */

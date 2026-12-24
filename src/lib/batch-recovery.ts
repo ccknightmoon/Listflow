@@ -25,6 +25,9 @@ export interface BatchRecoverySnapshot {
   queueDecisions?: Record<string, "approve" | "hold">;
   /** SKU-card code per photo index, read during grouping. */
   skuByPhoto?: Record<number, string>;
+  /** The SKU photos (by photo index) and where they sit, for the review card's proof. */
+  skuCardInfo?: Record<number, { read: string; expected?: string; changed?: boolean; doubtful?: boolean }>;
+  cardPosition?: "first" | "last";
   /** What each item cost (typed or haul split); absent in older snapshots (was lost on reload). */
   costs?: Record<number, string>;
   /** No work lost (Dec 2026): server copy bookkeeping, see batch-session.ts. */

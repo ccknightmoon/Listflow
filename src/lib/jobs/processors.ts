@@ -47,6 +47,7 @@ import { findDuplicates, type DupRow } from "@/lib/duplicates";
 import { selectAllRows } from "@/lib/db-pages";
 import type { Processor, ProcessorContext } from "./worker";
 import { isUsersPhotoUrl } from "./server";
+import { tagPhotoNumbers } from "@/lib/quick-facts";
 import { processPrice, type PriceJobDeps } from "./price-job";
 import { createPriceBatcher, keepAutoAcceptShare, reviseListingFloor } from "@/lib/ebay-price";
 import { invalidateListings } from "@/lib/ebay-listings";
@@ -273,6 +274,12 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
   // AI's first-photo pick (biggest graphic side first, Sel Dec 10).
   // A re-read keeps the order the seller just arranged on Check photos.
   const photoOrder = replaceId ? urls : withCoverFirst(urls, aiCoverIndex((analysis as { coverPhoto?: unknown }).coverPhoto, Math.min(urls.length, MAX_ANALYSIS_PHOTOS), (analysis as { tapePhotos?: unknown }).tapePhotos));
+  // Shown beside brand/size and the SKU on the review card (Dec 23).
+  const tagAt = tagPhotoNumbers((analysis as { tagPhotos?: unknown }).tagPhotos, Math.min(urls.length, MAX_ANALYSIS_PHOTOS))[0];
+  const proof = {
+    ...(tagAt !== undefined ? { tagPhoto: urls[tagAt] } : {}),
+    ...(isUsersPhotoUrl(job.input.skuPhoto, userId) ? { skuPhoto: job.input.skuPhoto as string } : {}),
+  };
   const built = buildDraftPayload(applyTemplateSpecifics(analysis, tpl), r.pricing as PriceSuggestion | null, photoOrder, presets);
   // Speed plan: SKU from the item's card, default cost for its type, floor at
   // Settings % of the price (never under cost). Without speed settings
@@ -313,6 +320,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
         price: payload.suggestedPrice,
         floor: payload.bestOfferFloor,
         reread: true,
+        ...proof,
         ready: check.ready,
         reasons: [...(skuNoteIn ? [skuNoteIn] : []), ...check.reasons].slice(0, 5),
         timings: r.timings,
@@ -347,6 +355,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       price: payload.suggestedPrice,
       floor: payload.bestOfferFloor,
       sku: skuNote ? null : sku ?? null,
+      ...proof,
       // The batch page turns a handed-off item back into a normal card from
       // this (Sel, Dec 14): the AI answer, its pricing, the photo order and
       // what the draft was saved with.
@@ -585,7 +594,7 @@ async function processCardGroup(job: Job, ctx: ProcessorContext, deps: Processor
         item_key: `${key}-look`,
         kind: "group",
         // The SKU photo closes its item, so the stretch's SKU goes to its LAST garment.
-        input: { photoUrls, look: true, keyPrefix: key, ...(it.sku ? { lastSku: it.sku } : {}) },
+        input: { photoUrls, look: true, keyPrefix: key, ...(it.sku ? { lastSku: it.sku } : {}), ...(it.card !== undefined ? { lastSkuPhoto: urls[it.card] } : {}) },
       });
       return;
     }
@@ -598,6 +607,7 @@ async function processCardGroup(job: Job, ctx: ProcessorContext, deps: Processor
         photoUrls,
         skuCards: true,
         ...(it.sku ? { sku: it.sku } : {}),
+        ...(it.card !== undefined ? { skuPhoto: urls[it.card] } : {}),
         ...(it.photos.length > MAX_ANALYSIS_PHOTOS
           ? { checkPhotos: `${it.photos.length} photos in one item: probably several items with no SKU photo between them. Split it before listing.` }
           : it.check ? { checkPhotos: it.check } : {}),
@@ -675,6 +685,7 @@ async function processLookGroup(job: Job, ctx: ProcessorContext, deps: Processor
       input: {
         photoUrls: photos.map((p) => urls[p]),
         skuCards: true,
+        ...(i === joined.items.length - 1 && job.input.lastSkuPhoto ? { skuPhoto: job.input.lastSkuPhoto } : {}),
         ...(lastSku && i === joined.items.length - 1 ? { sku: lastSku } : { skuNote: "No SKU photo for this item (split by look): add its SKU." }),
         ...(check ? { checkPhotos: check } : {}),
         ...(photos.some((p) => unsure.has(p)) ? { unsurePhotos: photos.filter((p) => unsure.has(p)).map((p) => urls[p]) } : {}),

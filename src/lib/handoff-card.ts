@@ -22,7 +22,7 @@ export interface HandoffCard {
  * "Done on the server · Open it" line for it.
  */
 export function handoffCard(
-  job: { draft_id: string | null; result: { price?: number; floor?: number | null; sku?: string | null; card?: HandoffCardData; autoList?: { scheduled?: boolean } | null } | null },
+  job: { draft_id: string | null; result: { price?: number; floor?: number | null; sku?: string | null; tagPhoto?: string; card?: HandoffCardData; autoList?: { scheduled?: boolean } | null } | null },
   group: number[],
   urlOf: (photoIdx: number) => string | undefined,
 ): HandoffCard | null {
@@ -32,14 +32,17 @@ export function handoffCard(
   if (r.autoList?.scheduled) return null;
   const card = r.card!;
   const result = { ...(a as unknown as AiResult), ...(card.pricing ? { pricing: card.pricing } : {}) } as AiResult;
+  const byUrl = new Map<string, number>();
+  for (const idx of group) {
+    const u = urlOf(idx);
+    if (u) byUrl.set(u, idx);
+  }
+  // The tag photo, as this page's own photo number.
+  const tag = r.tagPhoto ? byUrl.get(r.tagPhoto) : undefined;
+  if (tag !== undefined) result.tagPhotoId = tag;
   // Server photo order -> this page's photo numbers (only when every photo maps).
   let order: number[] | null = null;
   if (Array.isArray(card.photoOrder) && card.photoOrder.length === group.length) {
-    const byUrl = new Map<string, number>();
-    for (const idx of group) {
-      const u = urlOf(idx);
-      if (u) byUrl.set(u, idx);
-    }
     const mapped = card.photoOrder.map((u) => byUrl.get(u));
     if (mapped.every((x): x is number => typeof x === "number") && new Set(mapped).size === group.length) order = mapped as number[];
   }
