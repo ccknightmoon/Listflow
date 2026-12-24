@@ -668,6 +668,7 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Batches over `KEEP_FULL_PHOTOS_MAX` (150) drop each photo's full-size picture once uploaded (small copy stays, full one = server link; originals of auto-fixed photos are uploaded early). Code that needs the full picture must fall back to `url` (auto-crop, Crop screen do).
 - iPhone app: PLAN ONLY (Doc claude.ai/artifact/YK8M4c5oNRs8W9Bd1hz6tg); Sel isn't paying Apple's $99 yet.
 - `readCaptureTimeMs` reads HEIC too (iPhone originals AirDropped to a Mac); before this they fell back to file dates and shot order could be wrong.
+- iPhone photo screen, what helps (WebKit source, not yet timed on a real iPhone): photos are handed over one at a time, HEIC is converted to JPEG unless the seller picks Options → Format → Current ON that screen (no `accept` value does it), iCloud-only photos download first, and each extra tap on the check starts another full copy. `PickTipSheet` (src/lib/pick-tip.ts) says so once per iPhone before the photo screen opens, and again after a lost, empty or slow converted pick. `photos.handed_over` logs file types, so HEIC vs JPEG waits can be compared.
 
 
 ### Dec 24, 2026: title edits save by themselves (Sel)
@@ -676,3 +677,13 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - The one-line rows in the batch list write the title as it's typed too (`titleEdit.was` = for Undo), and a row being edited never flips open.
 - `GET /api/jobs?batchId=` shows each draft's current title, price and floor (`withDraftNow`), not what the AI first said, so a reopened batch no longer shows the original title.
 - "SzL" counts as showing the size in the title check.
+
+### Dec 23, 2026: first 196-photo pick from the iPhone
+- Records: 130 s on the iPhone's photo screen, ready in 33 s, cards searched in 9 s, 21 drafts ~95 s after the hand-over (all JPEG, HEIC not tried). The tip says "around 2 minutes for 200 (a rough guess)": one measurement.
+- Taking a batch off the Batches list uses `removeBatch` (batch-session-client.ts): it also ends the left batch (`leftBatch.drop`) and clears the phone copy. Before, new photos still said "Your last batch keeps going… still uploading".
+
+### Dec 23, 2026: finished batches never come back (Sel)
+- Causes: only the phone's copy decided whether a batch was finished; an old batch set aside by new photos was offered again as "the latest"; a close sent on a weak signal was lost, so the server copy stayed open.
+- The server decides now (`src/lib/finished-batches.ts`, `finished-batches-server.ts`): `settleFinishedBatches` runs on `GET /api/batch-session`, `?list=1` and the Batches overview, and closes an open batch when every item's draft (server-made ones included) is listed, scheduled, sold, in a lot or deleted. Unsorted photos close only when every photo's fingerprint is in a closed batch whose items are all listed (`hashes` kept when a batch closes) and the batch has been quiet for an hour. Unsure or a failed read = stays open.
+- Only the newest batch opens by itself (`batchToOffer`). An older one set aside waits on Batches and opens only when tapped.
+- `GET /api/batch-session?phone=<id>` says whether the phone's copy is over (`phoneCopyIsOver`; work done on it since keeps it). Closes are remembered in localStorage (`listflow:closing-batches`) until the server confirms. Home's "Earlier batch" re-counts from the drafts (`parkedLeft`).

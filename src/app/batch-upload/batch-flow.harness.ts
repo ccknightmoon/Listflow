@@ -140,7 +140,12 @@ export function makeServer(opts: FakeServerOptions = {}) {
     }
     if (p === "/api/batch-session" && method === "GET") {
       const open = [...sessions.entries()].filter(([, v]) => !v.closed).sort((a, b) => b[1].updatedAt - a[1].updatedAt)[0];
-      return json(200, { available: true, session: open ? { id: open[0], state: open[1].state, savedAt: open[1].savedAt ? new Date(open[1].savedAt).toISOString() : null, heartbeatAt: new Date(open[1].heartbeatAt).toISOString() } : null });
+      const held = new URL(`http://x${path}`).searchParams.get("phone");
+      const mine = held ? sessions.get(held) : undefined;
+      // Like the real route: a batch the server took over is "unknown" here (the page asks about it itself).
+      const taken = !!(mine?.state as { takenBy?: string } | undefined)?.takenBy;
+      const phone = mine ? { phone: taken ? { state: "unknown", at: null } : { state: mine.closed ? "closed" : "open", at: mine.closed ? Date.now() : mine.savedAt } } : {};
+      return json(200, { available: true, ...phone, session: open ? { id: open[0], state: open[1].state, savedAt: open[1].savedAt ? new Date(open[1].savedAt).toISOString() : null, heartbeatAt: new Date(open[1].heartbeatAt).toISOString() } : null });
     }
     const sm = p.match(/^\/api\/batch-session\/([0-9a-f-]{36})$/);
     if (sm) {

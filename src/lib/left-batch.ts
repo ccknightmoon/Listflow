@@ -40,6 +40,8 @@ export interface LeftBatch {
   /** A new batch took the phone's one slot: this one only uses the server copy from now on. */
   leavePhoneCopy(): void;
   forget(): void;
+  /** Photos are still getting ready or uploading. */
+  busy(): boolean;
 }
 
 export function createLeftBatch(d: LeftBatchDeps): LeftBatch {
@@ -136,6 +138,7 @@ export function createLeftBatch(d: LeftBatchDeps): LeftBatch {
     },
     leavePhoneCopy() { phone = false; },
     forget: close,
+    busy: () => !over && !complete(),
   };
 }
 
@@ -145,5 +148,9 @@ export const leftBatch = {
   set(b: LeftBatch | null) {
     if (current && current !== b) current.forget();
     current = b;
+  },
+  /** The seller took this batch off: nothing of it goes on, and new photos don't say it does (Dec 23). */
+  drop(sessionId: string) {
+    if (current?.sessionId === sessionId) leftBatch.set(null);
   },
 };
