@@ -10,7 +10,7 @@ import { loadBatchRecovery, unfinishedCount } from "@/lib/batch-recovery";
 import { fetchLatestSession, fetchTakenOver } from "@/lib/batch-session-client";
 import { pickNewer, type SessionSnapshot } from "@/lib/batch-session";
 import { handoffAllListed } from "@/lib/finished-handoff";
-import { forgetParkedBatch, readParkedBatch } from "@/lib/parked-batch";
+import { forgetParkedBatch, parkedLeft } from "@/lib/parked-batch";
 
 export function unfinishedInSnapshot(s: Partial<SessionSnapshot> | null | undefined): number {
   if (!s || (s.step !== "results" && s.step !== "review")) return 0;
@@ -31,9 +31,11 @@ export default function ContinueBatchCard() {
   const [parked, setParked] = useState(0);
   useEffect(() => {
     let off = false;
-    void Promise.all([loadBatchRecovery().catch(() => null), fetchLatestSession()]).then(async ([local, server]) => {
+    void loadBatchRecovery().catch(() => null).then(async (phone) => {
+      const { session: server, phoneOver } = await fetchLatestSession(phone as SessionSnapshot | null);
+      const local = phoneOver ? null : phone;
       if (off) return;
-      setParked(readParkedBatch());
+      void parkedLeft().then((n) => { if (!off) setParked(n); });
       const serverSnap = server ? ({ ...(server.state as SessionSnapshot), savedAt: (server.state as SessionSnapshot).savedAt ?? 0 }) : null;
       const pick = pickNewer<SessionSnapshot | null>(local as SessionSnapshot | null, serverSnap).pick;
       const left = unfinishedInSnapshot(pick);
