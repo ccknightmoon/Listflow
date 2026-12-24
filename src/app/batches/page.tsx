@@ -9,7 +9,7 @@ import { ArrowLeft, Bell, CheckCircle2, ChevronDown, ChevronRight, ExternalLink,
 import { cancelBatch, fetchBatches, kickJobs, publishReady, retryJob, undoAutoListJob, type JobRow } from "@/lib/jobs/client";
 import { isBatchActive, progressLine } from "@/lib/jobs/summary";
 import type { BatchProgress } from "@/lib/jobs/types";
-import { closeSession } from "@/lib/batch-session-client";
+import { removeBatch } from "@/lib/batch-session-client";
 import type { BatchRow } from "@/lib/batch-rows";
 import { confirmAction } from "@/lib/confirm";
 import { goBack } from "@/lib/back-nav";
@@ -325,7 +325,7 @@ function BatchesInner() {
           onToggleNotStarted={() => setShowNotStarted((v) => !v)}
           onRemove={async (id) => {
             if (!(await confirmAction({ title: "Take this batch off the list?", message: "Drafts it already made stay in Drafts. Items not made into drafts yet won't be finished.", confirmLabel: "Take it off", destructive: true }))) return;
-            closeSession(id, { hide: true });
+            void removeBatch(id);
             setRows((prev) => (prev ?? []).filter((x) => x.sessionId !== id));
           }}
         />

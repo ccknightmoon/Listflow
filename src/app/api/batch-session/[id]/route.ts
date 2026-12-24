@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
-import { SESSION_MAX_BYTES, keepKnownUrls, slimClosedState } from "@/lib/batch-session";
+import { SESSION_MAX_BYTES, keepKnownUrls } from "@/lib/batch-session";
+import { closedState } from "@/lib/finished-batches-server";
 import { UUID_RE } from "@/lib/jobs/server";
 
 export const runtime = "nodejs";
@@ -119,8 +120,8 @@ export async function DELETE(req: NextRequest, { params }: Params) {
       .eq("user_id", auth.user.id)
       .is("closed_at", null)
       .maybeSingle();
-    const st = (prev?.state ?? null) as { groups?: unknown; draftIds?: unknown; listedUrls?: unknown; photos?: Array<{ url?: unknown }> } | null;
-    if (st) state = slimClosedState({ ...st, cover: Array.isArray(st.photos) ? st.photos[0]?.url : undefined });
+    const st = (prev?.state ?? null) as Record<string, unknown> | null;
+    if (st) state = await closedState(auth.supabase, auth.user.id, st);
   }
   const { error } = await auth.supabase
     .from("batch_sessions")

@@ -3,6 +3,7 @@ import JobsIndicator from "@/components/JobsIndicator";
 import BottomNav from "@/components/BottomNav";
 import Sidebar from "@/components/Sidebar";
 import PickStatusBanner from "@/components/PickStatusBanner";
+import PickTipSheet from "@/components/PickTipSheet";
 import ConfirmHost from "@/components/ConfirmHost";
 import AccentSync from "@/components/AccentSync";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
@@ -88,6 +89,7 @@ export default async function RootLayout({
         <PublishTray />
         <JobsIndicator />
         <PickStatusBanner />
+        <PickTipSheet />
         <ConfirmHost />
         <AccentSync />
         <ServiceWorkerRegister />

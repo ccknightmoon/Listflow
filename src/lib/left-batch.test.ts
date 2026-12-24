@@ -88,4 +88,16 @@ describe("a batch left inside the app", () => {
     expect(phone.length).toBe(0);
     expect(saved.length).toBeGreaterThan(0);
   });
+  it("busy only while photos are missing; taking the batch off ends it", () => {
+    const { b, d } = make();
+    leftBatch.set(b);
+    expect(b.busy()).toBe(true);
+    b.setUrl(1, "x"); b.setUrl(2, "y");
+    expect(b.busy()).toBe(false);
+    leftBatch.drop("other");
+    expect(leftBatch.get()).toBe(b);
+    leftBatch.drop("s1");
+    expect(leftBatch.get()).toBeNull();
+    expect(d.stopUploads).toHaveBeenCalled();
+  });
 });

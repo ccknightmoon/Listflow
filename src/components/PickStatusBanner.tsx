@@ -9,6 +9,7 @@ import { Loader2 } from "lucide-react";
 import { Z } from "@/lib/z-layers";
 import { pickStatus, showPickNote } from "@/lib/pending-photos";
 import { LOST_PICK_NOTE, takeLostPick } from "@/lib/pick-watch";
+import { pickTipAgain } from "@/lib/pick-tip";
 import { reportClientError } from "@/lib/report-error";
 
 export default function PickStatusBanner() {
@@ -18,6 +19,7 @@ export default function PickStatusBanner() {
     const ago = takeLostPick();
     if (ago === null) return;
     showPickNote(LOST_PICK_NOTE);
+    pickTipAgain();
     reportClientError("photos.pick_lost", new Error(`App restarted ${Math.round(ago / 1000)} s after the photo screen opened`), { agoMs: ago }, "warning");
   }, []);
   if (!s.adding && !s.note) return null;
