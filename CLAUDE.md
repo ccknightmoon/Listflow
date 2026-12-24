@@ -669,3 +669,10 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - iPhone app: PLAN ONLY (Doc claude.ai/artifact/YK8M4c5oNRs8W9Bd1hz6tg); Sel isn't paying Apple's $99 yet.
 - `readCaptureTimeMs` reads HEIC too (iPhone originals AirDropped to a Mac); before this they fell back to file dates and shot order could be wrong.
 
+
+### Dec 24, 2026: title edits save by themselves (Sel)
+- The review card's title box only saved on "Save title" / Enter, so typing and tapping Approve threw the edit away. Now `TitleLine` (ReviewQueue.tsx) saves 0.5 s after the last key, when the card is left and when the app is hidden (one save at a time, newest text last). Done only closes the box, Undo puts the title from before back, an emptied box keeps the title from before.
+- Leaving a card (Approve, Skip, Back, Close, Fix other fields) goes through `saveTyped` + `saveTypedPrice`: anything typed (title, SKU, valid price) is saved first; a failed save keeps the card with the reason. New editors on the card must register with `onLeaveCard` (the `onLeave` prop).
+- The one-line rows in the batch list write the title as it's typed too (`titleEdit.was` = for Undo), and a row being edited never flips open.
+- `GET /api/jobs?batchId=` shows each draft's current title, price and floor (`withDraftNow`), not what the AI first said, so a reopened batch no longer shows the original title.
+- "SzL" counts as showing the size in the title check.
