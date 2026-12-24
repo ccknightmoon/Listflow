@@ -672,7 +672,7 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 
 
 ### Dec 23, 2026: iPhone test app (free, Expo Go; Sel: "Do it", steps 1-3 of the plan only, no Apple $99)
-- `phone-app/` is its own Expo SDK 58 project (own package.json; left out of the site's tsconfig, eslint and Vercel upload). Own photo grid (tap, press-and-hold = everything between, Today / Last 50/100/200), each photo shrunk on the phone and handed to iOS as a background upload straight to photos-private with a signed link; "Safe to leave" = all handed over. The pick is saved first, so reopening carries on.
+- `phone-app/` is its own Expo SDK 58 project (own package.json; left out of the site's tsconfig and eslint; it stays in the Vercel upload because a site test imports its rules and the build type-checks tests). Own photo grid (tap, press-and-hold = everything between, Today / Last 50/100/200), each photo shrunk on the phone and handed to iOS as a background upload straight to photos-private with a signed link; "Safe to leave" = all handed over. The pick is saved first, so reopening carries on.
 - `/api/app/{session,batch,finish}` (bearer sign-in checked in the route, `/api/app/` public in proxy.ts). The first `batch` call queues the group job with `input.phone`; `processGroup` waits (`phoneWait`: no attempt used, 12 quiet hours) until every photo is in storage, then sorts as usual. "Test only" (default on) counts and deletes, no job.
 - Published by `.github/workflows/phone-app.yml` once the `EXPO_TOKEN` secret exists. Not tried on a real iPhone yet.
 
