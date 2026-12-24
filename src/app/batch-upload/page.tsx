@@ -17,7 +17,8 @@ import { planTimeGroups, resolveTimeGroups, sameItemFromAiGroups } from "@/lib/t
 import BatchCamera, { type CapturedShot } from "@/components/BatchCamera";
 import ReviewQueue from "@/components/ReviewQueue";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
-import type { Decisions, ReviewItem } from "@/lib/review-queue";
+import type { Decisions, ProofPhoto, ReviewItem } from "@/lib/review-queue";
+import { applyQuickFacts, invalidAfter, sizeChoices, tagPhotoNumbers } from "@/lib/quick-facts";
 import PhotoDropZone from "@/components/PhotoDropZone";
 import PhotoPickerInput from "@/components/PhotoPickerInput";
 import IntakeProgress from "@/components/IntakeProgress";
@@ -1233,6 +1234,8 @@ export default function BatchUploadPage() {
         if (snapshot.queueDecisions) setQueueDecisions(snapshot.queueDecisions);
         // SKU-card numbers read during grouping (a reload on the group check
         // used to lose them, and auto-list then refused every item).
+        if (snapshot.skuCardInfo) setSkuCardInfo(snapshot.skuCardInfo);
+        if (snapshot.cardPosition) cardPosRef.current = snapshot.cardPosition;
         if (snapshot.skuByPhoto) skuByPhoto.current = Object.fromEntries(Object.entries(snapshot.skuByPhoto).map(([k, v]) => [Number(k), v]));
         setCustomPrices(snapshot.customPrices);
         if (snapshot.customFloors) setCustomFloors(snapshot.customFloors);
@@ -1432,6 +1435,8 @@ export default function BatchUploadPage() {
       costs,
       queueDecisions,
       skuByPhoto: skuByPhoto.current,
+      skuCardInfo,
+      cardPosition: cardPosRef.current,
       sessionId: sessionIdRef.current,
       savedAt: Date.now(),
       serverBatchId: serverBatchId.current,
@@ -1454,7 +1459,7 @@ export default function BatchUploadPage() {
     if (recoveryWriteTimer.current === null) {
       recoveryWriteTimer.current = window.setTimeout(() => { recoveryWriteTimer.current = null; flushRecovery.current(); }, 750);
     }
-  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, storeCategoryChoice, listedUrls, listStatus, costs, serverHandoff, queueDecisions, partialPick, serverFinish]);
+  }, [step, photos, groups, results, customPrices, customFloors, customSkus, draftIds, heavyItems, storeCategoryChoice, listedUrls, listStatus, costs, serverHandoff, queueDecisions, partialPick, serverFinish, skuCardInfo]);
   useEffect(() => {
     const onHide = () => {
       if (document.visibilityState !== "hidden") return;
@@ -1523,7 +1528,6 @@ export default function BatchUploadPage() {
     setCosts({});
     setCustomSkus({});
     setSkuNotes({});
-    setSkuCardInfo({});
     setSkuShift(null);
     setHeavyItems({});
     setStoreCategoryChoice({}); coverChosen.current = new Set();
@@ -1568,6 +1572,7 @@ export default function BatchUploadPage() {
       setPhotos([]);
       setGroups([]);
       setResults([]);
+      setSkuCardInfo({});
       resetPerItemState();
   }
 
@@ -2684,6 +2689,9 @@ export default function BatchUploadPage() {
     // tapped photo is excluded from its item's listing photos, same as an
     // AI-detected marker -- see buildGroupsFromManualDividers.
     setGroupingNotices([]);
+    // By photo, not by item: only a new sort of the photos starts it over (it
+    // used to be wiped when the analysis started, so the SKU photo never showed).
+    setSkuCardInfo({});
     setAutoPlacedPhotos(new Set());
     setSplitSuspects([]);
     setAutoFixes(null);
@@ -3500,6 +3508,8 @@ export default function BatchUploadPage() {
         // AI cover pick (biggest graphic side first) -> the photo's id in this batch.
         const k = aiCoverIndex(r.coverPhoto, images.length, r.tapePhotos);
         if (k > 0 && images.sent[k] !== undefined) r.coverPhotoId = images.sent[k];
+        const tag = tagPhotoNumbers(r.tagPhotos, images.length)[0];
+        if (tag !== undefined && images.sent[tag] !== undefined) r.tagPhotoId = images.sent[tag];
         // The garment box is on that same photo (photo 0 when the AI kept the order).
         // Only when the AI's pick was taken as-is (a refused pick = box on another photo).
         const asked = Number(r.coverPhoto ?? 0);
@@ -3633,7 +3643,9 @@ export default function BatchUploadPage() {
             setHandoff(`Uploading photos ${Math.min(uploaded, total)}/${total} — keep the app open until this finishes…`);
           });
           const sku = skuForItem(i, groups);
-          withUrls.push({ key: String(i).padStart(4, "0"), photoUrls: urls, ...(sku ? { sku } : {}), skuCards: cardsForBatch });
+          const card = cardPhotoOf(g, cardPosRef.current, skuCardInfo);
+          const skuPhoto = card === undefined ? undefined : photos[card]?.url ?? uploadedPhotoUrls.current[card];
+          withUrls.push({ key: String(i).padStart(4, "0"), photoUrls: urls, ...(sku ? { sku } : {}), ...(skuPhoto ? { skuPhoto } : {}), skuCards: cardsForBatch });
         }
         const r = await enqueueItems(batchId, withUrls);
         if (r.available === false) throw new Error(r.message || "Background processing isn't available.");
@@ -5090,6 +5102,14 @@ export default function BatchUploadPage() {
     setAutoListAt((prev) => { const n = { ...prev }; for (const i of idx) delete n[i]; return n; });
   }
 
+  /** Photo idx as proof on the review card (tag, SKU photo), with its backups. */
+  function proofPhotoOf(idx: number | undefined): ProofPhoto | null {
+    const p = idx === undefined ? undefined : photos[idx];
+    if (idx === undefined || !p) return null;
+    const urls = [p.previewUrl, p.url ?? uploadedPhotoUrls.current[idx], p.thumbUrl].filter((u): u is string => !!u);
+    return urls.length ? { src: urls[0], alts: urls.slice(1) } : null;
+  }
+
   function reviewItemsNow(): ReviewItem[] {
     const out: ReviewItem[] = [];
     results.forEach((r, i) => {
@@ -5111,6 +5131,11 @@ export default function BatchUploadPage() {
         size: r.size || null,
         condition: r.condition || null,
         brand: r.brand || null,
+        sizeOptions: sizeChoices(r.aspectDefs),
+        tagPhoto: proofPhotoOf(r.tagPhotoId !== undefined && group.includes(r.tagPhotoId) ? r.tagPhotoId : undefined),
+        skuPhoto: proofPhotoOf(cardPhotoOf(group, cardPosRef.current, skuCardInfo)),
+        flaws: r.flaws || null,
+        measurements: formatMeasurements(r) || null,
         sku: skuForItem(i) ?? null,
         price: parseMoneyText(priceTextFor(i)),
         floor: parseMoneyText(floorTextFor(i)),
@@ -7792,6 +7817,28 @@ export default function BatchUploadPage() {
             if (i < 0) return "This item isn't in the batch any more.";
             setResults((prev) => prev.map((r, j) => (j === i ? { ...r, suggestedTitle: title } : r)));
             setTitleEdit(null); // the list row's own box would show the older title
+            markEdited(i);
+            return null;
+          }}
+          onSaveFacts={async (draftId, patch) => {
+            const i = queueIndexOf(draftId);
+            const r = results[i];
+            if (i < 0 || !r) return "This item isn't in the batch any more.";
+            const fix = (x: AiResult) => applyQuickFacts({ brand: x.brand, size: x.size, condition: x.condition, title: x.suggestedTitle, aspects: x.itemSpecifics ?? {} }, patch, x.aspectDefs);
+            const check = fix(r);
+            if ("error" in check) return check.error;
+            // Worked out again on the newest copy: a title typed a moment ago
+            // may have been saved after this screen was drawn.
+            setResults((prev) => prev.map((x, j) => {
+              if (j !== i) return x;
+              const next = fix(x);
+              if ("error" in next) return x;
+              return {
+                ...x, brand: next.brand, size: next.size, condition: next.condition as Condition, suggestedTitle: next.title,
+                ...(x.itemSpecifics || x.aspectDefs?.length ? { itemSpecifics: next.aspects } : {}),
+                ...(x.aspectDefs?.length ? { missingRequired: next.missingRequired, invalidSpecifics: invalidAfter(next.aspects, x.aspectDefs) } : {}),
+              };
+            }));
             markEdited(i);
             return null;
           }}

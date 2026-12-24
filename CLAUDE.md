@@ -661,6 +661,8 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - `leaveStatus` line on the batch page: "Keep Listflow open. n of N photos saved." → "Safe to leave now." The review-ready alert also fires when a batch stopped for good ("Your batch needs a look").
 - Photos carry their own `pid` (`photoIdOf`): the hash is only a look-alike fingerprint, and two SKU cards could share one byte record or upload link.
 
+
+
 ### Dec 23, 2026: 100-500 photos (Sel's two lost picks)
 - Records: neither 100-photo pick ever reached Listflow (the phone closed while the iPhone's own photo screen was still copying; nothing had been handed over, so nothing could be saved). `PhotoPickerInput` now keeps the screen on (`keepAwake`, src/lib/keep-awake.ts, Wake Lock, 20 min max) while the photo screen is open; the batch page does the same while photos get ready or upload. Not proven on an iPhone: iOS may ignore it behind its photo screen.
 - Traces: `photos.handed_over` (20+ photos, logged on arrival, with the wait), `photos.pick_empty`, and `photos.pick_lost` (`pick-watch.ts`: the app started again while a pick was open -> `LOST_PICK_NOTE`).
@@ -669,14 +671,6 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - iPhone app: PLAN ONLY (Doc claude.ai/artifact/YK8M4c5oNRs8W9Bd1hz6tg); Sel isn't paying Apple's $99 yet.
 - `readCaptureTimeMs` reads HEIC too (iPhone originals AirDropped to a Mac); before this they fell back to file dates and shot order could be wrong.
 - iPhone photo screen, what helps (WebKit source, not yet timed on a real iPhone): photos are handed over one at a time, HEIC is converted to JPEG unless the seller picks Options → Format → Current ON that screen (no `accept` value does it), iCloud-only photos download first, and each extra tap on the check starts another full copy. `PickTipSheet` (src/lib/pick-tip.ts) says so once per iPhone before the photo screen opens, and again after a lost, empty or slow converted pick. `photos.handed_over` logs file types, so HEIC vs JPEG waits can be compared.
-
-
-### Dec 24, 2026: title edits save by themselves (Sel)
-- The review card's title box only saved on "Save title" / Enter, so typing and tapping Approve threw the edit away. Now `TitleLine` (ReviewQueue.tsx) saves 0.5 s after the last key, when the card is left and when the app is hidden (one save at a time, newest text last). Done only closes the box, Undo puts the title from before back, an emptied box keeps the title from before.
-- Leaving a card (Approve, Skip, Back, Close, Fix other fields) goes through `saveTyped` + `saveTypedPrice`: anything typed (title, SKU, valid price) is saved first; a failed save keeps the card with the reason. New editors on the card must register with `onLeaveCard` (the `onLeave` prop).
-- The one-line rows in the batch list write the title as it's typed too (`titleEdit.was` = for Undo), and a row being edited never flips open.
-- `GET /api/jobs?batchId=` shows each draft's current title, price and floor (`withDraftNow`), not what the AI first said, so a reopened batch no longer shows the original title.
-- "SzL" counts as showing the size in the title check.
 
 ### Dec 23, 2026: first 196-photo pick from the iPhone
 - Records: 130 s on the iPhone's photo screen, ready in 33 s, cards searched in 9 s, 21 drafts ~95 s after the hand-over (all JPEG, HEIC not tried). The tip says "around 2 minutes for 200 (a rough guess)": one measurement.
@@ -687,3 +681,23 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - The server decides now (`src/lib/finished-batches.ts`, `finished-batches-server.ts`): `settleFinishedBatches` runs on `GET /api/batch-session`, `?list=1` and the Batches overview, and closes an open batch when every item's draft (server-made ones included) is listed, scheduled, sold, in a lot or deleted. Unsorted photos close only when every photo's fingerprint is in a closed batch whose items are all listed (`hashes` kept when a batch closes) and the batch has been quiet for an hour. Unsure or a failed read = stays open.
 - Only the newest batch opens by itself (`batchToOffer`). An older one set aside waits on Batches and opens only when tapped.
 - `GET /api/batch-session?phone=<id>` says whether the phone's copy is over (`phoneCopyIsOver`; work done on it since keeps it). Closes are remembered in localStorage (`listflow:closing-batches`) until the server confirms. Home's "Earlier batch" re-counts from the drafts (`parkedLeft`).
+
+### Dec 23, 2026: review plan, release 1 (items 1, 2, 3, 7; Doc claude.ai/artifact/A934ydN62muSVRSTtqAS5E)
+- Plan items 1-15 ship in six releases, each on Sel's OK. Items for other sellers are NOT built yet: pre-launch Doc claude.ai/artifact/CNHEwwQJomMjkM8XGu7L93.
+- Lowest offer follows the price: review card and draft editor used to keep the old floor when the price changed (16 of 20 raised items). `followFloor` / `floorPercentOf` (price-autopilot.ts): same % until the seller types a floor on that card; blank stays blank. `onSavePrice` gets `floorTyped`; batch-upload pins `customFloors` only then, and hand-off cards pin the server's floor only when it isn't the automatic one.
+- One Ready rule: `readyCheck` (auto-list.ts) for batch cards, review, "List N ready now" and server jobs (`serverReady`). Adds to the old rule: SKU present when required (`skuRequired`), price backed (`isPriceBacked`: 2+ own sales, 3+ own similar, 3+ eBay) or confirmed by the seller, no price warning, no duplicate, weight OK. Reasons are plain words. `sellerPriced` = typed, "$X is right" button, or approved; a price the server saved (`AiResult.serverPrice` in batch-upload) isn't. Approving still lists an item that isn't Ready. The auto-list gate is unchanged (90+ and eBay's check).
+- AI limit: 2,000 calls a day / 40,000 a month (was 600 / 10,000; real use is ~8 counted calls per item). A server job that meets the limit waits for the reset (`aiLimitOutcome`, no attempt used, finished parts kept via `later.result`) instead of dying; a month reset more than 48 h away still stops it.
+- Taps: the review and photo viewer now count for their item (`data-lf-step`, `data-lf-draft`), totals per screen in App health ("Per item, by screen"), typed keys counted apart (`keys`; still part of `taps`). Listflow's own tidying (`carryFix`, SpecificsEditor `auto`) and "Number these items" no longer count as corrections. Baseline to beat: Dec 19 batch, 86 s and 48 taps per item.
+
+### Dec 23, 2026: review plan, release 2 (items 4, 5: proof on the review card, tap to fix)
+- Review card (`ReviewQueue`, both batch-upload and /batches): the tag photo large beside brand / size / condition, the SKU photo beside the number (`ReviewItem.tagPhoto` / `skuPhoto`, `ProofThumb`; tapping only looks, never changes data; gone when no copy loads), flaws and measurements, and −$5 / +$5 (the floor follows, saved on Approve).
+- Tag photo: the vision prompt returns `tagPhotos` (0-based, best brand/size tag first); `analyzeGroup` falls back to the tag finder's answer. Page: `tagPhotoId` (batch photo id, renumbered in `fromServerSnapshot`); server jobs: `result.tagPhoto` / `result.skuPhoto` URLs (`input.skuPhoto` from `planCardItems` `card`, `lastSkuPhoto` for look splits, or sent by the page).
+- Tap to fix: `applyQuickFacts` (src/lib/quick-facts.ts) moves the item's field, eBay's Brand/Size specific and the word in the title together. Size is a pick list of eBay's own values when the category enforces one; typed sizes are mapped (`mapSizeForDef`) or refused. A full title is shortened (first the word "Size", then the last words) rather than left naming the wrong size or brand. /batches reads the draft fresh and saves with `expectedUpdatedAt` (`draftPatchFor`, src/lib/review-facts.ts).
+- Fixed on the way: `skuCardInfo` (by photo) was wiped by `resetPerItemState` when analysis started, so the SKU photo and "expected number" hint never showed on result cards, and "auto" card mode forgot that cards were found. It's now cleared only by a new sort or a new batch, and kept in the phone and server copies (with `cardPosition`).
+
+### Dec 24, 2026: title edits save by themselves (Sel)
+- The review card's title box only saved on "Save title" / Enter, so typing and tapping Approve threw the edit away. Now `TitleLine` (ReviewQueue.tsx) saves 0.5 s after the last key, when the card is left and when the app is hidden (one save at a time, newest text last). Done only closes the box, Undo puts the title from before back, an emptied box keeps the title from before.
+- Leaving a card (Approve, Skip, Back, Close, Fix other fields) goes through `saveTyped` + `saveTypedPrice`: anything typed (title, SKU, valid price) is saved first; a failed save keeps the card with the reason. New editors on the card must register with `onLeaveCard` (the `onLeave` prop); the brand/size box does. A brand/size fix is worked out on the newest copy of the item, so it never puts an older title back.
+- The one-line rows in the batch list write the title as it's typed too (`titleEdit.was` = for Undo), and a row being edited never flips open.
+- `GET /api/jobs?batchId=` shows each draft's current title, price and floor (`withDraftNow`), not what the AI first said, so a reopened batch no longer shows the original title.
+- "SzL" counts as showing the size in the title check.

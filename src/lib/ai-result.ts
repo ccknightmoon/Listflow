@@ -66,6 +66,10 @@ export interface AiResult {
   /** AI: where the whole item is on the cover photo ([l,t,r,b] 0-1000). See parseCoverBox. */
   coverBox?: unknown;
   tapePhotos?: number[];
+  /** AI: photos of the brand/size tag (0-based, in the order sent), easiest to read first. */
+  tagPhotos?: number[];
+  /** Client only: the batch photo id of the tag, shown beside brand and size on the review card. */
+  tagPhotoId?: number;
   /** AI: the photos show more than one item (a grouping mistake). */
   mixedItems?: boolean | string;
   otherItemPhotos?: number[];

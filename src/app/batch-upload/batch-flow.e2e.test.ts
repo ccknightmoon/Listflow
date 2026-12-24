@@ -1040,6 +1040,25 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(server.drafts.size).toBe(2); // updated, never a second draft
   }, 60_000);
 
+  it("tap to fix on the review card: brand and condition reach the draft and eBay's field (Dec 23)", async () => {
+    start();
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 2, "2 drafts");
+    await settle(20, 5);
+    await click(buttons(/Review/)[0], "Review");
+    await until(() => !!host.querySelector('[data-testid="review-chips"]'), "review card");
+    expect(host.querySelector('[data-testid="proof-sku"]')).not.toBeNull(); // the SKU photo beside the number
+    const cond = host.querySelector<HTMLSelectElement>('select[aria-label="Condition"]')!;
+    await act(async () => { cond.value = "Fair - notable flaws"; cond.dispatchEvent(new Event("change", { bubbles: true })); });
+    await click(host.querySelector<HTMLButtonElement>('[aria-label="Change brand"]')!, "brand chip");
+    const input = host.querySelector<HTMLInputElement>('[data-testid="review-fact-edit"] input')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Russell"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await click(buttons(/^Save$/)[0], "Save");
+    await until(() => savedDrafts().some((d) => d.brand === "Russell" && d.condition === "Fair - notable flaws" && JSON.stringify(d.itemSpecifics ?? d.item_specifics).includes('"Brand":["Russell"]')), "fix written to the draft", 10_000);
+    expect(server.drafts.size).toBe(2);
+  }, 60_000);
+
   it("a title typed in the review or in the list is kept without tapping Done (Sel, Dec 24)", async () => {
     start();
     setPendingPhotos("batch", batchFiles(2, 2, "last"));
@@ -1055,8 +1074,10 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     await click(buttons(/Review & list/)[0], "Review & list");
     await click($<HTMLButtonElement>('[data-testid="review-title"]')!, "title");
     await type($('[data-testid="review-title-edit"] textarea'), "Title typed in the review");
+    await click($<HTMLButtonElement>('[aria-label="Change brand"]')!, "brand chip");
+    await act(async () => { const b = $<HTMLInputElement>('[data-testid="review-fact-edit"] input')!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(b, "Russell"); b.dispatchEvent(new Event("input", { bubbles: true })); });
     await click(buttons(/Approve/)[0], "Approve");
-    await until(() => savedDrafts().some((d) => d.title === "Title typed in the review"), "review title in the draft", 10_000);
+    await until(() => savedDrafts().some((d) => d.title === "Title typed in the review" && d.brand === "Russell"), "review title and brand in the draft", 10_000);
     expect($('[data-testid="review-title"]')!.textContent).not.toContain("Title typed in the review"); // on the next card
     await click(document.querySelector<HTMLButtonElement>('[aria-label="Previous item"]')!, "back one");
     expect($('[data-testid="review-title"]')!.textContent).toContain("Title typed in the review");

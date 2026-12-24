@@ -10,6 +10,13 @@ import type { JobRow } from "./jobs/client";
 export type Decision = "approve" | "hold";
 export type Decisions = Record<string, Decision>;
 
+/** A photo shown on the card as proof; tapping only looks at it. */
+export interface ProofPhoto {
+  src: string;
+  /** Backups tried in order if it won't load. */
+  alts?: string[];
+}
+
 export interface ReviewItem {
   draftId: string;
   title: string;
@@ -31,6 +38,15 @@ export interface ReviewItem {
   size?: string | null;
   condition?: string | null;
   brand?: string | null;
+  /** eBay's size list for this category (missing = any size may be typed). */
+  sizeOptions?: string[] | null;
+  /** Proof beside what was read (Dec 23): the tag photo beside brand and size,
+   * the SKU photo beside the number. null = looked, none; missing = not known. */
+  tagPhoto?: ProofPhoto | null;
+  skuPhoto?: ProofPhoto | null;
+  flaws?: string | null;
+  /** One line: "Measurements: ...". */
+  measurements?: string | null;
   /** Backups for the main picture, tried in order if it won't load. */
   thumbnailAlts?: string[];
   /** All of the item's photos, cover first (batch upload). */
@@ -57,6 +73,8 @@ export function reviewItemsFromJobs(jobs: JobRow[]): ReviewItem[] {
       floor: typeof (j.result as { floor?: unknown } | null | undefined)?.floor === "number" ? ((j.result as { floor: number }).floor) : null,
       ready: !!j.result?.ready,
       reasons: j.result?.reasons ?? [],
+      ...(j.result?.tagPhoto ? { tagPhoto: { src: j.result.tagPhoto } } : {}),
+      ...(j.result?.skuPhoto ? { skuPhoto: { src: j.result.skuPhoto } } : {}),
       ...(typeof (j.result as { sku?: unknown } | null | undefined)?.sku === "string" ? { sku: (j.result as { sku: string }).sku } : {}),
     }));
 }
