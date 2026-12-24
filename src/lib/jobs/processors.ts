@@ -51,6 +51,8 @@ import { processPrice, type PriceJobDeps } from "./price-job";
 import { createPriceBatcher, keepAutoAcceptShare, reviseListingFloor } from "@/lib/ebay-price";
 import { invalidateListings } from "@/lib/ebay-listings";
 import { loadSellingWordsPrompt } from "@/lib/selling-words-server";
+import { phoneWait, withArrived } from "@/lib/phone-app";
+import { phoneArrived } from "@/lib/phone-app-server";
 import { backstopDecision, groupBackstopDecision, BACKSTOP_RECHECK_MS, HEARTBEAT_STALE_MS, photoIdOf, type SessionStatus } from "@/lib/batch-session";
 import { aheadInLine, MAX_TURN_WAIT_MS, type LineEntry } from "@/lib/sku-order";
 
@@ -135,6 +137,10 @@ export interface ProcessorDeps {
    * job's new input, or null (page is back, or a photo isn't uploaded).
    */
   takeOverBatch?(job: Job, sessionId: string): Promise<Record<string, unknown> | null>;
+  /** iPhone photo app: which of this waiting batch's photos have arrived. */
+  phoneArrived?(job: Job, count: number): Promise<{ have: Set<number>; lastAt: number }>;
+  /** Saves a job's new input (a phone batch that stopped waiting). */
+  saveInput?(job: Job, input: Record<string, unknown>): Promise<void>;
   env?: Record<string, string | undefined>;
 }
 
@@ -450,6 +456,18 @@ export async function processGroup(job: Job, ctx: ProcessorContext, deps: Proces
     if (!input) return { type: "later", ms: BACKSTOP_RECHECK_MS };
     job = { ...job, input };
   }
+  // iPhone photo app: the photos are still on their way from the phone.
+  if (job.input.phone === true) {
+    const all = photoUrlsOf(job.input);
+    const got = await deps.phoneArrived?.(job, all.length).catch(() => null);
+    if (!got) return { type: "later", ms: BACKSTOP_RECHECK_MS };
+    const next = phoneWait(all.length, got.have.size, got.lastAt, Date.parse(job.created_at), Date.now());
+    if (next.do === "wait") return { type: "later", ms: next.ms, error: `${got.have.size} of ${all.length} photos have arrived from the iPhone app` };
+    if (next.do === "skip") return { type: "done", result: { skipped: "No photos arrived from the iPhone app" } };
+    const input = withArrived(job.input, got.have);
+    await deps.saveInput?.(job, input);
+    job = { ...job, input };
+  }
   const urls = photoUrlsOf(job.input);
   if (urls.length === 0) return { type: "dead", error: "No uploaded photos to group." };
   if (!deps.apiKey) return { type: "dead", error: "OPENAI_API_KEY is not configured on the server." };
@@ -754,6 +772,11 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
       const rest = { ...job.input };
       delete rest.backstop;
       await db.from("listing_jobs").update({ input: { ...rest, tookOver: true } }).eq("id", job.id).eq("user_id", job.user_id);
+    },
+    phoneArrived: (job, count) => phoneArrived(db, job.user_id, job.batch_id, count, false),
+    saveInput: async (job, input) => {
+      const { error } = await db.from("listing_jobs").update({ input }).eq("id", job.id).eq("user_id", job.user_id);
+      if (error) throw new Error(error.message);
     },
     takeOverBatch: (job, sessionId) => takeOverBatch(db, job, sessionId),
     async publish(ctx, draftId, opts) {
