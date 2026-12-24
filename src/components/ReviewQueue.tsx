@@ -180,6 +180,37 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     });
   }, [items, decisions, setIndex]);
 
+  // What's typed on the card is saved before the card is left, whichever way
+  // (Dec 24, Sel: a title typed without tapping Save was lost on Approve).
+  const cardEditors = useRef(new Set<() => Promise<string | null>>());
+  const onLeaveCard = useCallback<OnLeave>((save) => {
+    const set = cardEditors.current;
+    set.add(save);
+    return () => { set.delete(save); };
+  }, []);
+  /** false = something couldn't be saved; the card says what and stays. */
+  const saveTyped = useCallback(async (): Promise<boolean> => {
+    for (const save of [...cardEditors.current]) if (await save()) return false;
+    return true;
+  }, []);
+
+  /** The price boxes: saved when they hold a valid new price (a half-typed one is left out). */
+  const saveTypedPrice = useCallback(async (): Promise<boolean> => {
+    if (!item || !priceCheck.ok || priceCheck.price == null) return true;
+    const p = priceCheck.price;
+    const f = priceCheck.floor;
+    if (p === saved?.price && f === (saved?.floor ?? null)) return true;
+    setSavingPrice(true);
+    const err = await onSavePrice(item.draftId, p, f, floorTyped);
+    setSavingPrice(false);
+    if (err) { setPriceError(err); return false; }
+    setPrices((prev) => ({ ...prev, [item.draftId]: { price: p, floor: f, floorTyped } }));
+    // The saved price changed what eBay sees: the old result no longer
+    // applies (null = hide it; the real List checks again).
+    setEbayChecks((prev) => ({ ...prev, [item.draftId]: null }));
+    return true;
+  }, [item, priceCheck, saved, floorTyped, onSavePrice]);
+
   const deciding = useRef(false);
   const decide = useCallback(async (d: Decision) => {
     if (!item || deciding.current) return; // a double swipe / Enter while saving
@@ -191,31 +222,28 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     }
     async function decideInner(d: Decision) {
     if (!item) return;
-    if (d === "approve") {
-      if (!priceCheck.ok || priceCheck.price == null) {
-        setPriceError(priceCheck.priceError ? `${priceCheck.priceError} Fix it to approve this one.` : "Fix the offer floor to approve this one.");
-        return;
-      }
-      const p = priceCheck.price;
-      const f = priceCheck.floor;
-      if (p !== saved?.price || f !== (saved?.floor ?? null)) {
-        setSavingPrice(true);
-        const err = await onSavePrice(item.draftId, p, f, floorTyped);
-        setSavingPrice(false);
-        if (err) {
-          setPriceError(err);
-          return;
-        }
-        setPrices((prev) => ({ ...prev, [item.draftId]: { price: p, floor: f, floorTyped } }));
-        // The saved price changed what eBay sees: the old result no longer
-        // applies (null = hide it; the real List checks again).
-        setEbayChecks((prev) => ({ ...prev, [item.draftId]: null }));
-      }
+    if (d === "approve" && (!priceCheck.ok || priceCheck.price == null)) {
+      setDrag(null);
+      setPriceError(priceCheck.priceError ? `${priceCheck.priceError} Fix it to approve this one.` : "Fix the offer floor to approve this one.");
+      return;
     }
+    if (!(await saveTyped()) || !(await saveTypedPrice())) { setDrag(null); return; }
     onDecide(item.draftId, d);
     advance();
     }
-  }, [item, priceCheck, saved, floorTyped, onSavePrice, onDecide, advance]);
+  }, [item, priceCheck, saveTyped, saveTypedPrice, onDecide, advance]);
+
+  // Back, Close and "Fix other fields" keep what was typed too.
+  const leaveCard = useCallback(async (go: () => void) => {
+    if (deciding.current) return;
+    deciding.current = true;
+    try {
+      if (!(await saveTyped()) || !(await saveTypedPrice())) return;
+    } finally {
+      deciding.current = false;
+    }
+    go();
+  }, [saveTyped, saveTypedPrice]);
 
   useEffect(() => {
     if (!open || paused || viewerAt !== null) return;
@@ -223,16 +251,16 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
       const t = e.target as HTMLElement | null;
       const inField = t?.tagName === "INPUT" || t?.tagName === "TEXTAREA" || t?.tagName === "SELECT" || !!t?.isContentEditable;
       if ((e.target as HTMLElement | null)?.closest?.("[data-own-keys]")) return; // the SKU box handles its own keys
-      if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
+      if (e.key === "Escape") { e.preventDefault(); void leaveCard(onClose); return; }
       if (!item) return;
       if ((e.key === "Enter" && t?.tagName !== "TEXTAREA") || (!inField && e.key === "ArrowRight")) { e.preventDefault(); void decide("approve"); }
       else if (!inField && (e.key === "ArrowLeft" || e.key === "Backspace")) { e.preventDefault(); void decide("hold"); }
-      else if (!inField && (e.key === "e" || e.key === "E")) { e.preventDefault(); if (onEdit) onEdit(item.draftId); else router.push(hrefFor(item.draftId)); }
+      else if (!inField && (e.key === "e" || e.key === "E")) { e.preventDefault(); void leaveCard(() => { if (onEdit) onEdit(item.draftId); else router.push(hrefFor(item.draftId)); }); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- hrefFor only reads editHref
-  }, [open, paused, viewerAt, item, decide, onClose, onEdit, router, editHref]);
+  }, [open, paused, viewerAt, item, decide, leaveCard, onClose, onEdit, router, editHref]);
 
   if (!open) return null;
 
@@ -257,9 +285,9 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
         />
       )}
       <div className="flex items-center justify-between gap-2 px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 max-w-xl w-full mx-auto">
-        <button type="button" onClick={onClose} className="btn text-sm" aria-label="Close review"><X className="w-4 h-4" /> Close</button>
+        <button type="button" onClick={() => void leaveCard(onClose)} className="btn text-sm" aria-label="Close review"><X className="w-4 h-4" /> Close</button>
         <p className="text-sm font-semibold tabular-nums" aria-live="polite">{Math.min(index + 1, items.length)} / {items.length} · {decided} reviewed{newSinceOpen > 0 ? ` · +${newSinceOpen} new` : ""}</p>
-        <button type="button" className="btn text-sm" disabled={index === 0} onClick={() => setIndex((i) => Math.max(0, i - 1))} aria-label="Previous item"><ChevronLeft className="w-4 h-4" /></button>
+        <button type="button" className="btn text-sm" disabled={index === 0} onClick={() => void leaveCard(() => setIndex((i) => Math.max(0, i - 1)))} aria-label="Previous item"><ChevronLeft className="w-4 h-4" /></button>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pb-2 max-w-xl w-full mx-auto" data-testid="review-scroll">
@@ -327,8 +355,13 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
                 <button type="button" className="underline font-semibold min-h-[36px]" style={{ color: "var(--accent)" }} onClick={() => { onSetCover?.(item.draftId, coverNote.k); setCoverNote(null); }}>Undo</button>
               </p>
             )}
-            <TitleLine key={`t-${item.draftId}`} title={item.title} onSave={onSaveTitle ? (v) => onSaveTitle(item.draftId, v) : undefined} />
-            <SkuLine key={item.draftId} sku={item.sku} suggest={skuFromNeighbors(items.map((x) => x.sku), items.indexOf(item))} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
+            <TitleLine key={`t-${item.draftId}`} title={item.title} onLeave={onLeaveCard} onSave={onSaveTitle ? async (v) => {
+              const err = await onSaveTitle(item.draftId, v);
+              // eBay's earlier answer was for the old title.
+              if (!err) setEbayChecks((p) => (item.draftId in p ? { ...p, [item.draftId]: null } : p));
+              return err;
+            } : undefined} />
+            <SkuLine key={item.draftId} sku={item.sku} suggest={skuFromNeighbors(items.map((x) => x.sku), items.indexOf(item))} onLeave={onLeaveCard} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
             <div className="flex items-center gap-2 mt-1 text-sm">
               <span className="font-semibold">{priceCheck.price != null ? formatMoney(priceCheck.price) : "—"}</span>
               {priceCheck.floor != null && <span className="text-xs" style={{ color: "var(--text-secondary)" }}>offers from {formatMoney(priceCheck.floor)}</span>}
@@ -372,11 +405,11 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             )}
             <StoreIntroHint className="mt-2" />
             {onEdit ? (
-              <button type="button" onClick={() => onEdit(item.draftId)} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent)" }}>
+              <button type="button" onClick={() => void leaveCard(() => onEdit(item.draftId))} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent)" }}>
                 <Pencil className="w-3 h-3" /> Fix other fields<span className="hidden lg:inline"> (E)</span>
               </button>
             ) : (
-              <Link href={hrefFor(item.draftId)} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent)" }}>
+              <Link href={hrefFor(item.draftId)} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); void leaveCard(() => router.push(hrefFor(item.draftId))); }} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent)" }}>
                 <Pencil className="w-3 h-3" /> Fix other fields in the editor<span className="hidden lg:inline"> (E)</span>
               </Link>
             )}
@@ -502,7 +535,6 @@ function SchedulePicker({ count, pickedAt, customTime, busy, onPick, onCustom, o
   );
 }
 
-/** The title, fixable in place (tap ✎). One line, max 80; Enter or Save saves. */
 /**
  * The card's big photo. React reuses the same <img> from card to card (a key
  * stacked two items' photos, Dec 18), and iPhone Safari keeps painting the
@@ -539,44 +571,106 @@ function MainPhoto({ src, alts }: { src: string; alts?: Array<string | null | un
   );
 }
 
-function TitleLine({ title, onSave }: { title: string; onSave?: (title: string) => Promise<string | null> }) {
+/** Registers "save what's typed" for the card; returns the un-register. */
+type OnLeave = (save: () => Promise<string | null>) => () => void;
+
+const TITLE_SAVE_MS = 500;
+
+/**
+ * The title, fixable in place (tap ✎). It saves by itself (Dec 24, Sel): half
+ * a second after the last key, when the card is left and when the app is
+ * hidden. Done only closes the box; Undo puts the title from before back.
+ */
+function TitleLine({ title, onSave, onLeave }: { title: string; onSave?: (title: string) => Promise<string | null>; onLeave: OnLeave }) {
   const [shown, setShown] = useState(title);
   const [prev, setPrev] = useState(title);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [err, setErr] = useState<string | null>(null);
   if (prev !== title) { setPrev(title); if (!editing) setShown(title); }
-  const save = async () => {
-    const v = text.replace(/\s+/g, " ").trim().slice(0, 80);
-    if (!v) { setErr("The title can't be empty."); return; }
-    if (v === shown) { setEditing(false); setErr(null); return; }
-    if (!onSave) return;
-    setSaving(true);
-    const e = await onSave(v);
-    setSaving(false);
-    if (e) { setErr(e); return; }
-    setShown(v);
+  // before = when the box opened, saved = last one that got through, want = what's typed.
+  const edit = useRef<{ before: string; saved: string; want: string; timer: number | null; running: Promise<string | null> | null } | null>(null);
+  const onSaveRef = useRef(onSave);
+  useEffect(() => { onSaveRef.current = onSave; }, [onSave]);
+
+  // One save at a time, always ending on the newest text.
+  const push = useCallback((): Promise<string | null> => {
+    const ed = edit.current;
+    if (!ed) return Promise.resolve(null);
+    if (ed.timer !== null) { window.clearTimeout(ed.timer); ed.timer = null; }
+    if (ed.running) return ed.running;
+    if (ed.want === ed.saved) return Promise.resolve(null);
+    const run = async () => {
+      setStatus("saving");
+      while (ed.want !== ed.saved) {
+        const v = ed.want;
+        const e = await onSaveRef.current?.(v);
+        if (e) { setErr(e); setStatus("idle"); return e; }
+        ed.saved = v;
+        setShown(v);
+      }
+      setErr(null);
+      setStatus("saved");
+      return null;
+    };
+    ed.running = run().finally(() => { ed.running = null; });
+    return ed.running;
+  }, []);
+
+  useEffect(() => onLeave(push), [onLeave, push]);
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") void push(); };
+    const now = () => void push();
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", now);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", now);
+      void push(); // the card went away some other way
+    };
+  }, [push]);
+
+  const type = (raw: string) => {
+    const v = raw.replace(/\n/g, " ");
+    setText(v);
+    setErr(null);
+    setStatus("idle");
+    const ed = edit.current;
+    if (!ed) return;
+    // An empty box is never a title: it keeps the one from before.
+    ed.want = v.replace(/\s+/g, " ").trim().slice(0, 80) || ed.before;
+    if (ed.timer !== null) window.clearTimeout(ed.timer);
+    ed.timer = window.setTimeout(() => void push(), TITLE_SAVE_MS);
+  };
+  const close = async () => {
+    if (await push()) return; // not saved: keep the box open with the reason
+    edit.current = null;
     setEditing(false);
     setErr(null);
+  };
+  const undo = () => {
+    if (edit.current) edit.current.want = edit.current.before;
+    void close();
   };
   if (editing) {
     return (
       <div data-testid="review-title-edit" data-own-keys>
         <textarea
-          autoFocus rows={3} maxLength={80} value={text} disabled={saving} aria-label="Title"
+          autoFocus rows={3} maxLength={80} value={text} aria-label="Title"
           className="input w-full text-base font-semibold leading-snug resize-none"
           onFocus={(e) => e.currentTarget.scrollIntoView({ block: "center", behavior: "smooth" })}
-          onChange={(e) => { setText(e.target.value.replace(/\n/g, " ")); setErr(null); }}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void save(); } if (e.key === "Escape") { e.preventDefault(); setEditing(false); setErr(null); } }}
+          onChange={(e) => type(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void close(); } if (e.key === "Escape") { e.preventDefault(); undo(); } }}
         />
         <TitleCounter title={text} className="!text-left" />
-        {err && <span className="text-xs block" style={{ color: "var(--danger)" }} role="alert">{err}</span>}
-        <div className="flex gap-2 mt-1">
-          <button type="button" className="btn btn-primary min-h-[44px] px-4" disabled={saving} onClick={() => void save()}>
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save title"}
-          </button>
-          <button type="button" className="btn min-h-[44px] px-3" disabled={saving} onClick={() => { setEditing(false); setErr(null); }}>Cancel</button>
+        {err && <span className="text-xs block" style={{ color: "var(--danger)" }} role="alert">{err} Tap Done to try again, or Undo to keep the title from before.</span>}
+        <div className="flex items-center gap-2 mt-1">
+          <button type="button" className="btn btn-primary min-h-[44px] px-4" onClick={() => void close()}>Done</button>
+          <button type="button" className="btn min-h-[44px] px-3" onClick={undo}>Undo</button>
+          {!err && <span className="text-xs" style={{ color: "var(--text-secondary)" }} role="status" data-testid="title-status">
+            {status === "saving" ? "Saving…" : status === "saved" ? "Saved" : "Saves by itself"}
+          </span>}
         </div>
       </div>
     );
@@ -585,7 +679,10 @@ function TitleLine({ title, onSave }: { title: string; onSave?: (title: string) 
     <>
       <button
         type="button" data-testid="review-title" disabled={!onSave}
-        onClick={() => { setText(shown); setEditing(true); setErr(null); }}
+        onClick={() => {
+          edit.current = { before: shown, saved: shown, want: shown, timer: null, running: null };
+          setText(shown); setEditing(true); setErr(null); setStatus("idle");
+        }}
         className="text-left font-semibold leading-snug w-full"
         aria-label={onSave ? `Title: ${shown}. Tap to change` : undefined}
       >
@@ -598,7 +695,7 @@ function TitleLine({ title, onSave }: { title: string; onSave?: (title: string) 
 }
 
 /** "SKU 1755 ✎" under the title: confirm at a glance, fix in place. */
-function SkuLine({ sku, suggest, onSave }: { sku: string | null | undefined; suggest?: string | null; onSave?: (sku: string, take?: boolean) => Promise<SkuSaveResult> }) {
+function SkuLine({ sku, suggest, onSave, onLeave }: { sku: string | null | undefined; suggest?: string | null; onSave?: (sku: string, take?: boolean) => Promise<SkuSaveResult>; onLeave: OnLeave }) {
   const [shown, setShown] = useState<string | null | undefined>(sku);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
@@ -608,24 +705,29 @@ function SkuLine({ sku, suggest, onSave }: { sku: string | null | undefined; sug
   const [canTake, setCanTake] = useState(false);
   const [prevSku, setPrevSku] = useState(sku);
   if (prevSku !== sku) { setPrevSku(sku); if (!editing) setShown(sku); }
-  if (shown === undefined && !onSave) return null;
-  const save = async (take?: boolean) => {
+  const save = async (take?: boolean): Promise<string | null> => {
     const v = text.trim();
-    if (v && !/^[A-Za-z0-9]{1,50}$/.test(v)) { setErr("Letters and numbers only."); return; }
-    if (!onSave) return;
+    if (v && !/^[A-Za-z0-9]{1,50}$/.test(v)) { setErr("Letters and numbers only."); return "Letters and numbers only."; }
+    if (!onSave) return null;
     setSaving(true);
     const e = await onSave(v, take);
     setSaving(false);
     if (e) {
       if (typeof e === "string") { setErr(e); setCanTake(false); }
       else { setErr(e.error); setCanTake(e.canTake); }
-      return;
+      return typeof e === "string" ? e : e.error;
     }
     setShown(v || null);
     setEditing(false);
     setErr(null);
     setCanTake(false);
+    return null;
   };
+  // A number typed but not saved is saved when the card is left (Dec 24).
+  // An emptied box isn't: it keeps the SKU it had.
+  const typed = editing && !!text.trim() && text.trim() !== (shown ?? "");
+  useEffect(() => onLeave(() => (typed ? save() : Promise.resolve(null))));
+  if (shown === undefined && !onSave) return null;
   if (editing) {
     return (
       <div className="mt-2" data-testid="review-sku-edit" data-own-keys>

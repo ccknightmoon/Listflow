@@ -237,7 +237,7 @@ export function titleIssues(title: string, a: Aspects, opts: { subject?: string 
   if (opts.subject && !titleHasSubject(title, opts.subject)) out.push(`Title tip: buyers search for “${subjectKey(opts.subject)}” (printed on the item) — put it first in the title.`);
   const size = first(a, "Size");
   const sizeWord = size ? LETTER_SIZE_WORD[size.replace(/^size\s*/i, "").trim().toUpperCase()] : undefined;
-  if (size && !(sizeWord && t.includes(sizeWord.toLowerCase())) && !new RegExp(`(^|\\s|size\\s)${size.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`).test(t)) out.push(`Title doesn't show the size (${size}).`);
+  if (size && !(sizeWord && t.includes(sizeWord.toLowerCase())) && !new RegExp(`(^|\\s|size\\s|sz\\.?)${size.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`).test(t)) out.push(`Title doesn't show the size (${size}).`);
   if (/\b([A-Z]{5,})\b/.test(title.replace(/\b(NFL|NBA|MLB|NHL|NCAA|WNBA|NASA|UCLA)\b/g, ""))) out.push("Title has ALL-CAPS words.");
   if (/\b(l@@k|wow|rare|must see)\b/i.test(title)) out.push("Title has filler/spam words.");
   return out;

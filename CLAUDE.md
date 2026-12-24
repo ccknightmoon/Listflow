@@ -676,6 +676,13 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - `/api/app/{session,batch,finish}` (bearer sign-in checked in the route, `/api/app/` public in proxy.ts). The first `batch` call queues the group job with `input.phone`; `processGroup` waits (`phoneWait`: no attempt used, 12 quiet hours) until every photo is in storage, then sorts as usual. "Test only" (default on) counts and deletes, no job.
 - Published by `.github/workflows/phone-app.yml` once the `EXPO_TOKEN` secret exists. Not tried on a real iPhone yet.
 
+### Dec 24, 2026: title edits save by themselves (Sel)
+- The review card's title box only saved on "Save title" / Enter, so typing and tapping Approve threw the edit away. Now `TitleLine` (ReviewQueue.tsx) saves 0.5 s after the last key, when the card is left and when the app is hidden (one save at a time, newest text last). Done only closes the box, Undo puts the title from before back, an emptied box keeps the title from before.
+- Leaving a card (Approve, Skip, Back, Close, Fix other fields) goes through `saveTyped` + `saveTypedPrice`: anything typed (title, SKU, valid price) is saved first; a failed save keeps the card with the reason. New editors on the card must register with `onLeaveCard` (the `onLeave` prop).
+- The one-line rows in the batch list write the title as it's typed too (`titleEdit.was` = for Undo), and a row being edited never flips open.
+- `GET /api/jobs?batchId=` shows each draft's current title, price and floor (`withDraftNow`), not what the AI first said, so a reopened batch no longer shows the original title.
+- "SzL" counts as showing the size in the title check.
+
 ### Dec 23, 2026: first 196-photo pick from the iPhone
 - Records: 130 s on the iPhone's photo screen, ready in 33 s, cards searched in 9 s, 21 drafts ~95 s after the hand-over (all JPEG, HEIC not tried). The tip says "around 2 minutes for 200 (a rough guess)": one measurement.
 - Taking a batch off the Batches list uses `removeBatch` (batch-session-client.ts): it also ends the left batch (`leftBatch.drop`) and clears the phone copy. Before, new photos still said "Your last batch keeps going… still uploading".

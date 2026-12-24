@@ -201,7 +201,7 @@ function BatchesInner() {
   };
   const saveTitle = async (draftId: string, title: string): Promise<string | null> => {
     try {
-      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
+      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }), keepalive: true });
       if (!res.ok) return ((await res.json().catch(() => ({}))) as { error?: string }).error || "Couldn't save the title.";
       setTitles((p) => ({ ...p, [draftId]: title }));
       return null;
