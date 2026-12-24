@@ -725,7 +725,8 @@ export default function BatchUploadPage() {
   const [showAllDone, setShowAllDone] = useState(false);
   const [expandedReady, setExpandedReady] = useState<Set<number>>(new Set());
   // Review list: fixing a title in place (Dec 12, advisor layout).
-  const [titleEdit, setTitleEdit] = useState<{ i: number; value: string } | null>(null);
+  // Saved as you type (Dec 24, Sel); `was` = the title before this edit, for Undo.
+  const [titleEdit, setTitleEdit] = useState<{ i: number; value: string; was: string } | null>(null);
   // Items the seller closed after editing: back to a short row (Sel, Dec 12).
   const [closedCards, setClosedCards] = useState<Set<number>>(new Set());
   const openCard = (i: number) => {
@@ -7010,15 +7011,16 @@ export default function BatchUploadPage() {
             const showDetails = expandedCards[i] ?? !itemReady;
 
             // Speed plan P1-7: Ready items fold to one line on the review screen.
-            if (((reviewView === "attention" && itemReady && !expandedReady.has(i)) || closedCards.has(i)) && listStatus[i] !== "error") {
+            // A title being typed keeps its row: a half-typed title must not flip the card open.
+            if (((reviewView === "attention" && itemReady && !expandedReady.has(i)) || closedCards.has(i) || titleEdit?.i === i) && listStatus[i] !== "error") {
               const title = result.suggestedTitle || `Item ${i + 1}`;
               const tLen = (result.suggestedTitle ?? "").length;
               const editing = titleEdit?.i === i;
               const busy = listStatus[i] === "listing" || listStatus[i] === "saving";
-              const saveTitle = () => {
-                const v = (titleEdit?.value ?? "").trim();
-                if (v) { markEdited(i); setResults((prev) => prev.map((r, j) => (j === i ? { ...r, suggestedTitle: v } : r))); }
-                setTitleEdit(null);
+              // An empty box is never a title: it keeps the one from before the edit.
+              const typeTitle = (value: string) => {
+                const v = value.trim() || titleEdit?.was || "";
+                if (v !== result.suggestedTitle) { markEdited(i); setResults((prev) => prev.map((r, j) => (j === i ? { ...r, suggestedTitle: v } : r))); }
               };
               return (
                 <div key={i} id={`result-item-${i}`} className="card p-3" data-ready-compact="true">
@@ -7046,13 +7048,13 @@ export default function BatchUploadPage() {
                         maxLength={80}
                         autoFocus
                         value={titleEdit.value}
-                        onChange={(e) => setTitleEdit({ i, value: e.target.value.replace(/\n/g, " ") })}
-                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveTitle(); } }}
+                        onChange={(e) => { const value = e.target.value.replace(/\n/g, " "); setTitleEdit({ ...titleEdit, value }); typeTitle(value); }}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); setTitleEdit(null); } }}
                       />
                       <div className="flex items-center gap-2 mt-1">
                         <span className="text-xs flex-1" style={{ color: titleEdit.value.length >= 78 ? "var(--warning-text)" : "var(--text-tertiary)" }}>{titleEdit.value.length}/80</span>
-                        <button type="button" className="btn text-xs min-h-[36px] px-3" onClick={() => setTitleEdit(null)}>Cancel</button>
-                        <button type="button" className="btn btn-primary text-xs min-h-[36px] px-3" data-testid="title-save" onClick={saveTitle}>Save</button>
+                        <button type="button" className="btn text-xs min-h-[36px] px-3" onClick={() => { typeTitle(titleEdit.was); setTitleEdit(null); }}>Undo</button>
+                        <button type="button" className="btn btn-primary text-xs min-h-[36px] px-3" data-testid="title-save" onClick={() => setTitleEdit(null)}>Done</button>
                       </div>
                     </div>
                   ) : (
@@ -7060,7 +7062,7 @@ export default function BatchUploadPage() {
                       type="button"
                       className="tap mt-2 w-full text-left text-[15px] font-medium leading-snug break-words"
                       style={{ color: "var(--text-primary)" }}
-                      onClick={() => setTitleEdit({ i, value: result.suggestedTitle ?? "" })}
+                      onClick={() => setTitleEdit({ i, value: result.suggestedTitle ?? "", was: result.suggestedTitle ?? "" })}
                       data-testid="full-title"
                       aria-label={`Title: ${title}. Tap to change it.`}
                     >
@@ -7805,6 +7807,7 @@ export default function BatchUploadPage() {
             const i = queueIndexOf(draftId);
             if (i < 0) return "This item isn't in the batch any more.";
             setResults((prev) => prev.map((r, j) => (j === i ? { ...r, suggestedTitle: title } : r)));
+            setTitleEdit(null); // the list row's own box would show the older title
             markEdited(i);
             return null;
           }}
@@ -7812,13 +7815,21 @@ export default function BatchUploadPage() {
             const i = queueIndexOf(draftId);
             const r = results[i];
             if (i < 0 || !r) return "This item isn't in the batch any more.";
-            const next = applyQuickFacts({ brand: r.brand, size: r.size, condition: r.condition, title: r.suggestedTitle, aspects: r.itemSpecifics ?? {} }, patch, r.aspectDefs);
-            if ("error" in next) return next.error;
-            setResults((prev) => prev.map((x, j) => (j === i ? {
-              ...x, brand: next.brand, size: next.size, condition: next.condition as Condition, suggestedTitle: next.title,
-              ...(x.itemSpecifics || r.aspectDefs?.length ? { itemSpecifics: next.aspects } : {}),
-              ...(r.aspectDefs?.length ? { missingRequired: next.missingRequired, invalidSpecifics: invalidAfter(next.aspects, r.aspectDefs) } : {}),
-            } : x)));
+            const fix = (x: AiResult) => applyQuickFacts({ brand: x.brand, size: x.size, condition: x.condition, title: x.suggestedTitle, aspects: x.itemSpecifics ?? {} }, patch, x.aspectDefs);
+            const check = fix(r);
+            if ("error" in check) return check.error;
+            // Worked out again on the newest copy: a title typed a moment ago
+            // may have been saved after this screen was drawn.
+            setResults((prev) => prev.map((x, j) => {
+              if (j !== i) return x;
+              const next = fix(x);
+              if ("error" in next) return x;
+              return {
+                ...x, brand: next.brand, size: next.size, condition: next.condition as Condition, suggestedTitle: next.title,
+                ...(x.itemSpecifics || x.aspectDefs?.length ? { itemSpecifics: next.aspects } : {}),
+                ...(x.aspectDefs?.length ? { missingRequired: next.missingRequired, invalidSpecifics: invalidAfter(next.aspects, x.aspectDefs) } : {}),
+              };
+            }));
             markEdited(i);
             return null;
           }}

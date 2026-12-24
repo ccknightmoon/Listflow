@@ -1025,6 +1025,39 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(server.drafts.size).toBe(2);
   }, 60_000);
 
+  it("a title typed in the review or in the list is kept without tapping Done (Sel, Dec 24)", async () => {
+    start();
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 2, "2 drafts");
+    await until(() => buttons(/Review & list/).length > 0, "Review & list");
+    const type = (el: HTMLTextAreaElement | null, v: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, v);
+      el!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const $ = <T extends Element>(q: string) => document.querySelector<T>(q);
+    // Review card: type, then straight to Approve.
+    await click(buttons(/Review & list/)[0], "Review & list");
+    await click($<HTMLButtonElement>('[data-testid="review-title"]')!, "title");
+    await type($('[data-testid="review-title-edit"] textarea'), "Title typed in the review");
+    await click($<HTMLButtonElement>('[aria-label="Change brand"]')!, "brand chip");
+    await act(async () => { const b = $<HTMLInputElement>('[data-testid="review-fact-edit"] input')!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(b, "Russell"); b.dispatchEvent(new Event("input", { bubbles: true })); });
+    await click(buttons(/Approve/)[0], "Approve");
+    await until(() => savedDrafts().some((d) => d.title === "Title typed in the review" && d.brand === "Russell"), "review title and brand in the draft", 10_000);
+    expect($('[data-testid="review-title"]')!.textContent).not.toContain("Title typed in the review"); // on the next card
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="Previous item"]')!, "back one");
+    expect($('[data-testid="review-title"]')!.textContent).toContain("Title typed in the review");
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="Close review"]')!, "Close");
+    // List row: type and leave it open.
+    await until(() => !!$('[data-testid="full-title"]'), "list row");
+    const rows = document.querySelectorAll<HTMLButtonElement>('[data-testid="full-title"]');
+    await click(rows[rows.length - 1], "row title");
+    await type($('[data-testid="title-edit"] textarea'), "Title typed in the list");
+    expect($('[data-testid="title-edit"]')).not.toBeNull(); // the row stays put
+    await until(() => savedDrafts().some((d) => d.title === "Title typed in the list"), "list title in the draft", 10_000);
+    expect(savedDrafts().map((d) => d.title).sort()).toEqual(["Title typed in the list", "Title typed in the review"]);
+  }, 60_000);
+
   // ---- templates (Settings -> Listing speed) ----
   it("templates: the item type's fixed specifics fill empty ones (AI wins) and its floor % sets the floor", async () => {
     start({ speed: { autoStart: true, templates: { "t-shirt": { floorPercent: 70, specifics: { Department: "Unisex Adults", Theme: "Sports" } } } } });

@@ -216,6 +216,36 @@ describe("ReviewQueue", () => {
     expect($('[data-testid="review-fact-edit"]')).toBeNull();
   });
 
+  it("a typed brand is saved on Approve without tapping Save; a refused one keeps the card", async () => {
+    mount();
+    const onSaveFacts = vi.fn<(id: string, p: Record<string, string>) => Promise<string | null>>(async () => null);
+    const onDecide = vi.fn();
+    onSaveFacts.mockResolvedValueOnce("No connection.");
+    render([proofItem()], {}, { onSaveFacts, onDecide });
+    await act(async () => { $('[aria-label="Change brand"]').click(); });
+    const input = $('[data-testid="review-fact-edit"] input') as HTMLInputElement;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Gildan"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    const approve = () => act(async () => { [...host.querySelectorAll("button")].find((b) => /Approve/.test(b.textContent ?? ""))!.click(); });
+    await approve();
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(text()).toContain("No connection.");
+    await approve();
+    expect(onSaveFacts).toHaveBeenLastCalledWith("x", { brand: "Gildan" });
+    expect(onDecide).toHaveBeenCalledWith("x", "approve");
+  });
+
+  it("an open title box follows a brand fix that rewrote the title", async () => {
+    mount();
+    const onSaveTitle = vi.fn(async () => null);
+    render([proofItem()], {}, { onSaveTitle });
+    await act(async () => { $('[data-testid="review-title"]').click(); });
+    render([{ ...proofItem(), title: "Gildan tee" }], {}, { onSaveTitle });
+    expect(($('[data-testid="review-title-edit"] textarea') as HTMLTextAreaElement).value).toBe("Gildan tee");
+    await act(async () => { [...host.querySelectorAll("button")].find((b) => b.textContent === "Done")!.click(); });
+    expect($('[data-testid="review-title"]').textContent).toContain("Gildan tee");
+    expect(onSaveTitle).not.toHaveBeenCalled();
+  });
+
   it("+$5 moves the price and the floor with it; saved on Approve", async () => {
     mount();
     const onSavePrice = vi.fn(async () => null);
@@ -223,5 +253,88 @@ describe("ReviewQueue", () => {
     await act(async () => { [...host.querySelectorAll("button")].find((b) => b.textContent === "+$5")!.click(); });
     await act(async () => { [...host.querySelectorAll("button")].find((b) => /Approve/.test(b.textContent ?? ""))!.click(); });
     expect(onSavePrice).toHaveBeenCalledWith("x", 25, 19.99, false);
+  });
+
+  // Dec 24 (Sel): a typed title was lost unless "Save title" was tapped.
+  const typeTitle = async (v: string) => {
+    if (!host.querySelector('[data-testid="review-title-edit"]')) await act(async () => { (host.querySelector('[data-testid="review-title"]') as HTMLButtonElement).click(); });
+    const el = host.querySelector('[data-testid="review-title-edit"] textarea') as HTMLTextAreaElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const tap = async (re: RegExp) => { const b = [...host.querySelectorAll("button")].find((x) => re.test(x.getAttribute("aria-label") ?? x.textContent ?? "")); await act(async () => { b!.click(); }); };
+
+  it.each([["Approve", /Approve/], ["Skip", /Skip/], ["Close", /Close review/], ["Back", /Previous item/]])("a typed title is saved on %s, before the card is left", async (_n, button) => {
+    mount();
+    const order: string[] = [];
+    const onSaveTitle = vi.fn(async (id: string, t: string) => { order.push(`${id}:${t}`); return null; });
+    const left = () => { order.push("left"); };
+    render([item("w"), item("x"), item("y")], {}, { startAt: "x", onSaveTitle, onDecide: left, onClose: left });
+    await typeTitle("My own title");
+    await tap(button);
+    expect(order[0]).toBe("x:My own title");
+    expect(onSaveTitle).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves by itself while typing; the last text wins even when a save is slow", async () => {
+    vi.useFakeTimers();
+    try {
+      mount();
+      const done: Array<() => void> = [];
+      const onSaveTitle = vi.fn((_id: string, _t: string) => new Promise<string | null>((r) => done.push(() => r(null))));
+      render([item("x")], {}, { onSaveTitle });
+      await typeTitle("First");
+      await act(async () => { vi.advanceTimersByTime(600); });
+      expect(onSaveTitle.mock.calls.map((c) => c[1])).toEqual(["First"]);
+      await typeTitle("First and last");
+      await act(async () => { vi.advanceTimersByTime(600); });
+      expect(onSaveTitle).toHaveBeenCalledTimes(1); // never two at once
+      await act(async () => { done[0](); });
+      expect(onSaveTitle.mock.calls.map((c) => c[1])).toEqual(["First", "First and last"]);
+      await act(async () => { done[1](); });
+      expect(host.querySelector('[data-testid="title-status"]')!.textContent).toBe("Saved");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("a title that can't be saved keeps the card; Undo gives the old one back", async () => {
+    mount();
+    const onDecide = vi.fn();
+    const onSaveTitle = vi.fn(async () => "Couldn't save the title.");
+    render([item("x")], {}, { onSaveTitle, onDecide });
+    await typeTitle("Offline title");
+    await tap(/Approve/);
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(text()).toContain("Couldn't save the title.");
+    await tap(/^Undo$/);
+    await tap(/Approve/);
+    expect(onDecide).toHaveBeenCalledWith("x", "approve");
+  });
+
+  it("an emptied title box keeps the title from before", async () => {
+    mount();
+    const onSaveTitle = vi.fn(async () => null);
+    const onDecide = vi.fn();
+    render([item("x")], {}, { onSaveTitle, onDecide });
+    await typeTitle("");
+    await tap(/Approve/);
+    expect(onSaveTitle).not.toHaveBeenCalled();
+    expect(onDecide).toHaveBeenCalled();
+  });
+
+  it("a typed SKU and price are kept too when the card is left", async () => {
+    mount();
+    const onSaveSku = vi.fn(async () => null);
+    const onSavePrice = vi.fn(async () => null);
+    const onDecide = vi.fn();
+    render([{ ...item("x"), sku: "1755" }], {}, { onSaveSku, onSavePrice, onDecide });
+    await act(async () => { (host.querySelector('[data-testid="review-sku"]') as HTMLButtonElement).click(); });
+    setVal(box(/^SKU$/), "1756");
+    setVal(box(/^Price$/), "45");
+    await tap(/Skip/);
+    expect(onSaveSku).toHaveBeenCalledWith("x", "1756", undefined);
+    expect(onSavePrice).toHaveBeenCalledWith("x", 45, null, false);
+    expect(onDecide).toHaveBeenCalledWith("x", "hold");
   });
 });
