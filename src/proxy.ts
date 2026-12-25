@@ -52,7 +52,8 @@ const PUBLIC_PATHS = ["/", "/login", "/privacy", "/terms", "/forgot-password", "
 // "/api/shortcut/upload" + "/finish": iPhone Shortcuts send no session cookie;
 // each request carries the seller's private upload key, checked in the route.
 // "/api/ep/": short signed photo links eBay reads at publish (signature + expiry checked in the route).
-const PUBLIC_PREFIXES = ["/_next", "/favicon", "/api/ebay/callback", "/api/auth/lockout", "/api/cron", "/api/jobs/worker", "/api/ebay/account-deletion", "/api/billing/webhook", "/api/shortcut/upload", "/api/shortcut/finish", "/api/ep/"];
+// "/api/app/": the iPhone photo app sends its sign-in as a bearer token, checked in each route (phone-app-server.ts).
+const PUBLIC_PREFIXES = ["/_next", "/favicon", "/api/ebay/callback", "/api/auth/lockout", "/api/cron", "/api/jobs/worker", "/api/ebay/account-deletion", "/api/billing/webhook", "/api/shortcut/upload", "/api/shortcut/finish", "/api/ep/", "/api/app/"];
 
 // Self-service account deletion (src/lib/account-deletion.ts): a signed-in
 // user with a pending deletion request is locked to /account/pending-deletion
