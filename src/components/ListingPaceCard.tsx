@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { TrendingUp, ChevronRight } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { fetchPace } from "@/lib/fetch-pace";
 import type { Pace } from "@/lib/listing-pace";
 
 export default function ListingPaceCard() {
@@ -14,7 +14,7 @@ export default function ListingPaceCard() {
   const [goal, setGoal] = useState("");
   const [note, setNote] = useState<string | null>(null);
 
-  const load = () => apiFetch<Pace>("/api/listing-pace").then((p) => { setPace(p); setGoal(String(p.goal)); }, () => {});
+  const load = () => fetchPace().then((p) => { setPace(p); setGoal(String(p.goal)); }, () => {});
   useEffect(() => { void load(); }, []);
 
   if (!pace || (pace.goal <= 0 && !editing)) return null;

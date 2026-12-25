@@ -17,8 +17,10 @@ import { useRouter } from "next/navigation";
 import { setPendingPhotos } from "@/lib/pending-photos";
 import { loadSnapshot, saveSnapshot, clearSnapshots } from "@/lib/persisted-snapshot";
 import { apiFetch } from "@/lib/api";
-import { bucketRevenue, type BucketableSale } from "@/lib/sales-buckets";
-import { formatMoney, formatMoneyShort } from "@/lib/format";
+import type { BucketableSale } from "@/lib/sales-buckets";
+import { salesByWeek } from "@/lib/home-charts";
+import { ListingGoalCard, SalesByWeekCard } from "@/components/HomeCharts";
+import { formatMoneyShort } from "@/lib/format";
 import { useCountUp } from "@/lib/use-count-up";
 import { getPageCache, setPageCache } from "@/lib/page-cache";
 import { lastSevenDays, homeSalesFromFeed, type HomeSale } from "@/lib/home-week";
@@ -67,11 +69,6 @@ interface Stats {
   weeklyRevenue: number | null;
   weeklySales: number | null;
 }
-
-// How far back the hero tile's trend sparkline looks — 4 whole weeks,
-// matching a typical "how's business been lately" glance rather than the
-// full history the Sales page itself offers.
-const TREND_DAYS = 28;
 
 // Placeholder while the first numbers load (instead of a "—" that reads
 // as "no data").
@@ -130,10 +127,9 @@ export default function DashboardPage() {
   const scheduled = useScheduledLine();
   const [displayName, setDisplayName] = useState<string | null>(() => getPageCache<string>(DISPLAY_NAME_CACHE_KEY) ?? null);
   const [eyebrow, setEyebrow] = useState("Welcome back");
-  // Backs the hero tile's trend sparkline — null until loaded (or if it
-  // fails, which just means the tile shows no sparkline, same as today).
   const [pageOpenedAt] = useState(() => Date.now());
   const [weekSales, setWeekSales] = useState<HomeSale[] | null>(() => getPageCache<HomeSale[]>(WEEK_SALES_CACHE_KEY) ?? null);
+  // The last 28 days, for the "Sales by week" chart (hidden until loaded).
   const [trendSales, setTrendSales] = useState<BucketableSale[] | null>(() => getPageCache<BucketableSale[]>(TREND_SALES_CACHE_KEY) ?? null);
   // Best Offers pending a response -- see store/page.tsx's "Pending
   // offers" card for why this isn't a bottom-nav badge (one GetBestOffers
@@ -278,9 +274,6 @@ export default function DashboardPage() {
 
   }, []);
 
-  const trend = trendSales ? bucketRevenue(trendSales, TREND_DAYS) : null;
-  const trendMax = trend ? Math.max(1, ...trend.totals) : 1;
-
   const drafts = stats?.drafts ?? null;
   const active = stats?.active ?? null;
   // "Last 7 days" in the seller's own time zone, computed exactly like the
@@ -297,6 +290,7 @@ export default function DashboardPage() {
   const week = weekSource ? lastSevenDays(weekSource, pageOpenedAt) : null;
   const revenue = week?.revenue ?? stats?.weeklyRevenue ?? null;
   const displayRevenue = useCountUp(revenue);
+  const weeks = trendSales ? salesByWeek(trendSales, pageOpenedAt, revenue) : null;
   const weeklySales = week?.sales ?? stats?.weeklySales ?? null;
 
   return (
@@ -330,10 +324,9 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Three things, in this order: a line of numbers, the photo buttons,
-          one to-do list. Everything else lives in the menu, Business or
-          Settings. Desktop (lg) adds the weekly chart and puts the to-do
-          list on the right. */}
+      {/* In this order: a line of numbers, the two charts Sel asked for, the
+          photo buttons, one to-do list. Everything else lives in the menu,
+          Business or Settings. Desktop (lg) puts the to-do list on the right. */}
       <div className="relative flex flex-col gap-3 mb-2.5 lg:grid lg:grid-cols-12 lg:gap-4 lg:content-start">
         <div className="card d1 stagger grid grid-cols-[1.4fr_1fr_1fr_1fr] lg:col-start-1 lg:col-span-8 lg:row-start-1" data-testid="home-numbers">
           <NumberCell href="/sales" label="Last 7 days" title="Item sales, last 7 days (today + 6 days), same as Sales → 7 days" loaded={statsLoaded} value={displayRevenue !== null ? formatMoneyShort(displayRevenue) : null} first />
@@ -342,7 +335,10 @@ export default function DashboardPage() {
           <NumberCell href="/inventory?status=live" label="Live" loaded={statsLoaded} value={active !== null ? active.toLocaleString("en-US") : null} />
         </div>
 
-        <WeeklyChart trend={trend} trendMax={trendMax} />
+        <div className="flex flex-col gap-3 empty:hidden lg:flex-row lg:gap-4 lg:[&>*]:flex-1 lg:col-start-1 lg:col-span-8 lg:row-start-2">
+          <SalesByWeekCard weeks={weeks} />
+          <ListingGoalCard now={pageOpenedAt} />
+        </div>
 
         <div className="grid grid-cols-[1fr_auto] gap-2 lg:col-start-1 lg:col-span-8 lg:row-start-3">
           <Link
@@ -399,45 +395,6 @@ export default function DashboardPage() {
         <p className="text-center text-xs mt-3" style={{ color: "var(--text-tertiary)" }}>Loading your store…</p>
       )}
     </main>
-  );
-}
-
-// Desktop-only: the weekly revenue trend at full width, with week labels.
-// Hover (or keyboard focus) on a bar shows that week's exact total.
-function WeeklyChart({ trend, trendMax }: { trend: ReturnType<typeof bucketRevenue> | null; trendMax: number }) {
-  const has = !!trend && trend.totals.some((t) => t > 0);
-  return (
-    <Link
-      href="/sales"
-      className="hidden lg:flex card d4 stagger p-5 flex-col lg:col-start-1 lg:col-span-8 lg:row-start-2 lg:hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-      aria-label="Revenue by week — open Sales"
-    >
-      <div className="flex items-baseline justify-between mb-4">
-        <p className="text-xs font-bold tracking-wide uppercase" style={{ color: "var(--text-tertiary)" }}>Revenue by week</p>
-        <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Last {trend?.totals.length ?? 4} weeks · open Sales for details</p>
-      </div>
-      {has ? (
-        <div className="flex items-end gap-4 h-44">
-          {trend!.totals.map((t, i) => {
-            const isCurrent = i === trend!.totals.length - 1;
-            const start = new Date(trend!.bucketStarts[i]);
-            const label = isCurrent ? "This week" : start.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-            return (
-              <div key={i} className="group flex-1 flex flex-col items-center justify-end gap-1.5 h-full min-w-0" title={`${label}: ${formatMoney(t)}`}>
-                <span className="text-xs font-semibold tabular-nums" style={{ color: isCurrent ? "var(--accent-text)" : "var(--text-secondary)" }}>{formatMoneyShort(t)}</span>
-                <div
-                  className="w-full max-w-[120px] rounded-t-md transition-opacity group-hover:opacity-100"
-                  style={{ height: `${Math.max(4, (t / trendMax) * 130)}px`, background: "var(--accent)", opacity: isCurrent ? 1 : 0.5 }}
-                />
-                <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>{label}</span>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="h-44 flex items-center justify-center text-sm" style={{ color: "var(--text-tertiary)" }}>No sales in the last 4 weeks yet.</div>
-      )}
-    </Link>
   );
 }
 
