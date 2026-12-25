@@ -1,6 +1,6 @@
 "use client";
 
-// Plan item 29: Home -> "Your speed". Hidden until a listing session has
+// Plan item 29: Business -> Last 7 days -> "Your speed". Hidden until a listing session has
 // finished at least one item.
 import { useEffect, useState } from "react";
 import { Gauge } from "lucide-react";
@@ -16,7 +16,7 @@ export default function SpeedStatsCard() {
   if (!s?.last) return null;
   const { last, month } = s;
   return (
-    <section className="card p-4 mt-3" data-testid="speed-stats">
+    <section className="card p-4" data-testid="speed-stats">
       <div className="flex items-center gap-2 mb-2">
         <Gauge className="w-4 h-4" />
         <p className="text-sm font-medium">Your speed</p>

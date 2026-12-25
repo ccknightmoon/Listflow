@@ -1180,9 +1180,7 @@ export default function SettingsPage() {
 
       <SettingsSection delay="d8" group="automation" title="Automation" description="Things Listflow can do for you on a schedule. All off until you turn them on." icon={Sparkles}>
         <AutomationSettings />
-        <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
-          <SmartRelistSettings />
-        </div>
+        <SmartRelistSettings />
         <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
           <VolumeDiscountCard />
         </div>

@@ -1,6 +1,6 @@
 "use client";
 
-// Home: "Listed this week: N of 20" with a bar, drafts waiting, and a tap to
+// Business -> Last 7 days: "Listed this week: N of 20" with a bar, drafts waiting, and a tap to
 // keep going. The weekly goal is set right here (0 hides the card).
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -31,7 +31,7 @@ export default function ListingPaceCard() {
 
   const href = pace.draftsWaiting > 0 ? "/drafts" : "/batch-upload?camera=1";
   return (
-    <div className="card p-3 mb-2" data-testid="listing-pace">
+    <div className="card p-3" data-testid="listing-pace">
       <div className="flex items-center gap-2">
         <TrendingUp className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
         <p className="flex-1 text-sm font-semibold">{pace.headline}</p>

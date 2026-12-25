@@ -3,16 +3,20 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, LayoutGrid, BarChart3, MessageCircle, Users, Truck, Settings, Briefcase, Plus, AlertTriangle, type LucideIcon } from "lucide-react";
+import { Home, LayoutGrid, BarChart3, MessageCircle, Users, Truck, Settings, Briefcase, Plus, AlertTriangle, ShieldCheck, ListChecks, type LucideIcon } from "lucide-react";
 import { Z } from "@/lib/z-layers";
 import { isSidebarVisible, isSidebarLinkActive, SIDEBAR_LINKS, SIDEBAR_WIDTH_PX } from "@/lib/nav-config";
 import { useAiUsageWarning } from "@/lib/use-ai-usage-warning";
+import { useApprovalsWaiting } from "@/lib/use-approvals-waiting";
+import NavCount from "@/components/NavCount";
 import NewListingSheet from "@/components/NewListingSheet";
 
 const ICONS: Record<string, LucideIcon> = {
   "/dashboard": Home,
   "/inventory": LayoutGrid,
   "/sales": BarChart3,
+  "/approvals": ShieldCheck,
+  "/batches": ListChecks,
   "/messages": MessageCircle,
   "/offers": Users,
   "/ship": Truck,
@@ -29,6 +33,7 @@ const ICONS: Record<string, LucideIcon> = {
 export default function Sidebar() {
   const pathname = usePathname();
   const visible = isSidebarVisible(pathname);
+  const waiting = useApprovalsWaiting(visible) ?? 0;
   const [sheetOpen, setSheetOpen] = useState(false);
   const { showWarning, message } = useAiUsageWarning();
 
@@ -83,7 +88,8 @@ export default function Sidebar() {
                 style={{ background: active ? "var(--accent-tint)" : undefined, color: active ? "var(--accent)" : "var(--text-secondary)" }}
               >
                 <Icon className="w-[18px] h-[18px]" />
-                {l.label}
+                <span className="flex-1">{l.label}</span>
+                {l.href === "/approvals" && <NavCount n={waiting} />}
               </Link>
             );
           })}

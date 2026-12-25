@@ -1,6 +1,7 @@
 "use client";
 
-// Round-3 upgrade 4: Home -> "Seller level". eBay's level now and at the next
+// Round-3 upgrade 4: Business -> Last 7 days -> "Seller level" (Home's to-do
+// list only gets a row when a limit is close, src/lib/home-notices.ts). eBay's level now and at the next
 // check (the 20th), plus any limit that's close. Hidden when eBay can't be read.
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, ShieldCheck } from "lucide-react";
@@ -19,7 +20,7 @@ export default function SellerLevelCard() {
   const color = s.tone === "bad" ? "var(--danger)" : s.tone === "watch" ? "var(--warning, #b45309)" : "var(--success)";
   const metrics = (a.projected?.metrics?.length ? a.projected.metrics : a.current?.metrics) ?? [];
   return (
-    <section className="card p-4 mt-3" data-testid="seller-level">
+    <section className="card p-4" data-testid="seller-level">
       <button type="button" className="w-full text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <div className="flex items-center gap-2 mb-1">
           <ShieldCheck className="w-4 h-4" style={{ color }} />

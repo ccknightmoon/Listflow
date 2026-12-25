@@ -52,7 +52,7 @@ export default function ContinueBatchCard() {
   }, []);
   if (count <= 0 && photos <= 0 && parked > 0) {
     return (
-      <Link href="/inventory?status=draft" onClick={forgetParkedBatch} className="card col-span-2 p-3 flex items-center gap-3 min-h-[52px] lg:col-start-1 lg:col-span-3 lg:row-start-4" data-testid="parked-batch">
+      <Link href="/inventory?status=draft" onClick={forgetParkedBatch} className="card p-3 flex items-center gap-3 min-h-[52px] lg:col-start-1 lg:col-span-8 lg:row-start-4" data-testid="parked-batch">
         <Layers className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
         <span className="flex-1 text-sm font-semibold">Earlier batch <span className="font-normal" style={{ color: "var(--text-secondary)" }}>· {parked} item{parked === 1 ? "" : "s"} going into Drafts</span></span>
         <ChevronRight className="w-4 h-4" />
@@ -61,7 +61,7 @@ export default function ContinueBatchCard() {
   }
   if (count <= 0 && photos <= 0) return null;
   return (
-    <Link href="/batch-upload" className="card col-span-2 p-3 flex items-center gap-3 min-h-[52px] lg:col-start-1 lg:col-span-3 lg:row-start-4" data-testid="continue-batch">
+    <Link href="/batch-upload" className="card p-3 flex items-center gap-3 min-h-[52px] lg:col-start-1 lg:col-span-8 lg:row-start-4" data-testid="continue-batch">
       <Layers className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
       <span className="flex-1 text-sm font-semibold">Continue last batch <span className="font-normal" style={{ color: "var(--text-secondary)" }}>· {count > 0 ? `${count} to list` : `${photos} photo${photos === 1 ? "" : "s"} added`}</span></span>
       <ChevronRight className="w-4 h-4" />

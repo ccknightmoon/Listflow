@@ -5,13 +5,15 @@ import Sheet, { useAnyOverlayOpen } from "@/components/Sheet";
 import { NAV_SPACE_PX, Z } from "@/lib/z-layers";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Home, LayoutGrid, BarChart3, AlertTriangle, Plus, MoreHorizontal, MessageCircle, Users, Truck, Settings, Briefcase, type LucideIcon } from "lucide-react";
+import { Home, LayoutGrid, BarChart3, AlertTriangle, Plus, MoreHorizontal, MessageCircle, Users, Truck, Settings, Briefcase, ShieldCheck, ListChecks, type LucideIcon } from "lucide-react";
 import { useAiUsageWarning } from "@/lib/use-ai-usage-warning";
 import { isNavVisible, NAV_TABS, MORE_LINKS } from "@/lib/nav-config";
+import { useApprovalsWaiting } from "@/lib/use-approvals-waiting";
+import NavCount from "@/components/NavCount";
 import NewListingSheet from "@/components/NewListingSheet";
 
 const TAB_ICONS: Record<string, LucideIcon> = { "/dashboard": Home, "/inventory": LayoutGrid, "/sales": BarChart3 };
-const MORE_ICONS: Record<string, LucideIcon> = { "/messages": MessageCircle, "/offers": Users, "/ship": Truck, "/business": Briefcase, "/settings": Settings };
+const MORE_ICONS: Record<string, LucideIcon> = { "/approvals": ShieldCheck, "/batches": ListChecks, "/messages": MessageCircle, "/offers": Users, "/ship": Truck, "/business": Briefcase, "/settings": Settings };
 
 // Height of the bar (without the safe-area inset) -- PublishTray and the
 // AI-usage banner sit just above it.
@@ -28,6 +30,7 @@ export default function BottomNav() {
   const [moreOpen, setMoreOpen] = useState(false);
   const overlayOpen = useAnyOverlayOpen();
   const visible = isNavVisible(pathname);
+  const waiting = useApprovalsWaiting(visible) ?? 0;
 
   // Tell the page how much room the nav takes so the last item is never
   // hidden behind it (globals.css pads <body> by --nav-space + --tray-offset).
@@ -112,13 +115,16 @@ export default function BottomNav() {
         {tab(NAV_TABS[2].href, NAV_TABS[2].label, TAB_ICONS[NAV_TABS[2].href])}
         <button
           type="button"
-          aria-label="More"
+          aria-label={waiting > 0 ? `More, ${waiting} waiting for your OK` : "More"}
           aria-expanded={moreOpen}
           onClick={() => setMoreOpen(true)}
           className="tap flex flex-col items-center justify-center gap-0.5 min-w-[56px] min-h-[48px] rounded-xl"
           style={{ background: moreActive ? "var(--accent-tint)" : "transparent" }}
         >
-          <MoreHorizontal className="w-[22px] h-[22px]" style={{ color: moreActive ? "var(--accent)" : "var(--text-tertiary)" }} />
+          <span className="relative">
+            <MoreHorizontal className="w-[22px] h-[22px]" style={{ color: moreActive ? "var(--accent)" : "var(--text-tertiary)" }} />
+            {waiting > 0 && <span aria-hidden className="absolute -top-0.5 -right-1.5 w-2.5 h-2.5 rounded-full" style={{ background: "var(--danger)" }} />}
+          </span>
           <span className="text-[10.5px] font-medium" style={{ color: moreActive ? "var(--accent)" : "var(--text-tertiary)" }}>More</span>
         </button>
       </nav>
@@ -137,7 +143,8 @@ export default function BottomNav() {
               style={{ background: pathname === l.href ? "var(--accent-tint)" : "transparent" }}
             >
               <Icon className="w-5 h-5" style={{ color: "var(--text-secondary)" }} />
-              <span className="text-sm font-medium">{l.label}</span>
+              <span className="text-sm font-medium flex-1">{l.label}</span>
+              {l.href === "/approvals" && <NavCount n={waiting} />}
             </button>
           );
         })}

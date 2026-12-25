@@ -9,10 +9,14 @@ import { confirmAction } from "@/lib/confirm";
 export function useV3Settings() {
   const [s, setS] = useState<V3Settings>(v3FromRow(null));
   const [msg, setMsg] = useState<string | null>(null);
+  const [smartRelistLive, setSmartRelistLive] = useState(true);
   useEffect(() => {
     fetch("/api/settings/v3")
       .then((r) => (r.ok ? r.json() : null))
-      .then((j) => j?.settings && setS(j.settings))
+      .then((j) => {
+        if (j?.settings) setS(j.settings);
+        if (typeof j?.smartRelistLive === "boolean") setSmartRelistLive(j.smartRelistLive);
+      })
       .catch(() => {});
   }, []);
   const save = useCallback(async <K extends V3Key>(key: K, value: V3Settings[K]) => {
@@ -26,7 +30,7 @@ export function useV3Settings() {
       setMsg(j?.error ?? "Couldn't save.");
     } else if (j?.settings) setS(j.settings);
   }, [s]);
-  return { s, save, msg };
+  return { s, save, msg, smartRelistLive };
 }
 
 export function Row({ title, sub, checked, onChange }: { title: string; sub: string; checked: boolean; onChange: (v: boolean) => void }) {
@@ -132,7 +136,7 @@ export function SmartRelistView({ enabled, minDays, onEnabled, onMinDays, previe
 }
 
 export function SmartRelistSettings() {
-  const { s, save, msg } = useV3Settings();
+  const { s, save, msg, smartRelistLive } = useV3Settings();
   const [preview, setPreview] = useState<RelistPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -164,8 +168,9 @@ export function SmartRelistSettings() {
       setBusy(false);
     }
   };
+  if (!smartRelistLive) return null; // off for the whole app: nothing to switch
   return (
-    <>
+    <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--glass-line)" }}>
       <SmartRelistView
         enabled={s.smartRelist.enabled}
         minDays={s.smartRelist.minDays}
@@ -178,7 +183,7 @@ export function SmartRelistSettings() {
         note={note}
       />
       {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
-    </>
+    </div>
   );
 }
 

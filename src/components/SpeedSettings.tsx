@@ -19,12 +19,14 @@ export function useSpeedSettings() {
   const [saving, setSaving] = useState(false);
   // The server switch (AUTO_LIST_ENABLED) must also be on for auto-list to list anything.
   const [autoListLive, setAutoListLive] = useState(true);
+  const [bulkFloorLive, setBulkFloorLive] = useState(true);
   useEffect(() => {
     fetch("/api/settings/speed")
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
         if (j?.settings) setS(parseSpeedSettings(j.settings));
         if (j && typeof j.autoListLive === "boolean") setAutoListLive(j.autoListLive);
+        if (j && typeof j.bulkFloorLive === "boolean") setBulkFloorLive(j.bulkFloorLive);
       })
       .catch(() => {});
   }, []);
@@ -44,7 +46,7 @@ export function useSpeedSettings() {
     if (j?.settings) setS(parseSpeedSettings(j.settings));
     return true;
   }, [s]);
-  return { s, save, msg, saving, autoListLive };
+  return { s, save, msg, saving, autoListLive, bulkFloorLive };
 }
 
 const MODES: Array<{ mode: SkuCardMode; title: string; sub: string }> = [
@@ -54,7 +56,7 @@ const MODES: Array<{ mode: SkuCardMode; title: string; sub: string }> = [
   { mode: "off", title: "Off", sub: "No card search; photos are grouped by when they were taken, or by AI." },
 ];
 
-export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings; onSave: (p: Partial<SpeedSettings>) => void | Promise<unknown>; msg?: string | null; saving?: boolean }) {
+export function SpeedSettingsView({ s, onSave, msg, saving, bulkFloorLive = true }: { s: SpeedSettings; onSave: (p: Partial<SpeedSettings>) => void | Promise<unknown>; msg?: string | null; saving?: boolean; bulkFloorLive?: boolean }) {
   const learned = learnedPosition(s.skuCardStats);
   const [floor, setFloor] = useState(String(s.floorPercent));
   const [lotLine, setLotLine] = useState(String(s.lotUnder));
@@ -103,7 +105,7 @@ export function SpeedSettingsView({ s, onSave, msg, saving }: { s: SpeedSettings
         </div>
       </div>
 
-      <BulkFloorCard />
+      {bulkFloorLive && <BulkFloorCard />}
 
       <div className="flex flex-col gap-1" data-testid="lot-under">
         <label className="font-medium" htmlFor="lot-under">Lot ideas</label>
@@ -227,9 +229,10 @@ function FillOlderCosts({ typesKey }: { typesKey: string }) {
 }
 
 export default function SpeedSettingsCard({ onSkuModeChange }: { onSkuModeChange?: (mode: SkuCardMode) => void }) {
-  const { s, save, msg, saving } = useSpeedSettings();
+  const { s, save, msg, saving, bulkFloorLive } = useSpeedSettings();
   return (
     <SpeedSettingsView
+      bulkFloorLive={bulkFloorLive}
       key={`${s.floorPercent}`}
       s={s}
       msg={msg}
@@ -306,15 +309,17 @@ export function QuickSwitches() {
     <div className="flex flex-col" data-testid="quick-switches">
       {s.vacationUntil ? null : pause}
       <VacationMode s={s} save={save} />
+      {autoListLive && (
       <Row
         title="Auto-list Ready items"
-        sub={autoListLive ? "Lists checked items after a 10-minute Undo." : "Switched off on the server for now, so nothing lists by itself even when this is on."}
+        sub="Lists checked items after a 10-minute Undo."
         checked={s.autoListReady}
         onChange={(v) => {
           if (!v) return void save({ autoListReady: false });
           void confirmAction({ title: "Auto-list Ready items?", message: "Only items that pass every Listflow check are listed, after a 10-minute window where you can Undo. If eBay refuses one, it stays a draft with the reason. Anything flagged still waits for you.", confirmLabel: "Turn on" }).then((ok) => ok && save({ autoListReady: true }));
         }}
       />
+      )}
       <Row
         title="Start analyzing by itself"
         sub="Starts right after you pick photos with SKU cards."
