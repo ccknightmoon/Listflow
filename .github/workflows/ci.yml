@@ -1,13 +1,8 @@
 name: CI
 
-# Lint + typecheck + unit tests on every push and PR. Deliberately does NOT
-# run `next build` -- a full production build needs this app's real secrets
-# (Supabase, OpenAI, eBay OAuth env vars), none of which exist as GitHub
-# Actions secrets, so a build step here would likely fail for reasons
-# unrelated to whether the code is actually correct and give a misleading
-# red CI status. Lint + typecheck catch bad imports/types/unused vars; the
-# Vitest suite (src/lib/*.test.ts, no network/secrets needed) covers the
-# app's pricing/shipping/fee/store-category logic directly.
+# On every push and PR: lint, typecheck and unit tests in one job; in the
+# other, a production build with made-up settings (e2e/fake.env, no secrets)
+# and one full 200-photo batch in a real browser against fakes.
 on:
   push:
     branches: [main]
@@ -36,3 +31,26 @@ jobs:
 
       - name: Test
         run: npm test
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build:fake
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Full batch in a real browser
+        run: npm run test:browser

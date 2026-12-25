@@ -790,6 +790,37 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(/still to list/.test(text())).toBe(true);
   }, 60_000);
 
+  it("closed after items were read but before their prices came: reopening prices them (Dec 23)", async () => {
+    start({ priceHang: true });
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 3, "3 drafts");
+    await settle(20, 45);
+    unmount();
+    server.setOpts({ priceHang: false });
+    mount();
+    await until(() => savedDrafts().every((d) => d.suggestedPrice === 24.99 && d.aiPriceSource === "comps"), "real prices on the drafts");
+    expect(server.aiCalls).toBe(3);
+    expect(server.drafts.size).toBe(3);
+  }, 60_000);
+
+  it("closed while drafts were being saved: saving again finds the same drafts, no doubles (Dec 23)", async () => {
+    start({ uniqueSku: true });
+    setPendingPhotos("batch", batchFiles(4, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 4, "4 drafts");
+    await settle(20, 45);
+    const copy = recovery.snap as { draftIds: Record<number, string> };
+    unmount();
+    recovery.snap = { ...copy, draftIds: {} }; // the answers never reached the phone copy
+    server.sessions.clear();
+    mount();
+    await until(() => server.calls.filter((c) => c.path === "/api/drafts" && c.method === "POST").length >= 8, "all saved again");
+    await settle(20, 20);
+    expect(server.drafts.size).toBe(4);
+    expect(savedDrafts().map((d) => d.customSku).sort()).toEqual(["2000", "2001", "2002", "2003"]);
+  }, 60_000);
+
   // Regression (Dec 4): the recovery copy was a pure 750 ms debounce, never
   // written while a batch was busy. A tab killed mid-batch (no pagehide)
   // came back at the upload step: every item re-analysed + saved twice.
