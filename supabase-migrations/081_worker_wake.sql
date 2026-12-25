@@ -1,5 +1,5 @@
 -- One-minute alarm clock for the background queue (review plan item 10).
--- NOT APPLIED until the release with /api/jobs/wake is live.
+-- APPLIED to live Dec 25, 2026 (after the release with /api/jobs/wake).
 -- Every minute the database looks for work that is due while no worker is on
 -- it, and only then calls the app to start one. Free: pg_cron and pg_net are
 -- part of Supabase; nothing is called while the queue is empty.
