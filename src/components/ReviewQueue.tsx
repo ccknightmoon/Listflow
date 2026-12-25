@@ -10,7 +10,7 @@ import { skuFromNeighbors } from "@/lib/sku-run";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CalendarClock, Check, ChevronLeft, Loader2, Pencil, Send, X } from "lucide-react";
+import { AlertTriangle, CalendarClock, Check, ChevronLeft, LayoutList, Loader2, Pencil, Send, X } from "lucide-react";
 import { formatScheduled, parseScheduleAt, scheduleQuickPicks, toLocalInputValue } from "@/lib/schedule-time";
 import { bestListTime, bestTimePick, bestTimeWhy, type BestTime } from "@/lib/best-list-time";
 import { Z } from "@/lib/z-layers";
@@ -58,24 +58,30 @@ interface Props {
   /** Where "Fix other fields in the editor" goes (default /drafts/<id>). */
   editHref?: (draftId: string) => string;
   listing: boolean;
+  /** Items still being read: they join the queue as they finish. */
+  pending?: number;
+  /** Items the AI couldn't read (fixed from the list). */
+  unread?: number;
+  /** The way out leads to the list of all items ("See all"), not just out. */
+  hasList?: boolean;
   onClose: () => void;
 }
 
 /** A SKU save: null = saved; text = error; canTake = it's on an unlisted draft and can be moved here. */
 export type SkuSaveResult = string | null | { error: string; canTake: boolean };
 
-export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, onSaveTitle, onSaveFacts, paused, checkWithEbay, onSaveSku, startAt, editHref, listing, onClose }: Props) {
+export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, onSaveTitle, onSaveFacts, paused, checkWithEbay, onSaveSku, startAt, editHref, listing, pending = 0, unread = 0, hasList, onClose }: Props) {
   const hrefFor = (id: string) => (editHref ? editHref(id) : `/drafts/${id}`);
   // The card on screen is remembered by draft id, not by position, and the
   // order is kept while open: an item finishing mid-review joins at the end
   // instead of swapping the card under your thumb.
   const router = useRouter();
   const [order, setOrder] = useState<string[]>([]);
-  const nextOrder = stableOrder(order, rawItems);
+  const [curId, setCurId] = useState<string | null>(null);
+  const nextOrder = stableOrder(order, rawItems, curId);
   if (nextOrder !== order) setOrder(nextOrder);
   const byId = useMemo(() => new Map(rawItems.map((i) => [i.draftId, i])), [rawItems]);
   const items = useMemo(() => nextOrder.map((id) => byId.get(id)).filter((x): x is ReviewItem => !!x), [nextOrder, byId]);
-  const [curId, setCurId] = useState<string | null>(null);
   const [openedCount, setOpenedCount] = useState(0);
   const index = curId ? Math.max(0, items.findIndex((i) => i.draftId === curId)) : items.length;
   const setIndex = useCallback((f: (i: number) => number) => {
@@ -302,7 +308,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
         <PhotoViewer photos={proof.map((p) => p.src)} alts={proof.map((p) => p.alts ?? [])} index={Math.min(proofAt, proof.length - 1)} onClose={() => setProofAt(null)} zIndex={Z.sheet + 1} />
       )}
       <div className="flex items-center justify-between gap-2 px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 max-w-xl w-full mx-auto">
-        <button type="button" onClick={() => void leaveCard(onClose)} className="btn text-sm" aria-label="Close review"><X className="w-4 h-4" /> Close</button>
+        <button type="button" onClick={() => void leaveCard(onClose)} className="btn text-sm" aria-label={hasList ? "See all items" : "Close review"}>{hasList ? <><LayoutList className="w-4 h-4" /> See all</> : <><X className="w-4 h-4" /> Close</>}</button>
         <p className="text-sm font-semibold tabular-nums" aria-live="polite">{Math.min(index + 1, items.length)} / {items.length} · {decided} reviewed{newSinceOpen > 0 ? ` · +${newSinceOpen} new` : ""}</p>
         <button type="button" className="btn text-sm" disabled={index === 0} onClick={() => void leaveCard(() => setIndex((i) => Math.max(0, i - 1)))} aria-label="Previous item"><ChevronLeft className="w-4 h-4" /></button>
       </div>
@@ -454,10 +460,20 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
           </div>
         ) : (
           <div className="card w-full p-6 text-center">
-            <p className="font-semibold">All reviewed</p>
+            <p className="font-semibold">{pending > 0 ? "All reviewed so far" : "All reviewed"}</p>
             <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
               {toList.length} item{toList.length === 1 ? "" : "s"} ready to list · {items.length - toList.length} skipped or still need a look (they stay in Drafts).
             </p>
+            {pending > 0 && (
+              <p className="text-sm mt-2 flex items-center justify-center gap-2" role="status" data-testid="review-pending">
+                <Loader2 className="w-4 h-4 animate-spin" /> {pending} more still being read. They show up here.
+              </p>
+            )}
+            {unread > 0 && (
+              <button type="button" className="text-sm underline mt-2 min-h-[44px]" style={{ color: "var(--danger)" }} onClick={onClose}>
+                {unread} couldn&apos;t be read. {hasList ? "See all" : "Close"} to try {unread === 1 ? "it" : "them"} again.
+              </button>
+            )}
             {undecidedLeft > 0 && (
               <button type="button" className="btn w-full min-h-[44px] mt-3" onClick={() => { const n = nextUndecided(items, decisions); if (n !== -1) setCurId(items[n].draftId); }}>
                 Review {undecidedLeft} more that just finished

@@ -100,8 +100,19 @@ export function nextUndecided(items: ReviewItem[], decisions: Decisions, from = 
  * Keeps the queue's order stable while it's open (Dec 2026 fix): items that
  * finish later are added at the end instead of shifting every card along.
  * Items that are gone (listed/removed) drop out; the rest keep their place.
+ * With `current` (Dec 23): cards up to the one on screen stay put and the
+ * rest follow the batch's own order, so late ones still come up in SKU order.
  */
-export function stableOrder(prev: string[], items: ReviewItem[]): string[] {
+export function stableOrder(prev: string[], items: ReviewItem[], current?: string | null): string[] {
+  const at = current ? prev.indexOf(current) : -1;
+  if (at >= 0) {
+    const all = items.map((i) => i.draftId);
+    const live = new Set(all);
+    const head = prev.slice(0, at + 1).filter((id) => live.has(id));
+    const seen = new Set(head);
+    const next = [...head, ...all.filter((id) => !seen.has(id))];
+    return next.length === prev.length && next.every((id, k) => id === prev[k]) ? prev : next;
+  }
   const now = new Set(items.map((i) => i.draftId));
   const kept = prev.filter((id) => now.has(id));
   const seen = new Set(kept);
@@ -114,6 +125,18 @@ export function swipeDecision(dx: number, dy: number, width: number): Decision |
   const threshold = Math.max(80, width * 0.25);
   if (Math.abs(dx) < threshold || Math.abs(dx) < Math.abs(dy) * 1.5) return null;
   return dx > 0 ? "approve" : "hold";
+}
+
+/**
+ * Should the review open by itself (Dec 23: one screen, not a list and then a
+ * review)? Once per batch, as soon as the batch's first item can be reviewed,
+ * or a few others when that one is slow. Never while the seller is already
+ * using the list, or while the batch still needs its SKU numbers.
+ */
+export function shouldOpenReview(s: { opened: boolean; usingList: boolean; busy: boolean; needsNumbers: boolean; items: ReviewItem[]; decisions: Decisions; firstDraftId: string | null; pending: number }): boolean {
+  if (s.opened || s.usingList || s.busy || s.needsNumbers) return false;
+  if (nextUndecided(s.items, s.decisions) === -1) return false;
+  return s.pending === 0 || s.items.length >= 3 || s.items.some((i) => i.draftId === s.firstDraftId);
 }
 
 /** "Set a price" etc. -> does this card need the inline price field? */
