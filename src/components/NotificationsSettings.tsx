@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, Send } from "lucide-react";
 import SaleAlertsSettings from "@/components/SaleAlertsSettings";
+import Fold from "@/components/Fold";
 import Switch from "@/components/Switch";
 import { apiFetch } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm";
@@ -89,18 +90,18 @@ export default function NotificationsSettings() {
           {(["recommended", "needs_me", "once_a_day"] as const).map((p) => {
             const on = prefs.preset === p;
             return (
-              <button key={p} type="button" aria-pressed={on} className="btn min-h-[64px] text-left flex-col items-start" disabled={saving}
+              <button key={p} type="button" aria-pressed={on} className="btn min-h-[64px] text-left flex-col !items-start !justify-start" disabled={saving}
                 style={on ? { borderColor: "var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, transparent)" } : undefined}
                 onClick={() => save(withPreset(prefs, p))}>
                 <span className="text-sm font-medium">{PRESET_LABELS[p].title}</span>
-                <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>{PRESET_LABELS[p].help}</span>
+                <span className="text-xs" style={{ color: "var(--text-secondary)" }}>{PRESET_LABELS[p].help}</span>
               </button>
             );
           })}
-          <div className="btn min-h-[64px] text-left flex-col items-start" aria-pressed={prefs.preset === "custom"}
+          <div className="btn min-h-[64px] text-left flex-col !items-start !justify-start" aria-pressed={prefs.preset === "custom"}
             style={prefs.preset === "custom" ? { borderColor: "var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, transparent)" } : { opacity: 0.6 }}>
             <span className="text-sm font-medium">{PRESET_LABELS.custom.title}</span>
-            <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>{prefs.preset === "custom" ? "Your own mix." : "Change any alert below."}</span>
+            <span className="text-xs" style={{ color: "var(--text-secondary)" }}>{prefs.preset === "custom" ? "Your own mix." : "Change any alert below."}</span>
           </div>
         </div>
         {prefs.preset === "custom" && (
@@ -110,34 +111,30 @@ export default function NotificationsSettings() {
 
       <div>
         <p className="text-sm font-semibold">My daily roundup</p>
-        <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>Everything set to &quot;In my roundup&quot; comes as one alert at this time. Morning suits full-time sellers; evening suits part-timers.</p>
+        <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>The rest, as one alert.</p>
         <div className="flex gap-2 items-center flex-wrap">
           <HourSelect label="Roundup time" value={first} onChange={(h) => save({ ...prefs, roundupHours: [...new Set([h, ...(second !== undefined ? [second] : [])])].sort((a, b) => a - b) })} />
           {second !== undefined ? (
             <>
               <HourSelect label="Second roundup time" value={second} onChange={(h) => save({ ...prefs, roundupHours: [...new Set([first, h])].sort((a, b) => a - b) })} />
-              <button type="button" className="text-xs underline" onClick={() => save({ ...prefs, roundupHours: [first] })}>Remove</button>
+              <button type="button" className="text-sm underline min-h-[44px]" onClick={() => save({ ...prefs, roundupHours: [first] })}>Remove</button>
             </>
           ) : (
-            <button type="button" className="text-xs underline" onClick={() => save({ ...prefs, roundupHours: [...new Set([first, first < 12 ? 19 : 8])].sort((a, b) => a - b) })}>Add a second time</button>
+            <button type="button" className="text-sm underline min-h-[44px]" onClick={() => save({ ...prefs, roundupHours: [...new Set([first, first < 12 ? 19 : 8])].sort((a, b) => a - b) })}>Add a second time</button>
           )}
         </div>
-        <div className="flex gap-2 mt-2">
-          <button type="button" className="btn text-xs min-h-[36px]" onClick={() => save({ ...prefs, roundupHours: [8] })}>Morning (8 AM)</button>
-          <button type="button" className="btn text-xs min-h-[36px]" onClick={() => save({ ...prefs, roundupHours: [19] })}>Evening (7 PM)</button>
-        </div>
         {prefs.types.ship === "roundup" && first >= 15 && (
-          <p className="text-[11px] mt-2" style={{ color: "var(--text-tertiary)" }}>Orders paid after your roundup show up in the next one. Ship within 1 day to keep Top Rated.</p>
+          <p className="text-xs mt-2" style={{ color: "var(--text-tertiary)" }}>Orders paid after your roundup show up in the next one. Ship within 1 day to keep Top Rated.</p>
         )}
       </div>
 
       <div>
-        <p className="text-sm font-semibold mb-1">Alerts</p>
+      <Fold plain title="Each alert" summary={(["now", "roundup", "off"] as Delivery[]).map((d) => `${ALERT_TYPES.filter((t) => prefs.types[t] === d).length} ${DELIVERY_LABEL[d].toLowerCase()}`).join(" · ")}>
         <ul className="divide-y" style={{ borderColor: "var(--glass-line)" }}>
           {ALERT_TYPES.map((t) => (
             <li key={t} className="py-3" data-testid={`alert-${t}`}>
               <p className="text-sm font-medium">{ALERT_LABELS[t].title}
-                {t === "approvals" && prefs.types.approvals === "off" && <span className="ml-2 text-[11px] px-1.5 py-0.5 rounded" style={{ background: "var(--warning-bg, #fef3c7)", color: "var(--warning, #b45309)" }}>Off: automations may expire</span>}
+                {t === "approvals" && prefs.types.approvals === "off" && <span className="ml-2 text-xs px-1.5 py-0.5 rounded" style={{ background: "var(--warning-bg, #fef3c7)", color: "var(--warning, #b45309)" }}>Off: automations may expire</span>}
               </p>
               <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>
                 {ALERT_LABELS[t].help}
@@ -148,7 +145,7 @@ export default function NotificationsSettings() {
                 {(["now", "roundup", "off"] as Delivery[]).map((d) => {
                   const on = prefs.types[t] === d;
                   return (
-                    <button key={d} type="button" role="radio" aria-checked={on} className="btn text-xs min-h-[40px] px-1" disabled={saving}
+                    <button key={d} type="button" role="radio" aria-checked={on} className="btn text-sm min-h-[44px] px-1" disabled={saving}
                       style={on ? { borderColor: "var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, transparent)", fontWeight: 600 } : undefined}
                       onClick={() => setType(t, d)}>
                       {DELIVERY_LABEL[d]}
@@ -159,30 +156,27 @@ export default function NotificationsSettings() {
             </li>
           ))}
         </ul>
-      </div>
+      </Fold>
 
-      <div className="flex items-start gap-3">
-        <div className="flex-1">
-          <p className="text-sm font-semibold">Quiet hours</p>
-          <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Right-away alerts wait until quiet hours end, then come as one. Your roundup still comes at its time.</p>
+      <Fold plain title="Quiet hours" summary={prefs.quiet.on ? `${hourLabel(prefs.quiet.from)} to ${hourLabel(prefs.quiet.to)}` : "Off"}
+        action={<Switch label="Quiet hours" checked={prefs.quiet.on} onChange={(v) => save({ ...prefs, quiet: { ...prefs.quiet, on: v } })} disabled={saving} />}>
+          <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Alerts wait until quiet hours end, then come as one. Your roundup still comes at its time.</p>
           {prefs.quiet.on && (
             <div className="flex items-center gap-2 mt-2 text-xs">
               From <HourSelect label="Quiet from" value={prefs.quiet.from} onChange={(h) => h !== prefs.quiet.to && save({ ...prefs, quiet: { ...prefs.quiet, from: h } })} />
               to <HourSelect label="Quiet until" value={prefs.quiet.to} onChange={(h) => h !== prefs.quiet.from && save({ ...prefs, quiet: { ...prefs.quiet, to: h } })} />
             </div>
           )}
-        </div>
-        <Switch label="Quiet hours" checked={prefs.quiet.on} onChange={(v) => save({ ...prefs, quiet: { ...prefs.quiet, on: v } })} disabled={saving} />
-      </div>
+      </Fold>
 
-      <div>
-        <p className="text-sm font-semibold">Daily limit</p>
-        <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>Most right-away alerts in a day. Past it, the rest go into your next roundup. Nothing is lost.</p>
+      <Fold plain title="Daily limit" summary={prefs.dailyLimit ? `${prefs.dailyLimit} right-away alerts a day` : "No limit"}>
+        <p className="text-xs mb-2" style={{ color: "var(--text-secondary)" }}>Past it, the rest go into your next roundup. Nothing is lost.</p>
         <select className="input min-h-[44px]" aria-label="Daily limit" value={prefs.dailyLimit ?? "none"} disabled={saving}
           onChange={(e) => save({ ...prefs, dailyLimit: e.target.value === "none" ? null : Number(e.target.value) })}>
           {[3, 5, 8, 12, 20].map((n) => <option key={n} value={n}>{n} a day</option>)}
           <option value="none">No limit</option>
         </select>
+      </Fold>
       </div>
 
       {note && <p className="text-xs" role="status" style={{ color: "var(--text-secondary)" }}>{note}</p>}

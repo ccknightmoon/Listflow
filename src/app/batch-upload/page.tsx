@@ -2042,7 +2042,7 @@ export default function BatchUploadPage() {
       setNewItemStarts(new Set());
       if (missing === 0 && speed.autoStart) void handleAnalyzeBatch(grouped);
       else {
-        setGroupingNotices([missing ? `${missing} item${missing === 1 ? "" : "s"} without a readable SKU card — check the groups, then Analyze.` : "Check the items, then Analyze."]);
+        setGroupingNotices([missing ? `${missing} item${missing === 1 ? "" : "s"} without a readable SKU photo — check the groups, then Analyze.` : "Check the items, then Analyze."]);
         setStep("review");
       }
     }, 300);
@@ -2987,7 +2987,7 @@ export default function BatchUploadPage() {
             setNoCardsBatch(true);
             return await groupAllByLook("no_cards");
           }
-          if (unread.length === totalPhotos) throw new Error("Couldn't check the photos for SKU cards (weak signal). No SKU photos in this batch? Tick \"No SKU photos in this batch\" and tap Make drafts. Otherwise check your signal and tap Make drafts again, or tap Finish without me.");
+          if (unread.length === totalPhotos) throw new Error("Couldn't check the photos for SKU photos (weak signal). No SKU photos in this batch? Tick \"No SKU photos in this batch\" and tap Make drafts. Otherwise check your signal and tap Make drafts again, or tap Finish without me.");
         }
 
         const markers = chunkMarkers.flat();
@@ -4516,7 +4516,7 @@ export default function BatchUploadPage() {
       // leaves that field as it was.
       const priceCheck = checkPriceAndFloor(priceTextFor(index, suggestion), floorTextFor(index, suggestion));
       if (!silent && !priceCheck.ok) {
-        setSaveErrors((prev) => ({ ...prev, [index]: priceCheck.priceError ?? `Offer floor: ${priceCheck.floorError}` }));
+        setSaveErrors((prev) => ({ ...prev, [index]: priceCheck.priceError ?? `Lowest offer: ${priceCheck.floorError}` }));
         setSaveStatus((prev) => ({ ...prev, [index]: "error" }));
         return null;
       }
@@ -5850,7 +5850,7 @@ export default function BatchUploadPage() {
         <div className="card p-3 mb-4 text-sm flex items-start gap-2" role="status" data-testid="leave-status" data-safe={leave.safe}>
           {leave.safe
             ? <Check className="w-4 h-4 mt-0.5 shrink-0" style={{ color: "var(--success)" }} />
-            : <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" style={{ color: "var(--accent)" }} />}
+            : <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" style={{ color: "var(--accent-text)" }} />}
           <span><b>{leave.title}</b> <span style={{ color: "var(--text-secondary)" }}>{leave.text}</span></span>
         </div>
       )}
@@ -5887,7 +5887,7 @@ export default function BatchUploadPage() {
 
       {canSaveToPhotos && !cameraOpen && (
         <div className="card p-3 mb-4 flex items-center gap-3" role="status">
-          <Download className="w-5 h-5 flex-none" style={{ color: "var(--accent)" }} />
+          <Download className="w-5 h-5 flex-none" style={{ color: "var(--accent-text)" }} />
           <p className="flex-1 text-sm">Keep a copy of the {cameraOriginals.length} photo{cameraOriginals.length === 1 ? "" : "s"} you took?</p>
           <button type="button" onClick={() => void saveOriginalsToPhotos()} disabled={savingToPhotos} className="btn btn-primary text-sm min-h-[44px] px-3 flex-none">
             {savingToPhotos ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Save to Photos
@@ -5902,7 +5902,7 @@ export default function BatchUploadPage() {
         <>
           {photos.length === 0 && (
             <p className="text-xs mb-3 px-1" style={{ color: "var(--text-tertiary)" }}>
-              Tip: end each item with a photo of its numbered SKU card. Listflow then splits the items and starts the drafts by itself.
+              Tip: end each item with a photo of its SKU. Listflow then splits the items and starts the drafts by itself.
             </p>
           )}
 
@@ -5913,7 +5913,7 @@ export default function BatchUploadPage() {
             disabled={photos.length >= MAX_PHOTOS || !!handoff || adding}
           >
             <span className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "color-mix(in srgb, var(--accent) 14%, var(--bg-surface))" }}>
-              <Camera className="w-5 h-5" style={{ color: "var(--accent)" }} />
+              <Camera className="w-5 h-5" style={{ color: "var(--accent-text)" }} />
             </span>
             <span className="flex-1">
               <span className="block text-sm font-semibold">Shoot with the batch camera</span>
@@ -5990,7 +5990,7 @@ export default function BatchUploadPage() {
                 </div>
               </details>
               {anyManualMarks && (
-                <p className="text-xs mb-2" style={{ color: "var(--accent)" }}>
+                <p className="text-xs mb-2" style={{ color: "var(--accent-text)" }}>
                   {countMarkedItems(manualDividers, newItemStarts, photos.length)} items marked
                 </p>
               )}
@@ -6012,10 +6012,10 @@ export default function BatchUploadPage() {
                         style={isDivider ? { outline: "2px solid var(--accent)", outlineOffset: 2, opacity: 0.55 } : isStart ? { outline: "2px solid var(--success)", outlineOffset: 2 } : undefined}
                       />
                       {isStart && (
-                        <span className="absolute top-1 left-1 rounded px-1 text-[9px] font-bold text-white" style={{ background: "var(--success)" }}>New item</span>
+                        <span className="absolute top-1 left-1 rounded px-1 text-xs font-bold text-white" style={{ background: "var(--success)" }}>New item</span>
                       )}
                       {isDivider && (
-                        <span className="absolute top-1 left-1 rounded px-1 text-[9px] font-bold text-white" style={{ background: "var(--accent)" }}>SKU · not listed</span>
+                        <span className="absolute top-1 left-1 rounded px-1 text-xs font-bold text-white" style={{ background: "var(--accent)" }}>SKU · not listed</span>
                       )}
                       <button
                         type="button"
@@ -6079,7 +6079,7 @@ export default function BatchUploadPage() {
               {bgAvailable && !adding && (
                 <BackgroundHandoff
                   label="Finish without me (keeps going if I close the app)"
-                  note={anyManualMarks ? "Uses your markers. You won't review the groups first." : cardsForBatch ? "The server splits by your SKU cards, then analyzes each item. Anything it isn't sure about waits in Drafts for a look." : "AI groups the photos on the server, then analyzes each item. You won't review the groups first — fix any mix-ups in the drafts."}
+                  note={anyManualMarks ? "Uses your markers. You won't review the groups first." : cardsForBatch ? "The server splits by your SKU photos, then analyzes each item. Anything it isn't sure about waits in Drafts for a look." : "AI groups the photos on the server, then analyzes each item. You won't review the groups first — fix any mix-ups in the drafts."}
                   busy={handoff}
                   onClick={handleGroupInBackground}
                 />
@@ -6143,9 +6143,9 @@ export default function BatchUploadPage() {
               <summary className="flex items-center gap-2 cursor-pointer list-none">
                 <span className="flex-1">Fixed {autoFixes.texts.length === 1 ? "1 spot" : `${autoFixes.texts.length} spots`} by itself. Check {autoFixes.texts.length === 1 ? "it" : "them"}, then tap Analyze.</span>
                 {groups === autoFixes.after ? (
-                  <button type="button" className="btn text-xs min-h-[36px] px-3" data-testid="auto-fixes-undo" onClick={(e) => { e.preventDefault(); autoFixes.undo(); }}>Undo</button>
+                  <button type="button" className="btn text-sm min-h-[44px] px-3" data-testid="auto-fixes-undo" onClick={(e) => { e.preventDefault(); autoFixes.undo(); }}>Undo</button>
                 ) : (
-                  <span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>You changed the groups since</span>
+                  <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>You changed the groups since</span>
                 )}
               </summary>
               <ul className="mt-2 flex flex-col gap-1 text-xs" style={{ color: "var(--text-secondary)" }}>
@@ -6163,12 +6163,12 @@ export default function BatchUploadPage() {
                     <span>{sp.text}</span>
                     <span className="flex flex-wrap gap-2">
                       {sp.fix && (
-                        <button type="button" onClick={() => applySuspectFix(sp.id)} className="btn btn-primary text-xs min-h-[36px] px-3">
+                        <button type="button" onClick={() => applySuspectFix(sp.id)} className="btn btn-primary text-sm min-h-[44px] px-3">
                           {sp.fix.splitAt !== undefined ? "Split it" : sp.fix.move?.to === "next" ? "Move to next item" : "Move to previous item"}
                         </button>
                       )}
-                      <button type="button" onClick={() => showGroup(sp.photos[0] ?? -1, sp.group)} className="btn text-xs min-h-[36px] px-3">Show</button>
-                      <button type="button" onClick={() => { teachGrouping(sp.kind, "fine"); dismissSuspect(sp.id); }} className="btn text-xs min-h-[36px] px-3">It&apos;s fine</button>
+                      <button type="button" onClick={() => showGroup(sp.photos[0] ?? -1, sp.group)} className="btn text-sm min-h-[44px] px-3">Show</button>
+                      <button type="button" onClick={() => { teachGrouping(sp.kind, "fine"); dismissSuspect(sp.id); }} className="btn text-sm min-h-[44px] px-3">It&apos;s fine</button>
                     </span>
                   </li>
                 ))}
@@ -6192,7 +6192,7 @@ export default function BatchUploadPage() {
           {undoStack.length > 0 && (
             <div className="card p-3 mb-4 flex items-center justify-between gap-3" data-testid="review-undo">
               <p className="text-sm min-w-0 truncate">Last change: {undoStack[undoStack.length - 1].label}</p>
-              <button type="button" onClick={handleUndoRemove} className="btn text-sm min-h-[40px] px-3 flex-shrink-0 font-semibold" style={{ color: "var(--accent)" }}>
+              <button type="button" onClick={handleUndoRemove} className="btn text-sm min-h-[44px] px-3 flex-shrink-0 font-semibold" style={{ color: "var(--accent-text)" }}>
                 Undo{undoStack.length > 1 ? ` (${undoStack.length})` : ""}
               </button>
             </div>
@@ -6230,7 +6230,7 @@ export default function BatchUploadPage() {
                       <button
                         type="button"
                         onClick={() => { if (selectItem === gIdx) exitSelect(); else { setSelectItem(gIdx); setPicked([]); pickAnchor.current = null; } }}
-                        className={`btn text-xs min-h-[36px] px-2.5 ${selectItem === gIdx ? "btn-primary" : ""}`}
+                        className={`btn text-sm min-h-[44px] px-2.5 ${selectItem === gIdx ? "btn-primary" : ""}`}
                         data-testid="select-photos"
                         aria-pressed={selectItem === gIdx}
                       >
@@ -6248,7 +6248,7 @@ export default function BatchUploadPage() {
                       <button
                         type="button"
                         onClick={() => setItemMenu((m) => (m === gIdx ? null : gIdx))}
-                        className="btn text-sm min-h-[36px] min-w-[40px] px-2"
+                        className="btn text-sm min-h-[44px] min-w-[40px] px-2"
                         aria-label={`More for Item ${gIdx + 1}`}
                         aria-expanded={itemMenu === gIdx}
                         data-testid="item-menu"
@@ -6358,17 +6358,17 @@ export default function BatchUploadPage() {
                         />
                         {selecting && (
                           <span
-                            className="absolute top-1 right-1 w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold pointer-events-none"
+                            className="absolute top-1 right-1 w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold pointer-events-none"
                             style={pickNo ? { background: "var(--accent)", color: "#fff" } : { background: "rgba(255,255,255,0.85)", border: "1px solid var(--glass-line)" }}
                           >
                             {pickNo || ""}
                           </span>
                         )}
                         {posInGroup === 0 && !selecting && (
-                          <span className="absolute top-1 left-1 rounded px-1 text-[9px] font-bold pointer-events-none" style={{ background: "rgba(0,0,0,0.55)", color: "#fff" }}>{photos[photoIdx]?.autoCropped ? "Main · trimmed" : "Main"}</span>
+                          <span className="absolute top-1 left-1 rounded px-1 text-xs font-bold pointer-events-none" style={{ background: "rgba(0,0,0,0.55)", color: "#fff" }}>{photos[photoIdx]?.autoCropped ? "Main · trimmed" : "Main"}</span>
                         )}
                         {autoPlacedPhotos.has(photoIdx) && !selecting && (
-                          <span className="absolute top-1 right-1 rounded px-1 text-[9px] font-bold pointer-events-none" style={{ background: "var(--warning-bg)", color: "var(--danger)", border: "1px solid var(--warning-border)" }}>
+                          <span className="absolute top-1 right-1 rounded px-1 text-xs font-bold pointer-events-none" style={{ background: "var(--warning-bg)", color: "var(--danger)", border: "1px solid var(--warning-border)" }}>
                             Check
                           </span>
                         )}
@@ -6406,12 +6406,12 @@ export default function BatchUploadPage() {
                     <div key={p} className="flex flex-col gap-1">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={photos[p].thumbUrl ?? photos[p].previewUrl} alt={`Photo ${p + 1}`} className="w-full aspect-square object-cover rounded-md opacity-70" />
-                      <button type="button" onClick={() => putPhotoBack(p)} className="btn text-[11px] min-h-[32px] px-1">Put back</button>
+                      <button type="button" onClick={() => putPhotoBack(p)} className="btn text-sm min-h-[44px] px-1">Put back</button>
                     </div>
                   ))}
                 </div>
                 {tray.length > 1 && (
-                  <button type="button" onClick={() => putPhotoBack("all")} className="btn text-xs w-full mt-2 min-h-[36px]">Put all back</button>
+                  <button type="button" onClick={() => putPhotoBack("all")} className="btn text-sm w-full mt-2 min-h-[44px]">Put all back</button>
                 )}
               </details>
             );
@@ -6433,7 +6433,7 @@ export default function BatchUploadPage() {
                   const idxIn = one ? group.indexOf(picked[0]) : -1;
                   const atStart = n > 0 && group.length > 0 && picked.includes(group[0]);
                   const atEnd = n > 0 && group.length > 0 && picked.includes(group[group.length - 1]);
-                  const b = "btn text-xs min-h-[42px] px-1";
+                  const b = "btn text-sm min-h-[44px] px-1";
                   const moveSelect = (
                     <select
                       value=""
@@ -6453,12 +6453,12 @@ export default function BatchUploadPage() {
                           Item {g + 1}: {n ? `${n} picked` : "tap photos to pick"}
                         </span>
                         {undoStack.length > 0 && (
-                          <button type="button" className="text-xs font-semibold px-2 min-h-[36px]" style={{ color: "var(--accent)" }} onClick={handleUndoRemove}>Undo</button>
+                          <button type="button" className="text-xs font-semibold px-2 min-h-[44px]" style={{ color: "var(--accent-text)" }} onClick={handleUndoRemove}>Undo</button>
                         )}
                         {n > 0 && (
-                          <button type="button" className="btn text-xs min-h-[36px] px-2.5" onClick={() => { setPicked([]); pickAnchor.current = null; }}>Clear</button>
+                          <button type="button" className="btn text-sm min-h-[44px] px-2.5" onClick={() => { setPicked([]); pickAnchor.current = null; }}>Clear</button>
                         )}
-                        <button type="button" className="btn btn-primary text-xs min-h-[36px] px-3" onClick={exitSelect}>Done</button>
+                        <button type="button" className="btn btn-primary text-sm min-h-[44px] px-3" onClick={exitSelect}>Done</button>
                       </div>
                       {one ? (
                         <div className="grid grid-cols-4 gap-1.5" data-testid="select-one">
@@ -6526,7 +6526,7 @@ export default function BatchUploadPage() {
               data-testid="undo-toast"
             >
               <p className="text-sm flex-1 min-w-0">{undoStack[undoStack.length - 1].label}</p>
-              <button type="button" onClick={handleUndoRemove} className="text-sm font-semibold px-2 min-h-[36px]" style={{ color: "var(--accent)" }}>Undo</button>
+              <button type="button" onClick={handleUndoRemove} className="text-sm font-semibold px-2 min-h-[44px]" style={{ color: "var(--accent-text)" }}>Undo</button>
             </div>
           )}
 
@@ -6627,14 +6627,14 @@ export default function BatchUploadPage() {
                         <img src={thumb} onError={fallbackToServerCopy(group.map((idx) => photos[idx]?.url ?? uploadedPhotoUrls.current[idx]).find(Boolean))} alt={`Item ${i + 1}`} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                       ) : (
                         <div
-                          className="w-full h-full flex items-center justify-center text-[10px] font-medium"
+                          className="w-full h-full flex items-center justify-center text-xs font-medium"
                           style={{ background: "var(--glass)", color: "var(--text-tertiary)" }}
                         >
                           #{i + 1}
                         </div>
                       )}
                       <span
-                        className="absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full flex items-center justify-center text-[8px] font-bold text-white"
+                        className="absolute top-0.5 left-0.5 min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center text-xs font-bold text-white"
                         style={{ background: "rgba(0,0,0,0.55)" }}
                       >
                         {i + 1}
@@ -6649,7 +6649,7 @@ export default function BatchUploadPage() {
                       )}
                       {r.error && (
                         <span
-                          className="absolute inset-x-0 bottom-0 text-[8px] font-bold text-center text-white py-0.5"
+                          className="absolute inset-x-0 bottom-0 text-xs font-bold text-center text-white py-0.5"
                           style={{ background: "var(--danger)" }}
                         >
                           !
@@ -6815,7 +6815,7 @@ export default function BatchUploadPage() {
                     className="flex items-center gap-2 text-sm font-medium flex-1 min-w-0"
                   >
                     {allSelected ? (
-                      <CheckSquare className="w-4 h-4 text-[var(--accent)] flex-shrink-0" />
+                      <CheckSquare className="w-4 h-4 text-[var(--accent-text)] flex-shrink-0" />
                     ) : (
                       <Square className="w-4 h-4 text-[var(--text-tertiary)] flex-shrink-0" />
                     )}
@@ -6848,7 +6848,7 @@ export default function BatchUploadPage() {
                         >
                           {CONDITIONS.map((c) => <option key={c} value={c}>{c}</option>)}
                         </select>
-                        <button onClick={applyBulkCondition} className="btn text-xs px-3 py-1.5 whitespace-nowrap">
+                        <button onClick={applyBulkCondition} className="btn text-sm px-3 py-1.5 whitespace-nowrap">
                           Set condition
                         </button>
                       </div>
@@ -6864,7 +6864,7 @@ export default function BatchUploadPage() {
                               <option key={c.id} value={c.id}>{c.path}</option>
                             ))}
                           </select>
-                          <button onClick={applyBulkStoreCategory} className="btn text-xs px-3 py-1.5 whitespace-nowrap">
+                          <button onClick={applyBulkStoreCategory} className="btn text-sm px-3 py-1.5 whitespace-nowrap">
                             Set category
                           </button>
                         </div>
@@ -6878,22 +6878,22 @@ export default function BatchUploadPage() {
           {serverHandoff && (
             <div className="card p-3 text-sm flex flex-wrap items-center gap-2" data-testid="server-handoff">
               <span className="flex-1">{handoffMessage(serverHandoff.count)}</span>
-              <Link href={`/batches?batch=${serverHandoff.batchId}`} className="btn text-xs py-1 px-2">Open in Batches</Link>
+              <Link href={`/batches?batch=${serverHandoff.batchId}`} className="btn text-sm py-1 px-2">Open in Batches</Link>
             </div>
           )}
           {speed.costTracking === "per_haul" && results.some((r) => !r.pending && !r.error) && (
             <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="haul-cost">
               <span style={{ color: "var(--text-secondary)" }}>Haul cost (optional):</span>
               <CurrencyInput size="sm" className="w-24" value={haulCost} onChange={setHaulCost} placeholder="0.00" aria-label="What this haul cost" />
-              <button type="button" className="btn text-xs py-1 px-2" onClick={applyHaulCost}>Split by price</button>
+              <button type="button" className="btn text-sm py-1 px-2" onClick={applyHaulCost}>Split by price</button>
               {haulMsg && <span style={{ color: "var(--text-secondary)" }}>{haulMsg}</span>}
             </div>
           )}
           {results.some((r) => !r.pending && !r.error) && (
             <div className="flex items-center gap-2 text-xs" role="group" aria-label="Review view">
               <span style={{ color: "var(--text-secondary)" }}>Show:</span>
-              <button type="button" className={`btn text-xs py-1 px-2 ${reviewView === "attention" ? "btn-primary" : ""}`} onClick={() => setReviewView("attention")}>Needs a look first</button>
-              <button type="button" className={`btn text-xs py-1 px-2 ${reviewView === "all" ? "btn-primary" : ""}`} onClick={() => setReviewView("all")}>Everything</button>
+              <button type="button" className={`btn text-sm py-1 px-2 ${reviewView === "attention" ? "btn-primary" : ""}`} onClick={() => setReviewView("attention")}>Needs a look first</button>
+              <button type="button" className={`btn text-sm py-1 px-2 ${reviewView === "all" ? "btn-primary" : ""}`} onClick={() => setReviewView("all")}>Everything</button>
               {autoListOn && <span style={{ color: "var(--text-secondary)" }}>Auto-list is on: Ready items list after 10 min (Undo any time before).</span>}
             </div>
           )}
@@ -7104,8 +7104,8 @@ export default function BatchUploadPage() {
                       />
                       <div className="flex items-center gap-2 mt-1">
                         <span className="text-xs flex-1" style={{ color: titleEdit.value.length >= 78 ? "var(--warning-text)" : "var(--text-tertiary)" }}>{titleEdit.value.length}/80</span>
-                        <button type="button" className="btn text-xs min-h-[36px] px-3" onClick={() => { typeTitle(titleEdit.was); setTitleEdit(null); }}>Undo</button>
-                        <button type="button" className="btn btn-primary text-xs min-h-[36px] px-3" data-testid="title-save" onClick={() => setTitleEdit(null)}>Done</button>
+                        <button type="button" className="btn text-sm min-h-[44px] px-3" onClick={() => { typeTitle(titleEdit.was); setTitleEdit(null); }}>Undo</button>
+                        <button type="button" className="btn btn-primary text-sm min-h-[44px] px-3" data-testid="title-save" onClick={() => setTitleEdit(null)}>Done</button>
                       </div>
                     </div>
                   ) : (
@@ -7161,13 +7161,13 @@ export default function BatchUploadPage() {
                   )}
                   <div className="flex items-center gap-3 mt-2">
                     <p className="text-sm flex-1 min-w-0" style={{ color: "var(--text-secondary)" }}>
-                      ${priceTextFor(i, suggestion) || "—"}{floorTextFor(i, suggestion) ? ` · floor $${floorTextFor(i, suggestion)}` : ""}
+                      ${priceTextFor(i, suggestion) || "—"}{floorTextFor(i, suggestion) ? ` · lowest offer $${floorTextFor(i, suggestion)}` : ""}
                     </p>
                     <button type="button" className="text-xs underline" onClick={() => openCard(i)}>Open</button>
                     {waitMs !== null ? (
                       <button type="button" className="btn min-h-[44px] w-24 text-sm" onClick={() => undoAutoList(i)}>Undo</button>
                     ) : heldInOrder[i] ? (
-                      <button type="button" className="btn min-h-[44px] w-24 text-xs" onClick={() => listNowAnyway(i)} data-testid="list-now-anyway">List now anyway</button>
+                      <button type="button" className="btn min-h-[44px] w-24 text-sm" onClick={() => listNowAnyway(i)} data-testid="list-now-anyway">List now anyway</button>
                     ) : (
                       <button type="button" className="btn btn-primary min-h-[44px] w-24 text-sm" disabled={busy || editing || !itemReady} onClick={() => listInTurn(i)}>
                         {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : "List"}
@@ -7224,7 +7224,7 @@ export default function BatchUploadPage() {
                       className="flex items-center gap-2 text-xs text-[var(--text-tertiary)] flex-1"
                     >
                       {selected[i] ? (
-                        <CheckSquare className="w-4 h-4 text-[var(--accent)]" />
+                        <CheckSquare className="w-4 h-4 text-[var(--accent-text)]" />
                       ) : (
                         <Square className="w-4 h-4" />
                       )}
@@ -7237,7 +7237,7 @@ export default function BatchUploadPage() {
                       // from, without implying they've reviewed and
                       // confirmed it the way an explicit "Save draft" does.
                       <span
-                        className="flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full"
+                        className="flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full"
                         style={{ background: "var(--glass)", color: "var(--text-tertiary)" }}
                         title="Saved as a draft. Your edits save by themselves."
                       >
@@ -7253,7 +7253,7 @@ export default function BatchUploadPage() {
                   const selecting = cardSelect?.item === i;
                   const picks = selecting ? cardSelect!.picks : [];
                   const n = picks.length;
-                  const pb = "btn text-xs min-h-[40px] px-2.5 flex items-center gap-1 disabled:opacity-40";
+                  const pb = "btn text-sm min-h-[44px] px-2.5 flex items-center gap-1 disabled:opacity-40";
                   return (
                     <>
                       <div className="flex items-center justify-between px-4 pt-4">
@@ -7262,7 +7262,7 @@ export default function BatchUploadPage() {
                         </span>
                         <button
                           type="button"
-                          className={`btn text-xs py-1 px-3 min-h-[36px] ${selecting ? "btn-primary" : ""}`}
+                          className={`btn text-sm py-1 px-3 min-h-[44px] ${selecting ? "btn-primary" : ""}`}
                           disabled={locked}
                           data-testid="card-select"
                           onClick={() => setCardSelect(selecting ? null : { item: i, picks: [] })}
@@ -7288,7 +7288,7 @@ export default function BatchUploadPage() {
                                 onClick={() => (selecting ? setCardSelect({ item: i, picks: togglePick(group, picks, id) }) : openViewer(groupPhotos, pi))}
                               />
                               {pi === 0 && !selecting && (
-                                <span className="absolute top-1 left-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-black/60 text-white">Main</span>
+                                <span className="absolute top-1 left-1 text-xs font-semibold px-1.5 py-0.5 rounded-full bg-black/60 text-white">Main</span>
                               )}
                               {pickNo >= 0 && (
                                 <span className="absolute top-1 right-1 w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white" style={{ background: "var(--accent)" }}>{pickNo + 1}</span>
@@ -7327,7 +7327,7 @@ export default function BatchUploadPage() {
                       is (same check as the Ready count); otherwise the
                       "Needs a look: ..." line at the top of the card says what to fix. */}
                   {itemReady && (
-                    <div className="mb-2 rounded-lg px-2.5 py-2 text-xs" style={{ background: "var(--accent-tint)", color: "var(--accent)" }} data-testid="ready-box">
+                    <div className="mb-2 rounded-lg px-2.5 py-2 text-xs" style={{ background: "var(--accent-tint)", color: "var(--accent-text)" }} data-testid="ready-box">
                       <strong>Ready to list</strong>
                     </div>
                   )}
@@ -7350,14 +7350,14 @@ export default function BatchUploadPage() {
                         <strong>Check the photos:</strong> they look like more than one item{Array.isArray(result.otherItemPhotos) && result.otherItemPhotos.length ? ` (photo ${result.otherItemPhotos.filter((n) => Number.isInteger(n)).map((n) => n + 1).join(", ")} looks different)` : ""}. {!mixedFor(i) ? "You said they're all one item." : "It won't be listed until this is fixed: remove the other item's photo, then Redo with AI."}
                         {mixedFor(i) && (
                           <span className="flex gap-2 mt-1.5">
-                            <button type="button" className="btn text-xs min-h-[36px] px-3" data-testid="mixed-ok" onClick={() => { setResults((prev) => prev.map((x, j) => (j === i ? { ...x, mixedOk: true } : x))); markEdited(i); }}>They&apos;re all one item</button>
+                            <button type="button" className="btn text-sm min-h-[44px] px-3" data-testid="mixed-ok" onClick={() => { setResults((prev) => prev.map((x, j) => (j === i ? { ...x, mixedOk: true } : x))); markEdited(i); }}>They&apos;re all one item</button>
                           </span>
                         )}
                       </p>
                     )}
                     {!!result.learnedFixes?.length && (
-                      <p className="text-[11px] mt-1" data-testid="learned-tag" style={{ color: "var(--text-tertiary)" }}>
-                        <span className="px-1.5 py-0.5 rounded-full font-semibold mr-1" style={{ background: "var(--glass)", color: "var(--accent)" }}>Learned</span>
+                      <p className="text-xs mt-1" data-testid="learned-tag" style={{ color: "var(--text-tertiary)" }}>
+                        <span className="px-1.5 py-0.5 rounded-full font-semibold mr-1" style={{ background: "var(--glass)", color: "var(--accent-text)" }}>Learned</span>
                         {result.learnedFixes.slice(0, 3).map((f) => `${f.field.replace("_", " ")}: ${f.from} → ${f.to}`).join(" · ")}
                       </p>
                     )}
@@ -7376,7 +7376,7 @@ export default function BatchUploadPage() {
                         style={{ background: "var(--glass)", color: "var(--text-secondary)" }}
                       >
                         <span className="truncate">{showDetails ? "Hide details" : [result.brand, result.size, result.condition].filter(Boolean).join(" · ") || "Details"}</span>
-                        <span className="font-semibold flex-none" style={{ color: "var(--accent)" }}>{showDetails ? "Done" : "Edit details"}</span>
+                        <span className="font-semibold flex-none" style={{ color: "var(--accent-text)" }}>{showDetails ? "Done" : "Edit details"}</span>
                       </button>
                       {showDetails && (<>
                     <div className="flex items-center gap-1.5 mt-1 flex-wrap">
@@ -7418,7 +7418,7 @@ export default function BatchUploadPage() {
                     })()}
                     <div className="grid grid-cols-3 gap-1 mt-2">
                       <div>
-                        <p className="text-[10px] text-[var(--text-tertiary)] mb-0.5">Brand</p>
+                        <p className="text-xs text-[var(--text-tertiary)] mb-0.5">Brand</p>
                         <input
                           className="input text-xs w-full"
                           placeholder="Brand"
@@ -7431,7 +7431,7 @@ export default function BatchUploadPage() {
                         />
                       </div>
                       <div>
-                        <p className="text-[10px] text-[var(--text-tertiary)] mb-0.5">Color</p>
+                        <p className="text-xs text-[var(--text-tertiary)] mb-0.5">Color</p>
                         <input
                           className="input text-xs w-full"
                           placeholder="Color"
@@ -7444,7 +7444,7 @@ export default function BatchUploadPage() {
                         />
                       </div>
                       <div>
-                        <p className="text-[10px] text-[var(--text-tertiary)] mb-0.5">Size</p>
+                        <p className="text-xs text-[var(--text-tertiary)] mb-0.5">Size</p>
                         <input
                           className="input text-xs w-full"
                           placeholder="Size"
@@ -7458,7 +7458,7 @@ export default function BatchUploadPage() {
                       </div>
                     </div>
                     <div className="mt-2">
-                      <p className="text-[10px] text-[var(--text-tertiary)] mb-0.5">SKU (optional — alphanumeric only)</p>
+                      <p className="text-xs text-[var(--text-tertiary)] mb-0.5">SKU (optional — alphanumeric only)</p>
                       {(() => {
                         const card = cardPhotoOf(groups[i], cardPosRef.current, skuCardInfo);
                         const info = card !== undefined ? skuCardInfo[card] : undefined;
@@ -7473,9 +7473,9 @@ export default function BatchUploadPage() {
                           <>
                             <div className="flex items-center gap-2">
                               {cardUrl && (
-                                <button type="button" className="shrink-0" onClick={() => setSkuCardOpen((v) => (v === i ? null : i))} aria-label="Show the SKU card photo" data-testid="sku-card-thumb">
+                                <button type="button" className="shrink-0" onClick={() => setSkuCardOpen((v) => (v === i ? null : i))} aria-label="Show the SKU photo" data-testid="sku-card-thumb">
                                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img src={cardUrl} alt="SKU card" className="w-9 h-9 rounded object-cover" onError={(e) => fallbackToServerCopy(photos[card!]?.url)(e)} />
+                                  <img src={cardUrl} alt="SKU photo" className="w-9 h-9 rounded object-cover" onError={(e) => fallbackToServerCopy(photos[card!]?.url)(e)} />
                                 </button>
                               )}
                               <input
@@ -7499,19 +7499,19 @@ export default function BatchUploadPage() {
                             </div>
                             {skuCardOpen === i && cardUrl && (
                               // eslint-disable-next-line @next/next/no-img-element
-                              <img src={cardUrl} alt="SKU card, full size" className="mt-2 w-full rounded-lg" onClick={() => setSkuCardOpen(null)} onError={(e) => fallbackToServerCopy(photos[card!]?.url)(e)} />
+                              <img src={cardUrl} alt="SKU photo, full size" className="mt-2 w-full rounded-lg" onClick={() => setSkuCardOpen(null)} onError={(e) => fallbackToServerCopy(photos[card!]?.url)(e)} />
                             )}
                             {info?.changed && info.read !== (customSkus[i] ?? "") && (
-                              <p className="text-[10px] mt-0.5" style={{ color: "var(--text-secondary)" }} data-testid="sku-fixed">Card read as {info.read || "?"}, fixed to fit the run.</p>
+                              <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }} data-testid="sku-fixed">Card read as {info.read || "?"}, fixed to fit the run.</p>
                             )}
                             {suggest && !locked && (
-                              <button type="button" className="tap text-xs font-semibold mt-1 underline" style={{ color: "var(--accent)" }} data-testid="sku-suggest"
+                              <button type="button" className="tap text-xs font-semibold mt-1 underline" style={{ color: "var(--accent-text)" }} data-testid="sku-suggest"
                                 onClick={() => { markEdited(i); touchField(i, "sku"); setCustomSkus((prev) => ({ ...prev, [i]: suggest })); setSkuNotes((n) => { const c = { ...n }; delete c[i]; return c; }); }}>
                                 {customSkus[i] ? `Use ${suggest}` : `SKU ${suggest}? Tap to use it`}
                               </button>
                             )}
                             {shift && !locked && (
-                              <button type="button" className="tap text-xs font-semibold mt-1 underline block" style={{ color: "var(--accent)" }} data-testid="sku-shift"
+                              <button type="button" className="tap text-xs font-semibold mt-1 underline block" style={{ color: "var(--accent-text)" }} data-testid="sku-shift"
                                 onClick={() => {
                                   setCustomSkus((prev) => { const next = { ...prev }; for (const x of shift) next[x.group] = x.to; return next; });
                                   for (const x of shift) { markEdited(x.group); touchField(x.group, "sku"); }
@@ -7526,7 +7526,7 @@ export default function BatchUploadPage() {
                     </div>
                     {storeCategories.length > 0 && (
                       <div className="mt-2 relative">
-                        <p className="text-[10px] text-[var(--text-tertiary)] mb-0.5">Store category</p>
+                        <p className="text-xs text-[var(--text-tertiary)] mb-0.5">Store category</p>
                         <button
                           type="button"
                           disabled={locked}
@@ -7534,14 +7534,14 @@ export default function BatchUploadPage() {
                           className="tap text-xs font-semibold rounded-lg px-3 py-1.5 border w-full text-left truncate"
                           style={
                             storeCategoryChoice[i]
-                              ? { background: "var(--accent-tint)", borderColor: "var(--accent)", color: "var(--accent)" }
+                              ? { background: "var(--accent-tint)", borderColor: "var(--accent)", color: "var(--accent-text)" }
                               : { background: "var(--glass)", borderColor: "var(--glass-line)", color: "var(--text-secondary)" }
                           }
                         >
                           {storeCategoryChoice[i]?.path ?? "No store category — tap to pick"}
                         </button>
                         {storeIssue && (
-                          <p className="text-[10px] mt-0.5" style={{ color: "var(--danger)" }} role="alert">{storeIssue}</p>
+                          <p className="text-xs mt-0.5" style={{ color: "var(--danger)" }} role="alert">{storeIssue}</p>
                         )}
                         {storeCategoryPickerOpen === i && (
                           <>
@@ -7571,7 +7571,7 @@ export default function BatchUploadPage() {
                                   className="tap w-full text-left text-xs px-2 py-1.5 rounded truncate"
                                   style={
                                     storeCategoryChoice[i]?.id === c.id
-                                      ? { background: "var(--accent-tint)", color: "var(--accent)" }
+                                      ? { background: "var(--accent-tint)", color: "var(--accent-text)" }
                                       : undefined
                                   }
                                 >
@@ -7651,7 +7651,7 @@ export default function BatchUploadPage() {
                   )}
                   <div className="flex items-baseline gap-2 mb-2 flex-wrap">
                     {(suggestion as AutopilotPrice).priceSourceLabel && (
-                      <p className="text-xs text-[var(--text-tertiary)]" data-testid="price-source">{(suggestion as AutopilotPrice).priceSourceLabel} · floor {floorPercentFor(speed, result.itemType)}%</p>
+                      <p className="text-xs text-[var(--text-tertiary)]" data-testid="price-source">{(suggestion as AutopilotPrice).priceSourceLabel} · lowest offer {floorPercentFor(speed, result.itemType)}%</p>
                     )}
                     {(suggestion as AutopilotPrice).priceWarning && (
                       <p className="text-xs" style={{ color: "var(--warning-text)" }} data-testid="price-warning">{(suggestion as AutopilotPrice).priceWarning}</p>
@@ -7730,7 +7730,7 @@ export default function BatchUploadPage() {
                   {skuNotes[i] && !customSkus[i] && (
                     <div className="mb-2">
                       <p className="text-xs" style={{ color: "var(--warning-text, var(--danger))" }} data-testid="sku-note">{skuNotes[i]}</p>
-                      <button type="button" className="tap text-xs font-semibold underline" style={{ color: "var(--accent)" }} onClick={() => void takeNextFreeSku(i)} data-testid="sku-next-free">Use the next free number</button>
+                      <button type="button" className="tap text-xs font-semibold underline" style={{ color: "var(--accent-text)" }} onClick={() => void takeNextFreeSku(i)} data-testid="sku-next-free">Use the next free number</button>
                     </div>
                   )}
                   {photoUploadWarnings[i] && (
@@ -7786,7 +7786,7 @@ export default function BatchUploadPage() {
                     type="button"
                     onClick={() => void handleCheckWithEbay(i)}
                     disabled={locked || listingAll || checkStatus[i]?.state === "checking"}
-                    className="w-full mt-1 min-h-[40px] text-xs underline-offset-2 hover:underline flex items-center justify-center gap-1"
+                    className="w-full mt-1 min-h-[44px] text-xs underline-offset-2 hover:underline flex items-center justify-center gap-1"
                     style={{ color: "var(--text-secondary)" }}
                   >
                     {checkStatus[i]?.state === "checking" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
@@ -7937,7 +7937,7 @@ function MiniStat({
       style={{ background: highlight ? "color-mix(in srgb, var(--success) 14%, var(--bg-page))" : "var(--bg-page)" }}
     >
       <p
-        className="text-[11px]"
+        className="text-xs"
         style={{ color: highlight ? "var(--success)" : "var(--text-secondary)" }}
       >
         {label}

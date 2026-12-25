@@ -41,7 +41,7 @@ export default function EditListingPage({ params }: { params: Promise<{ itemId: 
       {error ? (
         <div className="card p-4 text-sm flex items-center gap-3" role="alert">
           <span className="flex-1">{error}</span>
-          <button type="button" className="btn text-xs px-3 py-1.5" onClick={() => { setError(null); setAttempt((a) => a + 1); }}>Retry</button>
+          <button type="button" className="btn text-sm px-3 py-1.5" onClick={() => { setError(null); setAttempt((a) => a + 1); }}>Retry</button>
         </div>
       ) : (
         <div className="flex items-center gap-2 text-sm" style={{ color: "var(--text-secondary)" }}>

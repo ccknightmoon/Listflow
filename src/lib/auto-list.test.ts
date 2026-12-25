@@ -46,7 +46,7 @@ describe("auto-list gate (speed plan P1-7)", () => {
   });
   it("attention list: blocking first, deduped", () => {
     const c = assessConfidence({ brandFromTag: false, sizeFromTag: false, missingRequired: ["Department"] });
-    expect(attentionFields(c, ["Fix the offer floor: too high"], ["Price"])).toEqual(["Department", "Brand", "Size", "Price"]);
+    expect(attentionFields(c, ["Fix the lowest offer: too high"], ["Price"])).toEqual(["Department", "Brand", "Size", "Price"]);
   });
   it("wired: needs Settings + AUTO_LIST_ENABLED, Undo, compact Ready rows, List all ready kept", () => {
     const page = readFileSync("src/app/batch-upload/page.tsx", "utf8");

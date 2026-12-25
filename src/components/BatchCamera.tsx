@@ -169,7 +169,7 @@ export default function BatchCamera({ open, existingCount, maxPhotos, onShot, pr
           <Camera className="w-16 h-16 opacity-30" />
         )}
         <p className="text-sm text-center opacity-90">
-          {cardShot ? "SKU card saved. It won't be a listing photo." : `Next: ${nextShotHint(inItem)}`}
+          {cardShot ? "SKU photo saved. It won't be a listing photo." : `Next: ${nextShotHint(inItem)}`}
         </p>
         {processing > 0 && <p className="text-xs opacity-70 flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Saving photo…</p>}
         {problem && <p className="text-sm text-center" style={{ color: "#ff8a80" }} role="alert">{problem}</p>}
@@ -197,8 +197,8 @@ export default function BatchCamera({ open, existingCount, maxPhotos, onShot, pr
             type="button"
             onClick={() => openCamera(true)}
             disabled={atCap}
-            aria-label="Shoot the SKU card"
-            className="rounded-full w-14 h-14 flex flex-col items-center justify-center text-[10px] font-bold disabled:opacity-40"
+            aria-label="Take the SKU photo"
+            className="rounded-full w-14 h-14 flex flex-col items-center justify-center text-xs font-bold disabled:opacity-40"
             style={{ background: "rgba(255,255,255,0.2)" }}
           >
             <Hash className="w-5 h-5" />SKU

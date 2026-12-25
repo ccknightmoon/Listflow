@@ -176,20 +176,20 @@ export default function SpecificsEditor({
       <div key={d.name} className="flex flex-col gap-1 min-w-0" role="group" aria-labelledby={labelId}
         data-aspect-highlight={flagged || offList ? "true" : undefined}
         style={flagged ? { outline: "2px solid var(--danger)", outlineOffset: 3, borderRadius: 10 } : undefined}>
-        <span id={labelId} className="text-[11px] font-semibold flex items-center gap-1" style={{ color: isMissing || flagged || offList ? "var(--danger)" : "var(--text-secondary)" }}>
+        <span id={labelId} className="text-xs font-semibold flex items-center gap-1" style={{ color: isMissing || flagged || offList ? "var(--danger)" : "var(--text-secondary)" }}>
           {d.name}
-          {d.required && <span className="text-[9px] px-1 rounded" style={{ background: isMissing ? "var(--warning-bg)" : "var(--glass)", border: `1px solid ${isMissing ? "var(--warning-border)" : "var(--glass-line)"}` }}>Required</span>}
+          {d.required && <span className="text-xs px-1 rounded" style={{ background: isMissing ? "var(--warning-bg)" : "var(--glass)", border: `1px solid ${isMissing ? "var(--warning-border)" : "var(--glass-line)"}` }}>Required</span>}
         </span>
         <AspectPicker def={d} values={vals} categoryId={catId} missing={isMissing || flagged || offList} disabled={disabled} onChange={(next) => set(d, next)} />
         {flagged && !offList && !isMissing && (
-          <span className="text-[10px]" style={{ color: "var(--danger)" }} role="alert">eBay flagged this field — check the value.</span>
+          <span className="text-xs" style={{ color: "var(--danger)" }} role="alert">eBay flagged this field — check the value.</span>
         )}
         {flagged && isMissing && d.values.length > 0 && (
-          <span className="text-[10px] flex flex-wrap items-center gap-1" style={{ color: "var(--danger)" }} role="alert">
+          <span className="text-xs flex flex-wrap items-center gap-1" style={{ color: "var(--danger)" }} role="alert">
             Needs your pick:
             {d.values.slice(0, 6).map((sug) => (
               <button key={sug} type="button" disabled={disabled} onClick={(e) => { e.preventDefault(); set(d, [sug]); }}
-                className="px-1.5 py-0.5 rounded-md font-semibold" style={{ background: "var(--accent-tint)", color: "var(--accent)" }}>
+                className="px-1.5 py-0.5 rounded-md font-semibold" style={{ background: "var(--accent-tint)", color: "var(--accent-text)" }}>
                 {sug}
               </button>
             ))}
@@ -197,12 +197,12 @@ export default function SpecificsEditor({
           </span>
         )}
         {offList && (
-          <span className="text-[10px] flex flex-wrap items-center gap-1" style={{ color: "var(--danger)" }} role="alert">
+          <span className="text-xs flex flex-wrap items-center gap-1" style={{ color: "var(--danger)" }} role="alert">
             eBay doesn&apos;t accept &ldquo;{rejected[0]}&rdquo; here.
             {suggestAllowedValues(rejected[0], d).map((sug) => (
               <button key={sug} type="button" disabled={disabled}
                 onClick={(e) => { e.preventDefault(); set(d, d.multi ? vals.map((v) => (v === rejected[0] ? sug : v)) : [sug]); }}
-                className="px-1.5 py-0.5 rounded-md font-semibold" style={{ background: "var(--accent-tint)", color: "var(--accent)" }}>
+                className="px-1.5 py-0.5 rounded-md font-semibold" style={{ background: "var(--accent-tint)", color: "var(--accent-text)" }}>
                 Use &ldquo;{sug}&rdquo;
               </button>
             ))}
@@ -260,14 +260,14 @@ export default function SpecificsEditor({
   const categoryBlock = (
     <div className="mb-3 rounded-xl p-2.5" style={{ background: needsReview ? "var(--warning-bg)" : "var(--glass)", border: `1px solid ${needsReview ? "var(--warning-border)" : "var(--glass-line)"}` }}>
       <div className="flex items-start gap-2">
-        <FolderTree className="w-4 h-4 flex-none mt-0.5" style={{ color: needsReview ? "var(--danger)" : "var(--accent)" }} />
+        <FolderTree className="w-4 h-4 flex-none mt-0.5" style={{ color: needsReview ? "var(--danger)" : "var(--accent-text)" }} />
         <div className="flex-1 min-w-0">
-          <p className="text-[11px] font-semibold" style={{ color: "var(--text-tertiary)" }}>eBay category</p>
+          <p className="text-xs font-semibold" style={{ color: "var(--text-tertiary)" }}>eBay category</p>
           <p className="text-sm font-medium break-words">{shownPath ?? (catId ? `Category #${catId}` : "Not chosen yet")}</p>
-          {needsReview && <p className="text-[11px] mt-0.5" style={{ color: "var(--danger)" }}>Please confirm — no suggested category clearly fit this item.</p>}
+          {needsReview && <p className="text-xs mt-0.5" style={{ color: "var(--danger)" }}>Please confirm — no suggested category clearly fit this item.</p>}
         </div>
         {!disabled && onCategoryChange && (
-          <button type="button" className="btn text-xs px-2.5 py-1.5 flex-none" onClick={() => { const next = !picking; setPicking(next); if (next && !options) void searchCategories(""); }}>
+          <button type="button" className="btn text-sm px-2.5 py-1.5 flex-none" onClick={() => { const next = !picking; setPicking(next); if (next && !options) void searchCategories(""); }}>
             Change category
           </button>
         )}
@@ -276,14 +276,14 @@ export default function SpecificsEditor({
         <div className="mt-2">
           <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void searchCategories(query); }}>
             <input className="input text-sm flex-1" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Or type other words, e.g. golf sweatshirt" aria-label="Search eBay categories" />
-            <button type="submit" className="btn text-xs px-3" disabled={busy || query.trim().length < 2} aria-label="Search">
+            <button type="submit" className="btn text-sm px-3" disabled={busy || query.trim().length < 2} aria-label="Search">
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
             </button>
           </form>
           {pickError && <p className="text-xs mt-1" style={{ color: "var(--danger)" }}>{pickError}</p>}
           {options && (
             <div className="mt-2 flex flex-col gap-1 max-h-60 overflow-y-auto">
-              {options.length > 0 && !query.trim() && <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Best matches for this item. Tap one to use it.</p>}
+              {options.length > 0 && !query.trim() && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Best matches for this item. Tap one to use it.</p>}
               {options.length === 0 && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>No categories found — try other words.</p>}
               {options.map((o) => (
                 <button key={o.id} type="button" disabled={busy} onClick={() => void chooseCategory(o)}
@@ -297,7 +297,7 @@ export default function SpecificsEditor({
         </div>
       )}
       {issues && issues.length > 0 && (
-        <ul className="mt-2 text-[11px] list-disc pl-4" style={{ color: "var(--danger)" }}>
+        <ul className="mt-2 text-xs list-disc pl-4" style={{ color: "var(--danger)" }}>
           {issues.map((i) => <li key={i}>{i}</li>)}
         </ul>
       )}
@@ -309,11 +309,11 @@ export default function SpecificsEditor({
   return (
     <div className="card p-3 mb-4" ref={rootRef}>
       <button type="button" onClick={() => setOpen((o) => !o)} className="w-full flex items-center gap-2 text-left" aria-expanded={open}>
-        <ListChecks className="w-4 h-4" style={{ color: "var(--accent)" }} />
+        <ListChecks className="w-4 h-4" style={{ color: "var(--accent-text)" }} />
         <span className="text-sm font-semibold flex-1">Item specifics</span>
-        <span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{filled} filled</span>
+        <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>{filled} filled</span>
         {missing.length > 0 && (
-          <span className="text-[11px] font-semibold flex items-center gap-1" style={{ color: "var(--danger)" }}>
+          <span className="text-xs font-semibold flex items-center gap-1" style={{ color: "var(--danger)" }}>
             <AlertTriangle className="w-3 h-3" /> {missing.length} required missing
           </span>
         )}
@@ -329,7 +329,7 @@ export default function SpecificsEditor({
             {showMore && emptyRecommended.map(row)}
           </div>
           {emptyRecommended.length > 0 && (
-            <button type="button" onClick={() => setShowMore((v) => !v)} className="mt-2 text-xs font-medium" style={{ color: "var(--accent)" }}>
+            <button type="button" onClick={() => setShowMore((v) => !v)} className="mt-2 text-xs font-medium" style={{ color: "var(--accent-text)" }}>
               {showMore ? "Show fewer" : `Show ${emptyRecommended.length} more recommended by eBay`}
             </button>
           )}

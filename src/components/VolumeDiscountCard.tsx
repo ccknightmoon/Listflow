@@ -4,6 +4,7 @@
 // store-wide "Buy 2, save 10% · Buy 3, save 15%". Created only when the
 // seller taps the button; runs 90 days, then can be made again.
 import { useEffect, useState } from "react";
+import Fold from "@/components/Fold";
 import { confirmAction } from "@/lib/confirm";
 
 interface Status { recommended: number[]; canMarketing: boolean; active: { tiers: number[]; endDate: string } | null }
@@ -33,19 +34,18 @@ export default function VolumeDiscountCard() {
     }
   };
   return (
-    <div data-testid="volume-discount">
-      <p className="text-sm font-medium">Multi-buy discount (Recommended)</p>
+    <Fold testId="volume-discount" title="Multi-buy discount" summary={s.active ? label : `Off. Recommended: ${label}`}>
       <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-        eBay&apos;s own &ldquo;{label}&rdquo; on every listing. Buyers see it right on the listing, so they add more to their cart. It is eBay&apos;s own tool, so it follows eBay&apos;s rules.
+        eBay&apos;s own offer, shown on every listing, so buyers add more to their cart.
       </p>
       {s.active ? (
         <p className="text-xs mt-1 font-medium" style={{ color: "var(--success)" }}>On until {new Date(s.active.endDate).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.</p>
       ) : !s.canMarketing ? (
         <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>Needs eBay&apos;s marketing permission: tap &ldquo;Reconnect eBay&rdquo; in Settings → eBay first.</p>
       ) : (
-        <button type="button" className="btn btn-primary text-xs px-3 py-1.5 mt-2" disabled={busy} onClick={() => void create()}>Turn on {label}</button>
+        <button type="button" className="btn btn-primary text-sm px-3 py-1.5 mt-2" disabled={busy} onClick={() => void create()}>Turn on {label}</button>
       )}
       {note && <p className="text-xs mt-1" role="status" style={{ color: "var(--text-secondary)" }}>{note}</p>}
-    </div>
+    </Fold>
   );
 }

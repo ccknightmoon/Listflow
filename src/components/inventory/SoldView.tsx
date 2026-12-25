@@ -74,14 +74,14 @@ export default function SoldView() {
           {error.message}
           {(error.connect || error.reconnect) && <a href="/api/ebay/connect" className="underline ml-2 font-medium">{error.connect ? "Connect eBay →" : "Reconnect eBay →"}</a>}
           {!error.connect && !error.reconnect && (
-            <button type="button" className="btn text-xs py-1 px-2 ml-2" onClick={() => { setError(null); setRev((r) => r + 1); }}>Retry</button>
+            <button type="button" className="btn text-sm py-1 px-2 ml-2" onClick={() => { setError(null); setRev((r) => r + 1); }}>Retry</button>
           )}
         </div>
       )}
       {!items && !error && <ListSkeleton label="Loading sales…" />}
       {items && (
         <p className="text-sm text-[var(--text-secondary)] mb-3">
-          {items.length} sold in the last {DAYS} days · <Link href="/sales" className="underline" style={{ color: "var(--accent)" }}>Money & profit on Sales</Link>
+          {items.length} sold in the last {DAYS} days · <Link href="/sales" className="underline" style={{ color: "var(--accent-text)" }}>Money & profit on Sales</Link>
         </p>
       )}
       {items && items.length === 0 && <div className="card p-4 text-sm">Nothing sold in the last {DAYS} days yet.</div>}
@@ -103,7 +103,7 @@ export default function SoldView() {
               </p>
             </div>
             {ebayItemUrl(i.listingId) && (
-              <a href={ebayItemUrl(i.listingId)!} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
+              <a href={ebayItemUrl(i.listingId)!} target="_blank" rel="noreferrer" className="btn text-sm" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
             )}
           </li>
         ))}

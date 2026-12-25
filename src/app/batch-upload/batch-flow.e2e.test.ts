@@ -907,7 +907,7 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
   // ---- in-app camera (Phase 3) ----
   async function shoot(scene: string, card = false) {
     (globalThis as { __cameraScene?: string }).__cameraScene = scene;
-    const btn = host.querySelector(`button[aria-label="${card ? "Shoot the SKU card" : "Take photo"}"]`) ?? document.querySelector(`button[aria-label="${card ? "Shoot the SKU card" : "Take photo"}"]`);
+    const btn = host.querySelector(`button[aria-label="${card ? "Take the SKU photo" : "Take photo"}"]`) ?? document.querySelector(`button[aria-label="${card ? "Take the SKU photo" : "Take photo"}"]`);
     await click(btn ?? undefined, card ? "SKU card button" : "shutter");
     // The iPhone Camera app returns one photo to the hidden capture input.
     const input = document.querySelector<HTMLInputElement>('[data-testid="iphone-camera-input"]');

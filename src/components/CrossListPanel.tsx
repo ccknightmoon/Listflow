@@ -16,7 +16,7 @@ interface Props { draftId: string; item: CrossItem; listedOn: Platform[] | undef
 function CopyBtn({ text, label }: { text: string; label: string }) {
   const [done, setDone] = useState(false);
   return (
-    <button type="button" className="btn text-xs py-1 px-2" onClick={async () => {
+    <button type="button" className="btn text-sm py-1 px-2" onClick={async () => {
       try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); } catch { /* clipboard blocked */ }
     }}>
       {done ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />} {label}
@@ -68,7 +68,7 @@ export default function CrossListPanel({ draftId, item, listedOn }: Props) {
           <p style={{ color: "var(--text-tertiary)" }}>{ebayHosted} photo{ebayHosted === 1 ? " is" : "s are"} hosted by eBay, so {ebayHosted === 1 ? "it isn't" : "they aren't"} offered here (eBay&apos;s developer rules). Use your original photos.</p>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          <a href={info.sellUrl} target="_blank" rel="noopener noreferrer" className="btn text-xs py-1 px-2">Open {info.name} <ExternalLink className="w-3 h-3" /></a>
+          <a href={info.sellUrl} target="_blank" rel="noopener noreferrer" className="btn text-sm py-1 px-2">Open {info.name} <ExternalLink className="w-3 h-3" /></a>
           {listedOn === undefined
             ? <span style={{ color: "var(--text-tertiary)" }}>(Remembering where it&apos;s listed isn&apos;t available yet.)</span>
             : <label className="flex items-center gap-1"><input type="checkbox" checked={listed.includes(platform)} onChange={(e) => void toggleListed(e.target.checked)} /> I listed it on {info.name}</label>}

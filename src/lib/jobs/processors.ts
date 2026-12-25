@@ -560,7 +560,7 @@ async function processCardGroup(job: Job, ctx: ProcessorContext, deps: Processor
   if (scan.unread.length === total) {
     // Nothing could be checked: try the whole search again later.
     await ctx.checkpoint({});
-    return { type: "retry", error: "Couldn't check the photos for SKU cards." };
+    return { type: "retry", error: "Couldn't check the photos for SKU photos." };
   }
   if (scan.markers.length === 0) {
     await ctx.checkpoint({ cardsDone: true, cardScan: scan });

@@ -42,7 +42,7 @@ describe("price jobs on the server queue (Dec 2026)", () => {
   it("re-checks the minimum, cost and Best Offer floor before eBay", async () => {
     const d = deps({ draftPriceInfo: async () => ({ costBasis: 5, offerFloor: 26.99, sku: null }) });
     const out = await processPrice(job(base), d);
-    expect(out).toMatchObject({ type: "dead", error: expect.stringMatching(/Best Offer floor/) });
+    expect(out).toMatchObject({ type: "dead", error: expect.stringMatching(/lowest offer/) });
     expect(d.revisePrice).not.toHaveBeenCalled();
     expect(priceProblem({ to: 23, minPrice: 24, keepAboveOfferFloor: false }, null)).toMatch(/minimum/);
     expect(priceProblem({ to: 4, minPrice: null, keepAboveOfferFloor: false }, { costBasis: 6, offerFloor: null, sku: null })).toMatch(/what you paid/);

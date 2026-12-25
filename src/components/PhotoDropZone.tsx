@@ -62,7 +62,7 @@ export default function PhotoDropZone({
       {over && (
         <div
           className="absolute inset-0 rounded-2xl flex flex-col items-center justify-center gap-2 text-sm font-semibold pointer-events-none"
-          style={{ background: "color-mix(in srgb, var(--accent) 18%, var(--bg-surface))", border: "2px dashed var(--accent)", color: "var(--accent)" }}
+          style={{ background: "color-mix(in srgb, var(--accent) 18%, var(--bg-surface))", border: "2px dashed var(--accent)", color: "var(--accent-text)" }}
         >
           <ImagePlus className="w-6 h-6" />
           {label}

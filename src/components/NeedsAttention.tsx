@@ -11,7 +11,7 @@ function QuietLine({ href, text, action, testId }: { href: string; text: string;
   return (
     <Link href={href} className="tap flex items-center gap-2 text-xs min-h-[44px]" style={{ borderTop: "1px solid var(--border)", color: "var(--text-secondary)" }} data-testid={testId}>
       <span className="flex-1 min-w-0">{text}</span>
-      <span className="font-semibold" style={{ color: "var(--accent)" }}>{action}</span>
+      <span className="font-semibold" style={{ color: "var(--accent-text)" }}>{action}</span>
       <ChevronRight className="w-3.5 h-3.5 flex-none" />
     </Link>
   );
@@ -52,7 +52,7 @@ export default function NeedsAttention({ counts, aging, notices = [], onDismiss,
                   <span className="block text-sm font-semibold">{it.label}</span>
                   <span className="block text-xs truncate" style={{ color: "var(--text-secondary)" }}>{it.detail}</span>
                 </span>
-                <span className="text-xs font-extrabold min-w-[22px] h-[22px] rounded-full flex items-center justify-center px-1.5 text-white" style={{ background: TONE[it.tone] }}>
+                <span className="text-xs font-extrabold min-w-[22px] h-[22px] rounded-full flex items-center justify-center px-1.5 " style={it.tone === "warning" ? { background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" } : { background: TONE[it.tone], color: "#fff" }}>
                   {it.count}
                 </span>
                 <ChevronRight className="w-4 h-4 flex-none" style={{ color: "var(--text-tertiary)" }} />

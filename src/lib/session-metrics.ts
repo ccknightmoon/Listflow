@@ -23,7 +23,7 @@ export type ReviewField = (typeof REVIEW_FIELDS)[number];
 
 export const FIELD_LABELS: Record<ReviewField, string> = {
   title: "Title", brand: "Brand", size: "Size", color: "Color", condition: "Condition", itemType: "Item type",
-  flaws: "Flaws", price: "Price", floor: "Offer floor", sku: "SKU", storeCategory: "Store category",
+  flaws: "Flaws", price: "Price", floor: "Lowest offer", sku: "SKU", storeCategory: "Store category",
   category: "eBay category", specifics: "Item specifics", measurements: "Measurements", package: "Package",
 };
 

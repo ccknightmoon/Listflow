@@ -30,7 +30,7 @@ describe("boundedImage", () => {
 
 describe("cardSearchLine", () => {
   it("says so while a part is being tried again", () => {
-    expect(cardSearchLine(15, 73, 0)).toBe("Finding SKU cards — 15 of 73 photos checked…");
+    expect(cardSearchLine(15, 73, 0)).toBe("Finding SKU photos — 15 of 73 photos checked…");
     expect(cardSearchLine(15, 73, 1)).toMatch(/Weak signal, trying again/);
   });
 });

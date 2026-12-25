@@ -301,7 +301,7 @@ export default function ScheduledView() {
       {error && (
         <div className="card p-4 text-sm mb-3" role="alert">
           {error}
-          <button type="button" className="btn text-xs py-1 px-2 ml-2" onClick={() => { setError(null); setRev((r) => r + 1); }}>Retry</button>
+          <button type="button" className="btn text-sm py-1 px-2 ml-2" onClick={() => { setError(null); setRev((r) => r + 1); }}>Retry</button>
         </div>
       )}
       {!items && !error && <Loader2 className="w-5 h-5 animate-spin" />}
@@ -372,12 +372,12 @@ export default function ScheduledView() {
                   </p>
                 </div>
                 {!selecting && (ebayReviseUrl(i.listingId) ? (
-                  <a href={ebayReviseUrl(i.listingId)!} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="Edit on eBay" title={ebayNote ?? "Edit on eBay"}><ExternalLink className="w-3.5 h-3.5" /></a>
+                  <a href={ebayReviseUrl(i.listingId)!} target="_blank" rel="noreferrer" className="btn text-sm" aria-label="Edit on eBay" title={ebayNote ?? "Edit on eBay"}><ExternalLink className="w-3.5 h-3.5" /></a>
                 ) : ebayItemUrl(i.listingId) ? (
-                  <a href={ebayItemUrl(i.listingId)!} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
+                  <a href={ebayItemUrl(i.listingId)!} target="_blank" rel="noreferrer" className="btn text-sm" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
                 ) : null)}
                 {!selecting && (
-                  <Link href={i.draftId ? `/drafts/${i.draftId}?from=${encodeURIComponent(RETURN_TO)}` : `/store/edit/${i.listingId}`} className="btn text-xs">Edit <ChevronRight className="w-3.5 h-3.5" /></Link>
+                  <Link href={i.draftId ? `/drafts/${i.draftId}?from=${encodeURIComponent(RETURN_TO)}` : `/store/edit/${i.listingId}`} className="btn text-sm">Edit <ChevronRight className="w-3.5 h-3.5" /></Link>
                 )}
               </div>
               {skuEdit === i.listingId && (
@@ -404,10 +404,10 @@ export default function ScheduledView() {
                 </div>
               ) : !selecting && skuEdit !== i.listingId ? (
                 <div className="mt-1 flex flex-wrap gap-x-4 text-sm">
-                  <button type="button" className="underline min-h-[44px]" style={{ color: "var(--accent)" }} disabled={anyBusy} onClick={() => void listNow(i)}>
+                  <button type="button" className="underline min-h-[44px]" style={{ color: "var(--accent-text)" }} disabled={anyBusy} onClick={() => void listNow(i)}>
                     List now
                   </button>
-                  <button type="button" className="underline min-h-[44px]" style={{ color: "var(--accent)" }} disabled={anyBusy}
+                  <button type="button" className="underline min-h-[44px]" style={{ color: "var(--accent-text)" }} disabled={anyBusy}
                     onClick={() => { setEditing(i.listingId); setNewTime(i.startTime ? toLocalInputValue(new Date(i.startTime)) : ""); }}>
                     Change time
                   </button>

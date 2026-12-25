@@ -41,7 +41,7 @@ export function homeNotices(s: NoticeSources): HomeNotice[] {
   }
   if (s.storage && !s.storage.hidden && s.storage.warnings?.length) {
     const full = s.storage.storage?.level === "full" || s.storage.downloads?.level === "full";
-    out.push({ key: "storage", label: full ? "Photo space is full" : "Photo space is filling up", detail: s.storage.warnings.join(" "), href: "/settings?s=photos", tone: full ? "danger" : "warning" });
+    out.push({ key: "storage", label: full ? "Photo space is full" : "Photo space is filling up", detail: s.storage.warnings.join(" "), href: "/settings?s=photos&open=photo-storage", tone: full ? "danger" : "warning" });
   }
   if (s.health && s.health.problems > 0) {
     out.push({ key: "health", label: s.health.problems === 1 ? "Listflow found a problem" : `Listflow found ${s.health.problems} problems`, detail: "See what it is and fix it", href: "/settings#app-health", tone: "warning", dismissible: true });

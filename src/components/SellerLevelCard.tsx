@@ -43,7 +43,7 @@ export default function SellerLevelCard() {
               <span>{formatMetric(m, m.value)}{m.limit !== null ? ` / ${m.limitKind === "max" ? "max" : "need"} ${formatMetric(m, m.limit)}` : ""}</span>
             </li>
           ))}
-          <li className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>From eBay&apos;s seller standards (next check on the 20th). Read-only.</li>
+          <li className="text-xs" style={{ color: "var(--text-tertiary)" }}>From eBay&apos;s seller standards (next check on the 20th). Read-only.</li>
         </ul>
       )}
     </section>

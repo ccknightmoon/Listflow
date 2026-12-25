@@ -133,11 +133,11 @@ export default function PhotoCleanupSettings() {
         </span>
       </label>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn text-xs py-1.5 px-2.5" disabled={checking} onClick={() => void check()}>
+        <button type="button" className="btn text-sm py-1.5 px-2.5" disabled={checking} onClick={() => void check()}>
           {checking ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Check storage (deletes nothing)
         </button>
         {preview && (
-          <button type="button" className="btn text-xs py-1.5 px-2.5" disabled={checking || !s.orphans} onClick={() => void runNow()} title={s.orphans ? "" : "Turn on 'Also delete unused photos' first"}>
+          <button type="button" className="btn text-sm py-1.5 px-2.5" disabled={checking || !s.orphans} onClick={() => void runNow()} title={s.orphans ? "" : "Turn on 'Also delete unused photos' first"}>
             Clean up now
           </button>
         )}

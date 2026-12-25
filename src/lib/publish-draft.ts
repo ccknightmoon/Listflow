@@ -294,7 +294,7 @@ async function publishDraftInner(ctx: PublishContext, body: PublishBody): Promis
       const raw = (draft as { best_offer_floor?: unknown }).best_offer_floor;
       const floor = raw === null || raw === undefined ? null : Number(raw);
       const floorErr = floor === null ? null : storedFloorError(draft.suggested_price, floor);
-      if (floorErr) return NextResponse.json({ error: `Best Offer floor: ${floorErr}` }, { status: 400 });
+      if (floorErr) return NextResponse.json({ error: `Lowest offer: ${floorErr}` }, { status: 400 });
     }
     if (!draft.condition || !CONDITION_MAP[draft.condition]) {
       return NextResponse.json({ error: "Choose a valid item condition before listing." }, { status: 400 });

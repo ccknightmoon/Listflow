@@ -25,7 +25,7 @@ export default function FinishOnEbaySheet({ open, onClose, onConfirm, busy = fal
         {FINISH_STEPS.map((s) => <li key={s}>{s}</li>)}
       </ol>
       <div className="card p-3 text-xs flex gap-2 mb-2" style={{ background: "var(--glass)" }}>
-        <Info className="w-4 h-4 shrink-0 mt-0.5" style={{ color: "var(--accent)" }} />
+        <Info className="w-4 h-4 shrink-0 mt-0.5" style={{ color: "var(--accent-text)" }} />
         <p>{DRAFTS_TAB_NOTE}</p>
       </div>
       <p className="text-xs text-[var(--text-tertiary)]">{FEE_NOTE}</p>

@@ -55,7 +55,7 @@ export default function TodoPage() {
                   <span className="flex-1 min-w-0">
                     <span className="block truncate font-medium">{i.title}</span>
                     {i.body && <span className="block truncate text-xs" style={{ color: "var(--text-secondary)" }}>{i.body}</span>}
-                    <span className="block text-[11px]" style={{ color: "var(--text-tertiary)" }}>{ago(i.created_at)}{i.sent_at ? "" : " · in your next roundup"}</span>
+                    <span className="block text-xs" style={{ color: "var(--text-tertiary)" }}>{ago(i.created_at)}{i.sent_at ? "" : " · in your next roundup"}</span>
                   </span>
                   <ChevronRight className="w-4 h-4 shrink-0" />
                 </Link>

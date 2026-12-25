@@ -41,7 +41,7 @@ export default function WeeklyPanel() {
   if (err) return (
     <div className="text-sm flex items-center gap-3" role="alert">
       <span style={{ color: "var(--danger)" }}>{err}</span>
-      <button type="button" className="btn text-xs min-h-[44px] px-3" onClick={() => { setErr(null); setTick((t) => t + 1); }}>Retry</button>
+      <button type="button" className="btn text-sm min-h-[44px] px-3" onClick={() => { setErr(null); setTick((t) => t + 1); }}>Retry</button>
     </div>
   );
   if (!s) return <p className="text-sm">Adding up the last 7 days…</p>;

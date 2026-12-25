@@ -13,7 +13,7 @@ import type { PhotoProposal } from "@/lib/listing-refresh-client";
 function HtmlBox({ html, label }: { html: string; label: string }) {
   return (
     <div className="mt-1">
-      <p className="text-[11px] uppercase tracking-wide mb-1" style={{ color: "var(--text-tertiary)" }}>{label}</p>
+      <p className="text-xs uppercase tracking-wide mb-1" style={{ color: "var(--text-tertiary)" }}>{label}</p>
       <iframe title={label} sandbox="" srcDoc={html} className="w-full rounded-lg border" style={{ height: 220, background: "#fff", borderColor: "var(--glass-line)" }} />
     </div>
   );
@@ -47,7 +47,7 @@ export default function RefreshChangeRows({
                 </span>
               )}
               {c.key === "photos" && <span className="block text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>{c.after}</span>}
-              {c.note && <span className="block text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>{c.note}</span>}
+              {c.note && <span className="block text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>{c.note}</span>}
             </span>
           </label>
           {c.key === "title" && (

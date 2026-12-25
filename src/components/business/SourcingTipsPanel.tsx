@@ -39,7 +39,7 @@ export default function SourcingTipsPanel() {
   if (err) return (
     <div className="text-sm flex items-center gap-3" role="alert">
       <span>{err}</span>
-      <button type="button" className="btn text-xs min-h-[44px] px-3" onClick={() => { setErr(null); setTick((t) => t + 1); }}>Retry</button>
+      <button type="button" className="btn text-sm min-h-[44px] px-3" onClick={() => { setErr(null); setTick((t) => t + 1); }}>Retry</button>
     </div>
   );
   return d ? <TipsView {...d} /> : <p className="text-sm">Looking at your sales by month…</p>;

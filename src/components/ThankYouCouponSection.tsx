@@ -34,7 +34,7 @@ function Pick({ label, value, options, onChange, show }: { label: string; value:
       <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5">
         {options.map((v, i) => (
           <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}
-            className="text-xs px-3 min-h-[36px] rounded-full font-medium"
+            className="text-xs px-3 min-h-[44px] rounded-full font-medium"
             style={{ background: value === v ? "var(--accent)" : "var(--glass)", color: value === v ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>
             {show(v, i)}
           </button>
@@ -168,7 +168,7 @@ export default function ThankYouCouponSection({ showCoupon, onShowCoupon, onCoup
   return (
     <div className="flex flex-col gap-2" data-testid="ty-coupon">
       <div className="flex items-center gap-2">
-        <TicketPercent className="w-4 h-4 flex-none" style={{ color: "var(--accent)" }} />
+        <TicketPercent className="w-4 h-4 flex-none" style={{ color: "var(--accent-text)" }} />
         <p className="text-sm font-medium">Discount code for next time</p>
       </div>
       <p className="text-xs -mt-1" style={{ color: "var(--text-tertiary)" }}>A private eBay coupon printed on your card, so buyers come back. They type it at checkout on eBay. eBay doesn&apos;t charge for it.</p>
@@ -187,8 +187,8 @@ export default function ThankYouCouponSection({ showCoupon, onShowCoupon, onCoup
             <Switch checked={showCoupon} onChange={onShowCoupon} label="Print the code on the card" />
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {st.state === "ending" && !making && <button type="button" className="btn btn-primary text-xs min-h-[36px] px-3" disabled={busy} onClick={() => setMaking(true)}>Make new code</button>}
-            <button type="button" className="text-xs underline min-h-[36px]" disabled={busy} onClick={() => void end()}>{saved.viaListflow ? "End code" : "Stop printing it"}</button>
+            {st.state === "ending" && !making && <button type="button" className="btn btn-primary text-sm min-h-[44px] px-3" disabled={busy} onClick={() => setMaking(true)}>Make new code</button>}
+            <button type="button" className="text-xs underline min-h-[44px]" disabled={busy} onClick={() => void end()}>{saved.viaListflow ? "End code" : "Stop printing it"}</button>
           </div>
         </div>
       )}
@@ -242,13 +242,13 @@ export default function ThankYouCouponSection({ showCoupon, onShowCoupon, onCoup
 
       {(!saved || st.state === "expired") && (
         <>
-          <button type="button" className="text-xs underline self-start min-h-[32px]" onClick={() => setManual((v) => !v)}>I made one in Seller Hub</button>
+          <button type="button" className="text-xs underline self-start min-h-[44px]" onClick={() => setManual((v) => !v)}>I made one in Seller Hub</button>
           {manual && (
             <div className="flex flex-col gap-2 rounded-lg p-3" style={{ border: "1px solid var(--glass-line)" }}>
               <input className="input" placeholder="Code" value={mCode} autoCapitalize="characters" autoCorrect="off" spellCheck={false} onChange={(e) => setMCode(e.target.value.toUpperCase())} aria-label="Coupon code" />
               <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Uses the discount and minimum picked above ({pct}%{minWords(min)}). Its last day:</p>
               <input className="input" type="date" value={mEnd} onChange={(e) => setMEnd(e.target.value)} aria-label="Coupon's last day" />
-              <button type="button" className="btn text-xs min-h-[40px] px-3 self-start" disabled={busy || !cleanCouponCode(mCode) || !mEnd} onClick={() => void saveManual()}>Use this code</button>
+              <button type="button" className="btn text-sm min-h-[44px] px-3 self-start" disabled={busy || !cleanCouponCode(mCode) || !mEnd} onClick={() => void saveManual()}>Use this code</button>
             </div>
           )}
         </>

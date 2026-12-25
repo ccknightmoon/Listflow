@@ -288,14 +288,14 @@ function BatchesInner() {
         <button type="button" onClick={() => goBack(router)} className="w-11 h-11 -ml-2 flex items-center justify-center" aria-label="Back"><ArrowLeft className="w-5 h-5" /></button>
         <h1 className="text-xl font-bold">Batches</h1>
         {(selected || sessionView) && (
-          <button type="button" className="btn text-xs ml-auto" onClick={() => router.replace("/batches")}>All batches</button>
+          <button type="button" className="btn text-sm ml-auto" onClick={() => router.replace("/batches")}>All batches</button>
         )}
       </div>
 
       {loadError && (
         <div className="card p-4 text-sm flex items-center gap-3" role="alert">
           <span className="flex-1">{loadError} It keeps trying by itself.</span>
-          <button type="button" className="btn text-xs px-3 py-1.5" onClick={() => setPollKick((k) => k + 1)}>Retry</button>
+          <button type="button" className="btn text-sm px-3 py-1.5" onClick={() => setPollKick((k) => k + 1)}>Retry</button>
         </div>
       )}
       {available === false && <div className="card p-4 text-sm">{message || "Background processing isn't switched on yet."}</div>}
@@ -334,7 +334,7 @@ function BatchesInner() {
       {current && (
         <div className="card p-4 flex flex-col gap-3">
           <div className="flex items-center gap-2 font-semibold">
-            {isBatchActive(current) ? <Loader2 className="w-4 h-4 animate-spin" style={{ color: "var(--accent)" }} /> : <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} />}
+            {isBatchActive(current) ? <Loader2 className="w-4 h-4 animate-spin" style={{ color: "var(--accent-text)" }} /> : <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} />}
             {/* Same words as the list once it's finished (Dec 16: counts must agree). */}
             {!isBatchActive(current) && openRow ? `${openRow.skuRange ? `${openRow.skuRange} · ` : ""}${openRow.line}` : progressLine(current)}
           </div>
@@ -347,7 +347,7 @@ function BatchesInner() {
           {group?.status === "dead" && (
             <div className="flex items-start gap-2">
               <p className="text-sm flex-1" style={{ color: "var(--danger)" }}>Grouping stopped. {plainGroupError(group.error)}</p>
-              <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => void run(`retry-${group.id}`, () => retryJob(group.id))}>
+              <button type="button" className="btn text-sm" disabled={!!busy} onClick={() => void run(`retry-${group.id}`, () => retryJob(group.id))}>
                 <RotateCw className="w-3.5 h-3.5" /> Retry
               </button>
             </div>
@@ -466,19 +466,19 @@ function BatchesInner() {
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 {failed && (
-                  <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => void run(`retry-${failed.id}`, () => retryJob(failed.id))} aria-label="Retry">
+                  <button type="button" className="btn text-sm" disabled={!!busy} onClick={() => void run(`retry-${failed.id}`, () => retryJob(failed.id))} aria-label="Retry">
                     <RotateCw className="w-3.5 h-3.5" /> Retry
                   </button>
                 )}
                 {it.publish && isAutoListJob(it.publish) && it.publish.status === "queued" && (
-                  <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => void run(`undo-${it.publish!.id}`, () => undoAutoListJob(it.publish!.id))} aria-label="Undo auto-list">
+                  <button type="button" className="btn text-sm" disabled={!!busy} onClick={() => void run(`undo-${it.publish!.id}`, () => undoAutoListJob(it.publish!.id))} aria-label="Undo auto-list">
                     Undo
                   </button>
                 )}
                 {it.publish?.result?.url && (
-                  <a href={it.publish.result.url} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
+                  <a href={it.publish.result.url} target="_blank" rel="noreferrer" className="btn text-sm" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
                 )}
-                {a.draft_id && <Link href={`/drafts/${a.draft_id}`} className="btn text-xs">Open</Link>}
+                {a.draft_id && <Link href={`/drafts/${a.draft_id}`} className="btn text-sm">Open</Link>}
               </div>
             </li>
           );
@@ -497,7 +497,7 @@ function RowHeading({ r }: { r: BatchRow }) {
   return (
     <div className="card p-4 flex flex-col gap-1">
       <p className="font-semibold flex items-center gap-2">
-        {r.section === "done" ? <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} /> : <Layers className="w-4 h-4" style={{ color: "var(--accent)" }} />}
+        {r.section === "done" ? <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} /> : <Layers className="w-4 h-4" style={{ color: "var(--accent-text)" }} />}
         {rowTitle(r)}
       </p>
       <p className="text-sm" style={{ color: "var(--text-secondary)" }}>{r.line}</p>
@@ -523,7 +523,7 @@ function Row({ r, onRemove }: { r: BatchRow; onRemove: (id: string) => void }) {
           <img src={r.cover} alt="" loading="lazy" decoding="async" onError={() => setImgOk(false)} className="w-12 h-12 rounded-lg object-cover shrink-0" />
         ) : (
           <div className="w-12 h-12 rounded-lg shrink-0 flex items-center justify-center" style={{ background: "var(--glass)" }}>
-            {r.running || r.listing ? <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--accent)" }} /> : r.section === "done" ? <CheckCircle2 className="w-5 h-5" style={{ color: "var(--success)" }} /> : <Layers className="w-5 h-5" style={{ color: "var(--accent)" }} />}
+            {r.running || r.listing ? <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--accent-text)" }} /> : r.section === "done" ? <CheckCircle2 className="w-5 h-5" style={{ color: "var(--success)" }} /> : <Layers className="w-5 h-5" style={{ color: "var(--accent-text)" }} />}
           </div>
         )}
         <div className="flex-1 min-w-0">

@@ -12,13 +12,13 @@ interface Preview { pct: number; live: boolean; count: number; skipped: number; 
 
 export function BulkFloorPreview({ p }: { p: Preview }) {
   const sec = { color: "var(--text-secondary)" };
-  if (!p.count) return <p className="text-xs" style={sec}>Every live listing already has a floor{p.skipped ? ` (${p.skipped} have no price a floor fits under)` : ""}.</p>;
+  if (!p.count) return <p className="text-xs" style={sec}>Every live listing already has a lowest offer{p.skipped ? ` (${p.skipped} have no price a lowest offer fits under)` : ""}.</p>;
   return (
     <div className="flex flex-col gap-1 text-xs" data-testid="bulk-floor-preview">
-      <p><strong>{p.count}</strong> live listing{p.count === 1 ? "" : "s"} without a floor would get one at {p.pct}% of the price{p.skipped ? ` (${p.skipped} skipped: price too low)` : ""}. Title, price and photos aren&apos;t touched.</p>
+      <p><strong>{p.count}</strong> live listing{p.count === 1 ? "" : "s"} without a lowest offer would get one at {p.pct}% of the price{p.skipped ? ` (${p.skipped} skipped: price too low)` : ""}. Title, price and photos aren&apos;t touched.</p>
       <ul className="flex flex-col gap-0.5 max-h-40 overflow-auto">
         {p.items.slice(0, 30).map((it) => (
-          <li key={it.id} className="flex gap-2"><span className="flex-1 truncate">{it.sku ? `#${it.sku} ` : ""}{it.title}</span><span className="tabular-nums">${it.price.toFixed(2)} → floor ${it.floor.toFixed(2)}</span></li>
+          <li key={it.id} className="flex gap-2"><span className="flex-1 truncate">{it.sku ? `#${it.sku} ` : ""}{it.title}</span><span className="tabular-nums">${it.price.toFixed(2)} → lowest offer ${it.floor.toFixed(2)}</span></li>
         ))}
       </ul>
       {p.count > 30 && <p style={sec}>…and {p.count - 30} more.</p>}
@@ -41,7 +41,7 @@ export default function BulkFloorCard() {
   }
   async function apply() {
     if (!p) return;
-    const ok = await confirmAction({ title: `Add floors to ${p.count} live listings?`, message: `Each gets a Best Offer floor at ${p.pct}% of its price (never under what you paid). Offers below it are declined by eBay. Nothing else on the listing changes.`, confirmLabel: "Add floors" });
+    const ok = await confirmAction({ title: `Add lowest offers to ${p.count} live listings?`, message: `Each gets a lowest offer at ${p.pct}% of its price (never under what you paid). Offers below it are declined by eBay. Nothing else on the listing changes.`, confirmLabel: "Add lowest offers" });
     if (!ok) return;
     setBusy(true);
     let done = 0, failed = 0;
@@ -59,14 +59,13 @@ export default function BulkFloorCard() {
       if (j.locked || j.rateLimited || j.error) { setMsg(j.error ?? (j.rateLimited ? "eBay asked us to slow down — run it again in a minute to finish." : "Stopped.")); break; }
     }
     setBusy(false);
-    setMsg((m) => (m && !m.endsWith("…") ? m : `Done: ${done} floor${done === 1 ? "" : "s"} added${failed ? `, ${failed} skipped` : ""}.`));
+    setMsg((m) => (m && !m.endsWith("…") ? m : `Done: ${done} lowest offer${done === 1 ? "" : "s"} added${failed ? `, ${failed} skipped` : ""}.`));
   }
   return (
     <div className="flex flex-col gap-2">
-      <p className="font-medium text-sm">Live listings without a floor</p>
       <div className="flex gap-2">
-        <button type="button" className="btn text-xs py-1 px-2" disabled={busy} onClick={() => void preview()}>{busy && !p ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Preview</button>
-        {p && p.count > 0 && p.live && <button type="button" className="btn btn-primary text-xs py-1 px-2" disabled={busy} onClick={() => void apply()}>Add floors to {p.count}</button>}
+        <button type="button" className="btn text-sm py-1 px-2" disabled={busy} onClick={() => void preview()}>{busy && !p ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Preview</button>
+        {p && p.count > 0 && p.live && <button type="button" className="btn btn-primary text-sm py-1 px-2" disabled={busy} onClick={() => void apply()}>Add lowest offers to {p.count}</button>}
       </div>
       {p && <BulkFloorPreview p={p} />}
       {msg && <p className="text-xs">{msg}</p>}

@@ -61,7 +61,7 @@ export default function RecentRow({ r, onDone, openNow = false }: { r: RecentRow
           {r.undone ? <span style={{ color: "var(--text-tertiary)" }}> · {r.undone} undone{r.undoneAt ? ` ${when(r.undoneAt)}` : ""}</span> : null}
         </p>
         {r.undo && !open && (
-          <button type="button" className="underline shrink-0 min-h-[32px] flex items-center gap-1" data-testid="undo-open" onClick={() => setOpen(true)}>
+          <button type="button" className="underline shrink-0 min-h-[44px] flex items-center gap-1" data-testid="undo-open" onClick={() => setOpen(true)}>
             <Undo2 className="w-3.5 h-3.5" /> Undo <span style={{ color: "var(--text-tertiary)" }}>({r.undo.daysLeft} day{r.undo.daysLeft === 1 ? "" : "s"} left)</span>
           </button>
         )}

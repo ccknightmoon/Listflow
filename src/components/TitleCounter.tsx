@@ -10,7 +10,7 @@ export default function TitleCounter({ title, className = "" }: { title: string 
   const tone = titleTone(n);
   return (
     <p
-      className={`mt-1 text-right text-[11px] tabular-nums ${tone === "ok" ? "" : "font-semibold"} ${className}`}
+      className={`mt-1 text-right text-xs tabular-nums ${tone === "ok" ? "" : "font-semibold"} ${className}`}
       style={{ color: COLOR[tone] }}
       aria-live="polite"
       data-tone={tone}

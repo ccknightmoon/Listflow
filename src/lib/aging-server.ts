@@ -262,7 +262,7 @@ export async function runAging(deps: AgingDeps, userId: string, opts: AgingOpts)
       if (done) invalidateListings(userId);
       // Small note from the Dec 9 plan: say when Listflow set a floor by itself.
       if (floorsSet.length && deps.logDb) {
-        await logAppEvent(deps.logDb, userId, { source: "cron", level: "info", code: "automation.floor_auto_set", message: `Set an offer floor of 80% of the new price on ${floorsSet.length} listing${floorsSet.length === 1 ? "" : "s"}: a floor set in the eBay app was blocking the price drop. ${floorsSet.slice(0, 5).join("; ")}${floorsSet.length > 5 ? "…" : ""}`, detail: { count: floorsSet.length } }).catch(() => false);
+        await logAppEvent(deps.logDb, userId, { source: "cron", level: "info", code: "automation.floor_auto_set", message: `Set a lowest offer of 80% of the new price on ${floorsSet.length} listing${floorsSet.length === 1 ? "" : "s"}: a lowest offer set in the eBay app was blocking the price drop. ${floorsSet.slice(0, 5).join("; ")}${floorsSet.length > 5 ? "…" : ""}`, detail: { count: floorsSet.length } }).catch(() => false);
       }
     }
 

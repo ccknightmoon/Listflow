@@ -80,7 +80,7 @@ export default function JobsIndicator() {
       role="status"
       aria-live="polite"
     >
-      <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: "var(--accent)" }} />
+      <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: "var(--accent-text)" }} />
       {progressLine(active)}
       <span className="font-normal" style={{ color: "var(--text-secondary)" }}>· you can close the app</span>
     </Link>

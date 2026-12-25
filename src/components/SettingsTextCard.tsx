@@ -41,12 +41,12 @@ export function SaveRow({ dirty, saving, saved, error, onSave, length, max }: {
   return (
     <div className="flex items-center gap-3 mt-2">
       {error && <p className="text-xs flex-1" style={{ color: "var(--danger)" }} role="alert">{error}</p>}
-      {!error && <span className="flex-1 text-[11px]" style={{ color: length !== undefined && max && length > max ? "var(--danger)" : "var(--text-tertiary)" }}>{count ?? (dirty ? "Unsaved changes" : "")}</span>}
+      {!error && <span className="flex-1 text-xs" style={{ color: length !== undefined && max && length > max ? "var(--danger)" : "var(--text-tertiary)" }}>{count ?? (dirty ? "Unsaved changes" : "")}</span>}
       <button
         type="button"
         onClick={onSave}
         disabled={saving || !dirty}
-        className="btn btn-primary text-xs px-4 min-h-[36px]"
+        className="btn btn-primary text-sm px-4 min-h-[44px]"
         style={!dirty && saved ? { background: "var(--success)", borderColor: "var(--success)", opacity: 1 } : undefined}
       >
         {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : !dirty && saved ? <><Check className="w-3.5 h-3.5" /> Saved</> : "Save"}
@@ -72,11 +72,11 @@ export function EbayDescriptionMock({ highlight, dimmed, onPreview }: { highligh
         key={key}
         className="rounded-md px-2.5 py-2"
         style={on
-          ? { background: "color-mix(in srgb, var(--accent) 16%, transparent)", border: "1px solid var(--accent)", color: "var(--accent)" }
+          ? { background: "color-mix(in srgb, var(--accent) 16%, transparent)", border: "1px solid var(--accent)", color: "var(--accent-text)" }
           : { background: "var(--glass)", border: "1px solid transparent", color: "var(--text-tertiary)" }}
         data-block={key}
       >
-        <p className="text-[10px] font-semibold uppercase tracking-wide">{label}</p>
+        <p className="text-xs font-semibold uppercase tracking-wide">{label}</p>
         <Skeleton widths={widths} />
       </div>
     );
@@ -84,9 +84,9 @@ export function EbayDescriptionMock({ highlight, dimmed, onPreview }: { highligh
   return (
     <div className="mt-3 rounded-xl p-2.5" style={{ border: "1px solid var(--border)", opacity: dimmed ? 0.45 : 1, transition: "opacity .2s" }} aria-label="Where this appears in an eBay listing">
       <div className="flex items-center justify-between mb-2 px-0.5">
-        <p className="text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>eBay · Description</p>
+        <p className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>eBay · Description</p>
         {onPreview && (
-          <button type="button" onClick={onPreview} className="text-[11px] underline" style={{ color: "var(--accent)" }}>
+          <button type="button" onClick={onPreview} className="text-xs underline" style={{ color: "var(--accent-text)" }}>
             Preview full description
           </button>
         )}

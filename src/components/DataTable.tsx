@@ -149,13 +149,13 @@ export default function DataTable<T>({
                         a.href ? (
                           <a key={a.label} tabIndex={-1} href={a.href} target={a.external ? "_blank" : undefined} rel={a.external ? "noopener noreferrer" : undefined}
                             className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium hover:bg-[var(--glass-strong)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                            style={{ color: a.tone === "danger" ? "var(--danger)" : a.tone === "accent" ? "var(--accent)" : "var(--text-secondary)" }}>
+                            style={{ color: a.tone === "danger" ? "var(--danger)" : a.tone === "accent" ? "var(--accent-text)" : "var(--text-secondary)" }}>
                             {a.icon}{a.label}
                           </a>
                         ) : (
                           <button key={a.label} type="button" tabIndex={-1} disabled={a.disabled} onClick={(e) => { e.stopPropagation(); a.onAction?.(); }}
                             className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium hover:bg-[var(--glass-strong)] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                            style={{ color: a.tone === "danger" ? "var(--danger)" : a.tone === "accent" ? "var(--accent)" : "var(--text-secondary)" }}>
+                            style={{ color: a.tone === "danger" ? "var(--danger)" : a.tone === "accent" ? "var(--accent-text)" : "var(--text-secondary)" }}>
                             {a.icon}{a.label}
                           </button>
                         ),

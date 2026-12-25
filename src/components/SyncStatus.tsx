@@ -90,7 +90,7 @@ export function ImportNotice({ status, importing = false, onSeen, onRetry }: { s
                 </ul>
               )}
               <div className="mt-2 flex items-center gap-3 text-xs">
-                <button type="button" className="btn text-xs" disabled={importing} onClick={onRetry}>{importing ? "Retrying…" : "Retry"}</button>
+                <button type="button" className="btn text-sm" disabled={importing} onClick={onRetry}>{importing ? "Retrying…" : "Retry"}</button>
                 <button type="button" className="underline text-[var(--text-secondary)]" onClick={() => setOpen((o) => !o)}>{open ? "Hide details" : "Details"}</button>
               </div>
             </div>
@@ -132,14 +132,14 @@ function LegacyUnlinkedAlert() {
               {items.map((u) => (
                 <li key={u.listingId} className="flex items-center gap-2">
                   <span className="flex-1 min-w-0 truncate">{u.title}</span>
-                  <Link href={`/store/edit/${u.listingId}`} className="btn text-xs">Bring into Listflow</Link>
-                  <button type="button" aria-label="Dismiss" className="btn text-xs" onClick={() => void dismissUnlinkedItems([u.listingId])}><X className="w-3.5 h-3.5" /></button>
+                  <Link href={`/store/edit/${u.listingId}`} className="btn text-sm">Bring into Listflow</Link>
+                  <button type="button" aria-label="Dismiss" className="btn text-sm" onClick={() => void dismissUnlinkedItems([u.listingId])}><X className="w-3.5 h-3.5" /></button>
                 </li>
               ))}
             </ul>
           )}
           <div className="mt-2 flex gap-3 text-xs">
-            <button type="button" className="underline" style={{ color: "var(--accent)" }} onClick={() => setOpen((o) => !o)}>{open ? "Hide" : "Review"}</button>
+            <button type="button" className="underline" style={{ color: "var(--accent-text)" }} onClick={() => setOpen((o) => !o)}>{open ? "Hide" : "Review"}</button>
             <button type="button" className="underline text-[var(--text-secondary)]" onClick={() => void dismissUnlinkedItems(items.map((i) => i.listingId))}>Dismiss all</button>
           </div>
         </div>

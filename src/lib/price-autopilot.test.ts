@@ -94,7 +94,7 @@ describe("one-time bulk floor for live listings", () => {
   });
   it("preview renders; switches listed and off by default", () => {
     const html = renderToStaticMarkup(createElement(BulkFloorPreview, { p: { pct: 80, live: false, count: 1, skipped: 0, items: planBulkFloors(rows, 80).items } }));
-    expect(html).toContain("$27.99 → floor $21.99");
+    expect(html).toContain("$27.99 → lowest offer $21.99");
     expect(html).toContain("Preview only");
     const sw = automationSwitches({});
     for (const k of ["BULK_FLOOR_ENABLED", "AUTO_LIST_ENABLED", "AI_FAST_VISION_MODEL", "AI_TAG_FINDER=0"]) expect(sw.find((s) => s.env === k)?.on).toBe(false);

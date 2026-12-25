@@ -207,13 +207,13 @@ export default function ReviewsPage() {
         <>
           <div className="flex flex-wrap gap-2 mb-3" role="group" aria-label="Which reviews">
             {chips.map((c) => (
-              <button key={c.id} type="button" aria-pressed={current === c.id} onClick={() => { setFilter(c.id); setShown(PAGE); }} className="text-[13px] font-semibold px-3.5 min-h-[40px] rounded-full"
+              <button key={c.id} type="button" aria-pressed={current === c.id} onClick={() => { setFilter(c.id); setShown(PAGE); }} className="text-[13px] font-semibold px-3.5 min-h-[44px] rounded-full"
                 style={current === c.id ? { background: "var(--accent)", color: "#fff" } : { background: "var(--glass)", border: "1px solid var(--glass-line)", color: "var(--text-secondary)" }}>{c.label}</button>
             ))}
           </div>
           {note && (
             <p className="text-sm mb-3 flex items-center gap-3" role="status">{note}
-              {undo && <button type="button" className="font-semibold underline min-h-[40px]" onClick={() => void noReply(undo, false)}>Undo</button>}
+              {undo && <button type="button" className="font-semibold underline min-h-[44px]" onClick={() => void noReply(undo, false)}>Undo</button>}
             </p>
           )}
           {list.length === 0 && (
@@ -230,7 +230,7 @@ export default function ReviewsPage() {
           {list.length > shown && <button type="button" className="btn text-sm w-full mt-3 min-h-[44px]" onClick={() => setShown((n) => n + PAGE)}>Show more ({list.length - shown})</button>}
 
           <details className="card p-4 mt-5" data-testid="leave-feedback">
-            <summary className="flex items-center gap-2 cursor-pointer list-none min-h-[28px]">
+            <summary className="flex items-center gap-2 cursor-pointer list-none min-h-[44px]">
               <Star className="w-4 h-4" /><span className="text-sm font-medium flex-1">Leave feedback for your buyers{data?.awaiting ? ` (${data.awaiting})` : ""}</span><ChevronDown className="w-4 h-4" />
             </summary>
             {data?.canLeave ? (

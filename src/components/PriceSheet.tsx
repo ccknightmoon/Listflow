@@ -15,7 +15,7 @@ const LIMIT_LABEL: Record<NonNullable<CutRow["limitedBy"]>, string> = {
   cost: "item cost",
   floor: "minimum",
   minimum: "$0.99 minimum",
-  offer_floor: "Best Offer floor",
+  offer_floor: "lowest offer",
   share: "80% minimum",
 };
 
@@ -73,7 +73,7 @@ export default function PriceSheet({
   const seg = (on: boolean) => ({
     background: on ? "var(--accent-tint)" : "var(--glass)",
     border: `1px solid ${on ? "var(--accent)" : "var(--glass-line)"}`,
-    color: on ? "var(--accent)" : "var(--text-secondary)",
+    color: on ? "var(--accent-text)" : "var(--text-secondary)",
   });
 
   // Footer button and Enter in either amount field (keyboard users).
@@ -165,7 +165,7 @@ export default function PriceSheet({
         </div>
         <div className="grid grid-cols-3 gap-1.5 mb-2">
           {([["set", "Set $"], ["minus$", "− $"], ["minus%", "− %"]] as const).map(([m, t]) => (
-            <button key={m} type="button" className="rounded-xl min-h-[40px] text-xs font-semibold" style={seg(mode === m)} onClick={() => setMode(m)}>{t}</button>
+            <button key={m} type="button" className="rounded-xl min-h-[44px] text-xs font-semibold" style={seg(mode === m)} onClick={() => setMode(m)}>{t}</button>
           ))}
         </div>
         {mode !== "preset" && (
@@ -187,7 +187,7 @@ export default function PriceSheet({
           <CurrencyInput
             className="flex-1"
             inputClassName="py-1.5"
-            placeholder={single ? "optional floor" : "per item (see below)"}
+            placeholder={single ? "optional lowest offer" : "per item (see below)"}
             value={floor}
             onChange={setFloor}
             onKeyDown={enterApplies}
@@ -195,15 +195,15 @@ export default function PriceSheet({
           />
         </label>
         {!single && (
-          <p className="text-[11px] -mt-2 mb-3" style={{ color: "var(--text-tertiary)" }} data-testid="floor-default">
+          <p className="text-xs -mt-2 mb-3" style={{ color: "var(--text-tertiary)" }} data-testid="floor-default">
             {fixedFloor == null ? (
               <>
-                <b style={{ color: "var(--text-secondary)" }}>Default minimum, per item:</b> its own Best Offer floor
+                <b style={{ color: "var(--text-secondary)" }}>Default minimum, per item:</b> its own lowest offer
                 {sources.offerFloor ? ` (${sources.offerFloor.toLocaleString("en-US")} item${sources.offerFloor !== 1 ? "s" : ""})` : ""}, otherwise 80% of its current price
                 {sources.share ? ` (${sources.share.toLocaleString("en-US")} item${sources.share !== 1 ? "s" : ""})` : ""}. Type a $ amount to use one minimum instead.
               </>
             ) : (
-              <>Minimum {formatMoney(fixedFloor)} for every item — but never below an item&apos;s Best Offer floor.</>
+              <>Minimum {formatMoney(fixedFloor)} for every item — but never below an item&apos;s lowest offer.</>
             )}{" "}Never below an item&apos;s cost.
           </p>
         )}
@@ -216,18 +216,18 @@ export default function PriceSheet({
                 <span className="text-sm line-through" style={{ color: "var(--text-tertiary)" }}>{formatMoney(rows[0].from as number)}</span>
                 <span className="mx-2">→</span>
                 <span className="text-2xl font-extrabold">{formatMoney(rows[0].to)}</span>
-                {rows[0].limitedBy && <span className="block text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>held at your {rows[0].limitedBy === "floor" ? "floor" : LIMIT_LABEL[rows[0].limitedBy]}</span>}
+                {rows[0].limitedBy && <span className="block text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>held at your {rows[0].limitedBy === "floor" ? "floor" : LIMIT_LABEL[rows[0].limitedBy]}</span>}
               </p>
             ) : (
               <p className="text-xs text-center" style={{ color: "var(--text-tertiary)" }}>
-                {change ? (rows[0]?.reason === "at_floor" ? "Already at your floor / item cost — nothing to lower." : rows[0]?.reason === "no_price" ? "This listing has no price." : "That wouldn't lower the price.") : "Enter an amount."}
+                {change ? (rows[0]?.reason === "at_floor" ? "Already at your lowest offer / item cost — nothing to lower." : rows[0]?.reason === "no_price" ? "This listing has no price." : "That wouldn't lower the price.") : "Enter an amount."}
               </p>
             )
           ) : (
             <div className="text-xs tabular-nums">
               <p className="font-semibold mb-1">{sum.changing.toLocaleString("en-US")} will drop · {formatMoney(sum.totalReduction)} off in total</p>
               {sum.skipped > 0 && <p style={{ color: "var(--text-tertiary)" }}>{sum.skipped.toLocaleString("en-US")} skipped (already at their minimum / item cost, or no price)</p>}
-              {sum.limited > 0 && <p style={{ color: "var(--text-tertiary)" }}>{sum.limited.toLocaleString("en-US")} held at the floor / item cost / minimum</p>}
+              {sum.limited > 0 && <p style={{ color: "var(--text-tertiary)" }}>{sum.limited.toLocaleString("en-US")} held at the lowest offer / item cost / minimum</p>}
               {biggest.length > 0 && (
                 <>
                   <p className="mt-2 font-semibold" style={{ color: "var(--text-secondary)" }}>Biggest changes</p>
@@ -249,7 +249,7 @@ export default function PriceSheet({
         </div>
 
         {single && onSendOffer && !offerEligible && (watchCount ?? 0) > 0 && (
-          <div className="mt-4 pt-4 text-[11px]" style={{ borderTop: "1px solid var(--border)", color: "var(--text-tertiary)" }} role="note">
+          <div className="mt-4 pt-4 text-xs" style={{ borderTop: "1px solid var(--border)", color: "var(--text-tertiary)" }} role="note">
             <p className="text-sm font-semibold mb-1" style={{ color: "var(--text-secondary)" }}>Why no &quot;offer to watchers&quot; here?</p>
             {offerAvailable ? (
               <p>
@@ -266,10 +266,10 @@ export default function PriceSheet({
         {single && onSendOffer && offerEligible && (
           <div className="mt-4 pt-4" style={{ borderTop: "1px solid var(--border)" }}>
             <p className="text-sm font-semibold">Or send an offer to interested buyers</p>
-            <p className="text-[11px] mb-2" style={{ color: "var(--text-tertiary)" }}>Only watchers see it, for 2 days — your public price stays the same.</p>
+            <p className="text-xs mb-2" style={{ color: "var(--text-tertiary)" }}>Only watchers see it, for 2 days — your public price stays the same.</p>
             <div className="grid grid-cols-3 gap-1.5 mb-2">
               {OFFER_DISCOUNTS.map((d) => (
-                <button key={d} type="button" className="rounded-xl min-h-[40px] text-xs font-semibold" style={seg(offerPct === d)} onClick={() => setOfferPct(d)}>
+                <button key={d} type="button" className="rounded-xl min-h-[44px] text-xs font-semibold" style={seg(offerPct === d)} onClick={() => setOfferPct(d)}>
                   {d}% off{items[0].price != null ? ` · ${formatMoney(Math.round(items[0].price * (100 - d)) / 100)}` : ""}
                 </button>
               ))}
@@ -288,7 +288,7 @@ export default function PriceSheet({
               {offerState === "sent" ? "Offer sent ✓" : `Send ${offerPct}% offer`}
             </button>
             {offerState !== "idle" && offerState !== "sending" && offerState !== "sent" && (
-              <p className="text-[11px] mt-1" style={{ color: "var(--danger)" }}>{offerState}</p>
+              <p className="text-xs mt-1" style={{ color: "var(--danger)" }}>{offerState}</p>
             )}
           </div>
         )}
