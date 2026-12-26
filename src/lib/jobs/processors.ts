@@ -3,11 +3,12 @@
 // with mocked AI / eBay / database.
 import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE, OUT_OF_CREDIT_WAITING } from "@/lib/ai-credit";
 import { isPrivatePhotoRef } from "@/lib/private-photos";
-import { emptyPrivatePhotos, externalPhotoUrls, OPENAI_URL_TTL_S, resolveImagesForOpenAI } from "@/lib/private-photos-server";
+import { emptyPrivatePhotos, resolveImagesForOpenAI } from "@/lib/private-photos-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AiResult } from "@/lib/ai-result";
 import { currentConfidence, isMixedResult } from "@/lib/ai-result";
 import { analyzeAndEnrich, isOwnPhotoUrl } from "@/lib/analyze-core";
+import { fetchOwnPhotoBase64 } from "@/lib/own-photo-fetch";
 import type { Correction } from "@/lib/learned-fixes";
 import { loadLearnedRules, loadTitleFixes } from "@/lib/learned-fixes-server";
 import { titleFixesPromptText } from "@/lib/learned-fixes";
@@ -745,20 +746,6 @@ export function supabaseDraftWriter(db: SupabaseClient): DraftWriter {
       return (data ?? []).length > 0;
     },
   };
-}
-
-/** Fetches one of OUR stored photos as base64 (for eBay image search). */
-export async function fetchOwnPhotoBase64(url: string, userId?: string): Promise<string | undefined> {
-  if (isPrivatePhotoRef(url)) {
-    if (!userId) return undefined;
-    [url] = await externalPhotoUrls([url], OPENAI_URL_TTL_S, userId);
-    if (!url) return undefined;
-  }
-  if (!isOwnPhotoUrl(url)) return undefined;
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!res.ok) return undefined;
-  const buf = Buffer.from(await res.arrayBuffer());
-  return buf.length > 4_000_000 ? undefined : buf.toString("base64");
 }
 
 export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDeps {

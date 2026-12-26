@@ -752,6 +752,20 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(made.size).toBeLessThanOrEqual(520); // the small pictures only (was 1,000)
   }, 200_000);
 
+  it("over 150 photos: every item's price lookup still gets its front photo (Dec 23: 16 of 21 didn't)", async () => {
+    start({ analyzeMs: 60 });
+    setPendingPhotos("batch", batchFiles(40, 3, "last")); // 160 photos
+    mount();
+    await until(() => savedDrafts().length >= 40, "40 drafts", 60_000);
+    const sent = server.calls.filter((c) => c.path === "/api/analyze-batch").map((c) => {
+      const g = (c.body as { groups: Array<{ images: Array<{ data?: string; url?: string }>; price?: { image?: string; imageUrl?: string } }> }).groups[0];
+      const what = (d?: string, u?: string) => (d ? unb64(d) : decodeURIComponent(u ?? "").split("--").pop() ?? "");
+      return { item: what(g.images[0].data, g.images[0].url).split(":")[1], price: what(g.price?.image, g.price?.imageUrl) };
+    });
+    expect(sent.length).toBe(40);
+    expect(sent.filter((x) => x.price !== `ITEM:${x.item}:0`)).toEqual([]);
+  }, 90_000);
+
   it("while photos are still uploading it says to keep the app open", async () => {
     start({ queue: true, cardHang: true });
     shared.uploadMs = 400;
