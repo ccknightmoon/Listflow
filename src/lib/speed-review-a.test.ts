@@ -44,6 +44,22 @@ describe("lookupPrice", () => {
     expect(started.sort()).toEqual(["comps", "house", "own"]);
     expect(p.priceSource).toBe("comps");
   });
+  it("reads the uploaded photo when only its link came (big batches)", async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const asked: string[] = [];
+    const deps: PriceLookupDeps = {
+      comps: async (i) => { seen.push(i as unknown as Record<string, unknown>); return comps; }, own: async () => null, house: async () => null,
+      photo: async (u) => { asked.push(u); if (u.includes("gone")) throw new Error("gone"); return "PHOTO"; },
+    };
+    const ask = (hint: { image?: string; imageUrl?: string }) => lookupPrice(priceInputFor({ suggestedTitle: "Nike Tee" }, hint), deps);
+    await ask({ imageUrl: "/api/photos/u/a.jpg" });
+    await ask({ image: "SMALL", imageUrl: "/api/photos/u/a.jpg" }); // the phone's own copy wins: nothing to read
+    const p = await ask({ imageUrl: "/api/photos/u/gone.jpg" }); // unreadable: still priced by words
+    expect(seen.map((s) => s.image)).toEqual(["PHOTO", "SMALL", undefined]);
+    expect(seen.some((s) => "imageUrl" in s)).toBe(false);
+    expect(asked).toEqual(["/api/photos/u/a.jpg", "/api/photos/u/gone.jpg"]);
+    expect(p.priceSource).toBe("comps");
+  });
   it("throws with no data at all", async () => {
     const none: PriceLookupDeps = { comps: async () => { throw new Error("x"); }, own: async () => null, house: async () => null };
     await expect(lookupPrice(priceInputFor({ suggestedTitle: "x" }), none)).rejects.toThrow();
