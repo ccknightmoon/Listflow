@@ -38,6 +38,25 @@ describe("price autopilot (speed plan P1-6)", () => {
   });
 });
 
+describe("special items: eBay's middle far over the usual price (Dec 26, 2026)", () => {
+  const ebay = (avgSold: number, comparableActiveCount = 20, suggestedPrice = Math.round(avgSold * 0.6)) => ({ ...comps, avgSold, suggestedPrice, listPrice: suggestedPrice, comparableActiveCount });
+  const h = (median: number, count = 9) => ({ similar: null, kind: { basis: "kind" as const, count, low: median - 5, high: median + 5, median, kindLabel: "T-shirts" }, brandMatters: false });
+  const sim = (median: number) => ({ similar: { basis: "similar" as const, count: 6, low: median - 5, high: median + 5, median }, kind: null, brandMatters: true });
+  it("starts from eBay's middle for Sel's real cases, flagged for a look", () => {
+    const hendrix = decidePrice(ebay(150, 20, 39), null, h(29));
+    expect(hendrix).toMatchObject({ suggestedPrice: 149.99, listPrice: 149.99, priceSource: "comps", priceSourceLabel: "Middle of 20 eBay listings" });
+    expect(hendrix.priceWarning).toBe("eBay sellers ask about $150 for items like this, far over your usual $28.99. Check the price.");
+    expect(decidePrice(ebay(75), own(25))).toMatchObject({ suggestedPrice: 74.99, priceSource: "comps" }); // Slayer
+    expect(decidePrice(ebay(80), null, sim(32))).toMatchObject({ suggestedPrice: 79.99, priceSource: "comps" }); // Fred Babb
+  });
+  it("leaves the usual price alone under 2.5x, or with only a few eBay listings", () => {
+    expect(decidePrice(ebay(50), own(24))).toMatchObject({ suggestedPrice: 23.99, priceSource: "own" }); // the Polo Sel kept
+    expect(decidePrice(ebay(40), null, sim(25))).toMatchObject({ suggestedPrice: 24.99, priceSource: "house" });
+    expect(decidePrice(ebay(150, 4), null, h(29))).toMatchObject({ suggestedPrice: 28.99, priceSource: "kind" });
+    expect(decidePrice(null, null, h(29))).toMatchObject({ suggestedPrice: 28.99, priceSource: "kind" });
+  });
+});
+
 describe("one-time bulk floor for live listings", () => {
   const rows = [
     { id: "00000000-0000-0000-0000-000000000001", ebay_listing_id: "111", title: "Nike tee", custom_sku: "1001", suggested_price: 27.99, best_offer_floor: null, cost_basis: null },

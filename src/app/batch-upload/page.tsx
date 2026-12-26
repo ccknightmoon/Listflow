@@ -169,6 +169,9 @@ interface SlotImage {
   uncropped?: Blob;
 }
 
+/** One photo for the price lookup: a small base64 copy, or the uploaded photo's link. */
+type PriceSearchPhoto = { image: string } | { imageUrl: string };
+
 /** What to upload for a photo: its Blob (new) or its data URL (legacy/recovered). */
 function uploadSource(p: SlotImage): Blob | string {
   return p.blob ?? p.previewUrl;
@@ -3470,12 +3473,9 @@ export default function BatchUploadPage() {
     const images = await groupImagesForRequest(group, photoList);
     // Speed review (Dec 18): the price lookup runs on the server alongside the
     // category fill, so the card (and its first save) already has the price.
-    // Same small front-photo copy the separate lookup used.
+    // Same front photo the separate lookup uses.
     const first = group[0];
-    const priceImage = !photoList && first !== undefined && photos[first]
-      ? await makeThumb(first, 512).then((t) => t.data).catch(() => undefined)
-      : undefined;
-    const priceHint = priceImage ? { image: priceImage } : undefined;
+    const priceHint = !photoList && first !== undefined && photos[first] ? await priceSearchPhoto(first) : undefined;
     let netTries = 0;
     for (let attempt = 1; ; attempt++) {
       const start = Date.now();
@@ -4275,15 +4275,35 @@ export default function BatchUploadPage() {
   async function fetchOnePricing(result: AiResult, i: number) {
     return timed(timingsRef.current, "pricing", () => fetchOnePricingInner(result, i)).finally(bumpTimings);
   }
-  // A small copy of the item's first photo is enough for eBay's image search
-  // (never the full 1600 px photo, and never a base64 copy kept in memory).
-  async function pricingImageFor(i: number): Promise<string | undefined> {
+  /**
+   * The photo eBay's image search looks at: a small copy made here while the
+   * full picture is on the phone, else the uploaded photo's link (the server
+   * reads it, so the phone downloads nothing). Batches over
+   * KEEP_FULL_PHOTOS_MAX let go of full pictures, and this used to draw their
+   * dead preview: 16 of 21 items were priced without a photo (Dec 23, 2026).
+   */
+  async function priceSearchPhoto(idx: number): Promise<PriceSearchPhoto | undefined> {
+    const p = photosForRetry.current[idx] ?? photos[idx];
+    if (!p) return undefined;
+    // Its own address for the picture: the preview's one may be released any moment.
+    const own = p.blob ? URL.createObjectURL(p.blob) : null;
+    const local = own ?? (/^(blob|data):/i.test(p.previewUrl) ? p.previewUrl : null);
+    if (local) {
+      const image = await withTimeout(resizeFromDataUrl(local, 512, 0.7).then((r) => r.dataUrl.split(",")[1] || null, () => null), 8000, () => null);
+      if (own) URL.revokeObjectURL(own);
+      if (image) return { image };
+    }
+    const link = p.url ?? uploadedPhotoUrls.current[idx];
+    if (link) return { imageUrl: link };
+    const small = p.thumbBlob ? await blobToBase64(p.thumbBlob).catch(() => "") : "";
+    return small ? { image: small } : undefined;
+  }
+  async function pricingPhotoFor(i: number): Promise<PriceSearchPhoto | undefined> {
     const first = (groupsRef.current[i] ?? groups[i] ?? [])[0];
-    if (first === undefined || !photos[first]) return undefined;
-    return makeThumb(first, 512).then((t) => t.data).catch(() => undefined);
+    return first === undefined ? undefined : priceSearchPhoto(first);
   }
   async function fetchOnePricingInner(result: AiResult, i: number) {
-    const image = await pricingImageFor(i);
+    const photo = await pricingPhotoFor(i);
     try {
       const pricing = await apiFetch<PriceSuggestion>("/api/pricing/suggest", {
         method: "POST",
@@ -4292,7 +4312,7 @@ export default function BatchUploadPage() {
           title: result.suggestedTitle,
           brand: result.brand,
           condition: result.condition,
-          image,
+          ...photo,
           isHeavy: heavyItems[i] ?? estimateIsHeavy(result.itemType, result.material),
           itemType: result.itemType,
           size: result.size,
@@ -4322,10 +4342,10 @@ export default function BatchUploadPage() {
       return next;
     });
     const result = results[index];
-    pricingImageFor(index).then((image) => apiFetch<PriceSuggestion>("/api/pricing/suggest", {
+    pricingPhotoFor(index).then((photo) => apiFetch<PriceSuggestion>("/api/pricing/suggest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: result.suggestedTitle, brand: result.brand, condition: result.condition, image, itemType: result.itemType, size: result.size, shippingMode: defaultShippingMode, ownHistory: true }),
+      body: JSON.stringify({ title: result.suggestedTitle, brand: result.brand, condition: result.condition, ...photo, itemType: result.itemType, size: result.size, shippingMode: defaultShippingMode, ownHistory: true }),
     })
       .then((pricing: PriceSuggestion | null) => {
         setResults((prev) => {
@@ -4386,7 +4406,7 @@ export default function BatchUploadPage() {
           })
           .catch(() => {});
       }
-      const retryImage = await pricingImageFor(index);
+      const retryPhoto = await pricingPhotoFor(index);
       apiFetch<PriceSuggestion>("/api/pricing/suggest", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -4394,7 +4414,7 @@ export default function BatchUploadPage() {
           title: retryResult.suggestedTitle,
           brand: retryResult.brand,
           condition: retryResult.condition,
-          image: retryImage,
+          ...retryPhoto,
           itemType: retryResult.itemType,
           size: retryResult.size,
           shippingMode: defaultShippingMode,

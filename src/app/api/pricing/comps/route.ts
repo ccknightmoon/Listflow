@@ -3,7 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
 import { findComps } from "@/lib/pricing-comps";
 import { estimateShipping } from "@/lib/shipping";
-import { fetchOwnPhotoBase64 } from "@/lib/jobs/processors";
+import { fetchOwnPhotoBase64 } from "@/lib/own-photo-fetch";
 import { isUuid } from "@/lib/input-validation";
 
 export const runtime = "nodejs";

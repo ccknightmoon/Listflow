@@ -331,6 +331,8 @@ export function installBrowserStubs() {
     set src(u: string) {
       void (async () => {
         const b = blobs.get(u);
+        // A released blob: address doesn't load, like in a real browser.
+        if (!b && u.startsWith("blob:")) { setTimeout(() => this.onerror?.(), 0); return; }
         this._text = b ? await b.text() : u.startsWith("data:") ? unb64(u.split(",")[1] ?? "") : u;
         texts.set(u, this._text);
         setTimeout(() => this.onload?.(), 0);

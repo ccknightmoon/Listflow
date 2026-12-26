@@ -4,6 +4,9 @@
 // 3. else eBay comps when the brand matters (or the item is new with tags)
 // 4. else the seller's usual price for this kind of item
 // 5. else eBay comps, else the built-in estimate.
+// Except when eBay's middle asking price is 2.5x+ the seller's usual price:
+// then the item is special (a rare band tee, not "a T-shirt") and the
+// suggestion starts from eBay's middle, flagged for a look (Dec 26, 2026).
 // Every item gets a Best Offer floor at Sel's % (default 80) of the price,
 // never under the item's cost. Guardrail: an own-history price more than
 // 25% under today's comps is flagged (never auto-listed without a look).
@@ -39,6 +42,16 @@ export interface HouseInput {
 export const MIN_OWN_SALES = 2;
 /** An own-history price this far under the comps is flagged. */
 export const UNDER_COMPS_FLAG = 0.25;
+
+/**
+ * eBay's middle this many times the seller's own price = not their usual item.
+ * From Sel's 82 priced items (Dec 13-24, 2026): 2.5x caught the Hendrix,
+ * Slayer and Fred Babb tees Sel raised by hand and changed no price Sel kept
+ * (the next one, a Polo they left at $23.99, was 2.1x).
+ */
+export const FAR_OVER_USUAL = 2.5;
+/** eBay listings needed before their middle can overrule the seller's own price. */
+export const MIN_COMPS_TO_OVERRULE = 5;
 
 /** 28 -> 27.99, 27.4 -> 26.99, 0.5 -> 0.99 */
 export function toNinetyNine(x: number): number {
@@ -83,8 +96,20 @@ const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 /** Combine eBay comps with the seller's own sales into one suggestion. */
 export function decidePrice(comps: PriceSuggestion | null, own: OwnSummary | null, house?: HouseInput | null): AutopilotPrice {
   const compsOk = !!comps && !comps.noData && comps.suggestedPrice > 0;
+  /** eBay's middle asking price instead of the seller's usual one, when it's far above it. */
+  const farOverUsual = (usual: number): AutopilotPrice | null => {
+    if (!compsOk || comps!.comparableActiveCount < MIN_COMPS_TO_OVERRULE || comps!.avgSold < usual * FAR_OVER_USUAL) return null;
+    const price = toNinetyNine(comps!.avgSold);
+    return {
+      ...comps!, suggestedPrice: price, listPrice: price, floorPrice: undefined,
+      priceSource: "comps", priceSourceLabel: `Middle of ${comps!.comparableActiveCount} eBay listings`,
+      priceWarning: `eBay sellers ask about ${money(comps!.avgSold)} for items like this, far over your usual ${money(usual)}. Check the price.`,
+    };
+  };
   if (own && own.count >= MIN_OWN_SALES && own.median > 0) {
     const price = toNinetyNine(own.median);
+    const special = farOverUsual(price);
+    if (special) return special;
     const label = `From your ${own.count} sales (${own.low === own.high ? money(own.low) : `${money(Math.round(own.low))}–${money(Math.round(own.high))}`})`;
     const base: PriceSuggestion = comps ?? { suggestedPrice: 0, avgSold: 0, activeRangeLow: 0, activeRangeHigh: 0, sellOdds: "Medium", comparableSoldCount: 0, comparableActiveCount: 0 };
     const out: AutopilotPrice = {
@@ -108,6 +133,8 @@ export function decidePrice(comps: PriceSuggestion | null, own: OwnSummary | nul
   const base: PriceSuggestion = comps ?? { suggestedPrice: 0, avgSold: 0, activeRangeLow: 0, activeRangeHigh: 0, sellOdds: "Medium", comparableSoldCount: 0, comparableActiveCount: 0 };
   const fromHouse = (h: HouseSummary, source: "house" | "kind", label: string): AutopilotPrice => {
     const price = toNinetyNine(h.median);
+    const special = farOverUsual(price);
+    if (special) return special;
     const out: AutopilotPrice = { ...base, suggestedPrice: price, listPrice: price, floorPrice: undefined, priceSource: source, priceSourceLabel: label, ...(source === "house" ? { houseCount: h.count } : {}) };
     delete out.noData;
     if (compsOk && price < comps!.suggestedPrice * (1 - UNDER_COMPS_FLAG)) {
