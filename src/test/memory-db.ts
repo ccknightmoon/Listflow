@@ -86,7 +86,13 @@ export function memoryDb(init: Record<string, Row[]> = {}, opts: { unique?: Uniq
       if (!selectCols) return { ...r };
       const m = selectCols.match(/^(\w+):(\w+)->>(\w+)$/);
       if (m) return { [m[1]]: (r[m[2]] as Row | undefined)?.[m[3]] ?? null };
-      return { ...r };
+      // "x:state->y" columns next to plain ones: added to the full row.
+      const out: Row = { ...r };
+      for (const c of selectCols.split(",")) {
+        const j = c.trim().match(/^(\w+):(\w+)->>?(\w+)$/);
+        if (j) out[j[1]] = (r[j[2]] as Row | undefined)?.[j[3]] ?? null;
+      }
+      return out;
     };
     const b: Record<string, unknown> = {
       select: (cols?: string) => { if (op === "select") selectCols = cols ?? null; else returning = true; return b; },

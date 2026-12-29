@@ -2,6 +2,7 @@
 
 // release/v3 settings cards (migration 053), all backed by /api/settings/v3.
 import { useEffect, useState, useCallback } from "react";
+import Fold from "@/components/Fold";
 import Switch from "@/components/Switch";
 import { v3FromRow, type V3Settings, type V3Key } from "@/lib/v3-settings";
 import { confirmAction } from "@/lib/confirm";
@@ -9,10 +10,14 @@ import { confirmAction } from "@/lib/confirm";
 export function useV3Settings() {
   const [s, setS] = useState<V3Settings>(v3FromRow(null));
   const [msg, setMsg] = useState<string | null>(null);
+  const [smartRelistLive, setSmartRelistLive] = useState(true);
   useEffect(() => {
     fetch("/api/settings/v3")
       .then((r) => (r.ok ? r.json() : null))
-      .then((j) => j?.settings && setS(j.settings))
+      .then((j) => {
+        if (j?.settings) setS(j.settings);
+        if (typeof j?.smartRelistLive === "boolean") setSmartRelistLive(j.smartRelistLive);
+      })
       .catch(() => {});
   }, []);
   const save = useCallback(async <K extends V3Key>(key: K, value: V3Settings[K]) => {
@@ -26,7 +31,7 @@ export function useV3Settings() {
       setMsg(j?.error ?? "Couldn't save.");
     } else if (j?.settings) setS(j.settings);
   }, [s]);
-  return { s, save, msg };
+  return { s, save, msg, smartRelistLive };
 }
 
 export function Row({ title, sub, checked, onChange }: { title: string; sub: string; checked: boolean; onChange: (v: boolean) => void }) {
@@ -45,7 +50,7 @@ export function PhotoFixSettingsView({ enabled, onChange }: { enabled: boolean; 
   return (
     <Row
       title="Auto-fix new photos"
-      sub="Straightens, trims plain background and brightens dark shots, and puts the best front shot first. Only new uploads; the untouched original is kept (“Use original” on the photo)."
+      sub="Straightens, trims and brightens new photos. The original is always kept."
       checked={enabled}
       onChange={onChange}
     />
@@ -68,7 +73,7 @@ export function AiHistorySettings() {
     <div>
       <Row
         title="Learn from my past listings"
-        sub="The AI fill sees up to 5 of your own listed or sold items of the same brand/type (titles, prices, your usual Department/Fit…) so new items match how you list. Facts still come only from the photos. Off by default."
+        sub="New items match how you list the same brand or type. Facts still come only from the photos."
         checked={s.aiHistory}
         onChange={(v) => save("aiHistory", v)}
       />
@@ -85,19 +90,16 @@ type RelistPreview = {
   labels?: Record<string, string>;
 };
 
-export function SmartRelistView({ enabled, minDays, onEnabled, onMinDays, preview, onPreview, onRelist, busy, note }: {
+export function SmartRelistView({ enabled, minDays, onEnabled, onMinDays, preview, onPreview, onRelist, busy, note, startOpen }: {
   enabled: boolean; minDays: number; onEnabled: (v: boolean) => void; onMinDays: (d: number) => void;
-  preview: RelistPreview | null; onPreview: () => void; onRelist: (ids: string[]) => void; busy: boolean; note: string | null;
+  preview: RelistPreview | null; onPreview: () => void; onRelist: (ids: string[]) => void; busy: boolean; note: string | null; startOpen?: boolean;
 }) {
   const rows = preview?.plan?.relist ?? [];
   return (
-    <div>
-      <Row
-        title="Smart relisting"
-        sub="Listings with no sale after the days below are ended and relisted as fresh listings (same title, photos, price and offer floor; new item number). Skips items with watchers or offers, and anything priced under its floor or cost. At most 10 a day, with the morning jobs (see “When automations run”). Off by default."
-        checked={enabled}
-        onChange={onEnabled}
-      />
+    <Fold title="Smart relisting" summary={`After ${minDays} days with no sale`} action={<Switch checked={enabled} onChange={onEnabled} label="Smart relisting" />} testId="smart-relist" defaultOpen={startOpen}>
+      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+        Ends the listing and lists it again as new: same title, photos and price, new item number. Skips items with watchers or offers, and anything priced under its lowest offer or cost. At most 10 a day.
+      </p>
       <label className="text-xs flex items-center gap-2 py-1">
         After
         <select className="input py-1 w-20" value={minDays} onChange={(e) => onMinDays(Number(e.target.value))} aria-label="Relist after days">
@@ -105,7 +107,7 @@ export function SmartRelistView({ enabled, minDays, onEnabled, onMinDays, previe
         </select>
         with no sale
       </label>
-      <button type="button" className="btn text-xs px-3 py-1.5 mt-1" onClick={onPreview} disabled={busy}>Preview what would be relisted</button>
+      <button type="button" className="btn text-sm px-3 py-1.5 mt-1" onClick={onPreview} disabled={busy}>Preview what would be relisted</button>
       {preview?.reason && <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>{preview.reason}</p>}
       {preview?.plan && (
         <div className="mt-2 text-xs" data-testid="relist-preview">
@@ -117,7 +119,7 @@ export function SmartRelistView({ enabled, minDays, onEnabled, onMinDays, previe
             <p key={x.listingId} className="truncate" style={{ color: "var(--text-secondary)" }}>Skipped: {x.title} — {preview.labels?.[x.reason] ?? x.reason}</p>
           ))}
           {rows.length > 0 && (
-            <button type="button" className="btn btn-primary text-xs px-3 py-1.5 mt-2" disabled={busy || !enabled || !preview.live} onClick={() => onRelist(rows.map((r) => r.listingId))}>
+            <button type="button" className="btn btn-primary text-sm px-3 py-1.5 mt-2" disabled={busy || !enabled || !preview.live} onClick={() => onRelist(rows.map((r) => r.listingId))}>
               Relist these {rows.length} now
             </button>
           )}
@@ -127,12 +129,12 @@ export function SmartRelistView({ enabled, minDays, onEnabled, onMinDays, previe
         </div>
       )}
       {note && <p className="text-xs mt-1">{note}</p>}
-    </div>
+    </Fold>
   );
 }
 
 export function SmartRelistSettings() {
-  const { s, save, msg } = useV3Settings();
+  const { s, save, msg, smartRelistLive } = useV3Settings();
   const [preview, setPreview] = useState<RelistPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -150,7 +152,7 @@ export function SmartRelistSettings() {
     }
   };
   const relist = async (ids: string[]) => {
-    if (!(await confirmAction({ title: `End and relist ${ids.length} listing(s) on eBay now?`, message: "Prices and offer floors stay the same; each gets a new item number. Watchers are not carried over.", confirmLabel: "Relist" }))) return;
+    if (!(await confirmAction({ title: `End and relist ${ids.length} listing(s) on eBay now?`, message: "Prices and lowest offers stay the same; each gets a new item number. Watchers are not carried over.", confirmLabel: "Relist" }))) return;
     setBusy(true);
     try {
       const r = await fetch("/api/automation/smart-relist", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listingIds: ids }) });
@@ -164,8 +166,9 @@ export function SmartRelistSettings() {
       setBusy(false);
     }
   };
+  if (!smartRelistLive) return null; // off for the whole app: nothing to switch
   return (
-    <>
+    <div>
       <SmartRelistView
         enabled={s.smartRelist.enabled}
         minDays={s.smartRelist.minDays}
@@ -178,7 +181,7 @@ export function SmartRelistSettings() {
         note={note}
       />
       {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
-    </>
+    </div>
   );
 }
 
@@ -187,8 +190,8 @@ export function WeeklySummarySettings() {
   return (
     <div>
       <p className="text-xs mb-1" style={{ color: "var(--text-secondary)" }}>Always in the app: Business → This week. Optional on Mondays:</p>
-      <Row title="Email me the weekly summary" sub="What sold, profit, what's stuck and what to source more of, to your account email. Off by default." checked={s.weeklySummary.email} onChange={(v) => save("weeklySummary", { ...s.weeklySummary, email: v })} />
-      <Row title="Phone notification" sub="A one-line summary on the devices where you turned on Sold! alerts. Off by default." checked={s.weeklySummary.push} onChange={(v) => save("weeklySummary", { ...s.weeklySummary, push: v })} />
+      <Row title="Email me the weekly summary" sub="What sold, profit, what's stuck and what to source more of." checked={s.weeklySummary.email} onChange={(v) => save("weeklySummary", { ...s.weeklySummary, email: v })} />
+      <Row title="Phone notification" sub="One line on devices with phone alerts on." checked={s.weeklySummary.push} onChange={(v) => save("weeklySummary", { ...s.weeklySummary, push: v })} />
       {msg && <p className="text-xs" style={{ color: "var(--danger)" }}>{msg}</p>}
     </div>
   );

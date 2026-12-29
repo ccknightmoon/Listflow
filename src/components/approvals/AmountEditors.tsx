@@ -12,7 +12,7 @@ const money = (n: number) => `$${n.toFixed(2)}`;
 function Chip({ on, label, onClick, testId }: { on: boolean; label: string; onClick: () => void; testId?: string }) {
   return (
     <button type="button" data-testid={testId} aria-pressed={on} onClick={onClick}
-      className="min-h-[40px] px-3 rounded-full text-sm border"
+      className="min-h-[44px] px-3 rounded-full text-sm border"
       style={on ? { background: "var(--brand-600)", color: "#fff", borderColor: "var(--brand-600)" } : { background: "var(--glass)", borderColor: "var(--glass-line)" }}>
       {label}
     </button>
@@ -32,7 +32,7 @@ export function DropAmountEditor({ items, edits, onChange }: { items: It[]; edit
       <div className="flex flex-wrap gap-2">
         {DROP_CHOICES.map((c) => <Chip key={c.id} testId={`drop-choice-${c.id}`} on={choice === c.id} label={c.label} onClick={() => onChange({ ...edits, choice: c.id })} />)}
       </div>
-      <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>Lighter = half the planned step. Deeper = 5% more. Never below your floor or cost, never more than the $ cap per step.</p>
+      <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>Lighter = half the planned step. Deeper = 5% more. Never below your lowest offer or cost, never more than the $ cap per step.</p>
       {changed && (
         <p className="text-xs mt-2 font-medium" data-testid="drop-amount-totals">
           With your change: {t.count} price{t.count === 1 ? "" : "s"}, {money(t.giveUp)} off in total (new prices total {money(t.to)}).
@@ -60,7 +60,7 @@ export function OfferAmountEditor({ items, edits, onChange }: { items: It[]; edi
       {pct != null && (
         <p className="text-xs mt-2 font-medium" data-testid="offer-amount-totals">
           With {pct}% off: {t.count} offer{t.count === 1 ? "" : "s"}, {money(t.sales)} if all are taken, you give up {money(t.giveUp)}.
-          {t.atFloor ? ` ${t.atFloor} would go below your floor or cost and won't be sent.` : ""}
+          {t.atFloor ? ` ${t.atFloor} would go below your lowest offer or cost and won't be sent.` : ""}
         </p>
       )}
     </div>

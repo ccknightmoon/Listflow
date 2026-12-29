@@ -86,7 +86,7 @@ export default function MembershipPage() {
               const canBuy = billingOn && !ent?.unlimited && status.checkoutReady && id !== "free" && !isCurrent;
               return (
                 <div key={id} className="card p-5 relative" style={id === "pro" ? { border: "2px solid var(--accent)" } : undefined}>
-                  <Icon className="w-5 h-5" style={{ color: id === "pro" ? "var(--accent)" : "var(--text-secondary)" }} />
+                  <Icon className="w-5 h-5" style={{ color: id === "pro" ? "var(--accent-text)" : "var(--text-secondary)" }} />
                   <h3 className="text-base font-medium mt-3">{p.name}</h3>
                   <p className="text-2xl font-medium mt-1">
                     ${p.priceUsd}

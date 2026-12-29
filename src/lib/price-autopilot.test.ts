@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { decidePrice, floorFromPercent, toNinetyNine } from "./price-autopilot";
+import { decidePrice, floorFromPercent, floorPercentOf, followFloor, toNinetyNine } from "./price-autopilot";
 import { planBulkFloors, bulkFloorLive } from "./bulk-floor";
 import { applyBulkFloors } from "./bulk-floor-server";
 import { buildTradingItemXml } from "./trading-listing";
@@ -35,6 +35,25 @@ describe("price autopilot (speed plan P1-6)", () => {
   });
   it("guardrail: own price > 25% under today's comps is flagged", () => {
     expect(decidePrice(comps, own(25)).priceWarning).toContain("more than 25% under");
+  });
+});
+
+describe("special items: eBay's middle far over the usual price (Dec 26, 2026)", () => {
+  const ebay = (avgSold: number, comparableActiveCount = 20, suggestedPrice = Math.round(avgSold * 0.6)) => ({ ...comps, avgSold, suggestedPrice, listPrice: suggestedPrice, comparableActiveCount });
+  const h = (median: number, count = 9) => ({ similar: null, kind: { basis: "kind" as const, count, low: median - 5, high: median + 5, median, kindLabel: "T-shirts" }, brandMatters: false });
+  const sim = (median: number) => ({ similar: { basis: "similar" as const, count: 6, low: median - 5, high: median + 5, median }, kind: null, brandMatters: true });
+  it("starts from eBay's middle for Sel's real cases, flagged for a look", () => {
+    const hendrix = decidePrice(ebay(150, 20, 39), null, h(29));
+    expect(hendrix).toMatchObject({ suggestedPrice: 149.99, listPrice: 149.99, priceSource: "comps", priceSourceLabel: "Middle of 20 eBay listings" });
+    expect(hendrix.priceWarning).toBe("eBay sellers ask about $150 for items like this, far over your usual $28.99. Check the price.");
+    expect(decidePrice(ebay(75), own(25))).toMatchObject({ suggestedPrice: 74.99, priceSource: "comps" }); // Slayer
+    expect(decidePrice(ebay(80), null, sim(32))).toMatchObject({ suggestedPrice: 79.99, priceSource: "comps" }); // Fred Babb
+  });
+  it("leaves the usual price alone under 2.5x, or with only a few eBay listings", () => {
+    expect(decidePrice(ebay(50), own(24))).toMatchObject({ suggestedPrice: 23.99, priceSource: "own" }); // the Polo Sel kept
+    expect(decidePrice(ebay(40), null, sim(25))).toMatchObject({ suggestedPrice: 24.99, priceSource: "house" });
+    expect(decidePrice(ebay(150, 4), null, h(29))).toMatchObject({ suggestedPrice: 28.99, priceSource: "kind" });
+    expect(decidePrice(null, null, h(29))).toMatchObject({ suggestedPrice: 28.99, priceSource: "kind" });
   });
 });
 
@@ -94,7 +113,7 @@ describe("one-time bulk floor for live listings", () => {
   });
   it("preview renders; switches listed and off by default", () => {
     const html = renderToStaticMarkup(createElement(BulkFloorPreview, { p: { pct: 80, live: false, count: 1, skipped: 0, items: planBulkFloors(rows, 80).items } }));
-    expect(html).toContain("$27.99 → floor $21.99");
+    expect(html).toContain("$27.99 → lowest offer $21.99");
     expect(html).toContain("Preview only");
     const sw = automationSwitches({});
     for (const k of ["BULK_FLOOR_ENABLED", "AUTO_LIST_ENABLED", "AI_FAST_VISION_MODEL", "AI_TAG_FINDER=0"]) expect(sw.find((s) => s.env === k)?.on).toBe(false);
@@ -117,5 +136,22 @@ describe("floorForNewPrice (price drop never strands the floor)", () => {
     expect(floorForNewPrice(20, 30, 24)).toBe(15.99); // 80%
     expect(floorForNewPrice(20, 30, 20)).toBe(12.99); // 66.7% of 20 = 13.33 -> 12.99
     expect(floorForNewPrice(4, 30, 24, 5)).toBeNull(); // cost above price: no Best Offer
+  });
+});
+
+describe("the lowest offer follows the price (Dec 23)", () => {
+  it("keeps its % when the price goes up or down", () => {
+    expect(followFloor({ price: "50", floor: "23.99", pct: 80 })).toBe("39.99");
+    expect(followFloor({ price: "20", floor: "23.99", pct: 80 })).toBe("15.99");
+  });
+  it("no offers stays no offers, a half-typed price changes nothing, and it never goes under the cost", () => {
+    expect(followFloor({ price: "50", floor: "", pct: 80 })).toBe("");
+    expect(followFloor({ price: "", floor: "23.99", pct: 80 })).toBe("23.99");
+    expect(followFloor({ price: "20", floor: "23.99", pct: 80, cost: 18 })).toBe("18");
+  });
+  it("reads the % off a saved floor", () => {
+    expect(floorPercentOf(40, 30)).toBe(75);
+    expect(floorPercentOf(40, null)).toBeNull();
+    expect(floorPercentOf(0, 30)).toBeNull();
   });
 });

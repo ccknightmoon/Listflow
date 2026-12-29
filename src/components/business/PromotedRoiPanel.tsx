@@ -30,7 +30,7 @@ export function RoiView({ d }: { d: RoiSummary }) {
           ))}
         </ul>
       )}
-      {d.sales.length > 8 && <button type="button" className="btn text-xs self-start px-3 py-1" onClick={() => setAll((x) => !x)}>{all ? "Show fewer" : `Show all ${d.sales.length}`}</button>}
+      {d.sales.length > 8 && <button type="button" className="btn text-sm self-start px-3 py-1" onClick={() => setAll((x) => !x)}>{all ? "Show fewer" : `Show all ${d.sales.length}`}</button>}
     </div>
   );
 }

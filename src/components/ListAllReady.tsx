@@ -47,7 +47,7 @@ export function ReadyRowsView({ rows, onRetry }: { rows: ReadyRow[]; onRetry?: (
             {r.message && <p className="text-xs" style={{ color: r.status === "rejected" ? "var(--danger)" : "var(--text-secondary)" }}>{r.message}</p>}
           </div>
           {r.status === "rejected" && onRetry && (
-            <button type="button" className="btn text-xs px-2 py-1" onClick={() => onRetry(r.id)}><RotateCw className="w-3 h-3 inline" /> Check again</button>
+            <button type="button" className="btn text-sm px-2 py-1" onClick={() => onRetry(r.id)}><RotateCw className="w-3 h-3 inline" /> Check again</button>
           )}
         </li>
       ))}

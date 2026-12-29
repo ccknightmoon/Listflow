@@ -21,11 +21,11 @@ export default function LadderEditor({ steps, onSave }: { steps: LadderStep[]; o
       <p className="text-xs font-medium">How much, and when</p>
       <div className="flex flex-wrap gap-2 mt-1">
         {(Object.keys(LADDER_PRESETS) as LadderPreset[]).map((k) => (
-          <button key={k} type="button" aria-pressed={!custom && current === k} data-testid={`ladder-${k}`} onClick={() => pick(k)} className="min-h-[40px] px-3 rounded-full text-sm border" style={chip(!custom && current === k)}>
+          <button key={k} type="button" aria-pressed={!custom && current === k} data-testid={`ladder-${k}`} onClick={() => pick(k)} className="min-h-[44px] px-3 rounded-full text-sm border" style={chip(!custom && current === k)}>
             {LADDER_PRESETS[k].label} ({LADDER_PRESETS[k].steps.map((st) => st.percent).join("/")}%)
           </button>
         ))}
-        <button type="button" aria-pressed={custom} data-testid="ladder-custom" onClick={() => { setCustom(true); setRows(steps.length ? steps : LADDER_PRESETS.recommended.steps); }} className="min-h-[40px] px-3 rounded-full text-sm border" style={chip(custom)}>Custom</button>
+        <button type="button" aria-pressed={custom} data-testid="ladder-custom" onClick={() => { setCustom(true); setRows(steps.length ? steps : LADDER_PRESETS.recommended.steps); }} className="min-h-[44px] px-3 rounded-full text-sm border" style={chip(custom)}>Custom</button>
       </div>
       {custom && (
         <div className="mt-2 flex flex-col gap-1.5">
@@ -41,13 +41,13 @@ export default function LadderEditor({ steps, onSave }: { steps: LadderStep[]; o
           ))}
           <div className="flex flex-wrap gap-3 items-center">
             {rows.length < 5 && <button type="button" className="underline" onClick={() => { const l = rows[rows.length - 1]; setRows([...rows, { days: (l?.days ?? 30) + 30, percent: Math.min(50, (l?.percent ?? 10) + 5) }]); }}>Add a step</button>}
-            <button type="button" className="btn text-xs min-h-[36px] px-3" disabled={!valid} data-testid="ladder-save" onClick={() => valid && void onSave(valid)}>Save schedule</button>
+            <button type="button" className="btn text-sm min-h-[44px] px-3" disabled={!valid} data-testid="ladder-save" onClick={() => valid && void onSave(valid)}>Save schedule</button>
           </div>
           {!valid && <p style={{ color: "var(--danger)" }}>Days 7–365 and 5–50% off, each step later and deeper than the one before.</p>}
         </div>
       )}
-      {(custom ? valid : shown) && <p className="text-[11px] mt-1" style={{ color: "var(--text-secondary)" }}>{ladderExample((custom ? valid : shown)!)}</p>}
-      <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Off the original price, one step at a time, at least 2 weeks apart. Always: never below your floor or cost, at most $50 per step, items $150+ always ask. Requests already waiting keep their amounts.</p>
+      {(custom ? valid : shown) && <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>{ladderExample((custom ? valid : shown)!)}</p>}
+      <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Off the original price, one step at a time, at least 2 weeks apart. Always: never below your lowest offer or cost, at most $50 per step, items $150+ always ask. Requests already waiting keep their amounts.</p>
     </div>
   );
 }

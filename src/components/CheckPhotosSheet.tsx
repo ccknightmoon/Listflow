@@ -205,7 +205,7 @@ export default function CheckPhotosSheet({ open, batchId, onClose, onSaved }: {
                 Item {i + 1}
               </button>
             ))}
-            <button type="button" className="btn text-xs shrink-0" onClick={() => setMoveTo(false)}>Back</button>
+            <button type="button" className="btn text-sm shrink-0" onClick={() => setMoveTo(false)}>Back</button>
           </div>
         ) : (
           <div className="grid grid-cols-4 gap-2">
@@ -259,8 +259,8 @@ export default function CheckPhotosSheet({ open, batchId, onClose, onSaved }: {
             Tap photos to pick them, then use the buttons below. Nothing changes until you tap Save. Listed items are locked.
           </p>
           <div className="flex gap-2">
-            <button type="button" className={`btn text-xs ${onlyDoubtful ? "btn-primary" : ""}`} onClick={() => setOnlyDoubtful(true)}>To look at ({doubtfulKeys.size})</button>
-            <button type="button" className={`btn text-xs ${!onlyDoubtful ? "btn-primary" : ""}`} onClick={() => setOnlyDoubtful(false)}>All items ({items.length})</button>
+            <button type="button" className={`btn text-sm ${onlyDoubtful ? "btn-primary" : ""}`} onClick={() => setOnlyDoubtful(true)}>To look at ({doubtfulKeys.size})</button>
+            <button type="button" className={`btn text-sm ${!onlyDoubtful ? "btn-primary" : ""}`} onClick={() => setOnlyDoubtful(false)}>All items ({items.length})</button>
           </div>
           {shown.length === 0 && <p className="text-sm">Nothing looks off. Tap &quot;All items&quot; to check every item anyway.</p>}
           {shown.map((it) => {
@@ -300,8 +300,8 @@ export default function CheckPhotosSheet({ open, batchId, onClose, onSaved }: {
                               {/* eslint-disable-next-line @next/next/no-img-element -- the seller's own photo */}
                               <img src={p} alt={`Item ${i + 1} photo ${k + 1}`} className="w-full h-full object-cover" loading="lazy" decoding="async" />
                             </button>
-                            {k === 0 && <span className="absolute top-1 left-1 text-[10px] px-1 rounded" style={{ background: "var(--glass-strong)" }}>Cover</span>}
-                            {on && <span className="absolute top-1 right-1 w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center text-white" style={{ background: "var(--accent)" }}>{picked.indexOf(p) + 1}</span>}
+                            {k === 0 && <span className="absolute top-1 left-1 text-xs px-1 rounded" style={{ background: "var(--glass-strong)" }}>Cover</span>}
+                            {on && <span className="absolute top-1 right-1 w-5 h-5 rounded-full text-xs font-bold flex items-center justify-center text-white" style={{ background: "var(--accent)" }}>{picked.indexOf(p) + 1}</span>}
                             {!it.locked && k > 0 && !picked.length && (
                               <button type="button" className="absolute bottom-1 right-1 w-7 h-7 rounded-full flex items-center justify-center" style={{ background: "var(--glass-strong)" }}
                                 aria-label="A new item starts here" title="A new item starts here" onClick={() => apply(splitAt(layout, p))}>
@@ -321,7 +321,7 @@ export default function CheckPhotosSheet({ open, batchId, onClose, onSaved }: {
                   <div className="flex items-center gap-2 px-1" data-testid="item-divider">
                     <span className="flex-1 h-[3px] rounded" style={{ background: "var(--text-secondary)", opacity: 0.35 }} />
                     <span className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>Item {i + 1} ends · Item {i + 2} starts</span>
-                    <button type="button" className="btn text-xs px-2 py-1" disabled={!!it.locked || !!next.locked} onClick={() => apply(joinWithNext(layout, it.key))}>Join</button>
+                    <button type="button" className="btn text-sm px-2 py-1" disabled={!!it.locked || !!next.locked} onClick={() => apply(joinWithNext(layout, it.key))}>Join</button>
                     <span className="flex-1 h-[3px] rounded" style={{ background: "var(--text-secondary)", opacity: 0.35 }} />
                   </div>
                 )}

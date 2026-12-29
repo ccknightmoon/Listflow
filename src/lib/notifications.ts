@@ -9,11 +9,11 @@
 // the chosen style, so better defaults later reach sellers who never
 // touched them. Pure: server side is notify-server.ts.
 
-export type AlertType = "sale" | "ship" | "approvals" | "offers" | "questions" | "returns" | "pace" | "weekly" | "didIt" | "vacation" | "storage" | "reviewReady";
+export type AlertType = "sale" | "ship" | "approvals" | "offers" | "questions" | "reviews" | "returns" | "pace" | "weekly" | "didIt" | "vacation" | "storage" | "reviewReady";
 export type Delivery = "now" | "roundup" | "off";
 export type Preset = "recommended" | "needs_me" | "once_a_day" | "custom";
 
-export const ALERT_TYPES: AlertType[] = ["reviewReady", "sale", "ship", "approvals", "offers", "questions", "returns", "pace", "weekly", "didIt", "vacation", "storage"];
+export const ALERT_TYPES: AlertType[] = ["reviewReady", "sale", "ship", "approvals", "offers", "questions", "reviews", "returns", "pace", "weekly", "didIt", "vacation", "storage"];
 
 export const ALERT_LABELS: Record<AlertType, { title: string; help: string }> = {
   sale: { title: "Sale made", help: "Something sold." },
@@ -21,6 +21,7 @@ export const ALERT_LABELS: Record<AlertType, { title: string; help: string }> = 
   approvals: { title: "Waiting for your OK", help: "Automations that need your tap before they change anything." },
   offers: { title: "Best Offer received", help: "A buyer made an offer. Offers expire, so these can come right away." },
   questions: { title: "Buyer question", help: "A buyer asked you something." },
+  reviews: { title: "Buyer review to answer", help: "A review that asks something, mentions a problem, or is neutral or negative. Plain praise never alerts." },
   returns: { title: "Return opened", help: "A buyer opened a return." },
   pace: { title: "Listing pace", help: "Nothing listed for 3+ days." },
   weekly: { title: "Weekly summary", help: "Your week in one look (Mondays)." },
@@ -31,13 +32,13 @@ export const ALERT_LABELS: Record<AlertType, { title: string; help: string }> = 
 };
 
 export const PRESETS: Record<Exclude<Preset, "custom">, Record<AlertType, Delivery>> = {
-  recommended: { sale: "roundup", ship: "roundup", approvals: "roundup", offers: "now", questions: "now", returns: "now", pace: "roundup", weekly: "now", didIt: "off", vacation: "roundup", storage: "now", reviewReady: "now" },
-  needs_me: { sale: "off", ship: "roundup", approvals: "roundup", offers: "now", questions: "now", returns: "now", pace: "off", weekly: "off", didIt: "off", vacation: "roundup", storage: "now", reviewReady: "now" },
-  once_a_day: { sale: "roundup", ship: "roundup", approvals: "roundup", offers: "roundup", questions: "roundup", returns: "roundup", pace: "roundup", weekly: "roundup", didIt: "roundup", vacation: "roundup", storage: "roundup", reviewReady: "roundup" },
+  recommended: { sale: "roundup", ship: "roundup", approvals: "roundup", offers: "now", questions: "now", reviews: "now", returns: "now", pace: "roundup", weekly: "now", didIt: "off", vacation: "roundup", storage: "now", reviewReady: "now" },
+  needs_me: { sale: "off", ship: "roundup", approvals: "roundup", offers: "now", questions: "now", reviews: "now", returns: "now", pace: "off", weekly: "off", didIt: "off", vacation: "roundup", storage: "now", reviewReady: "now" },
+  once_a_day: { sale: "roundup", ship: "roundup", approvals: "roundup", offers: "roundup", questions: "roundup", reviews: "roundup", returns: "roundup", pace: "roundup", weekly: "roundup", didIt: "roundup", vacation: "roundup", storage: "roundup", reviewReady: "roundup" },
 };
 
 export const PRESET_LABELS: Record<Preset, { title: string; help: string }> = {
-  recommended: { title: "Recommended", help: "Offers, questions and returns right away. The rest in your roundup." },
+  recommended: { title: "Recommended", help: "Offers, questions, returns and reviews to answer right away. The rest in your roundup." },
   needs_me: { title: "Only what needs me", help: "Just things you must act on." },
   once_a_day: { title: "Once a day", help: "Everything in your roundup (urgent offers still come early)." },
   custom: { title: "Custom", help: "Your own mix." },
@@ -194,6 +195,7 @@ const PLURAL: Record<AlertType, [string, string]> = {
   approvals: ["OK waiting", "OKs waiting"],
   offers: ["offer", "offers"],
   questions: ["question", "questions"],
+  reviews: ["review to answer", "reviews to answer"],
   returns: ["return", "returns"],
   pace: ["listing nudge", "listing nudges"],
   weekly: ["weekly summary", "weekly summaries"],

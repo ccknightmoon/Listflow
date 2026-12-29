@@ -21,6 +21,15 @@ import { navModeFor, isSidebarVisible, isSidebarLinkActive, SIDEBAR_LINKS, DESKT
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const defaultTheme = require("tailwindcss/defaultTheme");
 
+describe("Approvals and Batches", () => {
+  it("are one tap away in the phone's More sheet and in the sidebar", () => {
+    for (const href of ["/approvals", "/batches"]) {
+      expect(MORE_LINKS.some((l) => l.href === href), href).toBe(true);
+      expect(SIDEBAR_LINKS.some((l) => l.href === href), href).toBe(true);
+    }
+  });
+});
+
 describe("desktop layout switch", () => {
   it("switches exactly at Tailwind's lg breakpoint (so CSS lg: classes and JS agree)", () => {
     expect(defaultTheme.screens.lg).toBe(`${DESKTOP_MIN_WIDTH_PX}px`);
@@ -45,7 +54,7 @@ describe("desktop layout switch", () => {
     }
   });
   it("lists every requested destination, and marks sub-routes active", () => {
-    expect(SIDEBAR_LINKS.map((l) => l.label)).toEqual(["Home", "Inventory", "Sales", "Buyers", "To ship", "Business", "Settings"]);
+    expect(SIDEBAR_LINKS.map((l) => l.label)).toEqual(["Home", "Inventory", "Batches", "Approvals", "Sales", "Buyers", "To ship", "Business", "Settings"]);
     expect(isSidebarLinkActive("/inventory", "/drafts/123")).toBe(true);
     expect(isSidebarLinkActive("/inventory", "/store/edit/123")).toBe(true);
     expect(isSidebarLinkActive("/inventory", "/dashboard")).toBe(false);

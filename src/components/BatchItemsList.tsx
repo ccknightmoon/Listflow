@@ -66,8 +66,8 @@ export default function BatchItemsList({ batchId, sessionId, from }: { batchId?:
               </p>
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              {it.url && <a href={it.url} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>}
-              <Link href={`/drafts/${it.draftId}?from=${encodeURIComponent(from)}`} className="btn text-xs">Open</Link>
+              {it.url && <a href={it.url} target="_blank" rel="noreferrer" className="btn text-sm" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>}
+              <Link href={`/drafts/${it.draftId}?from=${encodeURIComponent(from)}`} className="btn text-sm">Open</Link>
             </div>
           </li>
         ))}

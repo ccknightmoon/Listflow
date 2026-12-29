@@ -24,7 +24,8 @@ export async function mapLimit<T, R>(
  * A shared limiter: every `run(fn)` call queues behind the others so no
  * more than `limit` are in flight at once, across callers.
  */
-export function createLimiter(limit: number) {
+export function createLimiter(initial: number) {
+  let limit = initial;
   let active = 0;
   const waiting: (() => void)[] = [];
   function next() {
@@ -49,12 +50,32 @@ export function createLimiter(limit: number) {
         next();
       });
     },
+    /** More lanes start waiting work now; fewer lanes let running work finish. */
+    setLimit(n: number) {
+      limit = Math.max(1, n);
+      while (active < limit && waiting.length) next();
+    },
     get active() {
       return active;
     },
     get queued() {
       return waiting.length;
     },
+  };
+}
+
+/**
+ * How many uploads at once: `fast` once the last 6 all worked and were quick,
+ * back to `slow` on the first failure or slow one. Call it after each upload.
+ */
+export function createLanePacer(slow: number, fast: number, quickMs = 2500, slowMs = 6000) {
+  let quickInARow = 0;
+  let lanes = slow;
+  return (ms: number, ok: boolean): number => {
+    if (!ok || ms > slowMs) { quickInARow = 0; lanes = slow; }
+    else if (ms <= quickMs) { if (++quickInARow >= 6) lanes = fast; }
+    else quickInARow = 0;
+    return lanes;
   };
 }
 

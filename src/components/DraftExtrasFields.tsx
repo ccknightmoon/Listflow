@@ -58,7 +58,7 @@ export default function DraftExtrasFields({ draftId, bin, autoOfferOptIn, showLo
         <div>
           <p className="text-xs text-[var(--text-secondary)] mb-1">Storage location</p>
           <p className="text-sm font-medium" data-testid="derived-location">{derivedLocation}</p>
-          <p className="text-[10px]" style={{ color: "var(--text-tertiary)" }}>From the SKU (Settings → Storage &amp; pick list)</p>
+          <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>From the SKU (Settings → Storage &amp; pick list)</p>
         </div>
       )}
       {hasBin && (
@@ -89,10 +89,10 @@ export default function DraftExtrasFields({ draftId, bin, autoOfferOptIn, showLo
               if (!(await save({ autoOfferOptIn: v }))) setOptIn(!v);
             }}
           />
-          <span>Include in automatic offers to watchers <span className="block text-[10px]" style={{ color: "var(--text-tertiary)" }}>Only if turned on in Settings. Never below your floor or cost.</span></span>
+          <span>Include in automatic offers to watchers <span className="block text-xs" style={{ color: "var(--text-tertiary)" }}>Only if turned on in Settings. Never below your lowest offer or cost.</span></span>
         </label>
       )}
-      {status && <p className="col-span-2 text-[11px]" style={{ color: "var(--text-tertiary)" }} role="status">{status}</p>}
+      {status && <p className="col-span-2 text-xs" style={{ color: "var(--text-tertiary)" }} role="status">{status}</p>}
     </div>
   );
 }

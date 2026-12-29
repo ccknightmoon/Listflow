@@ -40,6 +40,8 @@ export const TRADING_CALLS: Record<string, TradingCallInfo> = {
   RespondToBestOffer: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Offer API acceptOffer / counterOffer / declineOffer (GraphQL)", usedFor: "Offers" },
   GetMemberMessages: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Message API getConversations (REST)", usedFor: "Buyer questions" },
   AddMemberMessageRTQ: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Message API sendMessage (REST)", usedFor: "Reply to buyer questions" },
+  GetFeedback: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Feedback API getFeedback (REST, commerce.feedback)", usedFor: "Reviews, until the seller allows the feedback permission" },
+  RespondToFeedback: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Feedback API respondToFeedback (REST, commerce.feedback)", usedFor: "Reply to a review, until the seller allows the feedback permission" },
   GetUser: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Identity API getUser (REST)", usedFor: "account-deletion matching" },
   GetStore: { status: "deprecated", decommission: TRADING_SHUTDOWN, replacement: "Stores API getStore / getStoreCategories (REST)", usedFor: "store categories" },
 };

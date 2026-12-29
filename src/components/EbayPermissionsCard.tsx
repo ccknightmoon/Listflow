@@ -22,7 +22,7 @@ export function EbayPermissionsView({ missing, missingModern = [], compact = fal
         {!compact && (
           <p style={{ color: "var(--text-secondary)" }}>
             eBay is moving sellers&apos; tools to its new system before June 2027. One tap gives Listflow the new permissions
-            (listings, buyer messages, store shelves). Your current connection keeps working; if you cancel on eBay&apos;s page, nothing changes.
+            (listings, buyer messages, store categories). Your current connection keeps working; if you cancel on eBay&apos;s page, nothing changes.
           </p>
         )}
         <a href="/api/ebay/connect?scopes=modern" className="btn btn-primary text-sm px-4 min-h-[44px] self-start">Reconnect eBay</a>
@@ -36,7 +36,7 @@ export function EbayPermissionsView({ missing, missingModern = [], compact = fal
       <p style={{ color: "var(--text-secondary)" }}>
         Unlocks {missing.map((m) => LABELS[m] ?? m).join(", ")}. Your current connection keeps working; if you cancel on eBay&apos;s page, nothing changes.
       </p>
-      <a href="/api/ebay/connect?scopes=extended" className="btn btn-primary text-xs px-3 py-1.5 self-start">Reconnect eBay to unlock</a>
+      <a href="/api/ebay/connect?scopes=extended" className="btn btn-primary text-sm px-3 py-1.5 self-start">Reconnect eBay to unlock</a>
     </div>
   );
 }

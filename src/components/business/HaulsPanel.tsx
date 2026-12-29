@@ -141,7 +141,7 @@ export default function HaulsPanel() {
       {error && <p className="text-xs" role="alert" style={{ color: "var(--danger)" }}>{error}</p>}
       <div className="flex items-center justify-between">
         <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Log what each trip cost; Listflow splits it across the items and shows real profit.</p>
-        <button type="button" className="btn text-xs py-1.5 px-2.5" onClick={() => setShowForm((v) => !v)}><Plus className="w-3.5 h-3.5" /> New haul</button>
+        <button type="button" className="btn text-sm py-1.5 px-2.5" onClick={() => setShowForm((v) => !v)}><Plus className="w-3.5 h-3.5" /> New haul</button>
       </div>
 
       {showForm && (
@@ -155,7 +155,7 @@ export default function HaulsPanel() {
         </div>
       )}
 
-      {salesNote && <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{salesNote}</p>}
+      {salesNote && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>{salesNote}</p>}
       {(data.hauls ?? []).length === 0 && <div className="card p-6 text-sm text-center">No hauls yet. Add your last trip to see profit per haul.</div>}
 
       {(data.hauls ?? []).map((h) => {
@@ -167,7 +167,7 @@ export default function HaulsPanel() {
             <button type="button" className="w-full flex items-start gap-3 text-left" onClick={() => setOpen(isOpen ? null : h.id)} aria-expanded={isOpen}>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium truncate">{h.name}</p>
-                <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>{[h.source, h.boughtOn].filter(Boolean).join(" · ")} · {s.items} item{s.items === 1 ? "" : "s"} · {pct(s.sellThrough)} sold</p>
+                <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{[h.source, h.boughtOn].filter(Boolean).join(" · ")} · {s.items} item{s.items === 1 ? "" : "s"} · {pct(s.sellThrough)} sold</p>
                 <p className="text-xs mt-1">
                   {formatMoney(s.costIn)} in → {formatMoney(s.netOut)} out so far · <strong style={{ color: s.profit >= 0 ? "var(--success)" : "var(--danger)" }}>{formatMoney(s.profit)} profit</strong>
                   {s.roi != null && <span style={{ color: "var(--text-tertiary)" }}> · {s.roi.toFixed(1)}× return</span>}
@@ -178,23 +178,23 @@ export default function HaulsPanel() {
             {isOpen && (
               <div className="mt-3 flex flex-col gap-2">
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" className="btn text-xs py-1.5 px-2.5" disabled={busy} onClick={() => { setAdding(adding === h.id ? null : h.id); setPicked(new Set()); }}><Plus className="w-3.5 h-3.5" /> Add items</button>
-                  <button type="button" className="btn text-xs py-1.5 px-2.5" disabled={busy || !items.length} onClick={() => void splitCost(h)}><Scissors className="w-3.5 h-3.5" /> Split {formatMoney(h.totalCost)} {h.splitMode === "price" ? "by price" : "evenly"}</button>
-                  <button type="button" className="btn text-xs py-1.5 px-2.5" disabled={busy} onClick={() => void patch(h.id, { splitMode: h.splitMode === "price" ? "even" : "price" })}>Switch to {h.splitMode === "price" ? "even" : "by price"}</button>
-                  <button type="button" className="btn text-xs py-1.5 px-2.5" disabled={busy} onClick={() => void removeHaul(h)} aria-label="Delete haul"><Trash2 className="w-3.5 h-3.5" /></button>
+                  <button type="button" className="btn text-sm py-1.5 px-2.5" disabled={busy} onClick={() => { setAdding(adding === h.id ? null : h.id); setPicked(new Set()); }}><Plus className="w-3.5 h-3.5" /> Add items</button>
+                  <button type="button" className="btn text-sm py-1.5 px-2.5" disabled={busy || !items.length} onClick={() => void splitCost(h)}><Scissors className="w-3.5 h-3.5" /> Split {formatMoney(h.totalCost)} {h.splitMode === "price" ? "by price" : "evenly"}</button>
+                  <button type="button" className="btn text-sm py-1.5 px-2.5" disabled={busy} onClick={() => void patch(h.id, { splitMode: h.splitMode === "price" ? "even" : "price" })}>Switch to {h.splitMode === "price" ? "even" : "by price"}</button>
+                  <button type="button" className="btn text-sm py-1.5 px-2.5" disabled={busy} onClick={() => void removeHaul(h)} aria-label="Delete haul"><Trash2 className="w-3.5 h-3.5" /></button>
                 </div>
-                <p className="text-[11px]" data-testid="haul-report">
+                <p className="text-xs" data-testid="haul-report">
                   {s.listed} of {s.items} listed · {s.sold} sold ·{" "}
                   {s.breakEvenOn
                     ? <>paid for itself on <strong>{new Date(`${s.breakEvenOn}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</strong></>
                     : s.costIn > 0 ? <>{formatMoney(Math.max(0, s.costIn - s.netOut))} more to break even</> : "no cost entered"}
                 </p>
                 {s.topCategories.length > 0 && (
-                  <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                  <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
                     Best: {s.topCategories.map((c) => `${c.name} (${c.sold} sold, ${formatMoney(c.net)})`).join(" · ")}
                   </p>
                 )}
-                {s.unsoldCost > 0 && <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{formatMoney(s.unsoldCost)} of cost still in unsold items.</p>}
+                {s.unsoldCost > 0 && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>{formatMoney(s.unsoldCost)} of cost still in unsold items.</p>}
 
                 {adding === h.id && (
                   <div className="border rounded-lg p-2 max-h-80 overflow-auto" style={{ borderColor: "var(--glass-line)" }}>
@@ -202,8 +202,8 @@ export default function HaulsPanel() {
                     {[...byDay.entries()].map(([day, list]) => (
                       <div key={day} className="mb-2">
                         <div className="flex items-center justify-between">
-                          <p className="text-[11px] font-semibold">{day}</p>
-                          <button type="button" className="text-[11px] underline" onClick={() => setPicked((p) => { const n = new Set(p); list.forEach((c) => n.add(c.id)); return n; })}>Select all {list.length}</button>
+                          <p className="text-xs font-semibold">{day}</p>
+                          <button type="button" className="text-xs underline" onClick={() => setPicked((p) => { const n = new Set(p); list.forEach((c) => n.add(c.id)); return n; })}>Select all {list.length}</button>
                         </div>
                         {list.map((c) => (
                           <label key={c.id} className="flex items-center gap-2 text-xs py-0.5">
@@ -214,7 +214,7 @@ export default function HaulsPanel() {
                         ))}
                       </div>
                     ))}
-                    <button type="button" className="btn btn-primary text-xs w-full mt-1" disabled={busy || picked.size === 0} onClick={async () => { await patch(h.id, { addDraftIds: [...picked] }); setAdding(null); }}>Add {picked.size} item{picked.size === 1 ? "" : "s"}</button>
+                    <button type="button" className="btn btn-primary text-sm w-full mt-1" disabled={busy || picked.size === 0} onClick={async () => { await patch(h.id, { addDraftIds: [...picked] }); setAdding(null); }}>Add {picked.size} item{picked.size === 1 ? "" : "s"}</button>
                   </div>
                 )}
 
@@ -226,7 +226,7 @@ export default function HaulsPanel() {
                         <span className="flex-1 truncate">{d.title || "Untitled"}</span>
                         <span style={{ color: "var(--text-tertiary)" }}>cost {d.costBasis != null ? formatMoney(d.costBasis) : "—"}</span>
                         <span className="w-20 text-right" style={{ color: p == null ? "var(--text-tertiary)" : p >= 0 ? "var(--success)" : "var(--danger)" }}>{p == null ? (d.listingId ? "listed" : "draft") : formatMoney(p)}</span>
-                        <button type="button" className="text-[11px] underline" disabled={busy} onClick={() => void patch(h.id, { removeDraftIds: [d.id] })}>Remove</button>
+                        <button type="button" className="text-xs underline" disabled={busy} onClick={() => void patch(h.id, { removeDraftIds: [d.id] })}>Remove</button>
                       </li>
                     );
                   })}

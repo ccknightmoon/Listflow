@@ -2,6 +2,8 @@ import nextCoreWebVitals from "eslint-config-next/core-web-vitals";
 import nextTypescript from "eslint-config-next/typescript";
 
 const eslintConfig = [
+  // The iPhone app is its own project with its own packages.
+  { ignores: ["phone-app/**"] },
   ...nextCoreWebVitals,
   ...nextTypescript,
   {

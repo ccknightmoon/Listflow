@@ -65,7 +65,7 @@ export function priceProblem(p: Pick<PriceJobInput, "to" | "minPrice" | "keepAbo
   const floor = priceFloor(info?.costBasis ?? null);
   if (info?.costBasis && cents(p.to) < cents(floor)) return `Price can't go below what you paid ($${floor.toFixed(2)}).`;
   if (p.minPrice != null && cents(p.to) < cents(p.minPrice)) return `Price can't go below your minimum ($${p.minPrice.toFixed(2)}).`;
-  if (p.keepAboveOfferFloor && info?.offerFloor != null && cents(p.to) <= cents(info.offerFloor)) return `Price must stay above your Best Offer floor ($${info.offerFloor.toFixed(2)}).`;
+  if (p.keepAboveOfferFloor && info?.offerFloor != null && cents(p.to) <= cents(info.offerFloor)) return `Price must stay above your lowest offer ($${info.offerFloor.toFixed(2)}).`;
   return null;
 }
 

@@ -62,7 +62,7 @@ export async function applyOutcome(store: JobStore, job: Job, outcome: Outcome, 
       break;
     case "later":
       // Waiting is not a failure: give back the attempt the claim used.
-      patch = { status: "queued", attempts: Math.max(0, job.attempts - 1), run_after: new Date(now + outcome.ms).toISOString(), ...(outcome.error ? { error: outcome.error } : {}) };
+      patch = { status: "queued", attempts: Math.max(0, job.attempts - 1), run_after: new Date(now + outcome.ms).toISOString(), ...(outcome.error ? { error: outcome.error } : {}), ...(outcome.result ? { result: outcome.result } : {}) };
       label = "queued";
       break;
   }

@@ -36,7 +36,7 @@ export const RELIST_SKIP_LABELS: Record<RelistSkip, string> = {
   offer_pending: "has a pending offer",
   recently_relisted: "relisted recently",
   no_price: "no price",
-  below_floor_or_cost: "priced under its floor or cost — fix the price first",
+  below_floor_or_cost: "priced under its lowest offer or cost — fix the price first",
   has_sales: "has sold before (multi-quantity)",
   limit: "over this run's limit (next run)",
 };

@@ -1,0 +1,16 @@
+{
+  "expo": {
+    "name": "Listflow Photos",
+    "slug": "listflow-photos",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "platforms": ["ios"],
+    "ios": { "supportsTablet": false },
+    "runtimeVersion": { "policy": "sdkVersion" },
+    "plugins": [
+      ["expo-media-library", { "photosPermission": "Listflow shows your photos here so you can pick the ones to list." }],
+      "expo-secure-store"
+    ]
+  }
+}

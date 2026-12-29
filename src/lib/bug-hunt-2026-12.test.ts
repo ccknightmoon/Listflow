@@ -1,4 +1,5 @@
 // Dec 2026 bug hunt: one test per bug fixed + the new safeguards.
+import { homeNotices } from "@/lib/home-notices";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -151,7 +152,8 @@ describe("self-check", () => {
     m.tables.app_events.push({ user_id: U, created_at: new Date().toISOString(), level: "error", code: "x", message: "y", source: "server" });
     const res = await HEALTH(new Request("http://x/api/app-health?summary=1") as never);
     expect((await res.json()).problems).toBe(2);
-    expect(src("src/app/dashboard/page.tsx")).toContain("<HealthAlert />");
+    expect(src("src/app/dashboard/page.tsx")).toContain("useHomeNotices()");
+    expect(homeNotices({ health: { problems: 2, latest: "x" } })[0]).toMatchObject({ label: "Listflow found 2 problems", href: "/settings#app-health", dismissible: true });
   });
   it("runs from the daily cron", () => {
     const cron = src("src/app/api/cron/snapshot-listings/route.ts");

@@ -65,7 +65,7 @@ describe("helpers", () => {
     const bad = withPriceCheck(ready, checkPriceAndFloor("28", "30"));
     expect(bad.ready).toBe(false);
     expect(bad.status).toBe("needs-look");
-    expect(bad.reasons[0]).toMatchObject({ field: "Offer floor", blocking: true });
+    expect(bad.reasons[0]).toMatchObject({ field: "Lowest offer", blocking: true });
     expect(withPriceCheck(ready, checkPriceAndFloor("", "")).reasons[0].field).toBe("Price");
   });
 });
@@ -77,7 +77,7 @@ describe("listing readiness", () => {
     expect(getListingReadiness({ ...base, price: 28, bestOfferFloor: "" }).ready).toBe(true);
   });
   it("blocks an invalid floor or price", () => {
-    expect(getListingReadiness({ ...base, price: 28, bestOfferFloor: "30" }).blockers.join()).toMatch(/offer floor/i);
+    expect(getListingReadiness({ ...base, price: 28, bestOfferFloor: "30" }).blockers.join()).toMatch(/lowest offer/i);
     expect(getListingReadiness({ ...base, price: 0, bestOfferFloor: "" }).blockers).toContain("Set a price");
     expect(getListingReadiness({ ...base, price: 0.5 }).ready).toBe(false);
   });

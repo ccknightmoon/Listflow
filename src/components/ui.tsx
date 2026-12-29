@@ -27,7 +27,7 @@ export function ListSkeleton({ rows = 5, label }: { rows?: number; label?: strin
 export function EmptyState({ icon, title, body, action }: { icon?: ReactNode; title: string; body?: string; action?: ReactNode }) {
   return (
     <div className="card p-8 text-center flex flex-col items-center gap-2">
-      {icon && <div className="w-12 h-12 rounded-2xl flex items-center justify-center mb-1" style={{ background: "var(--accent-tint)", color: "var(--accent)" }}>{icon}</div>}
+      {icon && <div className="w-12 h-12 rounded-2xl flex items-center justify-center mb-1" style={{ background: "var(--accent-tint)", color: "var(--accent-text)" }}>{icon}</div>}
       <p className="text-sm font-semibold">{title}</p>
       {body && <p className="text-xs leading-relaxed max-w-[260px]" style={{ color: "var(--text-secondary)" }}>{body}</p>}
       {action && <div className="mt-2">{action}</div>}

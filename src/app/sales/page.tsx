@@ -76,14 +76,14 @@ function downloadCsv(filename: string, rows: string[][]) {
 
 function ChangeBadge({ change, days, note }: { change: Change | null; days: number; note?: string }) {
   const muted = { color: "var(--text-tertiary)" };
-  if (!change) return <span className="text-[10.5px]" style={muted}>{note ?? "no comparison"}</span>;
+  if (!change) return <span className="text-xs" style={muted}>{note ?? "no comparison"}</span>;
   if (change.pct == null) {
-    return <span className="text-[10.5px]" style={muted}>{change.direction === "new" ? `new vs prev ${days}d` : "no sales either period"}</span>;
+    return <span className="text-xs" style={muted}>{change.direction === "new" ? `new vs prev ${days}d` : "no sales either period"}</span>;
   }
-  if (change.pct === 0) return <span className="text-[10.5px]" style={muted}>— no change vs prev {days}d</span>;
+  if (change.pct === 0) return <span className="text-xs" style={muted}>— no change vs prev {days}d</span>;
   const up = change.pct > 0;
   return (
-    <span className="text-[10.5px] tabular-nums" style={muted}>
+    <span className="text-xs tabular-nums" style={muted}>
       <span className="font-semibold" style={{ color: up ? "var(--success)" : "var(--danger)" }}>
         {up ? "▲" : "▼"} {Math.abs(change.pct)}%
       </span>{" "}
@@ -102,13 +102,13 @@ function InfoTip({ children, label = "More info" }: { children: React.ReactNode;
         aria-label={label}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center justify-center w-4 h-4 rounded-full text-[9px] font-bold align-middle ml-1"
+        className="relative inline-flex items-center justify-center w-5 h-5 rounded-full text-xs font-bold align-middle ml-1 before:content-[''] before:absolute before:-inset-3"
         style={{ border: "1px solid var(--glass-line)", color: "var(--text-tertiary)" }}
       >
         i
       </button>
       {open && (
-        <span className="block text-[10.5px] leading-relaxed mt-1.5 font-normal" style={{ color: "var(--text-tertiary)" }}>
+        <span className="block text-xs leading-relaxed mt-1.5 font-normal" style={{ color: "var(--text-tertiary)" }}>
           {children}
         </span>
       )}
@@ -454,7 +454,7 @@ export default function SalesPage() {
       <div className="relative flex items-start gap-3 mb-4">
         <Link
           href="/dashboard"
-          className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center flex-none lg:hidden"
+          className="w-11 h-11 rounded-[11px] flex items-center justify-center flex-none lg:hidden"
           style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
           aria-label="Back to dashboard"
         >
@@ -512,8 +512,8 @@ export default function SalesPage() {
             role="tab"
             aria-selected={days === d}
             onClick={() => switchDays(d)}
-            className="tap relative z-10 text-sm py-2 font-semibold"
-            style={{ color: days === d ? "var(--accent)" : "var(--text-secondary)" }}
+            className="tap relative z-10 text-sm min-h-[44px] font-semibold"
+            style={{ color: days === d ? "var(--accent-text)" : "var(--text-secondary)" }}
           >
             {d}d
           </button>
@@ -571,7 +571,7 @@ export default function SalesPage() {
                   <button
                     type="button"
                     onClick={() => setShowRecon((v) => !v)}
-                    className="tap text-[10.5px] font-semibold rounded-full px-2.5 py-1"
+                    className="tap text-xs font-semibold rounded-full px-2.5 py-1"
                     style={{
                       background: recon.state === "off" ? "color-mix(in srgb, var(--danger) 14%, transparent)" : "color-mix(in srgb, var(--success) 14%, transparent)",
                       color: recon.state === "off" ? "var(--danger)" : recon.state === "checking" ? "var(--text-secondary)" : "var(--success)",
@@ -580,7 +580,7 @@ export default function SalesPage() {
                     {recon.state === "match" ? "✓ Matches eBay" : recon.state === "off" ? `Off by ${cents(recon.offCents)}` : recon.state === "checking" ? "Checking with eBay…" : "✓ From eBay Finances"}
                   </button>
                 ) : (
-                  <span className="text-[10.5px] rounded-full px-2.5 py-1" style={{ background: "var(--glass)", color: "var(--text-tertiary)" }}>Estimate</span>
+                  <span className="text-xs rounded-full px-2.5 py-1" style={{ background: "var(--glass)", color: "var(--text-tertiary)" }}>Estimate</span>
                 )}
               </div>
               <div className="flex items-end justify-between gap-3 mt-1">
@@ -597,20 +597,20 @@ export default function SalesPage() {
                   type="button"
                   onClick={() => setShowCostEditor(true)}
                   className="tap mt-3 w-full text-left text-xs font-semibold rounded-xl px-3 py-2"
-                  style={{ background: "var(--accent-tint)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 40%, transparent)" }}
+                  style={{ background: "var(--accent-tint)", color: "var(--accent-text)", border: "1px solid color-mix(in srgb, var(--accent) 40%, transparent)" }}
                 >
                   + Add item costs to see true profit ({view.sales.length - fin.costedCount} missing)
                 </button>
               )}
               {!fin.hasLedger && (
-                <p className="text-[10.5px] mt-3" style={{ color: "var(--text-tertiary)" }}>
+                <p className="text-xs mt-3" style={{ color: "var(--text-tertiary)" }}>
                   These are estimates. <a href="/api/ebay/connect" className="underline">Reconnect eBay</a> (Finances access) for exact numbers from your account.
                 </p>
               )}
 
               {/* Reconciliation details */}
               {showRecon && recon && fin.L && (
-                <div className="mt-3 pt-3 text-[11px] tabular-nums flex flex-col gap-2" style={{ borderTop: "1px solid var(--border)" }}>
+                <div className="mt-3 pt-3 text-xs tabular-nums flex flex-col gap-2" style={{ borderTop: "1px solid var(--border)" }}>
                   <p className="font-semibold text-xs">Check against your eBay account</p>
                   {recon.checks.length > 0 ? (
                     recon.checks.map((ch) => (
@@ -677,10 +677,10 @@ export default function SalesPage() {
                 <p className="text-sm font-semibold">Add item costs</p>
                 <button type="button" className="text-xs underline" onClick={() => setShowCostEditor(false)}>Done</button>
               </div>
-              <p className="text-[10px] mb-2" style={{ color: "var(--text-tertiary)" }}>
+              <p className="text-xs mb-2" style={{ color: "var(--text-tertiary)" }}>
                 What you paid for each item. Saved instantly; profit and margins update right away.
               </p>
-              {costNotice && <p className="text-[11px] mb-2" style={{ color: "var(--danger)" }}>{costNotice}</p>}
+              {costNotice && <p className="text-xs mb-2" style={{ color: "var(--danger)" }}>{costNotice}</p>}
               <div className="flex flex-col gap-2">
                 {missingCostSales.map((s) => {
                   const blocked = !s.hasDraft && !feed.saleCostsAvailable;
@@ -688,10 +688,10 @@ export default function SalesPage() {
                     <div key={s.key} className="flex items-center gap-2">
                       <div className="flex-1 min-w-0">
                         <p className="text-xs truncate">{s.title}</p>
-                        <p className="text-[10px]" style={{ color: "var(--text-tertiary)" }}>{shortDate(Date.parse(s.soldAt))} · sold {money(s.itemTotal)}</p>
+                        <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>{shortDate(Date.parse(s.soldAt))} · sold {money(s.itemTotal)}</p>
                       </div>
                       {blocked ? (
-                        <span className="text-[10px] text-right max-w-[110px]" style={{ color: "var(--text-tertiary)" }}>Not available yet</span>
+                        <span className="text-xs text-right max-w-[110px]" style={{ color: "var(--text-tertiary)" }}>Not available yet</span>
                       ) : (
                         <>
                           <CurrencyInput
@@ -705,7 +705,7 @@ export default function SalesPage() {
                           />
                           <button
                             type="button"
-                            className="btn text-xs px-2 py-1"
+                            className="btn text-sm px-2 py-1"
                             disabled={costSaving === s.key || !(costInputs[s.key] ?? "").trim()}
                             onClick={() => saveCost(s)}
                           >
@@ -759,7 +759,7 @@ export default function SalesPage() {
                     const positive = r.cents >= 0;
                     if (r.part) {
                       return (
-                        <div key={r.key} className="flex justify-between gap-2 text-[11px] tabular-nums pl-3 -mt-1" style={{ color: "var(--text-tertiary)" }}>
+                        <div key={r.key} className="flex justify-between gap-2 text-xs tabular-nums pl-3 -mt-1" style={{ color: "var(--text-tertiary)" }}>
                           <span>↳ {r.label}</span>
                           <span>{cents(r.cents)}<span className="ml-1.5">{pctOf(r.cents, base)}</span></span>
                         </div>
@@ -777,7 +777,7 @@ export default function SalesPage() {
                           <div className="flex justify-between gap-2 text-xs tabular-nums">
                             <span style={{ color: "var(--text-secondary)" }}>
                               {r.label}{r.detail && <span className="ml-1" style={{ color: "var(--text-tertiary)" }}>{open ? "▾" : "▸"}</span>}
-                              {r.note && <span className="block text-[10.5px]" style={{ color: "var(--success)" }}>{r.note}</span>}
+                              {r.note && <span className="block text-xs" style={{ color: "var(--success)" }}>{r.note}</span>}
                             </span>
                             <span className="font-semibold" style={{ color: positive ? "var(--text-primary)" : "var(--danger)" }}>
                               {positive ? "" : "−"}{cents(Math.abs(r.cents))}
@@ -792,7 +792,7 @@ export default function SalesPage() {
                           </div>
                         </button>
                         {open && r.detail === "ledger" && (
-                          <div className="mt-2 flex flex-col gap-1 text-[11px] tabular-nums max-h-64 overflow-y-auto">
+                          <div className="mt-2 flex flex-col gap-1 text-xs tabular-nums max-h-64 overflow-y-auto">
                             {(r.txIds ?? [])
                               .map((id) => ledgerById.get(id))
                               .filter((t): t is LedgerTx => Boolean(t))
@@ -812,9 +812,9 @@ export default function SalesPage() {
                           </div>
                         )}
                         {open && r.detail === "costs" && (
-                          <div className="mt-2 flex flex-col gap-1 text-[11px] tabular-nums max-h-64 overflow-y-auto">
+                          <div className="mt-2 flex flex-col gap-1 text-xs tabular-nums max-h-64 overflow-y-auto">
                             {fin.econ.filter((e) => e.costCents != null).length === 0 ? (
-                              <button type="button" className="text-left underline" style={{ color: "var(--accent)" }} onClick={() => setShowCostEditor(true)}>No costs entered yet — add them</button>
+                              <button type="button" className="text-left underline" style={{ color: "var(--accent-text)" }} onClick={() => setShowCostEditor(true)}>No costs entered yet — add them</button>
                             ) : (
                               fin.econ.filter((e) => e.costCents != null).map((e) => (
                                 <div key={e.key} className="flex justify-between gap-2">
@@ -832,7 +832,7 @@ export default function SalesPage() {
                     <span>{fin.costedCount === view.sales.length && view.sales.length > 0 ? "Profit" : "Profit before item costs"}</span>
                     <span style={{ color: fin.profitCents >= 0 ? "var(--success)" : "var(--danger)" }}>
                       {cents(fin.profitCents)}
-                      <span className="font-normal text-[11px] ml-1.5" style={{ color: "var(--text-tertiary)" }}>{pctOf(fin.profitCents, base)}</span>
+                      <span className="font-normal text-xs ml-1.5" style={{ color: "var(--text-tertiary)" }}>{pctOf(fin.profitCents, base)}</span>
                     </span>
                   </div>
                 </div>
@@ -851,7 +851,7 @@ export default function SalesPage() {
             ].map((k) => (
               <div key={k.label} className="card p-3">
                 <div className="flex items-start justify-between gap-1">
-                  <p className="text-[10.5px] font-medium" style={{ color: "var(--text-tertiary)" }}>{k.label}</p>
+                  <p className="text-xs font-medium" style={{ color: "var(--text-tertiary)" }}>{k.label}</p>
                   <Sparkline values={k.spark} />
                 </div>
                 <p className="font-display font-extrabold text-lg tabular-nums leading-tight mt-0.5">{k.value}</p>
@@ -859,7 +859,7 @@ export default function SalesPage() {
               </div>
             ))}
             <div className="card p-3">
-              <p className="text-[10.5px] font-medium" style={{ color: "var(--text-tertiary)" }}>
+              <p className="text-xs font-medium" style={{ color: "var(--text-tertiary)" }}>
                 Sell-through
                 <InfoTip label="How sell-through is worked out">
                   Items sold ÷ (items sold + {(feed.activeCount ?? feed.active.length).toLocaleString("en-US")} listings active right now, from eBay).
@@ -873,19 +873,19 @@ export default function SalesPage() {
                 {fin?.stTrend && <Sparkline values={fin.stTrend} />}
               </div>
               {fin?.stChange ? <ChangeBadge change={fin.stChange} days={days} /> : (
-                <span className="text-[10.5px]" style={{ color: "var(--text-tertiary)" }}>{fin?.snapshotsOn ? "building history…" : "of active stock now"}</span>
+                <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>{fin?.snapshotsOn ? "building history…" : "of active stock now"}</span>
               )}
             </div>
           </div>
           {fin?.sb && (
-            <p className="text-[10.5px] mb-1 px-1" style={{ color: "var(--text-tertiary)" }}>
+            <p className="text-xs mb-1 px-1" style={{ color: "var(--text-tertiary)" }}>
               Dates are eBay transaction dates. Item sales {money(c.itemSales)} = {cents(fin.sb.itemCents)} settled on eBay Finances
               {fin.awaitingCount > 0 ? ` + ${cents(fin.awaitingCents)} from ${fin.awaitingCount} sale${fin.awaitingCount !== 1 ? "s" : ""} eBay hasn't settled yet` : ""}
               {fin.tileTieDiff === 0 ? " ✓" : ` (differs by ${cents(fin.tileTieDiff)})`}
             </p>
           )}
           {view.previous && (
-            <p className="text-[10.5px] mb-3 px-1" style={{ color: "var(--text-tertiary)" }}>
+            <p className="text-xs mb-3 px-1" style={{ color: "var(--text-tertiary)" }}>
               Previous {days} days ({shortDate(view.previousBounds.start)} – {shortDate(view.previousBounds.end - 1)}): {money(view.previous.itemSales)} · {view.previous.units} items
               {(feed.excluded.cancelled > 0 || feed.excluded.awaitingPayment > 0) &&
                 ` · not counted: ${feed.excluded.cancelled} cancelled${feed.excluded.awaitingPayment ? `, ${feed.excluded.awaitingPayment} unpaid` : ""}`}
@@ -910,7 +910,7 @@ export default function SalesPage() {
                       </InfoTip>
                     )}
                   </p>
-                  <p className="text-[11px] tabular-nums" style={{ color: "var(--text-secondary)" }}>
+                  <p className="text-xs tabular-nums" style={{ color: "var(--text-secondary)" }}>
                     {sel ? `${shortDate(sel.start)}${sel.days > 1 ? `–${shortDate(sel.end - 1)}` : ""} · ${sel.count} sold` : "Tap a bar"}
                   </p>
                 </div>
@@ -929,7 +929,7 @@ export default function SalesPage() {
                         title={`${shortDate(b.start)}: ${money(b.total)} — click for details`}
                       >
                         {showLabel && (
-                          <span className="text-[10px] font-semibold tabular-nums whitespace-nowrap" style={{ color: active ? "var(--accent)" : "var(--text-secondary)" }}>
+                          <span className="text-xs font-semibold tabular-nums whitespace-nowrap" style={{ color: active ? "var(--accent-text)" : "var(--text-secondary)" }}>
                             {formatMoneyShort(b.total)}
                           </span>
                         )}
@@ -951,7 +951,7 @@ export default function SalesPage() {
                 </div>
                 <div className={`flex ${dense ? "gap-1" : "gap-2"} mt-1.5`}>
                   {view.buckets.map((b, idx) => (
-                    <span key={b.start} className="flex-1 text-center text-[10px] truncate" style={{ color: "var(--text-tertiary)" }}>
+                    <span key={b.start} className="flex-1 text-center text-xs truncate" style={{ color: "var(--text-tertiary)" }}>
                       {daily
                         ? new Date(b.start).toLocaleDateString("en-US", { weekday: "short" })
                         : dense && idx % 3 !== 0 ? "" : shortDate(b.start)}
@@ -1006,7 +1006,7 @@ export default function SalesPage() {
                 </tbody>
               </table>
               {fin.shipping.unlinkedLabelCents !== 0 && (
-                <p className="text-[10.5px] mt-2" style={{ color: "var(--text-tertiary)" }}>
+                <p className="text-xs mt-2" style={{ color: "var(--text-tertiary)" }}>
                   + {cents(fin.shipping.unlinkedLabelCents)} in labels not tied to a sale shown here (e.g. a label for an older sale).
                 </p>
               )}
@@ -1017,18 +1017,18 @@ export default function SalesPage() {
           {fin && fin.tips.length > 0 && (
             <div className="card p-4 mb-3">
               <p className="text-sm font-semibold mb-2 flex items-center gap-1.5">
-                <Lightbulb className="w-4 h-4" style={{ color: "var(--accent)" }} /> How to improve
+                <Lightbulb className="w-4 h-4" style={{ color: "var(--accent-text)" }} /> How to improve
               </p>
               <ul className="flex flex-col gap-2">
                 {fin.tips.map((t) => (
                   <li key={t.kind} className="text-xs leading-relaxed flex gap-2">
-                    <span style={{ color: "var(--accent)" }}>•</span>
+                    <span style={{ color: "var(--accent-text)" }}>•</span>
                     <span>
                       {t.text}
                       {t.kind === "missing_costs" && (
-                        <button type="button" className="underline ml-1" style={{ color: "var(--accent)" }} onClick={() => setShowCostEditor(true)}>Add costs</button>
+                        <button type="button" className="underline ml-1" style={{ color: "var(--accent-text)" }} onClick={() => setShowCostEditor(true)}>Add costs</button>
                       )}
-                      {t.kind === "stale" && <Link href="/inventory?status=live" className="underline ml-1" style={{ color: "var(--accent)" }}>See listings</Link>}
+                      {t.kind === "stale" && <Link href="/inventory?status=live" className="underline ml-1" style={{ color: "var(--accent-text)" }}>See listings</Link>}
                     </span>
                   </li>
                 ))}
@@ -1083,7 +1083,7 @@ export default function SalesPage() {
                   </tfoot>
                 </table>
                 {c.avgDaysToSell != null && (
-                  <p className="text-[10.5px] mt-2" style={{ color: "var(--text-tertiary)" }}>Average {Math.round(c.avgDaysToSell)} days from listing to sale ({c.salesWithDays} sales with a known start date).</p>
+                  <p className="text-xs mt-2" style={{ color: "var(--text-tertiary)" }}>Average {Math.round(c.avgDaysToSell)} days from listing to sale ({c.salesWithDays} sales with a known start date).</p>
                 )}
               </div>
             );
@@ -1099,7 +1099,7 @@ export default function SalesPage() {
               {([["Best", fin.bw.best, "var(--success)"], ["Worst", fin.bw.worst, "var(--danger)"]] as const).map(([label, list, color]) => (
                 list.length > 0 && (
                   <div key={label} className="mb-2 last:mb-0">
-                    <p className="text-[10.5px] font-semibold uppercase tracking-wide mb-1" style={{ color: "var(--text-tertiary)" }}>{label}</p>
+                    <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: "var(--text-tertiary)" }}>{label}</p>
                     {list.map((e) => (
                       <div key={e.key} className="flex items-center gap-2 text-xs py-0.5 tabular-nums">
                         <span className="flex-1 truncate">{e.title}</span>
@@ -1130,7 +1130,7 @@ export default function SalesPage() {
                 <div className="flex h-2.5 rounded-full overflow-hidden mb-2" role="img" aria-label="Listing age distribution">
                   {fin.stale.bands.map((b, i) => (b.count > 0 ? <div key={b.label} style={{ width: `${(b.count / total) * 100}%`, background: colors[i] }} /> : null))}
                 </div>
-                <div className="grid grid-cols-4 gap-1 text-[10.5px] tabular-nums mb-2">
+                <div className="grid grid-cols-4 gap-1 text-xs tabular-nums mb-2">
                   {fin.stale.bands.map((b, i) => (
                     <div key={b.label}>
                       <span className="inline-block w-2 h-2 rounded-full mr-1 align-middle" style={{ background: colors[i] }} />
@@ -1141,7 +1141,7 @@ export default function SalesPage() {
                 </div>
                 {fin.stale.oldest.length > 0 && (
                   <>
-                    <p className="text-[10.5px] font-semibold uppercase tracking-wide mb-1" style={{ color: "var(--text-tertiary)" }}>Oldest</p>
+                    <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: "var(--text-tertiary)" }}>Oldest</p>
                     {fin.stale.oldest.map((a) => (
                       <a key={a.listingId} href={`https://www.ebay.com/itm/${a.listingId}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 text-xs py-0.5">
                         <span className="flex-1 truncate">{a.title}</span>
@@ -1166,7 +1166,7 @@ export default function SalesPage() {
           {/* Sales list — paged, photos load only for rows on screen */}
           {view.sales.length > 0 && (
             <>
-              <p className="text-[11.5px] tracking-wide uppercase font-bold mb-2" style={{ color: "var(--text-tertiary)" }}>
+              <p className="text-xs tracking-wide uppercase font-bold mb-2" style={{ color: "var(--text-tertiary)" }}>
                 Sales ({view.sales.length})
               </p>
               <div className="flex flex-col gap-2">
@@ -1193,14 +1193,14 @@ export default function SalesPage() {
                       </div>
                       <div className="flex flex-col items-end gap-0.5 flex-shrink-0">
                         <p className="text-sm font-medium" style={{ color: "var(--success)" }}>{money(s.itemTotal)}</p>
-                        <p className="text-[9.5px]" style={{ color: "var(--text-tertiary)" }}>
+                        <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
                           fee {money(f.fee)}{f.actual ? "" : " est."}
                         </p>
                         <a
                           href={`https://www.ebay.com/itm/${s.listingId}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="flex items-center gap-0.5 text-[10px] text-[var(--text-tertiary)] hover:text-[var(--accent)]"
+                          className="flex items-center gap-0.5 text-xs text-[var(--text-tertiary)] hover:text-[var(--accent-text)]"
                         >
                           <ExternalLink className="w-3 h-3" /> eBay
                         </a>
@@ -1215,7 +1215,7 @@ export default function SalesPage() {
                 </button>
               )}
               {(feed.truncated || feed.finances.truncated) && (
-                <p className="text-[10px] mt-2" style={{ color: "var(--text-tertiary)" }}>
+                <p className="text-xs mt-2" style={{ color: "var(--text-tertiary)" }}>
                   eBay returned more history than one load can hold; some older sales may be missing.
                 </p>
               )}

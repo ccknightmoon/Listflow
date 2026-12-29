@@ -22,9 +22,11 @@
 // GET /api/ai-usage, plus an "ai_spend_alert" log line).
 import { createClient } from "@supabase/supabase-js";
 
-export const MONTHLY_AI_CALL_LIMIT = 10_000;
-/** Per-UTC-day safety limit. ~6x a heavy 50-item day. Needs migration 028. */
-export const DAILY_AI_CALL_LIMIT = 600;
+// Dec 23, 2026: 10,000 -> 40,000/month and 600 -> 2,000/day. December's real
+// use is about 8 counted calls per item, so a 200-item day needs ~1,600.
+export const MONTHLY_AI_CALL_LIMIT = 40_000;
+/** Per-UTC-day safety limit: a 200-item day plus some room. Needs migration 028. */
+export const DAILY_AI_CALL_LIMIT = 2_000;
 /**
  * Rough blended OpenAI cost per counted call (USD): analysis of a
  * multi-photo item ~$0.03, a grouping/divider call ~$0.01-0.02. An
@@ -46,6 +48,21 @@ export function estimateSpendUsd(calls: number): number {
 export const AI_USAGE_LIMIT_MESSAGE =
   "You've reached this month's AI usage limit. It resets on the 1st.";
 export const AI_DAILY_LIMIT_MESSAGE = `You've reached today's AI safety limit (${DAILY_AI_CALL_LIMIT} calls). It resets at midnight UTC.`;
+
+/** A server job that waits for the limit to reset (it finishes by itself). */
+export const AI_LIMIT_WAITING_DAY =
+  "Waiting: today's AI safety limit is used up. This finishes by itself after midnight UTC, nothing to do.";
+export const AI_LIMIT_WAITING_MONTH =
+  "Waiting: this month's AI limit is used up. This finishes by itself after the 1st, nothing to do.";
+
+/** Milliseconds until the limit that stopped a call resets (UTC, like the counters). */
+export function msUntilLimitReset(reason: "day" | "month", now = Date.now()): number {
+  const d = new Date(now);
+  const next = reason === "day"
+    ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)
+    : Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+  return next - now;
+}
 
 export interface UsageCheckResult {
   allowed: boolean;

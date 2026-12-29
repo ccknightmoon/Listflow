@@ -12,7 +12,7 @@ import { ALERT_LABELS, type AlertType } from "@/lib/notifications";
 interface Item { id: number; type: AlertType; title: string; body: string; url: string; created_at: string; sent_at: string | null }
 
 // What to act on first: things that expire or have a deadline.
-const ORDER: AlertType[] = ["offers", "ship", "approvals", "returns", "questions", "sale", "pace", "weekly", "didIt", "vacation", "storage"];
+const ORDER: AlertType[] = ["offers", "ship", "approvals", "returns", "questions", "reviews", "reviewReady", "sale", "pace", "weekly", "didIt", "vacation", "storage"];
 
 function ago(iso: string): string {
   const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
@@ -55,7 +55,7 @@ export default function TodoPage() {
                   <span className="flex-1 min-w-0">
                     <span className="block truncate font-medium">{i.title}</span>
                     {i.body && <span className="block truncate text-xs" style={{ color: "var(--text-secondary)" }}>{i.body}</span>}
-                    <span className="block text-[11px]" style={{ color: "var(--text-tertiary)" }}>{ago(i.created_at)}{i.sent_at ? "" : " · in your next roundup"}</span>
+                    <span className="block text-xs" style={{ color: "var(--text-tertiary)" }}>{ago(i.created_at)}{i.sent_at ? "" : " · in your next roundup"}</span>
                   </span>
                   <ChevronRight className="w-4 h-4 shrink-0" />
                 </Link>

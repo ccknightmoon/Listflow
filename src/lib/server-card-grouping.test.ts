@@ -20,6 +20,7 @@ describe("server card grouping", () => {
     const scan = { cursor: 10, markers: [{ index: 4, code: "50" }, { index: 9, code: "50" }], prints: Array(10).fill(tee), unread: [] };
     const plan = planCardItems({ total: 10, scan })!;
     expect(plan.items.map((i) => i.sku)).toEqual(["50", undefined]);
+    expect(plan.items.map((i) => i.card)).toEqual([4, 9]); // the SKU photo, for the review card
     expect(plan.items[1].skuNote).toMatch(/two cards/);
     expect(plan.items.every((i) => !i.check)).toBe(true);
   });

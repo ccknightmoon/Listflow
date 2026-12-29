@@ -34,7 +34,7 @@ describe("camera mode (speed plan Phase 3)", () => {
   });
   it("wired: iPhone camera shots + SKU card button + wake lock; page analyses finished items while shooting", () => {
     const cam = readFileSync("src/components/BatchCamera.tsx", "utf8");
-    expect(cam).toContain('aria-label="Shoot the SKU card"');
+    expect(cam).toContain('aria-label="Take the SKU photo"');
     expect(cam).toContain('capture="environment"');
     expect(cam).toContain('wakeLock?.request("screen")');
     expect(cam).not.toContain("getUserMedia");
@@ -64,9 +64,9 @@ describe("templates per item type (speed plan P3-2)", () => {
   });
   it("editor helpers + render; queue + page use the template", () => {
     expect(parseSpecificsLines("Department: Men\nbad line\nSleeve Length: Short Sleeve")).toEqual({ Department: "Men", "Sleeve Length": "Short Sleeve" });
-    expect(templateSummary(s.templates["t-shirt"])).toBe("floor 85% · shelf Tees · Department: Men");
+    expect(templateSummary(s.templates["t-shirt"])).toBe("lowest offer 85% · category Tees · Department: Men");
     const html = renderToStaticMarkup(createElement(TemplatesEditor, { templates: s.templates, onSave: () => {} }));
-    expect(html).toContain("Templates by item type");
+    expect(html).toContain("Example: every t-shirt");
     expect(html).toContain("t-shirt");
     expect(readFileSync("src/lib/jobs/processors.ts", "utf8")).toContain("applyTemplateSpecifics(analysis, tpl)");
     expect(readFileSync("src/app/batch-upload/page.tsx", "utf8")).toContain("applyTemplateSpecifics(raw, templateFor(speed, raw.itemType))");

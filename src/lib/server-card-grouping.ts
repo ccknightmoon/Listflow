@@ -55,6 +55,8 @@ export interface PlannedItem {
   /** Photo indexes in the batch, in order (cards left out). */
   photos: number[];
   sku?: string;
+  /** The SKU photo of this item (index in the batch), shown on the review card. */
+  card?: number;
   /** Photos may be mixed: the draft is held ("check the photos") until the seller looks. */
   check?: string;
   /** SKU doubt only (shown on the batch, doesn't hold the draft). */
@@ -96,7 +98,9 @@ export function planCardItems(input: {
     if (sku) seen.add(sku);
     const c = checks.get(k);
     const sn = skuNotes.get(k);
-    return { photos, ...(sku ? { sku } : {}), ...(c ? { check: c.join(" ") } : {}), ...(sn ? { skuNote: sn } : {}) };
+    const at = photos.length ? (decision.position === "last" ? Math.max(...photos) + 1 : Math.min(...photos) - 1) : -1;
+    const card = scan.markers.some((m) => m.index === at) ? at : undefined;
+    return { photos, ...(sku ? { sku } : {}), ...(card !== undefined ? { card } : {}), ...(c ? { check: c.join(" ") } : {}), ...(sn ? { skuNote: sn } : {}) };
   }).filter((it) => it.photos.length > 0);
   return { items, position: decision.position, fixedSkus: run.fixed.length };
 }

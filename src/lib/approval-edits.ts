@@ -144,7 +144,7 @@ export function applyEdits(kind: string, itemId: string, action: Record<string, 
     if (!o) return { action };
     if (toC(edits.offerPercent) === toC(o.discountPercent)) return { action };
     const r = offerAt(o, edits.offerPercent);
-    if (!r) return { skip: "That offer would go below your floor or cost, so it wasn't sent." };
+    if (!r) return { skip: "That offer would go below your lowest offer or cost, so it wasn't sent." };
     return { action: { ...action, sendPercent: r.discountPercent, sendOfferPrice: r.offerPrice, edited: "percent" } };
   }
   return { action };

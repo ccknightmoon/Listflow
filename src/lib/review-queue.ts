@@ -10,6 +10,13 @@ import type { JobRow } from "./jobs/client";
 export type Decision = "approve" | "hold";
 export type Decisions = Record<string, Decision>;
 
+/** A photo shown on the card as proof; tapping only looks at it. */
+export interface ProofPhoto {
+  src: string;
+  /** Backups tried in order if it won't load. */
+  alts?: string[];
+}
+
 export interface ReviewItem {
   draftId: string;
   title: string;
@@ -17,6 +24,12 @@ export interface ReviewItem {
   price: number | null;
   /** Best Offer floor saved with the draft (null = no offers). */
   floor?: number | null;
+  /** The seller typed this floor: it stays put when the price changes. */
+  floorTyped?: boolean;
+  /** Settings % for this kind of item (missing = the saved floor's own %). */
+  floorPercent?: number | null;
+  /** What the seller paid: the floor never goes under it. */
+  cost?: number | null;
   /** Server's verdict when the draft was made. */
   ready: boolean;
   /** The flagged fields (blocking reasons), in plain English. */
@@ -25,10 +38,21 @@ export interface ReviewItem {
   size?: string | null;
   condition?: string | null;
   brand?: string | null;
+  /** eBay's size list for this category (missing = any size may be typed). */
+  sizeOptions?: string[] | null;
+  /** Proof beside what was read (Dec 23): the tag photo beside brand and size,
+   * the SKU photo beside the number. null = looked, none; missing = not known. */
+  tagPhoto?: ProofPhoto | null;
+  skuPhoto?: ProofPhoto | null;
+  flaws?: string | null;
+  /** One line: "Measurements: ...". */
+  measurements?: string | null;
   /** Backups for the main picture, tried in order if it won't load. */
   thumbnailAlts?: string[];
   /** All of the item's photos, cover first (batch upload). */
   photos?: string[];
+  /** Full-size copies for the photo viewer (same order); falls back to photos. */
+  fullPhotos?: string[];
   /** Per photo (same order): backups tried in order if it won't load. */
   photoAlts?: string[][];
   /** The item's SKU (null = none saved; undefined = not known yet). */
@@ -49,6 +73,8 @@ export function reviewItemsFromJobs(jobs: JobRow[]): ReviewItem[] {
       floor: typeof (j.result as { floor?: unknown } | null | undefined)?.floor === "number" ? ((j.result as { floor: number }).floor) : null,
       ready: !!j.result?.ready,
       reasons: j.result?.reasons ?? [],
+      ...(j.result?.tagPhoto ? { tagPhoto: { src: j.result.tagPhoto } } : {}),
+      ...(j.result?.skuPhoto ? { skuPhoto: { src: j.result.skuPhoto } } : {}),
       ...(typeof (j.result as { sku?: unknown } | null | undefined)?.sku === "string" ? { sku: (j.result as { sku: string }).sku } : {}),
     }));
 }
@@ -74,8 +100,19 @@ export function nextUndecided(items: ReviewItem[], decisions: Decisions, from = 
  * Keeps the queue's order stable while it's open (Dec 2026 fix): items that
  * finish later are added at the end instead of shifting every card along.
  * Items that are gone (listed/removed) drop out; the rest keep their place.
+ * With `current` (Dec 23): cards up to the one on screen stay put and the
+ * rest follow the batch's own order, so late ones still come up in SKU order.
  */
-export function stableOrder(prev: string[], items: ReviewItem[]): string[] {
+export function stableOrder(prev: string[], items: ReviewItem[], current?: string | null): string[] {
+  const at = current ? prev.indexOf(current) : -1;
+  if (at >= 0) {
+    const all = items.map((i) => i.draftId);
+    const live = new Set(all);
+    const head = prev.slice(0, at + 1).filter((id) => live.has(id));
+    const seen = new Set(head);
+    const next = [...head, ...all.filter((id) => !seen.has(id))];
+    return next.length === prev.length && next.every((id, k) => id === prev[k]) ? prev : next;
+  }
   const now = new Set(items.map((i) => i.draftId));
   const kept = prev.filter((id) => now.has(id));
   const seen = new Set(kept);
@@ -88,6 +125,18 @@ export function swipeDecision(dx: number, dy: number, width: number): Decision |
   const threshold = Math.max(80, width * 0.25);
   if (Math.abs(dx) < threshold || Math.abs(dx) < Math.abs(dy) * 1.5) return null;
   return dx > 0 ? "approve" : "hold";
+}
+
+/**
+ * Should the review open by itself (Dec 23: one screen, not a list and then a
+ * review)? Once per batch, as soon as the batch's first item can be reviewed,
+ * or a few others when that one is slow. Never while the seller is already
+ * using the list, or while the batch still needs its SKU numbers.
+ */
+export function shouldOpenReview(s: { opened: boolean; usingList: boolean; busy: boolean; needsNumbers: boolean; items: ReviewItem[]; decisions: Decisions; firstDraftId: string | null; pending: number }): boolean {
+  if (s.opened || s.usingList || s.busy || s.needsNumbers) return false;
+  if (nextUndecided(s.items, s.decisions) === -1) return false;
+  return s.pending === 0 || s.items.length >= 3 || s.items.some((i) => i.draftId === s.firstDraftId);
 }
 
 /** "Set a price" etc. -> does this card need the inline price field? */

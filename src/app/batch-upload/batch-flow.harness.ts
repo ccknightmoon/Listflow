@@ -8,6 +8,7 @@
 // "CARD:1234" = a SKU card), so the fake AI / card reader can answer
 // deterministically. Used by batch-flow.e2e.test.ts.
 import { vi } from "vitest";
+import { groupBackstopDecision, HEARTBEAT_STALE_MS, photoIdOf } from "@/lib/batch-session";
 
 export type Call = { method: string; path: string; body: unknown; at: number };
 
@@ -16,6 +17,10 @@ export interface FakeServerOptions {
   analyzeMs?: number;
   /** Server queue available (/api/jobs/*). */
   queue?: boolean;
+  /** Price lookups never answer (the app is closed while they run). */
+  priceHang?: boolean;
+  /** Changes to the price answer. */
+  pricing?: Record<string, unknown>;
   /** Settings -> Listing speed. */
   speed?: Record<string, unknown>;
   /** AUTO_LIST_ENABLED=1 on the server. */
@@ -25,11 +30,17 @@ export interface FakeServerOptions {
   /** The first N items analysed fail (like a rate limit); later calls work. */
   aiFailFirst?: number;
   /** Enforce one draft per SKU like the real database (409 on a repeat). */
-  uniqueSku?: boolean | "raw";
+  uniqueSku?: boolean | "raw" | "holder";
   /** First (thumbnail) read of a card: true code -> what the reader says. The sharp re-read gets it right. */
   misreadCards?: Record<string, string>;
   /** The fingerprint reader returns nothing (older answers / failed reads). */
   noLooks?: boolean;
+  /** The first N SKU card searches fail (weak signal). */
+  cardFailFirst?: number;
+  /** SKU card searches never answer (the phone is closed while they run). */
+  cardHang?: boolean;
+  /** Step-only writes of the server copy (the page claiming its batch) fail. */
+  claimFails?: boolean;
 }
 
 // What each test item looks like to the fingerprint reader (photo k=0 front, 1 back, then tags).
@@ -53,13 +64,14 @@ export function unb64(s: string): string { return Buffer.from(s, "base64").toStr
 let serverGen = 0;
 export function makeServer(opts: FakeServerOptions = {}) {
   let aiFailed = 0;
+  let cardFailed = 0;
   const gen = ++serverGen;
   const calls: Call[] = [];
   const drafts = new Map<string, Record<string, unknown>>();
   const jobs: FakeJob[] = [];
   const ebayListings = new Map<string, string>(); // draftId -> itemId
   // No work lost (Dec 2026): batch_sessions rows (the server copy of a batch).
-  const sessions = new Map<string, { state: unknown; doneKeys: string[]; heartbeatAt: number; savedAt: number | null; closed: boolean; updatedAt: number }>();
+  const sessions = new Map<string, { state: unknown; doneKeys: string[]; heartbeatAt: number; savedAt: number | null; closed: boolean; updatedAt: number; step?: string }>();
   let ebayAddCalls = 0;
   let aiCalls = 0;
   let inflightAi = 0;
@@ -102,6 +114,8 @@ export function makeServer(opts: FakeServerOptions = {}) {
       if ((body as { read?: boolean }).read) {
         return json(200, { cards: images.map((im, index) => ({ index, code: unb64(im.data).slice(5), sure: true })) });
       }
+      if (opts.cardHang) return new Promise<Response>(() => {});
+      if (cardFailed < (opts.cardFailFirst ?? 0)) { cardFailed++; return json(500, { error: "dropped" }); }
       const markers = images.flatMap((im, index) => {
         const t = unb64(im.data);
         return t.startsWith("CARD:") ? [{ index, code: opts.misreadCards?.[t.slice(5)] ?? t.slice(5) }] : [];
@@ -128,23 +142,34 @@ export function makeServer(opts: FakeServerOptions = {}) {
     }
     if (p === "/api/batch-session" && method === "GET") {
       const open = [...sessions.entries()].filter(([, v]) => !v.closed).sort((a, b) => b[1].updatedAt - a[1].updatedAt)[0];
-      return json(200, { available: true, session: open ? { id: open[0], state: open[1].state, savedAt: open[1].savedAt ? new Date(open[1].savedAt).toISOString() : null, heartbeatAt: new Date(open[1].heartbeatAt).toISOString() } : null });
+      const held = new URL(`http://x${path}`).searchParams.get("phone");
+      const mine = held ? sessions.get(held) : undefined;
+      // Like the real route: a batch the server took over is "unknown" here (the page asks about it itself).
+      const taken = !!(mine?.state as { takenBy?: string } | undefined)?.takenBy;
+      const phone = mine ? { phone: taken ? { state: "unknown", at: null } : { state: mine.closed ? "closed" : "open", at: mine.closed ? Date.now() : mine.savedAt } } : {};
+      return json(200, { available: true, ...phone, session: open ? { id: open[0], state: open[1].state, savedAt: open[1].savedAt ? new Date(open[1].savedAt).toISOString() : null, heartbeatAt: new Date(open[1].heartbeatAt).toISOString() } : null });
     }
     const sm = p.match(/^\/api\/batch-session\/([0-9a-f-]{36})$/);
     if (sm) {
       const cur = sessions.get(sm[1]);
       if (method === "DELETE") { if (cur) { cur.closed = true; cur.state = {}; } return json(200, { ok: true }); }
-      const b = (body ?? {}) as { state?: unknown; doneKeys?: string[]; savedAt?: number };
-      if (cur?.closed) return json(200, { ok: false });
+      const st = (cur?.state ?? {}) as { takenBy?: string; takenIds?: string[] };
+      const taken = cur?.closed && st.takenBy ? { takenBy: st.takenBy, takenIds: st.takenIds } : {};
+      if (method === "GET") return json(200, cur && !cur.closed ? { session: { id: sm[1], state: cur.state, savedAt: cur.savedAt ? new Date(cur.savedAt).toISOString() : null } } : { session: null, ...taken });
+      const b = (body ?? {}) as { state?: unknown; doneKeys?: string[]; savedAt?: number; step?: string };
+      if (opts.claimFails && b.step && !b.state) return json(500, { error: "weak signal" });
+      if (cur?.closed) return json(200, { ok: false, ...taken });
       if (!cur && !b.state) return json(200, { ok: false, missing: true });
       const next = cur ?? { state: {}, doneKeys: [], heartbeatAt: 0, savedAt: null, closed: false, updatedAt: 0 };
       if (b.state) { next.state = JSON.parse(JSON.stringify(b.state)); next.savedAt = b.savedAt ?? null; }
+      if (b.step) next.step = b.step;
       if (b.doneKeys) next.doneKeys = b.doneKeys;
       next.heartbeatAt = Date.now(); next.updatedAt = Date.now() + ++seq;
       sessions.set(sm[1], next);
       return json(200, { ok: true });
     }
-    if (p === "/api/pricing/suggest") return json(200, { suggestedPrice: 24.99, avgSold: 25, activeRangeLow: 20, activeRangeHigh: 30, sellOdds: "High", comparableSoldCount: 0, comparableActiveCount: 8, priceSource: "comps", priceSourceLabel: "From 8 eBay listings" });
+    if (p === "/api/pricing/suggest" && opts.priceHang) return new Promise<Response>(() => {});
+    if (p === "/api/pricing/suggest") return json(200, { suggestedPrice: 24.99, avgSold: 25, activeRangeLow: 20, activeRangeHigh: 30, sellOdds: "High", comparableSoldCount: 0, comparableActiveCount: 8, priceSource: "comps", priceSourceLabel: "From 8 eBay listings", ...(opts.pricing ?? {}) });
     if (p === "/api/drafts/duplicates") return json(200, { matches: [] });
     if (p === "/api/drafts/skus") {
       const codes = (new URL(`http://x${path}`).searchParams.get("codes") ?? "").split(",");
@@ -155,9 +180,10 @@ export function makeServer(opts: FakeServerOptions = {}) {
       return json(200, { items: ids.map((id) => { const d = drafts.get(id); return { id, exists: !!d, ebayListingId: (d?.ebay_listing_id as string) ?? null, updatedAt: (d?.updated_at as string) ?? null }; }) });
     }
     if (p === "/api/drafts" && method === "POST") {
-      const sku = (body as { customSku?: string }).customSku;
-      if (opts.uniqueSku && sku && [...drafts.values()].some((d) => (d.customSku ?? d.custom_sku) === sku)) return opts.uniqueSku === "raw" ? json(500, { error: 'duplicate key value violates unique constraint "drafts_custom_sku_unique"' }) : json(409, { error: "That SKU is already used by another draft. Choose a different SKU." });
-      const id = `00000000-0000-4${String(gen).padStart(3, "0")}-8000-${String(++seq).padStart(12, "0")}`;
+      const { customSku: sku, saveId } = body as { customSku?: string; saveId?: string };
+      if (saveId && drafts.has(saveId)) return json(200, { draft: drafts.get(saveId), alreadySaved: true });
+      if (opts.uniqueSku && sku && [...drafts.values()].some((d) => (d.customSku ?? d.custom_sku) === sku)) return opts.uniqueSku === "raw" ? json(500, { error: 'duplicate key value violates unique constraint "drafts_custom_sku_unique"' }) : opts.uniqueSku === "holder" ? json(409, { error: `SKU ${sku} is on another draft that isn't listed: "Old tee".`, skuHolder: { id: "x", title: "Old tee", canTake: true } }) : json(409, { error: "That SKU is already used by another draft. Choose a different SKU." });
+      const id = saveId ?? `00000000-0000-4${String(gen).padStart(3, "0")}-8000-${String(++seq).padStart(12, "0")}`;
       drafts.set(id, { ...(body as object), id, updated_at: new Date().toISOString() });
       return json(200, { id, draft: { id } });
     }
@@ -185,6 +211,9 @@ export function makeServer(opts: FakeServerOptions = {}) {
       if (!opts.queue) return json(200, { available: false });
       if (p === "/api/jobs/enqueue") {
         const b = body as { batchId: string; items?: Array<{ key: string; photoUrls: string[]; sku?: string }>; backstop?: { sessionId: string } };
+        if (b.backstop && !b.items && !jobs.some((j) => j.batch_id === b.batchId && j.kind === "group")) {
+          jobs.push({ id: `j${++seq}`, batch_id: b.batchId, item_key: "batch", kind: "group", status: "queued", input: { photoUrls: [], backstop: b.backstop }, attempts: 0, run_after: new Date(Date.now() + 60_000).toISOString() });
+        }
         for (const it of b.items ?? []) {
           const existing = jobs.find((j) => j.batch_id === b.batchId && j.item_key === it.key && j.kind === "analyze");
           if (!existing) {
@@ -231,6 +260,22 @@ export function makeServer(opts: FakeServerOptions = {}) {
     return json(404, { error: `fake server: no route ${method} ${p}` });
   }
 
+  /** What the server does with a waiting sort job after `quietMs` without a word from the page (rules: groupBackstopDecision). */
+  function takeOver(quietMs = HEARTBEAT_STALE_MS + 1): "none" | "skip" | "wait" | "run" {
+    const j = jobs.find((x) => x.kind === "group" && x.status === "queued" && x.input.backstop);
+    if (!j) return "none";
+    const s = sessions.get(j.batch_id);
+    const state = (s?.state ?? {}) as { photos?: Array<{ url?: string }>; serverFinish?: unknown };
+    const d = groupBackstopDecision(s && { closed: s.closed, heartbeatAt: new Date(s.heartbeatAt).toISOString(), doneKeys: [], step: s.step, serverFinish: !!state.serverFinish }, j.batch_id, new Date().toISOString(), Date.now() + quietMs);
+    if (d === "skip") j.status = "done";
+    if (d !== "run" || !s) return d;
+    const photos = state.photos ?? [];
+    j.input = { photoUrls: photos.map((p) => p.url), tookOver: true, ...(state.serverFinish as object) };
+    s.closed = true;
+    s.state = { takenBy: j.batch_id, takenIds: photos.map(photoIdOf) };
+    return d;
+  }
+
   /** Runs due server publish jobs the way the worker would (auto-list re-checks included). */
   async function runServerJobs(now = Date.now()) {
     for (const j of jobs) {
@@ -262,7 +307,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
   });
 
   return {
-    calls, drafts, jobs, ebayListings, sessions, fetchImpl, runServerJobs, route,
+    calls, drafts, jobs, ebayListings, sessions, fetchImpl, runServerJobs, takeOver, setOpts: (o: FakeServerOptions) => { Object.assign(opts, o); }, route,
     get ebayAddCalls() { return ebayAddCalls; },
     get aiCalls() { return aiCalls; },
     get maxInflightAi() { return maxInflightAi; },
@@ -286,6 +331,8 @@ export function installBrowserStubs() {
     set src(u: string) {
       void (async () => {
         const b = blobs.get(u);
+        // A released blob: address doesn't load, like in a real browser.
+        if (!b && u.startsWith("blob:")) { setTimeout(() => this.onerror?.(), 0); return; }
         this._text = b ? await b.text() : u.startsWith("data:") ? unb64(u.split(",")[1] ?? "") : u;
         texts.set(u, this._text);
         setTimeout(() => this.onload?.(), 0);

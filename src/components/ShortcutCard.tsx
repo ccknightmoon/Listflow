@@ -46,8 +46,8 @@ export default function ShortcutCard() {
       {key && (
         <div className="card p-2">
           <p className="text-xs font-semibold">Your key (shown only now; copy it into the shortcut):</p>
-          <code className="text-[11px] break-all select-all">{key}</code>
-          <button type="button" className="btn text-xs min-h-[36px] mt-1" onClick={() => void navigator.clipboard?.writeText(key)}>Copy key</button>
+          <code className="text-xs break-all select-all">{key}</code>
+          <button type="button" className="btn text-sm min-h-[44px] mt-1" onClick={() => void navigator.clipboard?.writeText(key)}>Copy key</button>
         </div>
       )}
       <div className="flex flex-wrap gap-2">

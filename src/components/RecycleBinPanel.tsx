@@ -76,8 +76,8 @@ export default function RecycleBinPanel({ refreshKey, onRestored, onAvailability
         <div className="mt-3">
           {error && <p className="text-xs mb-2" style={{ color: "var(--danger)" }}>{error}</p>}
           <div className="flex gap-2 mb-3">
-            <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => restore(items.map((i) => i.id))}><RotateCcw className="w-3.5 h-3.5" /> Restore all</button>
-            <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => purge(items.map((i) => i.id))}>Empty bin</button>
+            <button type="button" className="btn text-sm" disabled={!!busy} onClick={() => restore(items.map((i) => i.id))}><RotateCcw className="w-3.5 h-3.5" /> Restore all</button>
+            <button type="button" className="btn text-sm" disabled={!!busy} onClick={() => purge(items.map((i) => i.id))}>Empty bin</button>
           </div>
           <ul className="flex flex-col gap-2">
             {items.map((i) => (
@@ -95,8 +95,8 @@ export default function RecycleBinPanel({ refreshKey, onRestored, onAvailability
                     {daysLeft(i.purgeAfter) === 0 ? "Deleted for good today" : `Deleted for good in ${daysLeft(i.purgeAfter)} day${daysLeft(i.purgeAfter) === 1 ? "" : "s"}`}
                   </p>
                 </div>
-                <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => restore([i.id])}>{busy === i.id ? "…" : "Restore"}</button>
-                <button type="button" aria-label="Delete for good" className="btn text-xs" disabled={!!busy} onClick={() => purge([i.id])}><Trash2 className="w-3.5 h-3.5" /></button>
+                <button type="button" className="btn text-sm" disabled={!!busy} onClick={() => restore([i.id])}>{busy === i.id ? "…" : "Restore"}</button>
+                <button type="button" aria-label="Delete for good" className="btn text-sm" disabled={!!busy} onClick={() => purge([i.id])}><Trash2 className="w-3.5 h-3.5" /></button>
               </li>
             ))}
           </ul>

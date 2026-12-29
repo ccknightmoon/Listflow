@@ -47,7 +47,7 @@ export default function CompsPanel({ draftId, title, brand, size, condition, onU
 
   return (
     <div className="mt-2">
-      <button type="button" className="btn text-xs py-1.5 px-2.5" onClick={() => void load()} disabled={state === "loading"}>
+      <button type="button" className="btn text-sm py-1.5 px-2.5" onClick={() => void load()} disabled={state === "loading"}>
         {state === "loading" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Scale className="w-3.5 h-3.5" />}
         {state === "done" ? "Compare again" : "Compare with active listings"}
       </button>
@@ -81,8 +81,8 @@ export default function CompsPanel({ draftId, title, brand, size, condition, onU
           </ul>
           <p className="mt-2" style={{ color: "var(--text-tertiary)" }}>{summary.note}</p>
           <div className="flex gap-2 mt-2">
-            <button type="button" className="btn text-xs py-1.5 px-2.5" onClick={() => onUsePrice(summary.typical)}>Use {formatMoney(summary.typical)}</button>
-            <button type="button" className="btn text-xs py-1.5 px-2.5" onClick={() => onUsePrice(summary.low)}>Use {formatMoney(summary.low)} (sell faster)</button>
+            <button type="button" className="btn text-sm py-1.5 px-2.5" onClick={() => onUsePrice(summary.typical)}>Use {formatMoney(summary.typical)}</button>
+            <button type="button" className="btn text-sm py-1.5 px-2.5" onClick={() => onUsePrice(summary.low)}>Use {formatMoney(summary.low)} (sell faster)</button>
           </div>
         </div>
       )}

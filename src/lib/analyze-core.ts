@@ -1,5 +1,6 @@
 // Pass A vision + enrichment for one item, shared by POST /api/analyze-batch
 // (in-browser flow) and the background queue worker (Volume Phase 3).
+import { tagPhotoNumbers } from "@/lib/quick-facts";
 import { visionModel, escalationModel } from "@/lib/ai-models";
 import { tagEvidence } from "@/lib/listing-enrich";
 import { applyLearnedFixes, type Correction } from "@/lib/learned-fixes";
@@ -88,10 +89,15 @@ export async function analyzeGroup(apiKey: string, imagesIn: InImage[], timings:
   timings.photos = images.length;
   timings.highDetail = plan.filter((d) => d === "high").length;
   const rawText = data.choices?.[0]?.message?.content ?? "";
-  const parsed = JSON.parse(rawText.replace(/```json|```/g, "").trim());
-  return settleSize(apiKey, images, parsed, finder, timings, opts.model);
+  const answer = JSON.parse(rawText.replace(/```json|```/g, "").trim());
+  // The review card shows the tag photo beside brand and size: when the read
+  // didn't say which one it is, use the tag finder's (never a tape shot).
+  if (answer && typeof answer === "object" && !tagPhotoNumbers(answer.tagPhotos, images.length).length) {
+    const tape = new Set(Array.isArray(answer.tapePhotos) ? answer.tapePhotos : []);
+    answer.tagPhotos = tagPhotoNumbers(finder?.tags, images.length).filter((k) => !tape.has(k));
+  }
+  return settleSize(apiKey, images, answer, finder, timings, opts.model);
 }
-
 /**
  * Size from the tag, checked (Dec 18, 2026: faded "2XL" read as XL). The
  * tag's chest range / size codes settle it for free; when a tag was seen but

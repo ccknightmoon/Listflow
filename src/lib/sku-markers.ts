@@ -149,7 +149,7 @@ export function recordCardPosition(stats: CardStats | null | undefined, d: Posit
 export function skuSplitNotice(g: SkuGroups, d: PositionDecision): string {
   const n = g.groups.length;
   const where = d.position === "first" ? "first" : "last";
-  const base = `Split into ${n} item${n === 1 ? "" : "s"} by ${g.cardPhotos.length} SKU card${g.cardPhotos.length === 1 ? "" : "s"} (card = ${where} photo of each item; cards aren't listing photos).`;
+  const base = `Split into ${n} item${n === 1 ? "" : "s"} by ${g.cardPhotos.length} SKU photo${g.cardPhotos.length === 1 ? "" : "s"} (card = ${where} photo of each item; cards aren't listing photos).`;
   // Big items are explained by the split self-check (split-check.ts), not here.
   return base;
 }

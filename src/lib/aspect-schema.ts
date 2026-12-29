@@ -2,7 +2,7 @@
 // output JSON schema, so the model can only answer with valid aspect names
 // and (for selection-only aspects) eBay's exact values. Every field is
 // nullable: no evidence → null → left blank.
-import type { AspectDef, Aspects } from "@/lib/item-specifics";
+import { isNumberAspect, type AspectDef, type Aspects } from "@/lib/item-specifics";
 
 // OpenAI strict-mode limits (kept well inside them).
 export const MAX_SCHEMA_PROPERTIES = 80;
@@ -29,7 +29,7 @@ export function buildAspectSchema(defs: AspectDef[]): AspectSchema {
     const canEnum = def.mode === "SELECTION_ONLY" && def.values.length > 0 && def.values.length <= MAX_ENUM_VALUES_PER_ASPECT && def.values.length <= enumBudget;
     if (canEnum) enumBudget -= def.values.length;
     const item = canEnum ? { type: "string", enum: def.values } : { type: "string" };
-    const description = `${def.name}${def.required ? " (required by eBay)" : ""}${def.mode === "SELECTION_ONLY" ? " — eBay value only" : ""}. Null if the facts don't show it.`;
+    const description = `${def.name}${def.required ? " (required by eBay)" : ""}${def.mode === "SELECTION_ONLY" ? " — eBay value only" : ""}${isNumberAspect(def) ? " — a number only (e.g. 5.3), never words like Heavy" : ""}. Null if the facts don't show it.`;
     properties[key] = def.multi
       ? { anyOf: [{ type: "array", items: item }, { type: "null" }], description }
       : { anyOf: [item, { type: "null" }], description };

@@ -77,6 +77,65 @@ describe("batch server copy", () => {
     await put(S2, { state: { step: "hijack" } });
     expect(m.tables.batch_sessions.filter((r) => r.id === S2).map((r) => r.state)).toEqual([{ step: "upload" }]);
   });
+  // Dec 23: finished batches kept coming back when a new one was started.
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+  const seed = (id: string, h: number, state: unknown, over = {}) => m.tables.batch_sessions.push({ id, user_id: "u1", state, created_at: hoursAgo(h), updated_at: hoursAgo(h), saved_at: hoursAgo(h), heartbeat_at: hoursAgo(h), closed_at: null, ...over } as never);
+  const draft = (id: string, over = {}) => (m.tables.drafts ??= []).push({ id, user_id: "u1", ebay_listing_id: null, ebay_scheduled_for: null, lot_parent_id: null, sold_at: null, ...over } as never);
+  const getFor = async (phone: string) => (await GET(new NextRequest(`http://x/api/batch-session?phone=${phone}`))).json();
+  const photo = (n: number) => ({ url: `p${n}.jpg`, hash: n.toString(16).padStart(4, "0").repeat(4) });
+
+  it("a batch listed later from Drafts is closed by itself and never offered", async () => {
+    seed(S1, 5, { step: "results", groups: [[0], [1]], results: [{}, {}], draftIds: { 0: "d1", 1: "d2" }, photos: [photo(1), photo(2)] });
+    draft("d1", { ebay_listing_id: "1" }); draft("d2");
+    expect((await get()).session.id).toBe(S1); // one still to list
+    m.tables.drafts[1].ebay_listing_id = "2";
+    const g = await getFor(S1);
+    expect(g.session).toBeNull();
+    expect(g.phone.state).toBe("closed");
+    expect(m.tables.batch_sessions[0].state).toMatchObject({ closed: true, draftIds: { 0: "d1", 1: "d2" } });
+  });
+  it("Sel's Dec 13 batch: every item finished on the server, all listed -> closed", async () => {
+    seed(S1, 50, { step: "results", groups: [[0], [1]], results: [{ pending: true }, { pending: true }], draftIds: {}, handedOff: [0, 1], serverBatchId: "b1", photos: [photo(1), photo(2)] });
+    m.tables.listing_jobs = [0, 1].map((i) => ({ user_id: "u1", kind: "analyze", status: "done", batch_id: "b1", item_key: `000${i}`, draft_id: `d${i}` })) as never;
+    draft("d0", { ebay_listing_id: "1" }); draft("d1", { ebay_listing_id: "2" });
+    expect((await get()).session).toBeNull();
+    expect(m.tables.batch_sessions[0].closed_at).toBeTruthy();
+  });
+  it("an item with no draft yet, or a failed check, keeps the batch open", async () => {
+    seed(S1, 5, { step: "results", groups: [[0], [1]], results: [{}, {}], draftIds: { 0: "d1" }, photos: [photo(1), photo(2)] });
+    draft("d1", { ebay_listing_id: "1" });
+    expect((await get()).session.id).toBe(S1);
+    const broken = memoryDb({ batch_sessions: [{ ...m.tables.batch_sessions[0], state: { groups: [[0]], draftIds: { 0: "d1" } } }] }, { failOn: (t) => (t === "drafts" ? { message: "down" } : null) });
+    state.db = broken.db;
+    expect((await get()).session.id).toBe(S1);
+    expect(broken.tables.batch_sessions[0].closed_at).toBeNull();
+  });
+  it("a batch set aside by a newer one isn't offered by itself, even once the newer one is done; it stays open for Batches", async () => {
+    seed(S1, 40, { step: "grouping", groups: [], results: [], photos: [photo(1)] });
+    seed(S2, 2, { step: "results", groups: [[0]], results: [{}], draftIds: { 0: "d1" }, photos: [photo(9)] });
+    draft("d1");
+    expect((await get()).session.id).toBe(S2);
+    m.tables.drafts[0].ebay_listing_id = "1";
+    expect((await get()).session).toBeNull();
+    expect(m.tables.batch_sessions.find((r) => r.id === S1)?.closed_at).toBeNull();
+  });
+  it("photos never sorted: closed when every photo is from a listed batch, kept when one isn't or an item isn't listed", async () => {
+    seed(S2, 60, { step: "results", groups: [[0, 1]], results: [{}], draftIds: { 0: "d1" }, photos: [photo(1), photo(2)] });
+    draft("d1", { ebay_listing_id: "1" });
+    await del(S2);
+    seed(S1, 40, { step: "grouping", groups: [], results: [], photos: [photo(1), photo(2), photo(0xff00)] });
+    expect((await get()).session.id).toBe(S1);
+    (m.tables.batch_sessions[1].state as { photos: unknown[] }).photos.pop();
+    m.tables.drafts[0].ebay_listing_id = null;
+    expect((await get()).session.id).toBe(S1);
+    m.tables.drafts[0].ebay_listing_id = "1";
+    expect((await get()).session).toBeNull();
+  });
+  it("a batch the server took over isn't called finished: the page finds it on Batches, and keeps photos the server never got", async () => {
+    seed(S1, 1, { takenBy: "b9", takenIds: ["x"] }, { closed_at: hoursAgo(0) });
+    expect((await getFor(S1)).phone).toEqual({ state: "unknown", at: null });
+    expect(await getOne(S1)).toMatchObject({ session: null, takenBy: "b9", takenIds: ["x"] });
+  });
   it("rejects bad ids", async () => {
     const res = await PUT(new Request("http://x", { method: "PUT", body: "{}" }) as never, { params: Promise.resolve({ id: "nope" }) });
     expect(res.status).toBe(400);

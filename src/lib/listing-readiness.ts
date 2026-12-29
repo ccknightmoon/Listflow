@@ -57,7 +57,7 @@ export function getListingReadiness(input: ListingReadinessInput): ListingReadin
     blockers.push("Price must be at least $0.99");
   } else if (input.bestOfferFloor !== undefined) {
     const f = checkPriceAndFloor(input.price, input.bestOfferFloor);
-    if (f.floorError) blockers.push(`Fix the offer floor: ${f.floorError}`);
+    if (f.floorError) blockers.push(`Fix the lowest offer: ${f.floorError}`);
   }
   if (!input.condition?.trim()) blockers.push("Choose a condition");
   if (!input.shippingMode) blockers.push("Choose a shipping method");

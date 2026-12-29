@@ -7,14 +7,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react";
-import { makeServer, installBrowserStubs, batchFiles, b64, photo } from "./batch-flow.harness";
+import { makeServer, installBrowserStubs, batchFiles, b64, unb64, photo } from "./batch-flow.harness";
 
 // ---- module fakes (only what happy-dom can't do) ----
 const shared = vi.hoisted(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fake.supabase.co";
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_fake";
-  return { uploads: [] as string[], uploadMs: 2, recovery: { snap: null as unknown } };
+  return { uploads: [] as string[], uploadMs: 2, prepMs: 0, recovery: { snap: null as unknown }, router: { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() } };
 });
 const uploads = shared.uploads;
 vi.mock("@/lib/storage", async (orig) => {
@@ -49,11 +49,16 @@ vi.mock("@supabase/ssr", () => {
   };
 });
 vi.mock("@/lib/photo-pipeline-client", () => ({
-  processPhoto: vi.fn(async (file: Blob) => ({
+  processPhoto: vi.fn(async (file: Blob) => {
+    const what = await file.text();
+    if (shared.prepMs) await new Promise((r) => setTimeout(r, shared.prepMs));
+    if (what.startsWith("BAD")) throw new Error("Could not load image");
+    return {
     blob: new Blob([await file.text()], { type: "image/jpeg" }), original: null, width: 1200, height: 1600, changed: false,
     params: { brightness: 1, contrast: 1, saturation: 1 }, score: 0.5, hash: null,
     thumb: new Blob([await file.text()], { type: "image/jpeg" }), // same content: grouping/AI fakes read it
-  })),
+    sharp: new Blob([await file.text()], { type: "image/jpeg" }),
+  }; }),
   blobToBase64: vi.fn(async (b: Blob) => b64(await b.text())),
 }));
 vi.mock("@/lib/exif-time", () => ({ readCaptureTimeMs: vi.fn(async (f: File) => f.lastModified) }));
@@ -67,10 +72,11 @@ vi.mock("@/lib/batch-recovery", async (orig) => {
     clearBatchRecovery: vi.fn(async () => { shared.recovery.snap = null; }),
   };
 });
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() }), usePathname: () => "/batch-upload", useSearchParams: () => new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ useRouter: () => shared.router, usePathname: () => "/batch-upload", useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/confirm", () => ({ confirmAction: vi.fn(async () => true), registerConfirmHost: vi.fn() }));
 
 import { setPendingPhotos } from "@/lib/pending-photos";
+import { leftBatch } from "@/lib/left-batch";
 import BatchUploadPage from "./page";
 
 let root: Root | null = null;
@@ -93,10 +99,16 @@ function mount() {
   root = createRoot(host);
   act(() => root!.render(createElement(BatchUploadPage)));
 }
-function unmount() {
+/** Left the page inside the app (Home, Drafts...): the tab lives on. */
+function leave() {
   act(() => root?.unmount());
   root = null;
   host?.remove();
+}
+/** The app is gone: nothing of it runs on. */
+function unmount() {
+  leave();
+  leftBatch.set(null);
 }
 const text = () => host.textContent ?? "";
 const buttons = (re: RegExp) => [...host.querySelectorAll("button")].filter((b) => re.test(b.textContent ?? ""));
@@ -110,6 +122,9 @@ const savedDrafts = () => [...server.drafts.values()];
 beforeEach(() => {
   uploads.length = 0;
   shared.uploadMs = 2;
+  shared.prepMs = 0;
+  shared.router.push.mockClear();
+  shared.router.replace.mockClear();
   recovery.snap = null;
   Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
   Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
@@ -135,7 +150,7 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     const ms = Date.now() - t0;
     // One AI call per item, never more than the page's concurrency at once.
     expect(analyzeCalls().length).toBe(30);
-    expect(server.maxInflightAi).toBeLessThanOrEqual(6);
+    expect(server.maxInflightAi).toBeLessThanOrEqual(9);
     // Every draft: its own SKU from the card, no card photo among its photos.
     const skus = savedDrafts().map((d) => d.customSku ?? d.custom_sku).sort();
     expect(skus).toEqual(Array.from({ length: 30 }, (_, i) => String(2000 + i)).sort());
@@ -169,6 +184,16 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     mount();
     await until(() => savedDrafts().length >= 4, "all 3 items saved", 20_000);
     expect(text()).not.toMatch(/duplicate key/);
+  }, 40_000);
+
+  it("SKU on another unlisted draft, Dec 15 wording (Sel's 1815-1817, Dec 20): still saves without the SKU instead of failing", async () => {
+    start({ uniqueSku: "holder" });
+    server.drafts.set("00000000-0000-4999-8000-000000000001", { id: "00000000-0000-4999-8000-000000000001", customSku: "2001", updated_at: new Date().toISOString() });
+    setPendingPhotos("batch", batchFiles(3, 3, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 4, "all 3 items saved", 20_000);
+    expect(text()).not.toMatch(/Failed to save draft/);
+    await until(() => /saved without (a SKU|one)/.test(text()), "card note");
   }, 40_000);
 
   it("SKU cards misread on the thumbnail (Dec 12 plan): re-read sharp and fixed into one run", async () => {
@@ -283,7 +308,7 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     await settle(20, 10);
     const ms = Date.now() - t0;
     expect(analyzeCalls().length).toBe(75);
-    expect(server.maxInflightAi).toBeLessThanOrEqual(6);
+    expect(server.maxInflightAi).toBeLessThanOrEqual(9);
     // Each photo uploaded exactly once (stable names, no re-uploads).
     expect(new Set(uploads).size).toBe(uploads.length);
     expect(uploads.length).toBeLessThanOrEqual(300);
@@ -303,6 +328,19 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     await settle(20, 10);
     expect(server.ebayAddCalls).toBe(4);
     expect(server.drafts.size).toBe(4);
+  }, 60_000);
+
+  it("a guessed price isn't Ready until the seller says it's right (Dec 23)", async () => {
+    start({ pricing: { priceSource: "kind", comparableActiveCount: 0, priceSourceLabel: "Your usual price" } });
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 2, "2 drafts");
+    await until(() => host.querySelectorAll("[data-testid=price-is-right]").length === 2, "both cards ask about the price");
+    expect(buttons(/List \d+ ready now/i).length).toBe(0);
+    expect(text()).toContain("The price is a guess: check it");
+    await click(host.querySelector<HTMLButtonElement>("[data-testid=price-is-right]")!, "Price is right");
+    await until(() => host.querySelectorAll("[data-testid=price-is-right]").length === 1, "one left");
+    await until(() => buttons(/List 1 ready now/i).length > 0, "the confirmed one is Ready");
   }, 60_000);
 
   // Regression (Dec 4): with 4+ items, 2 of List all's 3 workers ran past the
@@ -364,7 +402,11 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     setPendingPhotos("batch", batchFiles(8, 2, "last"));
     mount();
     await until(() => buttons(/6 couldn't be read · Retry/).length > 0, "6 failed");
+    // Items 7 and 8 start only once one of the first 6 (read at once) is back,
+    // so wait for every first read before counting the retries.
+    await until(() => server.aiCalls >= 8, "all 8 first reads");
     const before = server.aiCalls;
+    expect(before).toBe(8);
     const inflightBefore = server.maxInflightAi;
     await click(buttons(/6 couldn't be read · Retry/)[0], "Retry failed");
     await until(() => savedDrafts().length >= 8, "all 8 drafts");
@@ -425,6 +467,315 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(savedDrafts().length).toBe(3);
   }, 60_000);
 
+  // Every card-search call's photos, as text ("ITEM:1:0", "CARD:1001").
+  const cardSearchPhotos = () => server.calls
+    .filter((c) => c.path === "/api/detect-item-dividers" && !(c.body as { read?: boolean }).read)
+    .flatMap((c) => ((c.body as { images?: Array<{ data: string }> }).images ?? []).map((im) => unb64(im.data)));
+  const pickInput = () => [...host.querySelectorAll<HTMLInputElement>('input[type="file"][multiple]')].find((el) => el.closest(".border-dashed"))!;
+  const pick = (files: File[]) => {
+    const input = pickInput();
+    Object.defineProperty(input, "files", { configurable: true, value: files });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  it("big pick (Dec 22): progress shows right away, SKU cards are looked for while photos load, each photo asked once", async () => {
+    start();
+    shared.prepMs = 20;
+    setPendingPhotos("batch", batchFiles(25, 3, "last"));
+    mount();
+    await until(() => !!host.querySelector('[data-testid="preparing"]'), "progress pop-up", 1000);
+    expect(text()).toMatch(/Adding 100 photos/);
+    await until(() => cardSearchPhotos().length > 0, "card search while loading");
+    expect(host.querySelector('[data-testid="preparing"]')).toBeTruthy(); // still loading
+    expect(buttons(/Make drafts/).every((b) => b.disabled)).toBe(true);
+    await until(() => savedDrafts().length >= 25, "25 drafts", 30_000);
+    expect(host.querySelector('[data-testid="preparing"]')).toBeNull();
+    expect(cardSearchPhotos().length).toBe(100);
+    expect(new Set(cardSearchPhotos()).size).toBe(100);
+    expect(new Set(savedDrafts().map((d) => d.customSku ?? d.custom_sku)).size).toBe(25);
+  }, 60_000);
+
+  it("the early card search fails (weak signal): the normal search still finds every card", async () => {
+    start({ cardFailFirst: 2 });
+    setPendingPhotos("batch", batchFiles(10, 3, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 10, "10 drafts", 30_000);
+    expect(new Set(savedDrafts().map((d) => d.customSku ?? d.custom_sku)).size).toBe(10);
+  }, 60_000);
+
+  it("one photo that can't be read is left out, named, and a second pick keeps every photo with its own item", async () => {
+    start({ speed: { autoStart: false } });
+    mount();
+    const first = batchFiles(3, 2, "last");
+    const bad = new File(["BAD"], "bad.jpg", { type: "image/jpeg", lastModified: first[1].lastModified + 1 });
+    await act(async () => { pick([first[0], first[1], bad, ...first.slice(2)]); });
+    await until(() => /1 photo couldn't be read and was left out/.test(text()), "left-out note");
+    await until(() => !host.querySelector('[data-testid="preparing"]'), "first pick in");
+    // 15 minutes later in shot time, other item numbers.
+    const second = batchFiles(5, 2, "last", Date.UTC(2027, 0, 1)).slice(9);
+    await act(async () => { pick(second); });
+    await until(() => uploads.length >= first.length + second.length, "all uploaded");
+    expect(new Set(uploads).size).toBe(uploads.length);
+    expect(uploads.length).toBe(first.length + second.length);
+    await until(() => !host.querySelector('[data-testid="preparing"]'), "second pick in");
+    await click(buttons(/Make drafts/)[0], "Make drafts");
+    await until(() => savedDrafts().length >= 5, "5 drafts", 30_000);
+    for (const d of savedDrafts()) {
+      const urls = JSON.stringify(d.photoUrls ?? d.photo_urls);
+      const items = new Set([...decodeURIComponent(urls).matchAll(/ITEM:(\d+)/g)].map((m) => m[1]));
+      expect(items.size).toBe(1);
+    }
+  }, 60_000);
+
+  it("only unreadable photos: says so, the pop-up goes away and picking again works", async () => {
+    start({ speed: { autoStart: false } });
+    mount();
+    await act(async () => { pick([new File(["BAD"], "a.jpg", { type: "image/jpeg" })]); });
+    await until(() => /none of them could be read/.test(text()), "message");
+    expect(host.querySelector('[data-testid="preparing"]')).toBeNull();
+    await act(async () => { pick(batchFiles(2, 2, "last")); });
+    await until(() => uploads.length >= 6, "next pick uploads");
+  }, 30_000);
+
+  // ---- Safe to leave (Dec 22): the app closed at each point ----
+  const leaveLine = () => host.querySelector('[data-testid="leave-status"]')?.textContent ?? "";
+  const itemsOf = (d: Record<string, unknown>) => new Set([...decodeURIComponent(JSON.stringify(d.photoUrls ?? d.photo_urls)).matchAll(/ITEM:(\d+)/g)].map((m) => m[1]));
+  const expectRightDrafts = (n: number) => {
+    expect(savedDrafts().length).toBe(n);
+    for (const d of savedDrafts()) {
+      const items = itemsOf(d);
+      expect(items.size).toBe(1);
+      expect(d.customSku ?? d.custom_sku).toBe(String(2000 + Number([...items][0])));
+    }
+  };
+
+  it("app killed while photos get ready: the ready ones are kept, nothing starts, picking again adds only the missing ones", async () => {
+    start();
+    shared.prepMs = 250;
+    const files = batchFiles(8, 3, "last");
+    setPendingPhotos("batch", files);
+    mount();
+    const saved = () => recovery.snap as { photos: unknown[]; partialPick?: { ready: number; total: number } } | null;
+    await until(() => (saved()?.photos.length ?? 0) >= 4, "photos kept while the pick is still coming in");
+    unmount(); // killed: no events
+    const kept = saved()!.photos.length;
+    expect(kept).toBeLessThan(32);
+    expect(saved()!.partialPick).toMatchObject({ ready: kept, total: 32 });
+    shared.prepMs = 0;
+    mount();
+    await until(() => !!host.querySelector('[data-testid="partial-pick"]'), "cut-off note");
+    expect(text()).toContain(`${kept} of 32`);
+    await settle(50, 45); // longer than the auto-start wait
+    expect(savedDrafts().length).toBe(0);
+    await act(async () => { pick(files); });
+    await until(() => !host.querySelector('[data-testid="partial-pick"]') && !host.querySelector('[data-testid="preparing"]'), "second pick in");
+    await settle(20, 10);
+    if (!savedDrafts().length && buttons(/Make drafts/)[0] && !buttons(/Make drafts/)[0].disabled) await click(buttons(/Make drafts/)[0], "Make drafts");
+    await until(() => savedDrafts().length >= 8, "8 drafts", 30_000);
+    await settle(20, 20);
+    expectRightDrafts(8);
+    for (const d of savedDrafts()) expect(((d.photoUrls ?? d.photo_urls) as string[]).length).toBe(3); // none doubled, none missing
+  }, 60_000);
+
+  it("all photos uploaded, then the phone dies: the server takes the batch over once; reopening shows it on Batches", async () => {
+    start({ queue: true, cardHang: true });
+    setPendingPhotos("batch", batchFiles(6, 3, "last"));
+    mount();
+    await until(() => /Safe to leave now/.test(leaveLine()), "safe to leave", 30_000);
+    expect(server.takeOver(0)).toBe("wait"); // the page is alive
+    unmount();
+    expect(server.takeOver()).toBe("run");
+    const j = server.jobs.find((x) => x.kind === "group")!;
+    expect((j.input.photoUrls as string[]).length).toBe(24);
+    expect(j.input.cards).toBe(true);
+    expect(new Set(j.input.photoUrls as string[]).size).toBe(24);
+    mount();
+    await until(() => shared.router.replace.mock.calls.length > 0, "sent to Batches");
+    expect(shared.router.replace).toHaveBeenCalledWith(`/batches?batch=${j.batch_id}`);
+    await settle(30, 30);
+    expect(server.aiCalls).toBe(0); // never read here too
+    expect(savedDrafts().length).toBe(0);
+    expect(recovery.snap).toBeNull();
+  }, 60_000);
+
+  it("the server took over while the app was only in the background: the page lets go", async () => {
+    start({ queue: true, cardHang: true });
+    setPendingPhotos("batch", batchFiles(4, 2, "last"));
+    mount();
+    await until(() => /Safe to leave now/.test(leaveLine()), "safe to leave", 30_000);
+    expect(server.takeOver()).toBe("run");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await until(() => shared.router.push.mock.calls.some((c) => String(c[0]).startsWith("/batches?batch=")), "sent to Batches");
+    await settle(30, 20);
+    expect(server.aiCalls).toBe(0);
+    expect(recovery.snap).toBeNull();
+  }, 60_000);
+
+  it("back in time: the page finishes the batch itself and the server stands down", async () => {
+    start({ queue: true });
+    setPendingPhotos("batch", batchFiles(5, 3, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 5, "5 drafts", 30_000);
+    await settle(20, 10);
+    expect(server.takeOver()).not.toBe("run");
+    expectRightDrafts(5);
+  }, 60_000);
+
+  it("the server can't be told to stand down (weak signal): nothing is read twice, Analyze can be tapped again", async () => {
+    const opts = { queue: true, claimFails: true };
+    start(opts);
+    setPendingPhotos("batch", batchFiles(3, 3, "last"));
+    shared.uploadMs = 1;
+    mount();
+    await until(() => /Weak signal: couldn't start/.test(text()) , "claim refused", 30_000);
+    expect(savedDrafts().length).toBe(0);
+    server.setOpts({ claimFails: false });
+    await click(buttons(/Analyze|Make drafts/)[0], "Analyze again");
+    await until(() => savedDrafts().length >= 3, "3 drafts", 30_000);
+    await settle(20, 20);
+    expectRightDrafts(3);
+    expect(server.aiCalls).toBe(3);
+  }, 60_000);
+
+  it("Stop during the SKU card search: the server doesn't sort it either", async () => {
+    start({ queue: true, cardHang: true });
+    setPendingPhotos("batch", batchFiles(4, 3, "last"));
+    mount();
+    await until(() => /Safe to leave now/.test(leaveLine()), "safe to leave", 30_000);
+    await until(() => buttons(/^Stop/).length > 0, "Stop button", 30_000);
+    await click(buttons(/^Stop/)[0], "Stop");
+    await settle(50, 80);
+    expect(leaveLine()).toMatch(/Your photos are saved/);
+    expect(server.takeOver()).toBe("wait");
+  }, 60_000);
+
+  // Dec 23, 2026: Sel left the batch page after 8 s; 72 of 73 photos finished
+  // uploading and every link was lost, so nothing ever finished that batch.
+  it("left for Home while photos upload: every link is kept and the server finishes the batch", async () => {
+    start({ queue: true, cardHang: true });
+    shared.uploadMs = 150;
+    setPendingPhotos("batch", batchFiles(6, 3, "last")); // 24 photos
+    mount();
+    await until(() => uploads.length >= 3 && uploads.length < 20, "some uploaded");
+    leave();
+    const latest = () => [...server.sessions.values()].at(-1)?.state as { photos?: Array<{ url?: string }> } | undefined;
+    await until(() => (latest()?.photos ?? []).filter((p) => p.url).length === 24, "24 links on the server copy");
+    await until(() => server.jobs.some((j) => j.kind === "group"), "sorting job queued");
+    expect(uploads.length).toBe(24);
+    expect(new Set(uploads).size).toBe(24); // none twice
+    expect(server.takeOver()).toBe("run");
+    expect((server.jobs.find((j) => j.kind === "group")!.input.photoUrls as string[]).length).toBe(24);
+    expect(server.aiCalls).toBe(0);
+  }, 60_000);
+
+  it("left for Home in the middle of a pick, then back: nothing lost, drafts made once", async () => {
+    start({ queue: true });
+    shared.prepMs = 60;
+    shared.uploadMs = 40;
+    setPendingPhotos("batch", batchFiles(5, 3, "last")); // 20 photos
+    mount();
+    await until(() => uploads.length >= 2, "pick under way");
+    leave();
+    await settle(20, 3);
+    mount(); // back before it's done
+    await until(() => savedDrafts().length >= 5, "5 drafts", 30_000);
+    await settle(20, 10);
+    expect(server.drafts.size).toBe(5);
+    expect(analyzeCalls().length).toBe(5);
+    expect(uploads.length).toBeLessThanOrEqual(26); // 20 photos + at most the 6 under way when the page came back
+    expect(server.takeOver()).not.toBe("run");
+  }, 60_000);
+
+  it("left, then new photos: the old batch still finishes by itself, the new one is its own", async () => {
+    start({ queue: true, cardHang: true });
+    shared.uploadMs = 150;
+    setPendingPhotos("batch", batchFiles(5, 3, "last"));
+    mount();
+    await until(() => uploads.length >= 2, "first batch uploading");
+    leave();
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => /last batch keeps going/.test(text()), "says so");
+    await until(() => [...server.sessions.values()].some((s) => ((s.state as { photos?: Array<{ url?: string }> }).photos ?? []).filter((p) => p.url).length === 20), "old batch fully saved", 30_000);
+    await until(() => [...server.sessions.values()].some((s) => ((s.state as { photos?: unknown[] }).photos ?? []).length === 6), "new batch separate", 30_000);
+    expect(server.jobs.filter((j) => j.kind === "group").length).toBeGreaterThanOrEqual(1);
+  }, 60_000);
+
+  it("left, taken off the Batches list, then new photos: the old batch is gone and nothing says otherwise", async () => {
+    start({ queue: true, cardHang: true });
+    shared.uploadMs = 30;
+    setPendingPhotos("batch", batchFiles(5, 3, "last"));
+    mount();
+    await until(() => uploads.length >= 2, "first batch uploading");
+    leave();
+    await until(() => server.sessions.size === 1, "first batch saved");
+    const { removeBatch } = await import("@/lib/batch-session-client");
+    await removeBatch([...server.sessions.keys()][0]);
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => [...server.sessions.values()].some((s) => ((s.state as { photos?: unknown[] }).photos ?? []).length === 6), "new batch saved", 30_000);
+    expect(text()).not.toMatch(/last batch/);
+  }, 60_000);
+
+  it("the server closed the batch this phone still holds (all listed, Dec 23): new photos start clean and it never comes back", async () => {
+    start({ queue: true, cardHang: true });
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => [...server.sessions.values()].some((s) => ((s.state as { photos?: Array<{ url?: string }> }).photos ?? []).filter((p) => p.url).length === 9), "uploaded and saved");
+    unmount();
+    const [old] = [...server.sessions.keys()];
+    Object.assign(server.sessions.get(old)!, { closed: true, state: {} });
+    mount();
+    await settle(20, 20);
+    expect(host.querySelectorAll("img").length).toBe(0); // the old photos are not opened again
+    unmount();
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => [...server.sessions.values()].some((s) => !s.closed && ((s.state as { photos?: unknown[] }).photos ?? []).length === 6), "new batch saved");
+    expect(text()).not.toMatch(/last batch/);
+  }, 60_000);
+
+  it("500 photos in one pick: all drafts made, full-size pictures let go once uploaded", async () => {
+    start({ analyzeMs: 1 });
+    const made = new Set<string>();
+    const mk = URL.createObjectURL, rv = URL.revokeObjectURL;
+    URL.createObjectURL = (b: Blob) => { const u = mk(b); made.add(u); return u; };
+    URL.revokeObjectURL = (u: string) => { made.delete(u); rv(u); };
+    setPendingPhotos("batch", batchFiles(125, 3, "last")); // 500 photos
+    mount();
+    await until(() => savedDrafts().length >= 125, "125 drafts", 150_000);
+    await settle(30, 60);
+    expect(server.drafts.size).toBe(125);
+    expect(uploads.length).toBe(new Set(uploads).size);
+    const kept = (recovery.snap as { photos: Array<{ blob?: Blob }> }).photos.filter((p) => p.blob).length;
+    expect(kept).toBe(0);
+    expect(made.size).toBeLessThanOrEqual(520); // the small pictures only (was 1,000)
+  }, 200_000);
+
+  it("over 150 photos: every item's price lookup still gets its front photo (Dec 23: 16 of 21 didn't)", async () => {
+    start({ analyzeMs: 60 });
+    setPendingPhotos("batch", batchFiles(40, 3, "last")); // 160 photos
+    mount();
+    await until(() => savedDrafts().length >= 40, "40 drafts", 60_000);
+    const sent = server.calls.filter((c) => c.path === "/api/analyze-batch").map((c) => {
+      const g = (c.body as { groups: Array<{ images: Array<{ data?: string; url?: string }>; price?: { image?: string; imageUrl?: string } }> }).groups[0];
+      const what = (d?: string, u?: string) => (d ? unb64(d) : decodeURIComponent(u ?? "").split("--").pop() ?? "");
+      return { item: what(g.images[0].data, g.images[0].url).split(":")[1], price: what(g.price?.image, g.price?.imageUrl) };
+    });
+    expect(sent.length).toBe(40);
+    expect(sent.filter((x) => x.price !== `ITEM:${x.item}:0`)).toEqual([]);
+  }, 90_000);
+
+  it("while photos are still uploading it says to keep the app open", async () => {
+    start({ queue: true, cardHang: true });
+    shared.uploadMs = 400;
+    setPendingPhotos("batch", batchFiles(4, 3, "last"));
+    mount();
+    await until(() => /Keep Listflow open/.test(leaveLine()), "keep open");
+    expect(leaveLine()).toMatch(/of 16 photos saved/);
+    await until(() => /Safe to leave now/.test(leaveLine()), "then safe", 30_000);
+  }, 60_000);
+
   it("time-grouped batch (SKU cards off): analysis starts while the groups are checked, Analyze reuses it (no double AI)", async () => {
     start({ analyzeMs: 20, speed: { autoStart: true, skuCardMode: "off" } });
     setPendingPhotos("batch", batchFiles(4, 2, "none"));
@@ -451,6 +802,37 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(server.drafts.size).toBe(8);
     expect(server.aiCalls).toBe(8);
     expect(/still to list/.test(text())).toBe(true);
+  }, 60_000);
+
+  it("closed after items were read but before their prices came: reopening prices them (Dec 23)", async () => {
+    start({ priceHang: true });
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 3, "3 drafts");
+    await settle(20, 45);
+    unmount();
+    server.setOpts({ priceHang: false });
+    mount();
+    await until(() => savedDrafts().every((d) => d.suggestedPrice === 24.99 && d.aiPriceSource === "comps"), "real prices on the drafts");
+    expect(server.aiCalls).toBe(3);
+    expect(server.drafts.size).toBe(3);
+  }, 60_000);
+
+  it("closed while drafts were being saved: saving again finds the same drafts, no doubles (Dec 23)", async () => {
+    start({ uniqueSku: true });
+    setPendingPhotos("batch", batchFiles(4, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 4, "4 drafts");
+    await settle(20, 45);
+    const copy = recovery.snap as { draftIds: Record<number, string> };
+    unmount();
+    recovery.snap = { ...copy, draftIds: {} }; // the answers never reached the phone copy
+    server.sessions.clear();
+    mount();
+    await until(() => server.calls.filter((c) => c.path === "/api/drafts" && c.method === "POST").length >= 8, "all saved again");
+    await settle(20, 20);
+    expect(server.drafts.size).toBe(4);
+    expect(savedDrafts().map((d) => d.customSku).sort()).toEqual(["2000", "2001", "2002", "2003"]);
   }, 60_000);
 
   // Regression (Dec 4): the recovery copy was a pure 750 ms debounce, never
@@ -539,7 +921,7 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
   // ---- in-app camera (Phase 3) ----
   async function shoot(scene: string, card = false) {
     (globalThis as { __cameraScene?: string }).__cameraScene = scene;
-    const btn = host.querySelector(`button[aria-label="${card ? "Shoot the SKU card" : "Take photo"}"]`) ?? document.querySelector(`button[aria-label="${card ? "Shoot the SKU card" : "Take photo"}"]`);
+    const btn = host.querySelector(`button[aria-label="${card ? "Take the SKU photo" : "Take photo"}"]`) ?? document.querySelector(`button[aria-label="${card ? "Take the SKU photo" : "Take photo"}"]`);
     await click(btn ?? undefined, card ? "SKU card button" : "shutter");
     // The iPhone Camera app returns one photo to the hidden capture input.
     const input = document.querySelector<HTMLInputElement>('[data-testid="iphone-camera-input"]');
@@ -701,6 +1083,68 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     });
     await until(() => savedDrafts().some((d) => String(d.suggestedPrice) === "41.5"), "edit written to the draft", 10_000);
     expect(server.drafts.size).toBe(2); // updated, never a second draft
+  }, 60_000);
+
+  it("tap to fix on the review card: brand and condition reach the draft and eBay's field (Dec 23)", async () => {
+    start();
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    // One review screen: it opens by itself, no list to get past first.
+    await until(() => !!host.querySelector('[data-testid="review-chips"]'), "review card by itself");
+    await until(() => savedDrafts().length >= 2, "2 drafts");
+    expect(host.querySelector('[data-testid="proof-sku"]')).not.toBeNull(); // the SKU photo beside the number
+    const cond = host.querySelector<HTMLSelectElement>('select[aria-label="Condition"]')!;
+    await act(async () => { cond.value = "Fair - notable flaws"; cond.dispatchEvent(new Event("change", { bubbles: true })); });
+    await click(host.querySelector<HTMLButtonElement>('[aria-label="Change brand"]')!, "brand chip");
+    const input = host.querySelector<HTMLInputElement>('[data-testid="review-fact-edit"] input')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Russell"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await click(buttons(/^Save$/)[0], "Save");
+    await until(() => savedDrafts().some((d) => d.brand === "Russell" && d.condition === "Fair - notable flaws" && JSON.stringify(d.itemSpecifics ?? d.item_specifics).includes('"Brand":["Russell"]')), "fix written to the draft", 10_000);
+    expect(server.drafts.size).toBe(2);
+  }, 60_000);
+
+  it("a title typed in the review or in the list is kept without tapping Done (Sel, Dec 24)", async () => {
+    start();
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 2, "2 drafts");
+    const type = (el: HTMLTextAreaElement | null, v: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, v);
+      el!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const $ = <T extends Element>(q: string) => document.querySelector<T>(q);
+    // Review card: type, then straight to Approve.
+    await until(() => !!$('[data-testid="review-title"]'), "review card by itself");
+    await click($<HTMLButtonElement>('[data-testid="review-title"]')!, "title");
+    await type($('[data-testid="review-title-edit"] textarea'), "Title typed in the review");
+    await click($<HTMLButtonElement>('[aria-label="Change brand"]')!, "brand chip");
+    await act(async () => { const b = $<HTMLInputElement>('[data-testid="review-fact-edit"] input')!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(b, "Russell"); b.dispatchEvent(new Event("input", { bubbles: true })); });
+    await click(buttons(/Approve/)[0], "Approve");
+    await until(() => savedDrafts().some((d) => d.title === "Title typed in the review" && d.brand === "Russell"), "review title and brand in the draft", 10_000);
+    expect($('[data-testid="review-title"]')!.textContent).not.toContain("Title typed in the review"); // on the next card
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="Previous item"]')!, "back one");
+    expect($('[data-testid="review-title"]')!.textContent).toContain("Title typed in the review");
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="See all items"]')!, "See all");
+    // List row: type and leave it open.
+    await until(() => !!$('[data-testid="full-title"]'), "list row");
+    const rows = document.querySelectorAll<HTMLButtonElement>('[data-testid="full-title"]');
+    await click(rows[rows.length - 1], "row title");
+    await type($('[data-testid="title-edit"] textarea'), "Title typed in the list");
+    expect($('[data-testid="title-edit"]')).not.toBeNull(); // the row stays put
+    await until(() => savedDrafts().some((d) => d.title === "Title typed in the list"), "list title in the draft", 10_000);
+    expect(savedDrafts().map((d) => d.title).sort()).toEqual(["Title typed in the list", "Title typed in the review"]);
+  }, 60_000);
+
+  it("See all shows the list, and the review doesn't jump back over it (Dec 23)", async () => {
+    start();
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => !!host.querySelector('[data-testid="review-chips"]'), "review card by itself");
+    await click(host.querySelector<HTMLButtonElement>('[aria-label="See all items"]')!, "See all");
+    await until(() => savedDrafts().length >= 3, "3 drafts");
+    await settle(20, 5);
+    expect(host.querySelector('[data-testid="review-chips"]')).toBeNull();
+    expect(host.querySelector('[data-testid="results-body"]')).not.toBeNull();
   }, 60_000);
 
   // ---- templates (Settings -> Listing speed) ----

@@ -25,6 +25,9 @@ export interface BatchRecoverySnapshot {
   queueDecisions?: Record<string, "approve" | "hold">;
   /** SKU-card code per photo index, read during grouping. */
   skuByPhoto?: Record<number, string>;
+  /** The SKU photos (by photo index) and where they sit, for the review card's proof. */
+  skuCardInfo?: Record<number, { read: string; expected?: string; changed?: boolean; doubtful?: boolean }>;
+  cardPosition?: "first" | "last";
   /** What each item cost (typed or haul split); absent in older snapshots (was lost on reload). */
   costs?: Record<number, string>;
   /** No work lost (Dec 2026): server copy bookkeeping, see batch-session.ts. */
@@ -33,6 +36,8 @@ export interface BatchRecoverySnapshot {
   serverBatchId?: string | null;
   backstopKeys?: string[];
   handedOff?: number[];
+  /** Closed while a pick was still coming in: `ready` of `total` photos made it. */
+  partialPick?: { ready: number; total: number } | null;
 }
 
 // ---- Re-checking a recovered batch against the server (Dec 1, 2026) ----
@@ -194,10 +199,10 @@ const BYTES_PREFIX = "bytes:";
 /** The record key for a photo's bytes, or null when it needs none (uploaded, no picture). */
 export function bytesKeyFor(p: unknown, index: number): string | null {
   if (!p || typeof p !== "object") return null;
-  const o = p as { url?: unknown; blob?: unknown; hash?: unknown };
+  const o = p as { url?: unknown; blob?: unknown; hash?: unknown; pid?: unknown };
   if (typeof o.url === "string" && o.url) return null;
   if (typeof Blob === "undefined" || !(o.blob instanceof Blob)) return null;
-  const id = typeof o.hash === "string" && o.hash ? o.hash : `i${index}-${o.blob.size}`;
+  const id = typeof o.pid === "string" && o.pid ? o.pid : typeof o.hash === "string" && o.hash ? o.hash : `i${index}-${o.blob.size}`;
   return `${BYTES_PREFIX}${id}`;
 }
 

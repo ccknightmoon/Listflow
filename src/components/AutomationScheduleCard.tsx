@@ -3,10 +3,11 @@
 // Settings → Automation → "When automations run". Every seller starts on the
 // recommended times (src/lib/automation-schedule.ts) and can change each one.
 import { useEffect, useRef } from "react";
+import Fold from "@/components/Fold";
 import { AUTOMATION_PARTS, hourKey, hourLabel, type AutomationPart, type AutomationSchedule } from "@/lib/automation-schedule";
 
 const PART_TEXT: Record<AutomationPart, { title: string; why: string }> = {
-  morning: { title: "Morning jobs", why: "Price drops, smart relisting, the daily check with eBay and the weekly summary. Early morning, so new prices are in place before shoppers wake up and before offers go out." },
+  morning: { title: "Morning jobs", why: "Price drops, relisting and the daily eBay check, before shoppers wake up." },
   offers: { title: "Offers to watchers", why: "Evening is when most people shop on their phones." },
 };
 
@@ -48,11 +49,7 @@ export default function AutomationScheduleCard({ schedule, recommended, onChange
   const zones = Array.from(new Set([schedule.timeZone, browserTimeZone() ?? schedule.timeZone, ...US_ZONES]));
 
   return (
-    <div className="card p-3" data-testid="automation-schedule">
-      <p className="text-sm font-medium">When automations run</p>
-      <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-        Each runs once a day, within the hour you pick. The recommended times give the best chance of a sale.
-      </p>
+    <Fold testId="automation-schedule" title="When automations run" summary={AUTOMATION_PARTS.map((p) => `${PART_TEXT[p].title} ${hourLabel(schedule[hourKey(p)])}`).join(" · ")}>
       <div className="mt-2 flex flex-col gap-2">
         {AUTOMATION_PARTS.map((p) => {
           const h = schedule[hourKey(p)];
@@ -65,17 +62,17 @@ export default function AutomationScheduleCard({ schedule, recommended, onChange
                   {Array.from({ length: 24 }, (_, i) => <option key={i} value={i}>{hourLabel(i)}{i === rec ? " (Recommended)" : ""}</option>)}
                 </select>
               </div>
-              <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+              <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
                 {h === rec ? <><span className="font-medium" style={{ color: "var(--success)" }}>Recommended.</span> {PART_TEXT[p].why}</> : <>Recommended: {hourLabel(rec)}. {PART_TEXT[p].why}</>}
               </p>
-              {lastRanText(lastRuns, p, schedule.timeZone) && <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>{lastRanText(lastRuns, p, schedule.timeZone)}</p>}
+              {lastRanText(lastRuns, p, schedule.timeZone) && <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{lastRanText(lastRuns, p, schedule.timeZone)}</p>}
             </div>
           );
         })}
       </div>
-      <div className="mt-2 flex items-center gap-2 text-[11px] flex-wrap" style={{ color: "var(--text-tertiary)" }}>
+      <div className="mt-2 flex items-center gap-2 text-xs flex-wrap" style={{ color: "var(--text-tertiary)" }}>
         <label className="flex items-center gap-1">Time zone
-          <select aria-label="Time zone" className="input py-0.5 text-[11px]" value={schedule.timeZone} onChange={(e) => onChange({ timeZone: e.target.value })}>
+          <select aria-label="Time zone" className="input py-0.5 text-xs" value={schedule.timeZone} onChange={(e) => onChange({ timeZone: e.target.value })}>
             {zones.map((z) => <option key={z} value={z}>{z.replace(/^.*\//, "").replace(/_/g, " ")}</option>)}
           </select>
         </label>
@@ -85,6 +82,6 @@ export default function AutomationScheduleCard({ schedule, recommended, onChange
           </button>
         )}
       </div>
-    </div>
+    </Fold>
   );
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { SESSION_MAX_AGE_MS, sessionCard } from "@/lib/batch-session";
+import { settleFinishedBatches } from "@/lib/finished-batches-server";
 import { buildBatchRows, type RowDraft, type RowJob, type RowSession } from "@/lib/batch-rows";
 
 export const runtime = "nodejs";
@@ -15,6 +16,9 @@ export async function GET() {
   const userId = auth.user.id;
   const sinceJobs = new Date(Date.now() - DAYS * 86400_000).toISOString();
   const sinceSessions = new Date(Date.now() - Math.max(SESSION_MAX_AGE_MS, DAYS * 86400_000)).toISOString();
+
+  // Batches whose items are all on eBay by now are closed first.
+  await settleFinishedBatches(auth.supabase, userId, sinceSessions);
 
   const [jobsRes, sessRes] = await Promise.all([
     auth.supabase

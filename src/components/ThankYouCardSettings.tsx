@@ -31,7 +31,7 @@ function Chips<T extends string>({ value, options, onChange, label }: { value: T
     <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5">
       {options.map(([v, text]) => (
         <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}
-          className="text-xs px-3 min-h-[36px] rounded-full font-medium"
+          className="text-xs px-3 min-h-[44px] rounded-full font-medium"
           style={{ background: value === v ? "var(--accent)" : "var(--glass)", color: value === v ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>
           {text}
         </button>
@@ -319,12 +319,12 @@ export default function ThankYouCardSettings() {
             <SizeSlider label="Headline size" value={s.headlineScale} min={TEXT_SCALE_MIN} max={TEXT_SCALE_MAX} step={0.05} onChange={(v) => set("headlineScale", v)} show={pct} testId="ty-headline-size" />
             <ToggleRow label="Bold letters" hint="Thicker letters print darker and read easier on thermal paper." checked={s.boldText} onChange={(v) => set("boldText", v)} />
             {(s.textScale !== 1 || s.headlineScale !== 1 || s.boldText) && (
-              <button type="button" className="text-xs underline self-start min-h-[32px]" onClick={() => setS((p) => ({ ...p, textScale: 1, headlineScale: 1, boldText: false }))}>Back to normal letters</button>
+              <button type="button" className="text-xs underline self-start min-h-[44px]" onClick={() => setS((p) => ({ ...p, textScale: 1, headlineScale: 1, boldText: false }))}>Back to normal letters</button>
             )}
             {fitInfo.fit < 1 && !fitInfo.overflow && (
               <div className="flex flex-col gap-1 rounded-lg p-2" role="status" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} data-testid="ty-fit-note">
                 <p className="text-xs">That&apos;s bigger than fits on the card with this note and logo, so the letters print at about {Math.round(s.textScale * fitInfo.fit * 100)}% (normal is 100%). A shorter note or a smaller logo lets them go bigger.</p>
-                <button type="button" className="text-xs underline self-start min-h-[32px]" onClick={() => setS((p) => ({ ...p, textScale: Math.max(TEXT_SCALE_MIN, Math.floor((p.textScale * fitInfo.fit) / 0.05) * 0.05), headlineScale: Math.max(TEXT_SCALE_MIN, Math.floor((p.headlineScale * fitInfo.fit) / 0.05) * 0.05) }))}>Set the biggest size that fits</button>
+                <button type="button" className="text-xs underline self-start min-h-[44px]" onClick={() => setS((p) => ({ ...p, textScale: Math.max(TEXT_SCALE_MIN, Math.floor((p.textScale * fitInfo.fit) / 0.05) * 0.05), headlineScale: Math.max(TEXT_SCALE_MIN, Math.floor((p.headlineScale * fitInfo.fit) / 0.05) * 0.05) }))}>Set the biggest size that fits</button>
               </div>
             )}
           </Row>
@@ -339,15 +339,15 @@ export default function ThankYouCardSettings() {
                 <div className="flex items-center gap-3">
                   <canvas ref={logoRef} aria-label="Your logo as it prints" className="max-w-[160px] max-h-[100px] w-auto h-auto" style={{ background: "#fff", border: "1px solid var(--glass-line)", imageRendering: "pixelated" }} />
                   <div className="flex flex-col gap-1.5">
-                    <button type="button" className="btn text-xs min-h-[36px]" onClick={() => fileRef.current?.click()}><ImagePlus className="w-3.5 h-3.5" /> Change</button>
-                    <button type="button" className="btn text-xs min-h-[36px]" onClick={() => set("logo", null)}><Trash2 className="w-3.5 h-3.5" /> Remove</button>
+                    <button type="button" className="btn text-sm min-h-[44px]" onClick={() => fileRef.current?.click()}><ImagePlus className="w-3.5 h-3.5" /> Change</button>
+                    <button type="button" className="btn text-sm min-h-[44px]" onClick={() => set("logo", null)}><Trash2 className="w-3.5 h-3.5" /> Remove</button>
                   </div>
                 </div>
                 <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>Logo size</p>
                 <SizeSlider label="Logo size" value={s.logo.height} min={LOGO_MIN} max={LOGO_MAX} step={10} onChange={(v) => setLogo({ height: v, size: logoSizeFor(v) })} show={(v) => `${Math.round((v / 203) * 10) / 10} in`} testId="ty-logo-size" />
                 <div className="flex flex-wrap gap-1.5">
                   {(["s", "m", "l"] as LogoSize[]).map((k) => (
-                    <button key={k} type="button" className="text-xs px-3 min-h-[32px] rounded-full" onClick={() => setLogo({ height: LOGO_PRESETS[k], size: k })}
+                    <button key={k} type="button" className="text-xs px-3 min-h-[44px] rounded-full" onClick={() => setLogo({ height: LOGO_PRESETS[k], size: k })}
                       style={{ background: s.logo!.height === LOGO_PRESETS[k] ? "var(--accent)" : "var(--glass)", color: s.logo!.height === LOGO_PRESETS[k] ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>{PRESET_LABEL[k]}</button>
                   ))}
                 </div>
@@ -378,8 +378,8 @@ export default function ThankYouCardSettings() {
           <Row label="Your note">
             <textarea ref={noteRef} className="input min-h-[88px]" maxLength={NOTE_MAX} value={s.note} onFocus={() => setField("note")} onChange={(e) => set("note", e.target.value)} aria-label="Your note" data-testid="ty-note" />
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <button type="button" className="px-2.5 min-h-[32px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onClick={() => insert("{name}", "note")}>+ Buyer&apos;s first name</button>
-              <button type="button" className="px-2.5 min-h-[32px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onClick={() => insert("{shop}", "note")}>+ Shop name</button>
+              <button type="button" className="px-2.5 min-h-[44px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onClick={() => insert("{name}", "note")}>+ Buyer&apos;s first name</button>
+              <button type="button" className="px-2.5 min-h-[44px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onClick={() => insert("{shop}", "note")}>+ Shop name</button>
               <span className="ml-auto" style={{ color: s.note.length > NOTE_MAX - 15 ? "var(--danger)" : "var(--text-tertiary)" }}>{s.note.length}/{NOTE_MAX}</span>
             </div>
             <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Prints as: &ldquo;{fillNote(s.note, s.showName ? SAMPLE_NAME : "", s.shopName) || "(no note)"}&rdquo;</p>
@@ -394,17 +394,17 @@ export default function ThankYouCardSettings() {
             {soft && !blocked.length && <p className="text-xs" style={{ color: "var(--text-secondary)" }}>{soft}</p>}
             {noPrint && !blocked.length && <p className="text-xs" role="alert" style={{ color: "var(--danger)" }}>{noPrint}</p>}
 
-            <button type="button" className="text-sm font-medium self-start underline min-h-[36px]" aria-expanded={ideasOpen} onClick={() => setIdeasOpen((v) => !v)} data-testid="ty-ideas">Need ideas? Pick a style</button>
+            <button type="button" className="text-sm font-medium self-start underline min-h-[44px]" aria-expanded={ideasOpen} onClick={() => setIdeasOpen((v) => !v)} data-testid="ty-ideas">Need ideas? Pick a style</button>
             {ideasOpen && (
               <div className="rounded-lg p-3 flex flex-col gap-2" style={{ border: "1px solid var(--glass-line)", background: "var(--glass)" }} data-testid="ty-ideas-panel">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs min-w-0 flex-1 basis-48" style={{ color: "var(--text-secondary)" }}>What do you want it to say? Tap one to use it, then change anything.</p>
-                  <button type="button" className="btn text-xs min-h-[36px] flex-none" onClick={surprise}><Dices className="w-3.5 h-3.5" /> Surprise me</button>
+                  <button type="button" className="btn text-sm min-h-[44px] flex-none" onClick={surprise}><Dices className="w-3.5 h-3.5" /> Surprise me</button>
                 </div>
                 <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Note styles">
                   {NOTE_STYLES.map((st) => (
                     <button key={st.id} type="button" role="tab" aria-selected={style === st.id} onClick={() => setStyle(st.id)}
-                      className="text-xs px-3 min-h-[34px] rounded-full"
+                      className="text-xs px-3 min-h-[44px] rounded-full"
                       style={{ background: style === st.id ? "var(--accent)" : "var(--bg-surface)", color: style === st.id ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>{st.label}</button>
                   ))}
                 </div>
@@ -418,7 +418,7 @@ export default function ThankYouCardSettings() {
           </Row>
 
           <div className="flex flex-col gap-2 rounded-lg p-3" style={{ border: "1px solid var(--glass-line)" }}>
-            <button type="button" className="w-full flex items-center justify-between gap-2 text-sm font-medium text-left min-h-[36px]" aria-expanded={wordsOpen} onClick={() => setWordsOpen((v) => !v)} data-testid="ty-words">
+            <button type="button" className="w-full flex items-center justify-between gap-2 text-sm font-medium text-left min-h-[44px]" aria-expanded={wordsOpen} onClick={() => setWordsOpen((v) => !v)} data-testid="ty-words">
               <span>Your own words &amp; symbols</span>
               <ChevronDown className={`w-4 h-4 flex-none transition-transform ${wordsOpen ? "rotate-180" : ""}`} />
             </button>
@@ -433,12 +433,12 @@ export default function ThankYouCardSettings() {
                   <div key={k} className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-xs font-medium" style={{ color: "var(--text-secondary)" }} htmlFor={`ty-${k}`}>{label}</label>
-                      <span className="text-[11px] tabular-nums" style={{ color: [...s[k]].length > max - 5 ? "var(--danger)" : "var(--text-tertiary)" }}>{[...s[k]].length}/{max}</span>
+                      <span className="text-xs tabular-nums" style={{ color: [...s[k]].length > max - 5 ? "var(--danger)" : "var(--text-tertiary)" }}>{[...s[k]].length}/{max}</span>
                     </div>
                     <input id={`ty-${k}`} className="input" value={s[k]} placeholder={ph} maxLength={max + 4} data-testid={`ty-${k}`}
                       ref={(el) => { fieldRefs.current[k] = el; }} onFocus={() => setField(k)}
                       onChange={(e) => set(k, [...e.target.value].slice(0, max).join(""))} />
-                    {hint && <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{hint}</p>}
+                    {hint && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>{hint}</p>}
                   </div>
                 ))}
                 <div className="flex flex-col gap-1">
@@ -446,14 +446,14 @@ export default function ThankYouCardSettings() {
                   <div className="flex flex-wrap gap-1" data-testid="ty-symbols">
                     {CARD_SYMBOLS.map((sym) => (
                       <button key={sym} type="button" aria-label={`Add ${sym}`} onMouseDown={(e) => e.preventDefault()} onClick={() => insert(sym, field, false)}
-                        className="min-w-[40px] min-h-[40px] rounded-lg text-lg" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}>{sym}</button>
+                        className="min-w-[40px] min-h-[44px] rounded-lg text-lg" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}>{sym}</button>
                     ))}
                   </div>
                   <div className="flex flex-wrap gap-1.5 text-xs">
-                    <button type="button" className="px-2.5 min-h-[32px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onMouseDown={(e) => e.preventDefault()} onClick={() => insert("{name}")}>+ Buyer&apos;s first name</button>
-                    <button type="button" className="px-2.5 min-h-[32px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onMouseDown={(e) => e.preventDefault()} onClick={() => insert("{shop}")}>+ Shop name</button>
+                    <button type="button" className="px-2.5 min-h-[44px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onMouseDown={(e) => e.preventDefault()} onClick={() => insert("{name}")}>+ Buyer&apos;s first name</button>
+                    <button type="button" className="px-2.5 min-h-[44px] rounded-full" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }} onMouseDown={(e) => e.preventDefault()} onClick={() => insert("{shop}")}>+ Shop name</button>
                   </div>
-                  <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Emoji (like ❤️ 😊) print as black blobs on thermal paper, so use these instead.</p>
+                  <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Emoji (like ❤️ 😊) print as black blobs on thermal paper, so use these instead.</p>
                 </div>
                 <div className="flex flex-col gap-1">
                   <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>Line of symbols (between the note and the coupon)</p>
@@ -462,11 +462,11 @@ export default function ThankYouCardSettings() {
                       const on = !customDivider && s.divider === d;
                       return (
                         <button key={d || "none"} type="button" role="radio" aria-checked={on} onClick={() => { setCustomDivider(false); set("divider", d); }}
-                          className="text-xs px-3 min-h-[36px] rounded-full" style={{ background: on ? "var(--accent)" : "var(--glass)", color: on ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>{d || "None"}</button>
+                          className="text-xs px-3 min-h-[44px] rounded-full" style={{ background: on ? "var(--accent)" : "var(--glass)", color: on ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>{d || "None"}</button>
                       );
                     })}
                     <button type="button" role="radio" aria-checked={customDivider || (!!s.divider && !(DIVIDER_PRESETS as readonly string[]).includes(s.divider))} onClick={() => setCustomDivider(true)}
-                      className="text-xs px-3 min-h-[36px] rounded-full" style={{ background: customDivider || (!!s.divider && !(DIVIDER_PRESETS as readonly string[]).includes(s.divider)) ? "var(--accent)" : "var(--glass)", color: customDivider || (!!s.divider && !(DIVIDER_PRESETS as readonly string[]).includes(s.divider)) ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>My own</button>
+                      className="text-xs px-3 min-h-[44px] rounded-full" style={{ background: customDivider || (!!s.divider && !(DIVIDER_PRESETS as readonly string[]).includes(s.divider)) ? "var(--accent)" : "var(--glass)", color: customDivider || (!!s.divider && !(DIVIDER_PRESETS as readonly string[]).includes(s.divider)) ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}>My own</button>
                   </div>
                   {(customDivider || (!!s.divider && !(DIVIDER_PRESETS as readonly string[]).includes(s.divider))) && (
                     <input className="input" value={s.divider} placeholder="e.g. ♡ ✿" aria-label="Your own line of symbols" data-testid="ty-divider"
@@ -474,7 +474,7 @@ export default function ThankYouCardSettings() {
                   )}
                 </div>
                 {(s.headline || s.topLine || s.signOff || s.divider) && (
-                  <button type="button" className="text-xs underline self-start min-h-[32px]" onClick={() => { setCustomDivider(false); setS((p) => ({ ...p, headline: "", topLine: "", signOff: "", divider: "" })); }}>Clear my own words</button>
+                  <button type="button" className="text-xs underline self-start min-h-[44px]" onClick={() => { setCustomDivider(false); setS((p) => ({ ...p, headline: "", topLine: "", signOff: "", divider: "" })); }}>Clear my own words</button>
                 )}
               </div>
             )}
@@ -509,10 +509,10 @@ export default function ThankYouCardSettings() {
               <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
                 {bgMode === "rotate" ? `Pattern ${bgPool.indexOf(previewBg) + 1} of ${bgPool.length}: ${patternLabel(previewBg)}` : `One of the mix: ${patternLabel(previewBg)}`}
               </p>
-              <button type="button" className="btn text-xs min-h-[36px]" onClick={showNext}>Show next</button>
+              <button type="button" className="btn text-sm min-h-[44px]" onClick={showNext}>Show next</button>
             </div>
           )}
-          <p className="text-[11px] text-center" style={{ color: "var(--text-tertiary)" }}>Sample buyer: {SAMPLE_NAME} · {SAMPLE.titles[0]}</p>
+          <p className="text-xs text-center" style={{ color: "var(--text-tertiary)" }}>Sample buyer: {SAMPLE_NAME} · {SAMPLE.titles[0]}</p>
         </div>
       </div>
 

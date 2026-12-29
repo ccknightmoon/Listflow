@@ -53,10 +53,10 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // price (optional, Dec 18): the browser's small front-photo copy for eBay's
-  // image search. When sent, the price lookup runs alongside the category /
+  // price (optional, Dec 18): the browser's small front-photo copy (or the
+  // uploaded photo's link) for eBay's image search. When sent, the price lookup runs alongside the category /
   // specifics fill and comes back on the result (`pricing`).
-  let body: { groups?: { images: InImage[]; price?: { image?: string; isHeavy?: boolean } }[] };
+  let body: { groups?: { images: InImage[]; price?: { image?: string; imageUrl?: string; isHeavy?: boolean } }[] };
 
   try {
     body = await req.json();

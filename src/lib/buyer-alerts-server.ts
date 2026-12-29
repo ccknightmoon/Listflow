@@ -1,11 +1,13 @@
 // New alert types (Notifications, Dec 11, 2026): Best Offer received, buyer
-// question, return opened. Runs from the hourly eBay sync inside the
+// question, return opened, and (Dec 22) a review that needs a reply. Runs from the hourly eBay sync inside the
 // seller's eBay context. One eBay read per type that isn't turned off. Each
 // offer/question/return alerts once (dedup rows in notification_queue);
 // several new ones in one run become ONE alert with a count.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchPendingOffers } from "@/lib/ebay-offers";
 import { fetchUnansweredQuestions } from "@/lib/ebay-messages";
+import { getEbayContext } from "@/lib/ebay-request-context";
+import { reviewsToAnswer } from "@/lib/reviews-server";
 import { fetchOpenReturns } from "@/lib/ebay-returns";
 import { pushConfigured } from "@/lib/push";
 import { loadAlertContext, notify, type SellerAlertContext } from "@/lib/notify-server";
@@ -51,15 +53,16 @@ async function nearPastSales(db: SupabaseClient, userId: string, offers: Array<{
   return out;
 }
 
-export function buyerAlertMessage(type: "offers" | "questions" | "returns", things: NewThing[]): { title: string; body: string; url: string } {
+export function buyerAlertMessage(type: "offers" | "questions" | "reviews" | "returns", things: NewThing[]): { title: string; body: string; url: string } {
   const n = things.length;
   // One offer opens straight to its card; never an Accept button on the alert (answers can't be taken back).
   if (type === "offers") return { title: n === 1 ? "New Best Offer" : `${n} new Best Offers`, body: things.slice(0, 3).map((t) => t.title).join(n === 1 ? "" : " | "), url: n === 1 && things[0].url ? things[0].url : "/offers" };
   if (type === "questions") return { title: n === 1 ? "Buyer question" : `${n} buyer questions`, body: things.slice(0, 3).map((t) => t.title).join(" · "), url: "/messages" };
+  if (type === "reviews") return { title: n === 1 ? "Review to answer" : `${n} reviews to answer`, body: things.slice(0, 3).map((t) => t.title).join(" · "), url: "/feedback" };
   return { title: n === 1 ? "Return opened" : `${n} returns opened`, body: things.slice(0, 3).map((t) => t.title).join(" · "), url: "/returns" };
 }
 
-async function send(db: SupabaseClient, userId: string, ctx: SellerAlertContext, type: "offers" | "questions" | "returns", things: NewThing[], now: number): Promise<number> {
+async function send(db: SupabaseClient, userId: string, ctx: SellerAlertContext, type: "offers" | "questions" | "reviews" | "returns", things: NewThing[], now: number): Promise<number> {
   const fresh = await unseen(db, userId, things.map((t) => t.key));
   const list = things.filter((t) => fresh.has(t.key));
   if (!list.length) return 0;
@@ -94,6 +97,13 @@ export async function maybeBuyerAlerts(db: SupabaseClient, userId: string, now =
       const recent = r.questions.filter((q) => now - Date.parse(q.createdAt) < 48 * 3_600_000);
       out.questions = await send(db, userId, ctx, "questions", recent.map((q) => ({ key: `question:${q.messageId}`, title: `${q.itemTitle ?? q.subject}: ${q.body}`.slice(0, 120) })), now);
     }
+  }
+  if (ctx.prefs.types.reviews !== "off") {
+    const list = await reviewsToAnswer(db, getEbayContext(), now).catch(() => null);
+    // One line an hour in the server log: shows eBay's review read works.
+    console.log(JSON.stringify({ event: "reviews_check", ok: !!list, toAnswer: list?.length ?? null }));
+    const recent = (list ?? []).filter((f) => now - Date.parse(f.enteredAt ?? "") < 72 * 3_600_000);
+    out.reviews = await send(db, userId, ctx, "reviews", recent.map((f) => ({ key: `review:${f.feedbackId}`, title: `${f.reason ?? "Review"}: ${f.text}`.slice(0, 120) })), now);
   }
   if (ctx.prefs.types.returns !== "off") {
     const r = await fetchOpenReturns().catch(() => null);

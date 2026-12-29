@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Price can't go below your minimum ($${min.toFixed(2)}).`, floor: min }, { status: 400 });
     }
     if (keepAboveOfferFloor && offerFloor != null && Math.round(numPrice * 100) <= Math.round(offerFloor * 100)) {
-      return NextResponse.json({ error: `Price must stay above your Best Offer floor ($${offerFloor.toFixed(2)}).`, floor: offerFloor }, { status: 400 });
+      return NextResponse.json({ error: `Price must stay above your lowest offer ($${offerFloor.toFixed(2)}).`, floor: offerFloor }, { status: 400 });
     }
 
     // A floor at/above the new price would auto-decline every offer on eBay

@@ -158,7 +158,7 @@ describe("applyRefresh", () => {
 
   it("refuses bad input before talking to eBay", async () => {
     expect(await applyRefresh(ctx(), draft as never, { changes: { title: "x".repeat(81) } })).toMatchObject({ ok: false, status: 400 });
-    expect(await applyRefresh(ctx(), draft as never, { changes: { price: 19 } })).toMatchObject({ ok: false, error: expect.stringMatching(/floor/) });
+    expect(await applyRefresh(ctx(), draft as never, { changes: { price: 19 } })).toMatchObject({ ok: false, error: expect.stringMatching(/lowest offer/) });
     expect(await applyRefresh(ctx(), draft as never, { changes: { photos: { urls: ["/api/photos/other/x.jpg"] } } })).toMatchObject({ ok: false });
     expect(m.call).not.toHaveBeenCalled();
   });

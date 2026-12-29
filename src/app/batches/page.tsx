@@ -1,7 +1,7 @@
 "use client";
 
 import { confirmSkuIfLive } from "@/lib/sku-confirm-client";
-import { Suspense, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { loadSnapshot, saveSnapshot } from "@/lib/persisted-snapshot";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -9,7 +9,7 @@ import { ArrowLeft, Bell, CheckCircle2, ChevronDown, ChevronRight, ExternalLink,
 import { cancelBatch, fetchBatches, kickJobs, publishReady, retryJob, undoAutoListJob, type JobRow } from "@/lib/jobs/client";
 import { isBatchActive, progressLine } from "@/lib/jobs/summary";
 import type { BatchProgress } from "@/lib/jobs/types";
-import { closeSession } from "@/lib/batch-session-client";
+import { removeBatch } from "@/lib/batch-session-client";
 import type { BatchRow } from "@/lib/batch-rows";
 import { confirmAction } from "@/lib/confirm";
 import { goBack } from "@/lib/back-nav";
@@ -18,6 +18,9 @@ import ReviewQueue, { type SkuSaveResult } from "@/components/ReviewQueue";
 import CheckPhotosSheet from "@/components/CheckPhotosSheet";
 import BatchItemsList from "@/components/BatchItemsList";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
+import { applyQuickFacts, sizeChoices, type QuickFacts } from "@/lib/quick-facts";
+import { draftPatchFor, factsOfDraft, type DraftFactsRow, type ReviewFacts } from "@/lib/review-facts";
+import type { AspectDef } from "@/lib/item-specifics";
 import { draftIdsToList, loadDecisions, reviewItemsFromJobs, saveDecisions, type Decisions } from "@/lib/review-queue";
 
 const TONE: Record<string, string> = { busy: "var(--accent)", ok: "var(--success)", warn: "var(--warning-text)", bad: "var(--danger)", muted: "var(--text-secondary)" };
@@ -143,8 +146,15 @@ function BatchesInner() {
   // device. "List all Ready" = server-Ready items not held back + approved.
   const [skus, setSkus] = useState<Record<string, string | null>>({});
   const [titles, setTitles] = useState<Record<string, string>>({});
+  // Brand, size, condition, flaws, measurements and photos, from the draft itself.
+  const [facts, setFacts] = useState<Record<string, ReviewFacts>>({});
+  // eBay's fields for each item's category, as the AI read left them.
+  const defsFor = useMemo(() => new Map(jobs.flatMap((j) => {
+    const defs = (j.result?.card?.analysis as { aspectDefs?: AspectDef[] } | undefined)?.aspectDefs;
+    return j.draft_id && Array.isArray(defs) ? [[j.draft_id, defs] as const] : [];
+  })), [jobs]);
   const reviewItems = reviewItemsFromJobs(jobs).map((it) => {
-    const x = it.draftId in skus ? { ...it, sku: skus[it.draftId] } : it;
+    const x = { ...it, ...facts[it.draftId], ...(it.draftId in skus ? { sku: skus[it.draftId] } : {}), ...(defsFor.has(it.draftId) ? { sizeOptions: sizeChoices(defsFor.get(it.draftId)) } : {}) };
     return titles[it.draftId] ? { ...x, title: titles[it.draftId] } : x;
   });
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -173,7 +183,8 @@ function BatchesInner() {
           try {
             const r = await fetch(`/api/drafts/${id}`);
             if (!r.ok) return [id, null] as const;
-            const j = (await r.json()) as { draft?: { custom_sku?: string | null } };
+            const j = (await r.json()) as { draft?: DraftFactsRow & { custom_sku?: string | null } };
+            if (j.draft && !stopped) { const f = factsOfDraft(j.draft); setFacts((p) => ({ ...p, [id]: f })); }
             return [id, j.draft?.custom_sku ?? null] as const;
           } catch { return [id, null] as const; }
         }));
@@ -201,12 +212,30 @@ function BatchesInner() {
   };
   const saveTitle = async (draftId: string, title: string): Promise<string | null> => {
     try {
-      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
+      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }), keepalive: true });
       if (!res.ok) return ((await res.json().catch(() => ({}))) as { error?: string }).error || "Couldn't save the title.";
       setTitles((p) => ({ ...p, [draftId]: title }));
       return null;
     } catch {
       return "Couldn't save the title — check your connection.";
+    }
+  };
+  const saveFacts = async (draftId: string, patch: QuickFacts): Promise<string | null> => {
+    try {
+      // Read it fresh, change it, and save only if nothing else changed it meanwhile.
+      const cur = await fetch(`/api/drafts/${draftId}`, { cache: "no-store" });
+      const d = ((await cur.json().catch(() => ({}))) as { draft?: DraftFactsRow }).draft;
+      if (!cur.ok || !d) return "Couldn't open this draft. Try again.";
+      const next = applyQuickFacts({ brand: d.brand, size: d.size, condition: d.condition, title: d.title ?? "", aspects: d.item_specifics?.aspects ?? {} }, patch, defsFor.get(draftId));
+      if ("error" in next) return next.error;
+      const body = draftPatchFor(d, next);
+      const res = await fetch(`/api/drafts/${draftId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!res.ok) return ((await res.json().catch(() => ({}))) as { error?: string }).error || "Couldn't save that.";
+      setFacts((p) => ({ ...p, [draftId]: { ...p[draftId], brand: next.brand, size: next.size, condition: next.condition } }));
+      if (next.title !== (d.title ?? "")) setTitles((p) => ({ ...p, [draftId]: next.title }));
+      return null;
+    } catch {
+      return "Couldn't save that — check your connection.";
     }
   };
   const closeReview = () => {
@@ -259,14 +288,14 @@ function BatchesInner() {
         <button type="button" onClick={() => goBack(router)} className="w-11 h-11 -ml-2 flex items-center justify-center" aria-label="Back"><ArrowLeft className="w-5 h-5" /></button>
         <h1 className="text-xl font-bold">Batches</h1>
         {(selected || sessionView) && (
-          <button type="button" className="btn text-xs ml-auto" onClick={() => router.replace("/batches")}>All batches</button>
+          <button type="button" className="btn text-sm ml-auto" onClick={() => router.replace("/batches")}>All batches</button>
         )}
       </div>
 
       {loadError && (
         <div className="card p-4 text-sm flex items-center gap-3" role="alert">
           <span className="flex-1">{loadError} It keeps trying by itself.</span>
-          <button type="button" className="btn text-xs px-3 py-1.5" onClick={() => setPollKick((k) => k + 1)}>Retry</button>
+          <button type="button" className="btn text-sm px-3 py-1.5" onClick={() => setPollKick((k) => k + 1)}>Retry</button>
         </div>
       )}
       {available === false && <div className="card p-4 text-sm">{message || "Background processing isn't switched on yet."}</div>}
@@ -296,7 +325,7 @@ function BatchesInner() {
           onToggleNotStarted={() => setShowNotStarted((v) => !v)}
           onRemove={async (id) => {
             if (!(await confirmAction({ title: "Take this batch off the list?", message: "Drafts it already made stay in Drafts. Items not made into drafts yet won't be finished.", confirmLabel: "Take it off", destructive: true }))) return;
-            closeSession(id, { hide: true });
+            void removeBatch(id);
             setRows((prev) => (prev ?? []).filter((x) => x.sessionId !== id));
           }}
         />
@@ -305,7 +334,7 @@ function BatchesInner() {
       {current && (
         <div className="card p-4 flex flex-col gap-3">
           <div className="flex items-center gap-2 font-semibold">
-            {isBatchActive(current) ? <Loader2 className="w-4 h-4 animate-spin" style={{ color: "var(--accent)" }} /> : <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} />}
+            {isBatchActive(current) ? <Loader2 className="w-4 h-4 animate-spin" style={{ color: "var(--accent-text)" }} /> : <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} />}
             {/* Same words as the list once it's finished (Dec 16: counts must agree). */}
             {!isBatchActive(current) && openRow ? `${openRow.skuRange ? `${openRow.skuRange} · ` : ""}${openRow.line}` : progressLine(current)}
           </div>
@@ -318,7 +347,7 @@ function BatchesInner() {
           {group?.status === "dead" && (
             <div className="flex items-start gap-2">
               <p className="text-sm flex-1" style={{ color: "var(--danger)" }}>Grouping stopped. {plainGroupError(group.error)}</p>
-              <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => void run(`retry-${group.id}`, () => retryJob(group.id))}>
+              <button type="button" className="btn text-sm" disabled={!!busy} onClick={() => void run(`retry-${group.id}`, () => retryJob(group.id))}>
                 <RotateCw className="w-3.5 h-3.5" /> Retry
               </button>
             </div>
@@ -393,6 +422,7 @@ function BatchesInner() {
           onSavePrice={savePrice}
           onSaveSku={saveSku}
           onSaveTitle={saveTitle}
+          onSaveFacts={saveFacts}
           startAt={startAt}
           editHref={(id) => `/drafts/${id}?from=${encodeURIComponent(`/batches?batch=${current.batchId}&review=${id}`)}`}
           listing={busy === "publish"}
@@ -436,19 +466,19 @@ function BatchesInner() {
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 {failed && (
-                  <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => void run(`retry-${failed.id}`, () => retryJob(failed.id))} aria-label="Retry">
+                  <button type="button" className="btn text-sm" disabled={!!busy} onClick={() => void run(`retry-${failed.id}`, () => retryJob(failed.id))} aria-label="Retry">
                     <RotateCw className="w-3.5 h-3.5" /> Retry
                   </button>
                 )}
                 {it.publish && isAutoListJob(it.publish) && it.publish.status === "queued" && (
-                  <button type="button" className="btn text-xs" disabled={!!busy} onClick={() => void run(`undo-${it.publish!.id}`, () => undoAutoListJob(it.publish!.id))} aria-label="Undo auto-list">
+                  <button type="button" className="btn text-sm" disabled={!!busy} onClick={() => void run(`undo-${it.publish!.id}`, () => undoAutoListJob(it.publish!.id))} aria-label="Undo auto-list">
                     Undo
                   </button>
                 )}
                 {it.publish?.result?.url && (
-                  <a href={it.publish.result.url} target="_blank" rel="noreferrer" className="btn text-xs" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
+                  <a href={it.publish.result.url} target="_blank" rel="noreferrer" className="btn text-sm" aria-label="View on eBay"><ExternalLink className="w-3.5 h-3.5" /></a>
                 )}
-                {a.draft_id && <Link href={`/drafts/${a.draft_id}`} className="btn text-xs">Open</Link>}
+                {a.draft_id && <Link href={`/drafts/${a.draft_id}`} className="btn text-sm">Open</Link>}
               </div>
             </li>
           );
@@ -467,7 +497,7 @@ function RowHeading({ r }: { r: BatchRow }) {
   return (
     <div className="card p-4 flex flex-col gap-1">
       <p className="font-semibold flex items-center gap-2">
-        {r.section === "done" ? <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} /> : <Layers className="w-4 h-4" style={{ color: "var(--accent)" }} />}
+        {r.section === "done" ? <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} /> : <Layers className="w-4 h-4" style={{ color: "var(--accent-text)" }} />}
         {rowTitle(r)}
       </p>
       <p className="text-sm" style={{ color: "var(--text-secondary)" }}>{r.line}</p>
@@ -493,7 +523,7 @@ function Row({ r, onRemove }: { r: BatchRow; onRemove: (id: string) => void }) {
           <img src={r.cover} alt="" loading="lazy" decoding="async" onError={() => setImgOk(false)} className="w-12 h-12 rounded-lg object-cover shrink-0" />
         ) : (
           <div className="w-12 h-12 rounded-lg shrink-0 flex items-center justify-center" style={{ background: "var(--glass)" }}>
-            {r.running || r.listing ? <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--accent)" }} /> : r.section === "done" ? <CheckCircle2 className="w-5 h-5" style={{ color: "var(--success)" }} /> : <Layers className="w-5 h-5" style={{ color: "var(--accent)" }} />}
+            {r.running || r.listing ? <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--accent-text)" }} /> : r.section === "done" ? <CheckCircle2 className="w-5 h-5" style={{ color: "var(--success)" }} /> : <Layers className="w-5 h-5" style={{ color: "var(--accent-text)" }} />}
           </div>
         )}
         <div className="flex-1 min-w-0">

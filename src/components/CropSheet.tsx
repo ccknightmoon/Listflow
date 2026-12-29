@@ -225,7 +225,7 @@ export default function CropSheet({
             <RotateCw className="w-4 h-4" /> Turn
           </button>
         </div>
-        <p className="text-[11px] mt-2 text-white/60">Drag the frame or its corners. The uncropped photo is kept (Use original in the draft).</p>
+        <p className="text-xs mt-2 text-white/60">Drag the frame or its corners. The uncropped photo is kept (Use original in the draft).</p>
       </div>
     </div>
   );

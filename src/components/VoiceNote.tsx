@@ -17,9 +17,9 @@ export function VoiceResult({ text, fields, onAddFlaws, onAddDescription }: { te
   return (
     <div className="text-xs mt-2 flex flex-col gap-1" data-testid="voice-result">
       <p style={{ color: "var(--text-secondary)" }}>&ldquo;{text}&rdquo;</p>
-      {meas && <button type="button" className="btn text-xs py-1 px-2 self-start" onClick={() => onAddDescription(meas)}>Add to description: {meas.replace("Measurements (taken flat): ", "")}</button>}
-      {fields.flaws.length > 0 && <button type="button" className="btn text-xs py-1 px-2 self-start" onClick={() => onAddFlaws(fields.flaws.join("; "))}>Add to flaws: {fields.flaws.join("; ")}</button>}
-      {(fields.era || fields.notes) && <button type="button" className="btn text-xs py-1 px-2 self-start" onClick={() => onAddDescription([fields.era ? `Era: ${fields.era}` : "", fields.notes].filter(Boolean).join(". "))}>Add note: {[fields.era, fields.notes].filter(Boolean).join(" · ")}</button>}
+      {meas && <button type="button" className="btn text-sm py-1 px-2 self-start" onClick={() => onAddDescription(meas)}>Add to description: {meas.replace("Measurements (taken flat): ", "")}</button>}
+      {fields.flaws.length > 0 && <button type="button" className="btn text-sm py-1 px-2 self-start" onClick={() => onAddFlaws(fields.flaws.join("; "))}>Add to flaws: {fields.flaws.join("; ")}</button>}
+      {(fields.era || fields.notes) && <button type="button" className="btn text-sm py-1 px-2 self-start" onClick={() => onAddDescription([fields.era ? `Era: ${fields.era}` : "", fields.notes].filter(Boolean).join(". "))}>Add note: {[fields.era, fields.notes].filter(Boolean).join(" · ")}</button>}
     </div>
   );
 }
@@ -74,7 +74,7 @@ export default function VoiceNote({ onAddFlaws, onAddDescription, disabled }: Pr
     <div className="mt-2" data-testid="voice-note">
       <button
         type="button"
-        className="btn text-xs py-1.5 px-2.5 select-none"
+        className="btn text-sm py-1.5 px-2.5 select-none"
         disabled={disabled || state === "sending"}
         onPointerDown={(e) => { e.preventDefault(); void start(); }}
         onPointerUp={stop}

@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import {
+  carryAutoFix, stepsLine,
   ATTENTION_GAP_CAP_MS, correctedFields, correctedLine, newSession, parseSessionSummary, pickLastSession,
   recordInteraction, recordItemDone, reviewSnapshot, sessionLine, summarizeSession,
 } from "./session-metrics";
@@ -131,5 +132,26 @@ describe("Settings -> App health shows the last session", () => {
     expect(page).toContain('recordReviewDone(index, "saved")');
     expect(readFileSync("src/app/api/app-health/route.ts", "utf8")).toContain("lastSession: session");
     expect(readFileSync("src/app/api/timings/route.ts", "utf8")).toContain("parseSessionSummary");
+  });
+});
+
+describe("taps by screen (Dec 23)", () => {
+  it("adds up taps, time and keys per screen, survives the trip to the server, and shows per item", () => {
+    const s = newSession(0, "abcd-9");
+    recordInteraction(s, 0, null, { step: "photos" });
+    recordInteraction(s, 4_000, 0, { step: "review" });
+    recordInteraction(s, 6_000, 0, { step: "viewer" });
+    recordInteraction(s, 8_000, 0, { step: "review", key: true });
+    recordItemDone(s, 0, "listed", []);
+    const sum = summarizeSession(s);
+    expect(sum).toMatchObject({ taps: 4, keys: 1, steps: { photos: { taps: 1, ms: 0 }, review: { taps: 2, ms: 6_000 }, viewer: { taps: 1, ms: 2_000 } } });
+    expect(parseSessionSummary(JSON.parse(JSON.stringify(sum)))).toMatchObject({ keys: 1, steps: sum.steps });
+    expect(parseSessionSummary({ ...sum, steps: { review: { taps: "x", ms: -1 }, hack: { taps: 1, ms: 1 } } })).not.toHaveProperty("steps");
+    expect(stepsLine(sum)).toBe("Review 2 taps · 6 s, Looking at photos 1 tap · 2 s, Adding photos 1 tap · 0 s");
+  });
+  it("Listflow's own tidying isn't a correction, the seller's edit still is", () => {
+    const ai = { title: "Tee", specifics: "{a}", size: "L" };
+    const carried = carryAutoFix(ai, { title: "Tee, edited", specifics: "{a}", size: "L" }, { title: "Tee, edited", specifics: "{a,b}", size: "L" });
+    expect(correctedFields(carried, { title: "Tee, edited", specifics: "{a,b}", size: "L" })).toEqual(["title"]);
   });
 });

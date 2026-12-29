@@ -31,7 +31,7 @@ export function HomeBadge({ home }: { home: ItemHome }) {
         ? { background: "var(--warning-bg, rgba(234,179,8,.14))", color: "var(--text-primary)" }
         : { background: "var(--glass)", color: "var(--text-secondary)" };
   return (
-    <span className="inline-flex items-center text-[10px] font-semibold uppercase tracking-wide rounded-full px-2 py-0.5 shrink-0" style={style}>
+    <span className="inline-flex items-center text-xs font-semibold uppercase tracking-wide rounded-full px-2 py-0.5 shrink-0" style={style}>
       {HOME_LABEL[home]}
     </span>
   );
@@ -125,14 +125,14 @@ export default function DraftsOnEbayPanel({ onLinked }: { onLinked: (draftIds: s
                     {m.price != null ? ` · ${formatMoney(m.price)}` : ""}
                   </p>
                 </div>
-                <button className="btn text-xs" disabled={!!busy} onClick={() => link([m])}>
+                <button className="btn text-sm" disabled={!!busy} onClick={() => link([m])}>
                   {busy === m.draftId ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Move to Listings"}
                 </button>
               </li>
             ))}
           </ul>
           {matches.length > 1 && (
-            <button className="btn text-xs mt-2" disabled={!!busy} onClick={() => link(matches)}>
+            <button className="btn text-sm mt-2" disabled={!!busy} onClick={() => link(matches)}>
               {busy === "all" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : `Move all ${matches.length}`}
             </button>
           )}
