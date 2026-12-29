@@ -4,6 +4,9 @@
 import { ebayHttps, getAppToken } from "@/lib/ebay-app-token";
 import { summarizeComps, type Comp, type CompSummary, type CompTarget } from "@/lib/comp-weighting";
 
+import { ERA_COMPS_MIN } from "@/lib/era-price";
+import { splitEra } from "@/lib/seo-title";
+
 const HOST = "api.ebay.com";
 const LIMIT = 50;
 
@@ -38,6 +41,32 @@ export function compQuery(title: string, brand?: string | null): string {
   const b = brand && !/^unknown|unbranded$/i.test(brand) ? brand.trim() : "";
   const q = b && !words.toLowerCase().includes(b.toLowerCase()) ? `${b} ${words}` : words;
   return q.slice(0, 100).trim();
+}
+
+const OLD = /\b(vintage|vtg|y2k|(19)?[5-9]0'?s|2000'?s)\b/i;
+
+/** Searches for ones of the same age: the title's own words first, then "Vintage" + the item's words when that finds too few. */
+export function eraQueries(title: string, brand?: string | null): string[] {
+  const { era, rest } = splitEra(title, brand);
+  if (!era.length) return [];
+  const clean = (w: string[]) => w.join(" ").replace(/[^\p{L}\p{N}\s'&-]/gu, " ").split(/\s+/).filter(Boolean);
+  const body = clean(rest).filter((w) => !/^(size|men'?s|women'?s|unbranded)$/i.test(w)).slice(0, 4);
+  if (!body.length) return [];
+  const loose = /^y2k$/i.test(era[0]) ? "Y2K" : "Vintage";
+  return [...new Set([[...era, ...body], [loose, ...body], [loose, ...body.slice(0, 3)]].map((w) => w.join(" ").slice(0, 100).trim()))];
+}
+
+/** Asking prices of ones whose own title says they're old too (the seller just confirmed this one is). */
+export async function findEraComps(target: CompTarget): Promise<{ summary: CompSummary | null; query: string }> {
+  let best: { summary: CompSummary | null; query: string } = { summary: null, query: "" };
+  for (const q of eraQueries(target.title, target.brand)) {
+    const params = new URLSearchParams({ q, limit: String(LIMIT), category_ids: "11450", filter: "buyingOptions:{FIXED_PRICE}" });
+    const found = (await browse(`/buy/browse/v1/item_summary/search?${params}`, { method: "GET" })).filter((c) => OLD.test(c.title));
+    const summary = summarizeComps(found, target);
+    if (summary && summary.used > (best.summary?.used ?? 0)) best = { summary, query: q };
+    if ((best.summary?.used ?? 0) >= ERA_COMPS_MIN) break;
+  }
+  return best;
 }
 
 async function browse(path: string, init: { method: "GET" | "POST"; body?: string }): Promise<Comp[]> {

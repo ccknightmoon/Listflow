@@ -51,7 +51,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 // An era word on its own: Vintage, Y2K, 80s, '90s, 1980s, 2000s. A plain year
 // ("Mardi Gras '93", "Open 2003") is part of what's printed and stays put.
-const ERA_TOKEN = /^(vintage|y2k|'?[2-9]0'?s|(19[2-9]0|20[01]0)'?s)$/i;
+const ERA_TOKEN = /^(vintage|vtg|y2k|'?[2-9]0'?s|(19[2-9]0|20[01]0)'?s)$/i;
 const VINTAGE_LOOK = /^(wash(ed)?|style|inspired|look|finish|clothing|havana|collection|series|reproduction|repro)$/i;
 
 /**
@@ -63,6 +63,12 @@ const VINTAGE_LOOK = /^(wash(ed)?|style|inspired|look|finish|clothing|havana|col
  *   → "Vintage 2000s Harley-Davidson Ft. Lauderdale T-Shirt"
  */
 export function eraFirst(title: string, brand?: string | null): string {
+  const { era, rest } = splitEra(title, brand);
+  return era.length ? [...era, ...rest].join(" ") : title;
+}
+
+/** A title's bare era words ("Vintage" first) and everything else, in order. */
+export function splitEra(title: string, brand?: string | null): { era: string[]; rest: string[] } {
   const words = title.split(/\s+/).filter(Boolean);
   // Words of the brand stay where they are ("Levi's Vintage Clothing").
   const keep = new Set<number>();
@@ -76,16 +82,16 @@ export function eraFirst(title: string, brand?: string | null): string {
   const rest: string[] = [];
   words.forEach((w, i) => {
     // Only a bare word moves (no comma/slash stuck to it); never a size
-    // ("Size 40s") or a look that isn't an age ("Vintage Wash", "Vintage Style").
+    // ("Size 40s") or a look that isn't an age ("Vintage Wash", "90s Style").
     const isEra = ERA_TOKEN.test(w) && !keep.has(i)
       && !(i > 0 && /^size$/i.test(words[i - 1]))
-      && !(/^vintage$/i.test(w) && VINTAGE_LOOK.test(words[i + 1] ?? ""));
+      && !VINTAGE_LOOK.test(words[i + 1] ?? "");
     if (!isEra) rest.push(w);
     else if (!era.some((e) => e.toLowerCase() === w.toLowerCase())) era.push(w);
   });
-  if (!era.length) return title;
-  era.sort((x, y) => Number(/^vintage$/i.test(y)) - Number(/^vintage$/i.test(x)));
-  return [...era, ...rest].join(" ");
+  const age = (w: string) => Number(/^(vintage|vtg)$/i.test(w));
+  era.sort((x, y) => age(y) - age(x));
+  return { era, rest };
 }
 
 /** Keywords whose words aren't all in the title already (no repeats, no spam). */

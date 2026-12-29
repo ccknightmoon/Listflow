@@ -27,6 +27,9 @@ export interface AiResult {
   pattern?: string;
   description?: string;
   vintage?: string;
+  /** The AI's hunch about age and the clue it saw: only offered as a button on the review card (era.ts). */
+  eraGuess?: string;
+  eraGuessWhy?: string;
   theme?: string;
   character?: string;
   characterFamily?: string;

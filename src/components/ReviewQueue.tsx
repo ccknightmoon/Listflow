@@ -7,7 +7,7 @@
 // Pure rules live in src/lib/review-queue.ts.
 
 import { skuFromNeighbors } from "@/lib/sku-run";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, CalendarClock, Check, ChevronLeft, LayoutList, Loader2, Pencil, Send, X } from "lucide-react";
@@ -25,6 +25,8 @@ import {
   type Decision, type Decisions, type ProofPhoto, type ReviewItem,
 } from "@/lib/review-queue";
 import { bumpPrice, type QuickFacts } from "@/lib/quick-facts";
+import { ERAS, eraOfTitle, eraWords } from "@/lib/era";
+import type { EraPrice } from "@/lib/era-price";
 import { ALL_CONDITIONS } from "@/lib/bulk-edit";
 import TitleCounter from "@/components/TitleCounter";
 import { nextSourceOnError, sourceChain, warmImages } from "@/lib/img-fallback";
@@ -51,6 +53,8 @@ interface Props {
   onEdit?: (draftId: string) => void;
   /** Background "Check with eBay" (nothing listed) for the card on screen and the next. */
   checkWithEbay?: (draftId: string) => Promise<EbayCheck | null>;
+  /** Asking prices of others of the same age, looked up once the seller says the item is vintage/90s... */
+  eraPrice?: (item: ReviewItem) => Promise<EraPrice | null>;
   /** Saves a new SKU ("" = none); returns an error message or null. */
   onSaveSku?: (draftId: string, sku: string, take?: boolean) => Promise<SkuSaveResult>;
   /** Open on this item (e.g. coming back from the editor). */
@@ -70,7 +74,7 @@ interface Props {
 /** A SKU save: null = saved; text = error; canTake = it's on an unlisted draft and can be moved here. */
 export type SkuSaveResult = string | null | { error: string; canTake: boolean };
 
-export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, onSaveTitle, onSaveFacts, paused, checkWithEbay, onSaveSku, startAt, editHref, listing, pending = 0, unread = 0, hasList, onClose }: Props) {
+export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, onSaveTitle, onSaveFacts, paused, checkWithEbay, eraPrice, onSaveSku, startAt, editHref, listing, pending = 0, unread = 0, hasList, onClose }: Props) {
   const hrefFor = (id: string) => (editHref ? editHref(id) : `/drafts/${id}`);
   // The card on screen is remembered by draft id, not by position, and the
   // order is kept while open: an item finishing mid-review joins at the end
@@ -91,6 +95,10 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const start = useRef<{ x: number; y: number; id: number; photo?: boolean } | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
+  // Every card opens at its top. It used to keep the last card's scroll, so
+  // each item began with a scroll back up to its photos (Dec 29).
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [curId]);
   const [priceInput, setPriceInput] = useState("");
   const [floorInput, setFloorInput] = useState("");
   // Typed on this card: the floor stops following the price.
@@ -174,6 +182,29 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     });
   }, [open, checkWithEbay, item?.draftId, nextId, ebayChecks]);
   const ebayCheck = item ? ebayChecks[item.draftId] : undefined;
+
+  // An era the seller adds (chip or typed in the title) means the first price
+  // was found without it: look up ones of the same age, once per era.
+  const era = item ? eraOfTitle(item.title, item.brand) : "";
+  const [eraSeen, setEraSeen] = useState<Record<string, string>>({});
+  if (item && !(item.draftId in eraSeen)) setEraSeen((p) => ({ ...p, [item.draftId]: era }));
+  const eraKey = item && era && eraSeen[item.draftId] !== undefined && eraSeen[item.draftId] !== era ? `${item.draftId}|${era}` : null;
+  const [eraPrices, setEraPrices] = useState<Record<string, EraPrice | "looking" | null>>({});
+  const eraAsk = useRef({ item, eraPrice });
+  useEffect(() => { eraAsk.current = { item, eraPrice }; });
+  const eraWanted = eraKey && !(eraKey in eraPrices) ? eraKey : null;
+  useEffect(() => {
+    if (!eraWanted) return;
+    // A title still being typed ("Vintage" -> "Vintage 90s") asks once.
+    const t = window.setTimeout(() => {
+      const { item: it, eraPrice: ask } = eraAsk.current;
+      if (!it || !ask) return;
+      setEraPrices((p) => ({ ...p, [eraWanted]: "looking" }));
+      void ask(it).then((r) => setEraPrices((p) => ({ ...p, [eraWanted]: r })), () => setEraPrices((p) => ({ ...p, [eraWanted]: null })));
+    }, 700);
+    return () => window.clearTimeout(t);
+  }, [eraWanted]);
+  const eraFound = eraKey ? eraPrices[eraKey] : null;
 
   const [priceFor, setPriceFor] = useState<string | null>(null);
   if (item && priceFor !== item.draftId) {
@@ -307,17 +338,17 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
       {proofAt !== null && proof.length > 0 && (
         <PhotoViewer photos={proof.map((p) => p.src)} alts={proof.map((p) => p.alts ?? [])} index={Math.min(proofAt, proof.length - 1)} onClose={() => setProofAt(null)} zIndex={Z.sheet + 1} />
       )}
-      <div className="flex items-center justify-between gap-2 px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 max-w-xl w-full mx-auto">
+      <div data-lf-tap="decide" className="flex items-center justify-between gap-2 px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-3 max-w-xl w-full mx-auto">
         <button type="button" onClick={() => void leaveCard(onClose)} className="btn text-sm" aria-label={hasList ? "See all items" : "Close review"}>{hasList ? <><LayoutList className="w-4 h-4" /> See all</> : <><X className="w-4 h-4" /> Close</>}</button>
         <p className="text-sm font-semibold tabular-nums" aria-live="polite">{Math.min(index + 1, items.length)} / {items.length} · {decided} reviewed{newSinceOpen > 0 ? ` · +${newSinceOpen} new` : ""}</p>
         <button type="button" className="btn text-sm" disabled={index === 0} onClick={() => void leaveCard(() => setIndex((i) => Math.max(0, i - 1)))} aria-label="Previous item"><ChevronLeft className="w-4 h-4" /></button>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pb-2 max-w-xl w-full mx-auto" data-testid="review-scroll">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pb-2 max-w-xl w-full mx-auto" ref={scrollRef} data-testid="review-scroll">
         {item ? (
           <div
             ref={cardRef}
-            className="card w-full p-4 select-none touch-pan-y"
+            className="card w-full p-3 select-none touch-pan-y"
             style={{
               transform: `translateX(${dx}px) rotate(${dx / 30}deg)`,
               transition: drag ? "none" : "transform .18s ease",
@@ -344,13 +375,18 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             }}
             onPointerCancel={() => { start.current = null; setDrag(null); }}
           >
-            {item.thumbnail ? (
-              <MainPhoto src={item.thumbnail} alts={item.thumbnailAlts} />
-            ) : (
-              <div data-testid="review-main-photo" className="w-full aspect-square max-h-[27vh] rounded-xl mb-3" style={{ background: "var(--glass)" }} />
-            )}
+            <div data-lf-tap="photos">
+            {/* The main photo with the tag beside it: brand and size are checked without scrolling. */}
+            <div className="flex gap-2 mb-2 h-[25vh] min-h-[150px]">
+              {item.thumbnail ? (
+                <MainPhoto src={item.thumbnail} alts={item.thumbnailAlts} />
+              ) : (
+                <div data-testid="review-main-photo" className="flex-1 min-w-0 h-full rounded-xl" style={{ background: "var(--glass)" }} />
+              )}
+              {item.tagPhoto && <ProofThumb key={item.tagPhoto.src} photo={item.tagPhoto} label="tag" className="w-[42%] h-full" onOpen={() => setProofAt(0)} />}
+            </div>
             {item.photos && item.photos.length > 1 && (
-              <div className="flex gap-1.5 overflow-x-auto -mt-1 mb-3" aria-label="Photos">
+              <div className="flex gap-1.5 overflow-x-auto mb-2" aria-label="Photos">
                 {item.photos.map((u, k) => (
                   <button key={`${u}-${k}`} type="button"
                     onClick={() => setViewerAt(k)}
@@ -365,8 +401,8 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
                 ))}
               </div>
             )}
-            <div className="flex items-start gap-3 mb-2">
-              {item.tagPhoto && <ProofThumb key={item.tagPhoto.src} photo={item.tagPhoto} label="tag" className="w-28 h-28" onOpen={() => setProofAt(0)} />}
+            </div>
+            <div className="mb-2" data-lf-tap="facts">
               <FactChips
                 key={`f-${item.draftId}`} item={item} onLeave={onLeaveCard}
                 onSave={onSaveFacts ? async (patch) => {
@@ -383,28 +419,30 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
                 <button type="button" className="underline font-semibold min-h-[44px]" style={{ color: "var(--accent-text)" }} onClick={() => { onSetCover?.(item.draftId, coverNote.k); setCoverNote(null); }}>Undo</button>
               </p>
             )}
+            <div data-lf-tap="title">
             <TitleLine key={`t-${item.draftId}`} title={item.title} onLeave={onLeaveCard} onSave={onSaveTitle ? async (v) => {
               const err = await onSaveTitle(item.draftId, v);
               // eBay's earlier answer was for the old title.
               if (!err) setEbayChecks((p) => (item.draftId in p ? { ...p, [item.draftId]: null } : p));
               return err;
             } : undefined} />
-            <div className="flex items-center gap-3">
-            {item.skuPhoto && <ProofThumb key={item.skuPhoto.src} photo={item.skuPhoto} label="SKU" className="w-16 h-16 mt-1" onOpen={() => setProofAt(proof.length - 1)} />}
-            <div className="flex-1 min-w-0">
-            <SkuLine key={item.draftId} sku={item.sku} suggest={skuFromNeighbors(items.map((x) => x.sku), items.indexOf(item))} onLeave={onLeaveCard} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
             </div>
-            </div>
-            <div className="flex items-center gap-2 mt-1 text-sm">
-              <span className="font-semibold">{priceCheck.price != null ? formatMoney(priceCheck.price) : "—"}</span>
-              {priceCheck.floor != null && <span className="text-xs" style={{ color: "var(--text-secondary)" }}>offers from {formatMoney(priceCheck.floor)}</span>}
-              <span className="text-xs rounded-full px-2 py-0.5" style={{ background: "var(--glass)", color: willList({ ...item }, decisions) ? "var(--success)" : "var(--text-secondary)" }}>
-                {decisions[item.draftId] === "approve" ? "Approved" : decisions[item.draftId] === "hold" ? "Skipped" : item.ready ? "Ready" : "Needs a look"}
-              </span>
-            </div>
+            <div data-lf-tap="price">
+            {/* One row (wraps on a very narrow phone): −5 / +5, price, lowest offer. */}
+            <div className="flex flex-wrap items-end gap-2 mt-2">
+            {priceCheck.price != null && (
+              <div className="flex gap-1.5" data-testid="price-bump">
+                {[-5, 5].map((by) => (
+                  <button key={by} type="button" className="btn text-sm min-h-[48px] w-12 !px-0" aria-label={by < 0 ? "$5 less" : "$5 more"} disabled={savingPrice} onClick={() => changePrice(bumpPrice(priceCheck.price, by))}>
+                    {by < 0 ? "−$5" : "+$5"}
+                  </button>
+                ))}
+              </div>
+            )}
             <PriceFloorFields
               idPrefix={`review-${item.draftId}`}
-              className="mt-3"
+              className="flex-1 min-w-[208px]"
+              compact
               price={priceInput}
               floor={floorInput}
               onPriceChange={changePrice}
@@ -412,16 +450,30 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
               floorFollows={!floorTyped}
               disabled={savingPrice}
             />
-            {priceCheck.price != null && (
-              <div className="flex gap-2 mt-2" data-testid="price-bump">
-                {[-5, 5].map((by) => (
-                  <button key={by} type="button" className="btn text-sm min-h-[44px] flex-1" disabled={savingPrice} onClick={() => changePrice(bumpPrice(priceCheck.price, by))}>
-                    {by < 0 ? "−$5" : "+$5"}
-                  </button>
-                ))}
+            </div>
+            {eraFound && era && (
+              <div className="mt-2 text-sm flex flex-wrap items-center gap-2" role="status" data-testid="era-price">
+                {eraFound === "looking"
+                  ? <span className="flex items-center gap-2" style={{ color: "var(--text-secondary)" }}><Loader2 className="w-4 h-4 animate-spin" /> Looking up {eraWords(era)} prices…</span>
+                  : <>
+                      <span className="flex-1 min-w-[180px]">{eraWords(era)} ones ask {formatMoney(eraFound.low)} to {formatMoney(eraFound.high)} ({eraFound.used} on eBay).</span>
+                      {priceCheck.price !== eraFound.typical && (
+                        <button type="button" className="btn text-sm min-h-[44px] px-3" disabled={savingPrice} onClick={() => changePrice(moneyText(eraFound.typical))}>Use {formatMoney(eraFound.typical)}</button>
+                      )}
+                    </>}
               </div>
             )}
+            </div>
             {priceError && <span className="text-xs mt-1 block" style={{ color: "var(--danger)" }} role="alert">{priceError}</span>}
+            <div className="flex items-center gap-2 mt-2" data-lf-tap="sku">
+            {item.skuPhoto && <ProofThumb key={item.skuPhoto.src} photo={item.skuPhoto} label="SKU" className="w-12 h-12" onOpen={() => setProofAt(proof.length - 1)} />}
+            <div className="flex-1 min-w-0">
+            <SkuLine key={item.draftId} sku={item.sku} suggest={skuFromNeighbors(items.map((x) => x.sku), items.indexOf(item))} onLeave={onLeaveCard} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
+            </div>
+              <span className="shrink-0 text-xs rounded-full px-2 py-0.5" style={{ background: "var(--glass)", color: willList({ ...item }, decisions) ? "var(--success)" : "var(--text-secondary)" }}>
+                {decisions[item.draftId] === "approve" ? "Approved" : decisions[item.draftId] === "hold" ? "Skipped" : item.ready ? "Ready" : "Needs a look"}
+              </span>
+            </div>
             {(item.flaws || item.measurements) && (
               <div className="mt-3 text-sm flex flex-col gap-1" data-testid="review-details">
                 {item.flaws && <p><span className="font-semibold">Flaws:</span> {item.flaws}</p>}
@@ -449,11 +501,11 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             )}
             <StoreIntroHint className="mt-2" />
             {onEdit ? (
-              <button type="button" onClick={() => void leaveCard(() => onEdit(item.draftId))} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent-text)" }}>
+              <button type="button" data-lf-tap="fields" onClick={() => void leaveCard(() => onEdit(item.draftId))} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent-text)" }}>
                 <Pencil className="w-3 h-3" /> Fix other fields<span className="hidden lg:inline"> (E)</span>
               </button>
             ) : (
-              <Link href={hrefFor(item.draftId)} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); void leaveCard(() => router.push(hrefFor(item.draftId))); }} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent-text)" }}>
+              <Link href={hrefFor(item.draftId)} data-lf-tap="fields" onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); void leaveCard(() => router.push(hrefFor(item.draftId))); }} className="text-sm underline mt-2 inline-flex items-center gap-1 min-h-[44px]" style={{ color: "var(--accent-text)" }}>
                 <Pencil className="w-3 h-3" /> Fix other fields in the editor<span className="hidden lg:inline"> (E)</span>
               </Link>
             )}
@@ -505,7 +557,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
       </div>
 
       {item && (
-        <div className="grid grid-cols-2 gap-3 px-4 pt-3 pb-[calc(16px+env(safe-area-inset-bottom))] max-w-xl w-full mx-auto">
+        <div data-lf-tap="decide" className="grid grid-cols-2 gap-3 px-4 pt-3 pb-[calc(16px+env(safe-area-inset-bottom))] max-w-xl w-full mx-auto">
           <button type="button" className="btn min-h-[52px] font-semibold" onClick={() => void decide("hold")} disabled={savingPrice}>
             <X className="w-4 h-4" /> Skip <span className="hidden lg:inline text-xs opacity-60">←</span>
           </button>
@@ -604,7 +656,7 @@ function MainPhoto({ src, alts }: { src: string; alts?: Array<string | null | un
   if (state.for !== src) setState({ for: src, status: "loading" });
   const failover = nextSourceOnError(chain);
   return (
-    <div className="relative w-full aspect-square max-h-[27vh] mb-3 rounded-xl overflow-hidden" style={{ background: "var(--glass)" }}>
+    <div className="relative flex-1 min-w-0 h-full rounded-xl overflow-hidden" style={{ background: "var(--glass)" }}>
       {/* eslint-disable-next-line @next/next/no-img-element -- storage URL */}
       <img data-testid="review-main-photo" data-view-photo src={src} alt="Main photo (tap to view)" draggable={false} decoding="async" fetchPriority="high"
         className="w-full h-full object-contain cursor-zoom-in"
@@ -632,7 +684,7 @@ function ProofThumb({ photo, label, className, onOpen }: { photo: ProofPhoto; la
   if (failed) return null;
   return (
     <button type="button" onClick={onOpen} aria-label={`Look at the ${label} photo`} data-testid={`proof-${label.toLowerCase()}`}
-      className={`relative shrink-0 rounded-lg overflow-hidden ${className}`} style={{ background: "var(--glass)" }}>
+      data-lf-tap="photos" className={`relative shrink-0 rounded-lg overflow-hidden ${className}`} style={{ background: "var(--glass)" }}>
       {/* eslint-disable-next-line @next/next/no-img-element -- local preview or storage URL */}
       <img src={photo.src} alt={`${label} photo`} draggable={false} decoding="async" className="w-full h-full object-cover"
         onError={(e) => {
@@ -699,6 +751,9 @@ function FactChips({ item, onSave, onLeave }: { item: ReviewItem; onSave?: (patc
       </div>
     );
   }
+  const era = eraOfTitle(item.title, item.brand);
+  // Only a question, and only while the title has no era.
+  const hint = !era && item.eraHint ? item.eraHint : null;
   const edit = (f: "brand" | "size") => { setText(item[f] ?? ""); setErr(null); setEditing(f); };
   const pick = (label: string, value: string, options: readonly string[], onPick: (v: string) => void) => (
     <select aria-label={label} className={`${CHIP} appearance-none truncate`} style={chipStyle(!value)} value={value} disabled={saving}
@@ -717,7 +772,19 @@ function FactChips({ item, onSave, onLeave }: { item: ReviewItem; onSave?: (patc
           ? pick("Size", item.size ?? "", item.sizeOptions, (v) => void save({ size: v }))
           : <button type="button" className={`${CHIP} truncate`} style={chipStyle(!item.size)} disabled={saving} onClick={() => edit("size")} aria-label="Change size">{item.size ? `Size: ${item.size}` : "Size?"}</button>}
         {pick("Condition", item.condition ?? "", ALL_CONDITIONS, (v) => void save({ condition: v }))}
+        <select aria-label="Era" data-testid="review-era" className={`${CHIP} appearance-none truncate`} style={chipStyle(false)} value={era} disabled={saving}
+          onChange={(e) => void save({ era: e.target.value })}>
+          <option value="">{era ? "No era" : "Era: none"}</option>
+          {ERAS.map((o) => <option key={o} value={o}>{eraWords(o)}</option>)}
+        </select>
       </div>
+      {hint && (
+        <button type="button" data-testid="review-era-hint" disabled={saving} onClick={() => void save({ era: hint.era })}
+          className="mt-2 rounded-lg px-3 py-2 min-h-[44px] text-sm text-left w-full"
+          style={{ background: "var(--glass)", border: "1px dashed var(--glass-line)" }}>
+          <span className="font-semibold">{eraWords(hint.era)}? Tap to add.</span> <span style={{ color: "var(--text-secondary)" }}>{hint.why}</span>
+        </button>
+      )}
       {err && <span className="text-xs mt-1 block" style={{ color: "var(--danger)" }} role="alert">{err}</span>}
     </div>
   );
@@ -945,7 +1012,7 @@ function SkuLine({ sku, suggest, onSave, onLeave }: { sku: string | null | undef
     <button
       type="button" data-testid="review-sku" disabled={!onSave}
       onClick={() => { setText(shown ?? ""); setEditing(true); setErr(null); }}
-      className="mt-2 inline-flex items-center gap-2 rounded-lg px-3 min-h-[44px] text-base font-semibold"
+      className="inline-flex items-center gap-2 rounded-lg px-3 min-h-[44px] text-base font-semibold"
       style={{ background: "var(--glass)", color: shown ? undefined : "var(--warning-text)" }}
       aria-label={shown ? `SKU ${shown}. Tap to change` : "No SKU. Tap to add one"}
     >

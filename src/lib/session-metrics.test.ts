@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
-import {
+import { lastWasScroll, kindsLine,
   carryAutoFix, stepsLine,
   ATTENTION_GAP_CAP_MS, correctedFields, correctedLine, newSession, parseSessionSummary, pickLastSession,
   recordInteraction, recordItemDone, reviewSnapshot, sessionLine, summarizeSession,
@@ -153,5 +153,24 @@ describe("taps by screen (Dec 23)", () => {
     const ai = { title: "Tee", specifics: "{a}", size: "L" };
     const carried = carryAutoFix(ai, { title: "Tee, edited", specifics: "{a}", size: "L" }, { title: "Tee, edited", specifics: "{a,b}", size: "L" });
     expect(correctedFields(carried, { title: "Tee, edited", specifics: "{a,b}", size: "L" })).toEqual(["title"]);
+  });
+});
+
+describe("what review taps were for", () => {
+  it("a touch that became a scroll counts as scrolling, and totals survive the trip to the server", () => {
+    const s = newSession(0, "kinds-1");
+    recordInteraction(s, 1000, 0, { step: "review", kind: "photos" });
+    recordInteraction(s, 3000, 0, { step: "review", kind: "facts" });
+    lastWasScroll(s);
+    lastWasScroll(s);
+    recordInteraction(s, 4000, 0, { step: "review", kind: "decide" });
+    recordInteraction(s, 4500, 0, { step: "list" });
+    lastWasScroll(s);
+    expect(s.kinds).toEqual({ photos: { taps: 1, ms: 0 }, scroll: { taps: 1, ms: 2000 }, decide: { taps: 1, ms: 1000 } });
+    expect(s.taps).toBe(4);
+    recordItemDone(s, 0, "listed", []);
+    const back = parseSessionSummary(JSON.parse(JSON.stringify(summarizeSession(s))))!;
+    expect(back.kinds).toEqual(s.kinds);
+    expect(kindsLine(back)).toMatch(/^Scrolling 1 tap · 2 s, Approve\/skip\/next 1 tap · 1 s/);
   });
 });

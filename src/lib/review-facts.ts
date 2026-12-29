@@ -39,6 +39,7 @@ export function draftPatchFor(d: DraftFactsRow, next: FactResult): Record<string
     ...(next.size !== (d.size ?? "") ? { size: next.size } : {}),
     ...(next.condition !== (d.condition ?? "") ? { condition: next.condition } : {}),
     ...(next.title !== (d.title ?? "") ? { title: next.title } : {}),
+    ...(next.vintage !== undefined ? { vintage: next.vintage || null, yearManufactured: next.yearManufactured || null } : {}),
     ...(description ? { description } : {}),
     // A draft with no eBay fields saved stays without (publishing fills them from brand/size).
     ...(d.item_specifics ? { itemSpecifics: { ...d.item_specifics, aspects: next.aspects } } : {}),

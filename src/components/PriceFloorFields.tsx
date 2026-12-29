@@ -17,6 +17,8 @@ type Props = {
   floorFollows?: boolean;
   disabled?: boolean;
   className?: string;
+  /** No helper lines under the boxes (errors still show): the review card fits one phone screen. */
+  compact?: boolean;
   /** Unique per card, for label/input ids. */
   idPrefix: string;
 };
@@ -26,7 +28,7 @@ type Props = {
  * side with big number-pad inputs. Inline errors come from the same rules
  * the drafts API and the eBay publish path use (src/lib/offer-floor.ts).
  */
-export default function PriceFloorFields({ price, floor, onPriceChange, onFloorChange, suggestedPrice, suggestedFloor, floorFollows, disabled, className, idPrefix }: Props) {
+export default function PriceFloorFields({ price, floor, onPriceChange, onFloorChange, suggestedPrice, suggestedFloor, floorFollows, disabled, className, compact, idPrefix }: Props) {
   const check = checkPriceAndFloor(price, floor);
   const errColor = { color: "var(--danger)" };
   const hint = { color: "var(--text-tertiary)" };
@@ -57,7 +59,7 @@ export default function PriceFloorFields({ price, floor, onPriceChange, onFloorC
           <button type="button" className="text-xs mt-1 underline" style={hint} disabled={disabled} onClick={() => onPriceChange(String(suggestedPrice))}>
             Suggested ${suggestedPrice}
           </button>
-        ) : (
+        ) : compact ? null : (
           <p className="text-xs mt-1" style={hint}>What buyers pay</p>
         )}
       </div>
@@ -82,7 +84,7 @@ export default function PriceFloorFields({ price, floor, onPriceChange, onFloorC
           <button type="button" className="text-xs mt-1 underline" style={hint} disabled={disabled} onClick={() => onFloorChange(String(suggestedFloor))}>
             Suggested ${suggestedFloor}
           </button>
-        ) : (
+        ) : compact ? null : (
           <p className="text-xs mt-1" style={hint}>
             {check.floor != null && floorFollows ? "Moves with the price" : check.floor != null ? "Offers below this are auto-declined" : "Blank = no Best Offer"}
           </p>

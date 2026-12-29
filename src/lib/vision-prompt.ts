@@ -81,6 +81,8 @@ Respond with ONLY a JSON object (no markdown) in this exact shape:
   "flaws": "every visible flaw with its location, e.g. 'small stain on left cuff; light fading on shoulders; fraying at hem'. Empty string if none seen.",
   "vintage": "'Yes' only if tags/printing clearly show it's 20+ years old (dated copyright, a contract/date code year, old tag style with a date code); otherwise empty string. Do not answer 'No' — leave it empty when unsure.",
   "era": "'70s', '80s', '90s', 'Y2K' etc. only when the tag/print/contract number clearly shows it; else empty",
+  "eraGuess": "one of: Vintage, 60s, 70s, 80s, 90s, Y2K. Your best guess of the age when 'era' is empty but you SEE signs of it (tag style, single stitching, print cracking/fading, graphic style, an old team or company logo). Only shown to the seller as a question; NEVER use it in suggestedTitle, description, vintage, era or yearManufactured. Empty when nothing points to an age.",
+  "eraGuessWhy": "the signs you see for eraGuess, under 60 characters, e.g. 'old Screen Stars tag, single stitch'. Empty if eraGuess is empty.",
   "style": "CLOTHING — e.g. Graphic Tee, Polo, Henley, Crewneck, Workwear, Athletic, Bomber, Chore Coat, Varsity, Streetwear, Western, Preppy, Casual. Empty if none apply.",
   "material": "FIBER content as printed on the tag (e.g. 'Polyester', 'Cotton', 'Cotton/Polyester', 'Cotton Canvas') — for jewelry the metal/stone. Never 'Jersey' or 'Knit' (those are constructions). Empty if no fiber tag is visible.",
   "sleeveLength": "TOPS/OUTERWEAR — Short Sleeve, Long Sleeve, Sleeveless, 3/4 Sleeve. Empty otherwise.",
