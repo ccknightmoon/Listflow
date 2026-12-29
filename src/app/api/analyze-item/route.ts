@@ -63,9 +63,11 @@ export async function POST(req: NextRequest) {
     const resolved = await resolveImagesForOpenAI(images, auth.user.id);
     if (resolved.length === 0) return NextResponse.json({ error: "None of these photos could be read." }, { status: 400 });
     let parsed;
+    let ctx: Awaited<ReturnType<typeof loadAnalyzeContext>> | null = null;
     try {
       // Same read as batch upload: tag finder picks the label shots for full detail.
-      parsed = await analyzeGroupSmart(apiKey, resolved, {}, (await loadAnalyzeContext(auth.supabase, auth.user.id).catch(() => null))?.titleHints ?? "");
+      ctx = await loadAnalyzeContext(auth.supabase, auth.user.id).catch(() => null);
+      parsed = await analyzeGroupSmart(apiKey, resolved, {}, ctx?.titleHints ?? "");
     } catch (err) {
       if (err instanceof SyntaxError) return NextResponse.json({ error: "Could not parse OpenAI's response." }, { status: 502 });
       throw err;
@@ -78,6 +80,7 @@ export async function POST(req: NextRequest) {
       parsed,
       connection ? (fn) => ebayContext.run(connection, fn) : null,
       await loadSellerHistory(auth.supabase, auth.user.id),
+      ctx?.teeChart ?? null,
     );
     await logStepTiming(auth.supabase, auth.user.id, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, route: "item" });
     return NextResponse.json(enriched);

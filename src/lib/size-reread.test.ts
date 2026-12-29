@@ -75,3 +75,22 @@ describe("confidence", () => {
     expect(c.reasons).toEqual([]);
   });
 });
+
+import { dropGuessedSize } from "./size-reread";
+describe("dropGuessedSize", () => {
+  it("drops a men's top size with no tag size behind it", () => {
+    expect(dropGuessedSize({ size: "M", itemType: "T-Shirt", measurements: { pitToPit: 22.5 }, tag: {} }).size).toBe("");
+  });
+  it("keeps a tag size, women's items and items without a tape", () => {
+    expect(dropGuessedSize({ size: "M", tag: { size: "M" }, measurements: { pitToPit: 22.5 } }).size).toBe("M");
+    expect(dropGuessedSize({ size: "M", itemType: "Women's Top", measurements: { pitToPit: 18 } }).size).toBe("M");
+    expect(dropGuessedSize({ size: "M", itemType: "T-Shirt" }).size).toBe("M");
+  });
+});
+
+import { rereadReason } from "./size-reread";
+describe("rereadReason reads numeric tape values", () => {
+  it("a faded 2XL read as XL with a 27.5\" chest gets a second look", () => {
+    expect(rereadReason({ tag: { brand: "Hanes", size: "XL" }, measurements: { pitToPit: 27.5 } })).toBe("tape says another size");
+  });
+});

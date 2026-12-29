@@ -49,4 +49,8 @@ describe("tapeDisagrees", () => {
     expect(tapeDisagrees("M", 23)).toBe(true);
     expect(tapeDisagrees("", 23)).toBe(false);
   });
+  it("one size under is normal for vintage tees; two sizes under is not", () => {
+    expect(tapeDisagrees("L", 21)).toBe(false);
+    expect(tapeDisagrees("XL", 21)).toBe(true);
+  });
 });

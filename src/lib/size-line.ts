@@ -100,13 +100,17 @@ export function checkTagSize(read: string | null | undefined, line: string | nul
 const TEE_MID: Record<string, number> = { XS: 17, S: 19, M: 21, L: 23, XL: 25, "2XL": 27, "3XL": 29, "4XL": 31, "5XL": 33 };
 
 /**
- * The tape says a different size: pit to pit more than 1.75" from the read
- * size's middle (about one size off). Men's/unisex tops only; null = can't tell.
+ * The tape says a different size: pit to pit more than 1.75" over the read
+ * size's modern middle (a faded "2XL" read as "XL" is the usual miss), or
+ * more than 3.25" under it (two sizes: vintage tees run about a size small,
+ * so one size under is normal and not worth a second look; Dec 29, 2026).
+ * Men's/unisex tops only.
  */
 export function tapeDisagrees(size: string | null | undefined, pitToPit: number | null | undefined, fullCut = false): boolean {
   const l = letterSize(size ?? "");
   if (!l || pitToPit == null || !Number.isFinite(pitToPit)) return false;
   const mid = TEE_MID[l];
   if (mid == null) return false;
-  return Math.abs(pitToPit - (mid + (fullCut ? 1 : 0))) > 1.75;
+  const diff = pitToPit - (mid + (fullCut ? 1 : 0));
+  return diff > 1.75 || diff < -3.25;
 }

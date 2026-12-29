@@ -39,6 +39,8 @@ export function assessConfidence(i: ConfidenceInput): Confidence {
     // Untagged items (Brand "Unbranded" / Size from the tape): shown, but scored once below, not twice.
     else if (/^No (brand|size) tag seen/.test(x)) add(/^No brand/.test(x) ? "Brand" : "Size", x, 0);
     else if (/^Couldn't read the size on the tag/.test(x)) add("Size", x, 20);
+    // The tape sits on the line between two of the seller's sizes: shown on the card (Dec 29, 2026).
+    else if (/^Between \S+ and \S+ by the measurements/.test(x)) add("Size", x, 15);
     else add("Specifics", x, 10);
   }
   for (const m of i.missingRequired ?? []) add(m, `${m} is required by eBay — fill it in`, 20, true);

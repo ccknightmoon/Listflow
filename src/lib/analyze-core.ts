@@ -5,6 +5,7 @@ import { visionModel, escalationModel } from "@/lib/ai-models";
 import { tagEvidence } from "@/lib/listing-enrich";
 import { applyLearnedFixes, type Correction } from "@/lib/learned-fixes";
 import type { HistoryLookup } from "@/lib/seller-history";
+import type { TeeChart } from "@/lib/size-chart";
 import { openAIPost } from "@/lib/openai-request";
 import { ITEM_VISION_PROMPT as PROMPT } from "@/lib/vision-prompt";
 import { enrichVisionResult } from "@/lib/listing-enrich";
@@ -186,11 +187,11 @@ export function fastVisionModel(env: Record<string, string | undefined> = proces
 type RunWithEbay = (<T>(fn: () => Promise<T>) => Promise<T>) | null;
 
 /** Vision pass + Pass B enrichment, with per-stage timings. Throws on failure. */
-export async function analyzeAndEnrich(apiKey: string, images: InImage[], runWithEbay: RunWithEbay, rules: Correction[] = [], history: HistoryLookup | null = null, extraPrompt = "") {
+export async function analyzeAndEnrich(apiKey: string, images: InImage[], runWithEbay: RunWithEbay, rules: Correction[] = [], history: HistoryLookup | null = null, extraPrompt = "", teeChart: TeeChart | null = null) {
   const timings: Record<string, number> = {};
   const result = await analyzeGroupSmart(apiKey, images, timings, extraPrompt);
   const t = Date.now();
-  const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history), rules);
+  const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history, teeChart), rules);
   timings.enrichMs = Date.now() - t;
   return { enriched, timings };
 }

@@ -30,7 +30,9 @@ function tagOf(v: Vision): Record<string, unknown> {
 
 function pitToPit(v: Vision): number | null {
   const m = (v.measurements && typeof v.measurements === "object" ? v.measurements : {}) as Record<string, unknown>;
-  const n = parseFloat(str(m.pitToPit ?? v.pitToPit));
+  const raw = m.pitToPit ?? v.pitToPit;
+  // The AI sends numbers (21.5), sometimes text ("21.5 in").
+  const n = typeof raw === "number" ? raw : parseFloat(str(raw));
   return Number.isFinite(n) ? n : null;
 }
 
@@ -96,4 +98,20 @@ export function mergeReread(v: Vision, answer: { sizeLine?: unknown; size?: unkn
   const out = withSize(v, got, note);
   if (line) out.tag = { ...(out.tag as Record<string, unknown>), sizeLine: line };
   return out;
+}
+
+const NOT_MENS_TOP = /\b(women'?s|womens|ladies|juniors?|girls?|boys?|kids?|youth|toddler|baby|infant|pants|jeans|shorts|skirt|dress)\b/i;
+
+/**
+ * A letter size the photo step gave with no size read off a tag is a guess
+ * (Dec 27 batch: "M" on a tee with a cut tag and 22.5" pit to pit; Sel
+ * listed it as L). For men's/unisex tops with a tape measurement the guess
+ * is dropped, so the size comes from the tape by the seller's own sizes and
+ * the card says so. Anything else is left alone.
+ */
+export function dropGuessedSize(v: Vision): Vision {
+  if (!v || typeof v !== "object") return v;
+  if (str(tagOf(v).size) || !str(v.size) || pitToPit(v) == null) return v;
+  if (NOT_MENS_TOP.test(`${str(v.itemType)} ${str(v.suggestedTitle)} ${str(v.department)}`)) return v;
+  return { ...v, size: "" };
 }

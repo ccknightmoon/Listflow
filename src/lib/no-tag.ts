@@ -13,6 +13,7 @@
 import type { AspectDef, Aspects, Measurement } from "@/lib/item-specifics";
 import { fixSizeTypeForSize } from "@/lib/item-specifics";
 import { mapSizeForDef } from "@/lib/size-mapping";
+import { pickFromChart, type TeeChart } from "@/lib/size-chart";
 
 export interface NoTagCtx {
   brandFromTag: boolean;
@@ -26,6 +27,8 @@ export interface NoTagCtx {
   measurements: Measurement[];
   /** What the AI read for the fabric (care tag), if anything. */
   material?: string | null;
+  /** The seller's own tee chart (learned from their listed tees), when there's enough data. */
+  teeChart?: TeeChart | null;
 }
 
 /** Start of the card note when a tag was there but its size couldn't be read. */
@@ -95,9 +98,15 @@ export function noTagFill(aspects: Aspects, defs: AspectDef[], ctx: NoTagCtx): {
     const m = (k: Measurement["key"]) => ctx.measurements.find((x) => x.key === k)?.inches;
     let raw: string | null = null;
     let from = "";
+    let between = "";
     if (mensOk && TOPS.has(ctx.kind) && m("pitToPit") != null) {
-      raw = letterFromChest(m("pitToPit")!, FULL_CUT.test(text), womens) ?? nearestLetter(m("pitToPit")!, FULL_CUT.test(text), womens);
-      from = `${m("pitToPit")}" pit to pit`;
+      const pit = m("pitToPit")!;
+      const full = FULL_CUT.test(text);
+      // The seller's own sizes first (vintage tees run a size smaller than modern charts).
+      const own = !womens && ctx.teeChart ? pickFromChart(pit, ctx.teeChart, full ? 1 : 0) : null;
+      raw = own?.size ?? letterFromChest(pit, full, womens) ?? nearestLetter(pit, full, womens);
+      from = `${pit}" pit to pit${own ? ", by your own sizes" : ""}`;
+      if (own?.between) between = `Between ${own.size} and ${own.between} by the measurements (${pit}" pit to pit): check which fits.`;
     } else if (mensOk && !womens && ctx.kind === "bottom" && m("waist") != null) {
       raw = waistFromMeasure(m("waist")!);
       from = `${m("waist")}" waist`;
@@ -108,6 +117,7 @@ export function noTagFill(aspects: Aspects, defs: AspectDef[], ctx: NoTagCtx): {
       notes.push(ctx.tagSeen
         ? `${UNREADABLE} so Size ${value} is a guess from the measurements (${from}). Check the tag photo.`
         : `No size tag seen, so Size ${value} was picked from the measurements (${from}). Check it.`);
+      if (between) notes.push(between);
     } else {
       notes.push(ctx.tagSeen ? `${UNREADABLE} pick the size on the card (check the tag photo).` : "No size tag seen: pick the size on the card (from the measurements or how it fits).");
     }
