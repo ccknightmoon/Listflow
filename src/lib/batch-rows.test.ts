@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildBatchRows, rowLine, skuRangeText, type RowDraft, type RowJob, type RowSession } from "./batch-rows";
+import { buildBatchRows, hideKeysFor, rowLine, skuRangeText, type RowDraft, type RowJob, type RowSession } from "./batch-rows";
 
 // Sel's real batches on Dec 16, 2026 (ids shortened). Every expected line
 // below was checked against the database by hand.
@@ -51,7 +51,7 @@ describe("buildBatchRows on Sel's real batches", () => {
   });
 
   it("Dec 14: 9 listed, 1771 still to list, deleted jacket not counted", () => {
-    expect(byKey("b:B14")).toMatchObject({ section: "needs", items: 10, listed: 9, toList: 1, toListSkus: ["1771"], line: "9 listed · 1 to list (1771)", skuRange: "SKU 1768-1777" });
+    expect(byKey("b:B14")).toMatchObject({ section: "needs", items: 10, listed: 9, toList: 1, toListSkus: ["1771"], line: "9 listed · 1 not listed yet (1771)", skuRange: "SKU 1768-1777" });
   });
 
   it("Dec 13: 6 listed, done, phone copy merged in", () => {
@@ -65,7 +65,7 @@ describe("buildBatchRows on Sel's real batches", () => {
   });
 
   it("Dec 11: 9 to list, needs work", () => {
-    expect(byKey("b:B11")).toMatchObject({ section: "needs", items: 9, toList: 9, toListSkus: [], line: "9 to list", skuRange: "SKU 157, 1955 +7 no SKU" });
+    expect(byKey("b:B11")).toMatchObject({ section: "needs", items: 9, toList: 9, toListSkus: [], line: "9 not listed yet", skuRange: "SKU 157, 1955 +7 no SKU" });
   });
 
   it("phone batches with photos and nothing made are 'not started'", () => {
@@ -129,5 +129,39 @@ describe("skuRangeText / rowLine", () => {
   });
   it("empty", () => {
     expect(rowLine({ listed: 0, scheduled: 0, listing: 0, toList: 0, toListSkus: [], held: 0, stopped: 0, unmade: 0, running: false, items: 0 })).toBe("Nothing left in it");
+  });
+});
+
+describe("removing batches from the list (Dec 18, Sel)", () => {
+  const { jobs, drafts, sessions } = realData();
+
+  it("Dec 14 row knows its unlisted draft (1771) and every key it's saved under", () => {
+    const r = buildBatchRows(jobs, drafts, sessions).find((x) => x.key === "b:B14")!;
+    expect(r.openDraftIds).toEqual(["j3"]);
+    expect(r.hidden).toBe(false);
+    expect(hideKeysFor(r)).toEqual(["b:B14"]);
+  });
+
+  it("a removed batch comes back hidden; others untouched", () => {
+    const rows = buildBatchRows(jobs, drafts, sessions, new Set(["b:B14"]));
+    expect(rows.find((x) => x.key === "b:B14")!.hidden).toBe(true);
+    expect(rows.filter((x) => x.hidden).map((x) => x.key)).toEqual(["b:B14"]);
+  });
+
+  it("a phone batch removed under its own key stays removed after merging into its server batch", () => {
+    const rows = buildBatchRows(jobs, drafts, sessions, new Set(["s:S13"]));
+    expect(rows.find((x) => x.key === "b:B13")).toMatchObject({ aliases: ["s:S13"], hidden: true });
+  });
+
+  it("never hides a batch that is working right now", () => {
+    const more = [...jobs, J("B14", "publish", "running", "2026-12-18T00:00:00Z", null, "j3")];
+    const r = buildBatchRows(more, drafts, sessions, new Set(["b:B14"])).find((x) => x.key === "b:B14")!;
+    expect(r).toMatchObject({ listing: 1, hidden: false });
+  });
+
+  it("held drafts count as unlisted too; listed / scheduled ones never do", () => {
+    const d = new Map([["a", D("a", "1")], ["b", D("b", "2", false, { held: true })], ["c", D("c", "3", false, { scheduled: true })], ["e", D("e", "4", false)]]);
+    const r = buildBatchRows(["a", "b", "c", "e"].map((id) => J("X", "analyze", "done", "2026-12-18T00:00:00Z", id)), d, [])[0];
+    expect(r.openDraftIds.sort()).toEqual(["b", "e"]);
   });
 });
