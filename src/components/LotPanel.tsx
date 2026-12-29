@@ -65,7 +65,7 @@ export default function LotPanel({ draftId, lotCount, lotParentId, listed }: {
 
   return (
     <div className="card p-3 mb-3" data-testid="lot-panel">
-      <p className="text-sm font-semibold flex items-center gap-1.5"><Layers className="w-4 h-4" style={{ color: "var(--accent)" }} /> Lot of {lotCount}</p>
+      <p className="text-sm font-semibold flex items-center gap-1.5"><Layers className="w-4 h-4" style={{ color: "var(--accent-text)" }} /> Lot of {lotCount}</p>
       {justMade && (
         <p className="text-xs mt-1" style={{ color: "var(--success)" }} role="status">Lot made. Check the title, price and photos, then list it like any draft.</p>
       )}

@@ -152,7 +152,7 @@ describe("checkChanges (never trust the browser)", () => {
     expect(checkChanges({}, ctx)).toMatchObject({ ok: false });
   });
   it("price must stay above the offer floor", () => {
-    expect(checkChanges({ price: 15 }, ctx)).toMatchObject({ ok: false, error: expect.stringMatching(/floor/) });
+    expect(checkChanges({ price: 15 }, ctx)).toMatchObject({ ok: false, error: expect.stringMatching(/lowest offer/) });
     expect(checkChanges({ price: 19.99 }, ctx)).toMatchObject({ ok: true, changes: { price: 19.99 } });
   });
   it("photos must be this item's or the seller's own uploads; originals only map to current photos", () => {

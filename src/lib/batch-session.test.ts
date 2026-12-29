@@ -139,10 +139,15 @@ describe("server copy restore keeps SKU-card codes on the right photos (Dec 8 re
     const s = {
       step: "results", photos: [{ url: "a" }, { url: "b" }, {}, { url: "d" }, { url: "e" }], groups: [[0, 1], [3, 4]],
       skuByPhoto: { 1: "A1", 4: "B2", 2: "LOST" },
+      skuCardInfo: { 2: { read: "LOST" }, 4: { read: "B2" } },
+      results: [{ brand: "x", tagPhotoId: 2 }, { brand: "y", tagPhotoId: 4 }, { pending: true }],
     } as never;
     const { snapshot, missingPhotos } = fromServerSnapshot(s);
     expect(missingPhotos).toBe(1);
     expect(snapshot.groups).toEqual([[0, 1], [2, 3]]);
     expect((snapshot as unknown as { skuByPhoto: Record<number, string> }).skuByPhoto).toEqual({ 1: "A1", 3: "B2" });
+    expect((snapshot as unknown as { skuCardInfo: unknown }).skuCardInfo).toEqual({ 3: { read: "B2" } });
+    // Each item's tag photo moves with them; one that's gone isn't shown.
+    expect(snapshot.results.map((r) => (r as { tagPhotoId?: number }).tagPhotoId)).toEqual([undefined, 3, undefined]);
   });
 });

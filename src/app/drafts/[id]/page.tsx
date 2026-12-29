@@ -12,9 +12,11 @@ import { locationFor, showsLocationField } from "@/lib/storage-locations";
 import OwnSalesPanel from "@/components/OwnSalesPanel";
 import VoiceNote from "@/components/VoiceNote";
 import CrossListPanel from "@/components/CrossListPanel";
+import { showCrossList } from "@/lib/crosslist";
 import { EBAY_STANDARD_FEE_PERCENT } from "@/lib/ebay-fees";
 import StoreIntroHint from "@/components/StoreIntroHint";
-import { checkPriceAndFloor, moneyText } from "@/lib/offer-floor";
+import { checkPriceAndFloor, moneyText, parseMoneyText } from "@/lib/offer-floor";
+import { floorPercentOf, followFloor } from "@/lib/price-autopilot";
 import Sheet from "@/components/Sheet";
 import PhotoDropZone from "@/components/PhotoDropZone";
 import CompsPanel from "@/components/CompsPanel";
@@ -221,6 +223,12 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const [price, setPrice] = useState("");
   // Best Offer floor ("" = no offers).
   const [floor, setFloor] = useState("");
+  // The lowest offer moves with the price (same %) until it's typed by hand.
+  const [floorPct, setFloorPct] = useState<number | null>(null);
+  const changePrice = (v: string) => {
+    setPrice(v);
+    setFloor((f) => followFloor({ price: v, floor: f, pct: floorPct, cost: parseMoneyText(cost) }));
+  };
   const priceCheck = checkPriceAndFloor(price, floor);
   const [cost, setCost] = useState(""); // cost_basis (migration 017, src/lib/profit.ts)
   // Settings → Item costs: the box shows only for "Per item" (default) or when this draft already has a cost.
@@ -327,6 +335,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         setFlaws(str(d.flaws));
         setPrice(d.suggested_price != null ? String(d.suggested_price) : "");
         setFloor(d.best_offer_floor != null && d.best_offer_floor !== "" ? moneyText(Number(d.best_offer_floor)) : "");
+        setFloorPct(floorPercentOf(Number(d.suggested_price), Number(d.best_offer_floor)));
         setCost(d.cost_basis != null ? String(d.cost_basis) : "");
         setAuthChecked((d as { authenticity_checked?: boolean | null }).authenticity_checked === true);
         setExtras({
@@ -686,7 +695,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
 
   async function handleCheckWithEbay() {
     if (!priceCheck.ok) {
-      setCheckResult({ ok: false, text: priceCheck.priceError ?? `Offer floor: ${priceCheck.floorError}` });
+      setCheckResult({ ok: false, text: priceCheck.priceError ?? `Lowest offer: ${priceCheck.floorError}` });
       return;
     }
     setChecking(true);
@@ -1048,7 +1057,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         body: JSON.stringify({ title, brand, condition, isHeavy, itemType, size }),
       });
       if (!data.noData) {
-        if (data.suggestedPrice) setPrice(String(data.suggestedPrice));
+        if (data.suggestedPrice) changePrice(String(data.suggestedPrice));
         setDraft((prev) => prev ? {
           ...prev,
           avg_sold: data.avgSold ?? prev.avg_sold,
@@ -1348,7 +1357,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               <a href={ebayEditUrl} target="_blank" rel="noopener noreferrer" className="underline font-medium">
                 Edit the listing on eBay to add them →
               </a>
-              {ebayNote && <span className="block text-[11px] mt-1 opacity-80">{ebayNote}</span>}
+              {ebayNote && <span className="block text-xs mt-1 opacity-80">{ebayNote}</span>}
             </>
           ) : (
             "Consider editing the listing on eBay to fill them in for better search placement."
@@ -1360,8 +1369,8 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         <div className="card p-3 mb-4 text-sm" role="alert" style={{ borderColor: "var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-text)" }}>
           This listing was changed on eBay, and this draft also has changes that aren&apos;t on eBay yet.
           <div className="flex gap-2 mt-2">
-            <button type="button" className="btn text-xs py-1.5 px-2.5" onClick={() => void syncWithEbay(true)}>Use eBay&apos;s version</button>
-            <button type="button" className="btn text-xs py-1.5 px-2.5" onClick={() => setEbaySync(null)}>Keep mine (Update on eBay to send it)</button>
+            <button type="button" className="btn text-sm py-1.5 px-2.5" onClick={() => void syncWithEbay(true)}>Use eBay&apos;s version</button>
+            <button type="button" className="btn text-sm py-1.5 px-2.5" onClick={() => setEbaySync(null)}>Keep mine (Update on eBay to send it)</button>
           </div>
         </div>
       )}
@@ -1441,7 +1450,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               <button
                 type="button"
                 onClick={() => void handleUndoPhotoChange()}
-                className="btn text-xs py-1.5 px-2.5"
+                className="btn text-sm py-1.5 px-2.5"
               >
                 Undo photo change
               </button>
@@ -1451,7 +1460,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
             <p className="text-xs mb-2 p-2 rounded-lg" data-testid="rereading" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
               <strong>Being read again:</strong> photos were moved on Check photos, so the AI is rewriting this item&apos;s details to match. It won&apos;t be listed until that&apos;s done (about a minute) or you tap below.
               <span className="flex gap-2 mt-1.5">
-                <button type="button" className="btn text-xs min-h-[36px] px-3" onClick={() => {
+                <button type="button" className="btn text-sm min-h-[44px] px-3" onClick={() => {
                   specificsTouched.current = true;
                   setSpecifics((prev) => (prev ? { ...prev, rereading: undefined } : prev));
                 }}>The details are right</button>
@@ -1462,7 +1471,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
             <p className="text-xs mb-2 p-2 rounded-lg" data-testid="mixed-items" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)", color: "var(--warning-text)" }}>
               <strong>Check the photos:</strong> they looked like more than one item. Remove any photo of another item. It won&apos;t be listed until you do or tap below.
               <span className="flex gap-2 mt-1.5">
-                <button type="button" className="btn text-xs min-h-[36px] px-3" onClick={() => {
+                <button type="button" className="btn text-sm min-h-[44px] px-3" onClick={() => {
                   specificsTouched.current = true;
                   setSpecifics((prev) => (prev ? { ...prev, mixedPhotos: undefined } : prev));
                 }}>They&apos;re all one item</button>
@@ -1503,7 +1512,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               </div>
               {photoUrls.length > 1 && (
                 <div className="absolute bottom-1 right-1 bg-black/50 rounded-full px-1.5 py-0.5">
-                  <span className="text-white text-[10px]">{i + 1}/{photoUrls.length}</span>
+                  <span className="text-white text-xs">{i + 1}/{photoUrls.length}</span>
                 </div>
               )}
               <button
@@ -1513,7 +1522,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => { e.stopPropagation(); void openPhotoCrop(i); }}
                 disabled={cropOpening !== null}
-                className="absolute top-11 left-1 rounded bg-black/60 px-2 py-1.5 text-[11px] text-white flex items-center gap-1"
+                className="absolute top-11 left-1 rounded bg-black/60 px-2 py-1.5 text-xs text-white flex items-center gap-1"
                 title="Trim the wall or floor around the item"
               >
                 {cropOpening === i ? <Loader2 className="w-3 h-3 animate-spin" /> : <Crop className="w-3 h-3" />}Crop
@@ -1523,7 +1532,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => { e.stopPropagation(); void swapToOriginalPhoto(i); }}
-                  className="absolute top-11 right-1 rounded bg-black/60 px-2 py-1.5 text-[11px] text-white"
+                  className="absolute top-11 right-1 rounded bg-black/60 px-2 py-1.5 text-xs text-white"
                   title="This photo was auto-fixed (trimmed to the item / straightened / brightened). Tap to use the untouched original."
                 >
                   Use original
@@ -1531,7 +1540,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               )}
               {i === 0 && photoUrls.length > 1 && (
                 <div className="absolute top-1 left-1 bg-black/50 rounded px-1.5 py-0.5">
-                  <span className="text-white text-[10px]">Main</span>
+                  <span className="text-white text-xs">Main</span>
                 </div>
               )}
               {dropIdx === i && dragIdx !== i && (
@@ -1602,7 +1611,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               <button
                 type="button"
                 onClick={() => void handleUndoPhotoChange()}
-                className="btn text-xs py-1.5 px-2.5"
+                className="btn text-sm py-1.5 px-2.5"
               >
                 Undo photo change
               </button>
@@ -1749,7 +1758,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
             <label htmlFor="draft-size" className="text-xs text-[var(--text-secondary)] mb-1 block">Size</label>
             {(specifics?.aspects as Record<string, string[] | undefined> | undefined)?.["Size"]?.length ? (
               <p id="draft-size" className="input w-full flex items-center text-sm" style={{ opacity: 0.85 }} title="Change it in Item specifics below">
-                {(specifics!.aspects as Record<string, string[]>)["Size"][0]} <span className="ml-auto text-[11px]" style={{ color: "var(--text-tertiary)" }}>set below</span>
+                {(specifics!.aspects as Record<string, string[]>)["Size"][0]} <span className="ml-auto text-xs" style={{ color: "var(--text-tertiary)" }}>set below</span>
               </p>
             ) : (
               <input id="draft-size" className="input w-full" value={size} onChange={(e) => setSize(e.target.value)} />
@@ -1760,11 +1769,12 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
           idPrefix="draft"
           price={price}
           floor={floor}
-          onPriceChange={setPrice}
-          onFloorChange={setFloor}
+          onPriceChange={changePrice}
+          onFloorChange={(v) => { setFloorPct(null); setFloor(v); }}
+          floorFollows={floorPct !== null}
         />
-        <CompsPanel draftId={id} title={title} brand={brand} size={size} condition={condition} onUsePrice={(p) => setPrice(String(p))} />
-        <OwnSalesPanel title={title} brand={brand} itemType={itemType} size={size} onUsePrice={(p) => setPrice(String(p))} />
+        <CompsPanel draftId={id} title={title} brand={brand} size={size} condition={condition} onUsePrice={(p) => changePrice(String(p))} />
+        <OwnSalesPanel title={title} brand={brand} itemType={itemType} size={size} onUsePrice={(p) => changePrice(String(p))} />
         {(costTracking === "per_item" || cost !== "") && (
         <div>
           <label className="text-xs text-[var(--text-secondary)] mb-1 block">Cost (what you paid, optional)</label>
@@ -1808,7 +1818,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
               className="tap text-xs font-semibold rounded-lg px-3 py-2 border w-full text-left truncate"
               style={
                 storeCategoryId
-                  ? { background: "var(--accent-tint)", borderColor: "var(--accent)", color: "var(--accent)" }
+                  ? { background: "var(--accent-tint)", borderColor: "var(--accent)", color: "var(--accent-text)" }
                   : { background: "var(--glass)", borderColor: "var(--glass-line)", color: "var(--text-secondary)" }
               }
             >
@@ -1842,7 +1852,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
                         setStoreCategoryPickerOpen(false);
                       }}
                       className="tap w-full text-left text-xs px-2 py-1.5 rounded truncate"
-                      style={storeCategoryId === c.id ? { background: "var(--accent-tint)", color: "var(--accent)" } : undefined}
+                      style={storeCategoryId === c.id ? { background: "var(--accent-tint)", color: "var(--accent-text)" } : undefined}
                     >
                       {c.path}
                     </button>
@@ -1879,7 +1889,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
         </div>
       </div>
 
-      {extras && (
+      {extras && showCrossList(extras.crosslisted) && (
         <CrossListPanel
           key={`x-${id}`}
           draftId={id}

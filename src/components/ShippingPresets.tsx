@@ -100,8 +100,8 @@ export function ShippingPresetsView({ initial, available, onSave }: { initial: S
             </div>
           ))}
           <div className="flex gap-2">
-            <button type="button" className="btn btn-primary text-xs py-1 px-2" disabled={!dirty} onClick={() => void save({ presets: rows })}>Save presets</button>
-            <button type="button" className="btn text-xs py-1 px-2" onClick={() => setRows(PRESETS_DEFAULT.presets)}>Reset to defaults</button>
+            <button type="button" className="btn btn-primary text-sm py-1 px-2" disabled={!dirty} onClick={() => void save({ presets: rows })}>Save presets</button>
+            <button type="button" className="btn text-sm py-1 px-2" onClick={() => setRows(PRESETS_DEFAULT.presets)}>Reset to defaults</button>
           </div>
           <p style={{ color: "var(--text-tertiary)" }}>
             Weight is the packed weight eBay uses for calculated shipping (e.g. tee {formatOz(8)}, hoodie {formatOz(24)}). Your eBay shipping policies don&apos;t change; with a flat or free policy the package is ignored.

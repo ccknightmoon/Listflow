@@ -1,0 +1,52 @@
+name: iPhone photo app
+
+# Sends the app in phone-app/ to the owner's own Expo account, where it opens
+# in the free Expo Go app (no Apple developer account). Needs one repository
+# secret, EXPO_TOKEN; without it this does nothing.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["phone-app/**", ".github/workflows/phone-app.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-app
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    defaults:
+      run:
+        working-directory: phone-app
+    steps:
+      - name: Is the token there?
+        id: token
+        working-directory: .
+        run: |
+          if [ -n "$EXPO_TOKEN" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "::notice::No EXPO_TOKEN secret yet, so nothing was sent."; fi
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.ok
+      - uses: actions/setup-node@v4
+        if: steps.token.outputs.ok
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: phone-app/package-lock.json
+      - name: Install
+        if: steps.token.outputs.ok
+        env:
+          EXPO_TOKEN: ""
+        run: npm ci
+      - name: Typecheck
+        if: steps.token.outputs.ok
+        run: npx tsc --noEmit
+      - name: Send to Expo Go
+        if: steps.token.outputs.ok
+        run: |
+          npx --yes eas-cli@28.5.0 init --non-interactive --force
+          npx --yes eas-cli@28.5.0 update --branch main --platform ios --environment production --message "${GITHUB_SHA::7}" --non-interactive

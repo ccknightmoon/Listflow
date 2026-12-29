@@ -117,14 +117,14 @@ export default function AspectPicker({
         disabled={disabled}
         aria-haspopup="listbox"
         aria-label={`${def.name}: ${values.length ? values.join(", ") : "not set"}`}
-        className="input text-sm py-1.5 flex items-center gap-1 text-left min-h-[38px]"
+        className="input text-sm py-1.5 flex items-center gap-1 text-left min-h-[44px]"
         style={missing ? { borderColor: "var(--danger)" } : undefined}
       >
         <span className="flex-1 min-w-0 flex flex-wrap gap-1">
           {values.length === 0 ? (
             <span style={{ color: missing ? "var(--danger)" : "var(--text-tertiary)" }}>{missing ? "Needed to publish" : "Choose…"}</span>
           ) : def.multi ? (
-            values.map((v) => <span key={v} className="px-1.5 rounded-md text-xs" style={{ background: "var(--accent-tint)", color: "var(--accent)" }}>{v}</span>)
+            values.map((v) => <span key={v} className="px-1.5 rounded-md text-xs" style={{ background: "var(--accent-tint)", color: "var(--accent-text)" }}>{v}</span>)
           ) : (
             <span className="truncate">{values[0]}</span>
           )}
@@ -146,7 +146,7 @@ export default function AspectPicker({
         {def.multi && draft.length > 0 && (
           <div className="flex flex-wrap gap-1.5 mb-2">
             {draft.map((v) => (
-              <button key={v} type="button" onClick={() => setDraft((d) => toggleValue(d, v))} className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium" style={{ background: "var(--accent-tint)", color: "var(--accent)" }} aria-label={`Remove ${v}`}>
+              <button key={v} type="button" onClick={() => setDraft((d) => toggleValue(d, v))} className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium" style={{ background: "var(--accent-tint)", color: "var(--accent-text)" }} aria-label={`Remove ${v}`}>
                 {v} <X className="w-3 h-3" />
               </button>
             ))}
@@ -169,7 +169,7 @@ export default function AspectPicker({
           />
           {loading && useRemote && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin" style={{ color: "var(--text-tertiary)" }} />}
         </div>
-        {!freeText && <p className="text-[11px] mb-1.5" style={{ color: "var(--text-tertiary)" }}>eBay only accepts values from this list.</p>}
+        {!freeText && <p className="text-xs mb-1.5" style={{ color: "var(--text-tertiary)" }}>eBay only accepts values from this list.</p>}
         <div
           ref={listRef}
           id={listId}
@@ -202,7 +202,7 @@ export default function AspectPicker({
                     className="absolute left-0 right-0 flex items-center gap-2 px-3 text-sm text-left"
                     style={{ top: i * ROW, height: ROW, background: i === active ? "var(--accent-tint)" : undefined, borderBottom: "1px solid var(--border)" }}
                   >
-                    <span className="w-4 flex-none">{sel && <Check className="w-4 h-4" style={{ color: "var(--accent)" }} />}</span>
+                    <span className="w-4 flex-none">{sel && <Check className="w-4 h-4" style={{ color: "var(--accent-text)" }} />}</span>
                     <span className="flex-1 truncate">{r.kind === "custom" ? <>Use &ldquo;{r.value}&rdquo;</> : r.value}</span>
                   </button>
                 );

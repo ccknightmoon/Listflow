@@ -19,7 +19,7 @@ describe("PriceSheet", () => {
       onClose: () => {}, onApply: () => {},
     })));
     expect(html).toContain("Lower 2 prices");
-    expect(html).toContain("held at the floor / item cost");
+    expect(html).toContain("held at the lowest offer / item cost");
     // −10% is preselected; the per-item default minimum is spelled out.
     expect(html).toContain("Default minimum, per item:");
     expect(html).toContain("otherwise 80% of its current price (2 items)");

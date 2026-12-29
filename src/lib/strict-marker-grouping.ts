@@ -109,4 +109,4 @@ export function openTail(groups: number[][], codes: Array<string | undefined>, p
 
 /** Plain words for when no marker was found at all (nothing is guessed). */
 export const NO_MARKERS_MESSAGE =
-  "Couldn't find any SKU photos in these pictures, so nothing was grouped. If each item ends with a SKU photo (card, bag or label), tap ✂ on those photos below and then Make drafts. To group by look instead, set “SKU card photo” to Off in Settings → Listing → Listing speed.";
+  "Couldn't find any SKU photos in these pictures, so nothing was grouped. If each item ends with a SKU photo (card, bag or label), tap ✂ on those photos below and then Make drafts. To group by look instead, set “SKU photo” to Off in Settings → Listing → Listing speed.";

@@ -39,7 +39,7 @@ export function TrackingForm({ order, onDone, onCancel }: { order: TrackingTarge
   const id = `trk-${order.listingId}-${order.transactionId}`;
   return (
     <div className="mt-2 flex flex-col gap-2" data-testid="tracking-form">
-      <label htmlFor={id} className="text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>Tracking number</label>
+      <label htmlFor={id} className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>Tracking number</label>
       <input
         id={id}
         className="input text-base"
@@ -59,7 +59,7 @@ export function TrackingForm({ order, onDone, onCancel }: { order: TrackingTarge
             role="radio"
             aria-checked={chosen === c}
             onClick={() => setCarrier(c)}
-            className="min-h-[40px] px-3 rounded-lg text-xs font-semibold"
+            className="min-h-[44px] px-3 rounded-lg text-xs font-semibold"
             style={{ background: chosen === c ? "var(--accent)" : "var(--glass)", color: chosen === c ? "#fff" : "var(--text-secondary)", border: "1px solid var(--glass-line)" }}
           >
             {c}

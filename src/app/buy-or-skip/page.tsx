@@ -40,7 +40,7 @@ function AnswerView({ a }: { a: Resp }) {
           ))}
         </div>
       )}
-      <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Based only on your own sales and listings.</p>
+      <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>Based only on your own sales and listings.</p>
     </section>
   );
 }
@@ -116,7 +116,7 @@ export default function BuyOrSkipPage() {
           </button>
           <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => void onPhoto(e.target.files?.[0])} />
         </div>
-        <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>A photo uses one AI read and isn&apos;t saved.</p>
+        <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>A photo uses one AI read and isn&apos;t saved.</p>
       </form>
 
       {err && <p className="text-sm" role="alert">{err}</p>}

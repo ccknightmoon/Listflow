@@ -86,7 +86,9 @@ describe("speed settings (migration 054)", () => {
   });
   it("Settings card renders the four SKU choices and the switches", () => {
     const html = renderToStaticMarkup(createElement(SpeedSettingsView, { s: { ...SPEED_DEFAULTS, skuCardStats: { first: 3, last: 0 } }, onSave: () => {} }));
-    for (const t of ["Automatic (recommended)", "Card is the first photo", "Card is the last photo", "Off", "switches at the top of Settings", "Default cost by item type", "Learned: your card is usually the first photo."]) expect(html).toContain(t);
+    for (const t of ["Automatic (recommended)", "It&#x27;s the first photo", "It&#x27;s the last photo", "Off", "Lot ideas", "Item costs", "Templates by item type", "Learned: your SKU photo is usually the first photo."]) expect(html).toContain(t);
+    // Everything but the SKU photo and the lowest offer starts folded.
+    expect(html).not.toContain("Default cost by item type");
   });
   it("Batch upload: split ON by default, auto-start, SKUs survive analysis, per-item pricing", () => {
     const page = readFileSync("src/app/batch-upload/page.tsx", "utf8");

@@ -10,11 +10,11 @@ export type AccentColor = "indigo" | "sapphire" | "emerald" | "amber" | "rose" |
 
 export const ACCENT_PRESETS: { value: AccentColor; label: string; hex: string }[] = [
   { value: "indigo", label: "Indigo", hex: "#5645FF" },
-  { value: "sapphire", label: "Sapphire", hex: "#2F80ED" },
-  { value: "emerald", label: "Emerald", hex: "#1E9E74" },
-  { value: "amber", label: "Amber", hex: "#A8650B" },
-  { value: "rose", label: "Rose", hex: "#E5487B" },
-  { value: "teal", label: "Teal", hex: "#0B7F88" },
+  { value: "sapphire", label: "Sapphire", hex: "#1F69C9" },
+  { value: "emerald", label: "Emerald", hex: "#157A58" },
+  { value: "amber", label: "Amber", hex: "#96590A" },
+  { value: "rose", label: "Rose", hex: "#CC2F63" },
+  { value: "teal", label: "Teal", hex: "#0B7780" },
 ];
 
 const COOKIE_NAME = "accent";

@@ -50,7 +50,7 @@ export default function SwipeRow({ actions, children, className }: { actions: Sw
             key={a.label}
             type="button"
             onClick={() => { setOffset(0); a.onAction(); }}
-            className="flex flex-col items-center justify-center gap-1 text-[11px] font-semibold text-white"
+            className="flex flex-col items-center justify-center gap-1 text-xs font-semibold text-white"
             style={{ width: SWIPE_ACTION_WIDTH, background: colors[a.tone ?? "neutral"] }}
           >
             {a.icon}

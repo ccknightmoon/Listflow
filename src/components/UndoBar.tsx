@@ -28,7 +28,7 @@ export default function UndoBar({ message, onUndo, onClose, busy = false, ms = 1
       }}
     >
       <span className="flex-1 min-w-0">{message}</span>
-      <button type="button" onClick={onUndo} disabled={busy} className="font-semibold shrink-0" style={{ color: "var(--accent)" }}>
+      <button type="button" onClick={onUndo} disabled={busy} className="font-semibold shrink-0" style={{ color: "var(--accent-text)" }}>
         {busy ? "Restoring…" : "Undo"}
       </button>
       <button type="button" aria-label="Dismiss" onClick={onClose} className="shrink-0 opacity-70">×</button>

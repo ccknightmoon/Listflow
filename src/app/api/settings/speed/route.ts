@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { parseSpeedSettings, speedPatch } from "@/lib/speed-settings";
 import { recordCardPosition, type CardPosition } from "@/lib/sku-markers";
+import { bulkFloorLive } from "@/lib/bulk-floor";
 import { recordGroupFeedback } from "@/lib/split-check";
 
 export const runtime = "nodejs";
@@ -26,7 +27,8 @@ export async function GET() {
   if (!auth.user) return auth.unauthorized;
   const { error, raw } = await readRaw(auth as never);
   // autoListLive: the server switch (AUTO_LIST_ENABLED=1) that must ALSO be on for auto-listing.
-  return NextResponse.json({ available: !error, settings: parseSpeedSettings(error ? null : raw), autoListLive: process.env.AUTO_LIST_ENABLED === "1" });
+  // Settings hides a switch whose server side is off (bulkFloorLive the same).
+  return NextResponse.json({ available: !error, settings: parseSpeedSettings(error ? null : raw), autoListLive: process.env.AUTO_LIST_ENABLED === "1", bulkFloorLive: bulkFloorLive() });
 }
 
 export async function PATCH(req: NextRequest) {

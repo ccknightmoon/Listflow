@@ -13,12 +13,12 @@ describe("PriceFloorFields", () => {
     expect(html).toContain('value="28"');
     expect(html).toContain('value="24"');
     expect(html.match(/inputMode="decimal"/gi)?.length).toBe(2);
-    expect(html).toContain("Lowest offer (floor)");
+    expect(html).toContain("Lowest offer");
     expect(html).toContain("auto-declined");
     expect(html).not.toContain('role="alert"');
   });
   it("shows an inline error for a floor at/above the price", () => {
-    expect(render("28", "30")).toContain("Floor must be lower than the price.");
+    expect(render("28", "30")).toContain("Lowest offer must be lower than the price.");
   });
   it("shows an inline error for a missing price", () => {
     expect(render("", "")).toContain("Enter a price above $0.");

@@ -90,11 +90,11 @@ export default function ThankYouPrintSheet({ orders, onClose }: { orders: CardOr
         </p>
         {!saved && (
           <p className="text-xs p-2 rounded" style={{ background: "var(--warning-bg)", border: "1px solid var(--warning-border)" }}>
-            This is the recommended card. Add your logo and note in <Link className="underline" href="/settings?s=shipping">Settings → Shipping & storage → Thank-you card</Link>.
+            This is the recommended card. Add your logo and note in <Link className="underline" href="/settings?s=shipping&open=thank-you-card">Settings → Shipping & storage → Thank-you card</Link>.
           </p>
         )}
         {settings?.showCoupon && !hasCoupon && (
-          <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>No discount code on the card: make one in <Link className="underline" href="/settings?s=shipping">Settings → Shipping &amp; storage → Thank-you card</Link>.</p>
+          <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>No discount code on the card: make one in <Link className="underline" href="/settings?s=shipping&open=thank-you-card">Settings → Shipping &amp; storage → Thank-you card</Link>.</p>
         )}
         {error && <p className="text-xs" style={{ color: "var(--danger)" }} role="alert">{error}</p>}
         {!file && !error && (

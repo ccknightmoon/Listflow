@@ -5,6 +5,9 @@ import { draftBodyError, draftRowFromBody, withoutMissingColumn } from "@/lib/dr
 import { getListingReadiness } from "@/lib/listing-readiness";
 import { draftPhotosMixed } from "@/lib/item-specifics";
 import { trashDrafts } from "@/lib/draft-trash";
+import { skuTakenMessage } from "@/lib/sku-holder";
+import { freeSkuFromCopy } from "@/lib/sku-clash-server";
+import { parseSaveId, sameSavedItem } from "@/lib/draft-save-id";
 import { serviceDb } from "@/lib/jobs/supabase-store";
 
 // isHeavy/shippingCost mirror the same fields POST /api/ebay/list already
@@ -204,7 +207,22 @@ export async function POST(req: NextRequest) {
   const invalid = draftBodyError(body);
   if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
   let row: Record<string, unknown> = draftRowFromBody(auth.user.id, body);
+  // The batch page names the draft itself, so a save whose answer got lost
+  // and is sent again never makes a second draft (src/lib/draft-save-id.ts).
+  const saveId = parseSaveId((body as { saveId?: unknown }).saveId);
+  if (saveId) row.id = saveId;
   let { data, error } = await auth.supabase.from("drafts").insert([row]).select();
+  if (error?.code === "23505" && saveId) {
+    const { data: mine } = await auth.supabase.from("drafts").select("*").eq("id", saveId).eq("user_id", auth.user.id).maybeSingle();
+    if (mine && sameSavedItem(mine.photo_urls as string[] | null, row.photo_urls as string[] | null)) {
+      return NextResponse.json({ draft: mine, alreadySaved: true });
+    }
+    // The id is taken by something else (a photo that moved items): let the database pick one.
+    if (!error.message.toLowerCase().includes("custom_sku")) {
+      delete row.id;
+      ({ data, error } = await auth.supabase.from("drafts").insert([row]).select());
+    }
+  }
   // Before migrations 027/035 are applied (item_specifics, best_offer_floor)
   // save everything else rather than failing the whole draft.
   for (let tries = 0; error && tries < 5; tries++) {
@@ -214,6 +232,16 @@ export async function POST(req: NextRequest) {
     ({ data, error } = await auth.supabase.from("drafts").insert([row]).select());
   }
 
+  // SKU already on an older unlisted copy of this same item (same photos,
+  // Dec 20): take it off that copy and save again.
+  const sku = typeof row.custom_sku === "string" ? row.custom_sku : null;
+  if (error && sku && error.code === "23505" && error.message.toLowerCase().includes("custom_sku")) {
+    const clash = await freeSkuFromCopy(auth.supabase, auth.user.id, sku, { title: (row.title as string | null) ?? null, photo_hash: (row.photo_hash as string | null) ?? null });
+    if (clash.freedCopy) ({ data, error } = await auth.supabase.from("drafts").insert([row]).select());
+    if (error && clash.holder) {
+      return NextResponse.json({ error: skuTakenMessage(sku, clash.holder), skuHolder: clash.holder }, { status: 409 });
+    }
+  }
   // A repeated SKU used to come back as the raw database error.
   if (error) return draftsQueryError(error);
 

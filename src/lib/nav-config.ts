@@ -26,6 +26,8 @@ export const NAV_TABS = [
 export const BUYER_ROUTES = ["/offers", "/messages"] as const;
 
 export const MORE_LINKS = [
+  { href: "/approvals", label: "Approvals" },
+  { href: "/batches", label: "Batches" },
   { href: "/offers", label: "Buyers" },
   { href: "/ship", label: "To ship" },
   { href: "/business", label: "Business" },
@@ -57,6 +59,8 @@ export function isSidebarVisible(pathname: string | null | undefined): boolean {
 export const SIDEBAR_LINKS = [
   { href: "/dashboard", label: "Home" },
   { href: "/inventory", label: "Inventory" },
+  { href: "/batches", label: "Batches" },
+  { href: "/approvals", label: "Approvals" },
   { href: "/sales", label: "Sales" },
   { href: "/offers", label: "Buyers" },
   { href: "/ship", label: "To ship" },

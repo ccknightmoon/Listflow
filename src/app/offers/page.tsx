@@ -377,7 +377,7 @@ export default function OffersPage() {
       />
 
       {!loading && !error && !loadFailed && truncated && (
-        <p className="text-[11px] text-[var(--text-tertiary)] mb-3 leading-relaxed">
+        <p className="text-xs text-[var(--text-tertiary)] mb-3 leading-relaxed">
           Partial list: eBay only let us check your first {listingsChecked} active listings this time, so some offers may be missing. Tap refresh in a minute to try again.
         </p>
       )}
@@ -396,8 +396,8 @@ export default function OffersPage() {
 
       {!loading && offers.length > 1 && offers.some((o) => suggestionFor(o)) && (
         <div className="card p-3 mb-3 flex items-center gap-3" data-testid="offers-answer-all">
-          <Sparkles className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
-          <p className="flex-1 text-xs" style={{ color: "var(--text-secondary)" }}>Each offer below has a suggested answer from your own prices, floors and how long items have been up. Offers expire in about 48 hours.</p>
+          <Sparkles className="w-4 h-4 shrink-0" style={{ color: "var(--accent-text)" }} />
+          <p className="flex-1 text-xs" style={{ color: "var(--text-secondary)" }}>Each offer below has a suggested answer from your own prices, lowest offers and how long items have been up. Offers expire in about 48 hours.</p>
           <button type="button" className="btn btn-primary text-sm min-h-[44px]" disabled={answeringAll} onClick={() => void answerAll()}>
             {answeringAll ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Answer all
           </button>
@@ -451,7 +451,7 @@ export default function OffersPage() {
                       {offer.quantity > 1 ? ` · qty ${offer.quantity}` : ""}
                     </p>
                     <div className="flex items-center gap-2 mt-1 flex-wrap">
-                      <span className="text-sm font-semibold" style={{ color: "var(--accent)" }}>
+                      <span className="text-sm font-semibold" style={{ color: "var(--accent-text)" }}>
                         {offer.offerPrice != null ? `$${offer.offerPrice.toFixed(2)}` : "—"}
                       </span>
                       {offer.askingPrice != null && (
@@ -461,7 +461,7 @@ export default function OffersPage() {
                       )}
                     </div>
                     {expiration && (
-                      <p className="text-[11px] mt-0.5" style={{ color: expiration === "Expired" ? "var(--danger)" : offer.expirationTime && Date.parse(offer.expirationTime) - Date.now() < 6 * 3_600_000 ? "var(--warning-border)" : "var(--text-tertiary)" }}>
+                      <p className="text-xs mt-0.5" style={{ color: expiration === "Expired" ? "var(--danger)" : offer.expirationTime && Date.parse(offer.expirationTime) - Date.now() < 6 * 3_600_000 ? "var(--warning-border)" : "var(--text-tertiary)" }}>
                         {expiration}
                       </p>
                     )}
@@ -486,7 +486,7 @@ export default function OffersPage() {
                   );
                 })()}
 
-                {!(offer.itemId in hints) && <p className="text-[11px] mt-2 flex items-center gap-1" style={{ color: "var(--text-tertiary)" }}><Loader2 className="w-3 h-3 animate-spin" /> Checking your past sales…</p>}
+                {!(offer.itemId in hints) && <p className="text-xs mt-2 flex items-center gap-1" style={{ color: "var(--text-tertiary)" }}><Loader2 className="w-3 h-3 animate-spin" /> Checking your past sales…</p>}
 
                 {(() => {
                   const sug = suggestionFor(offer);
@@ -497,7 +497,7 @@ export default function OffersPage() {
                         <p className="font-semibold">Suggested: {suggestionLabel(sug)}</p>
                         <p style={{ color: "var(--text-secondary)" }}>{sug.reason}</p>
                       </div>
-                      <button type="button" className="btn text-sm min-h-[40px] shrink-0" disabled={isResponding || answeringAll} onClick={() => void doSuggestion(offer, sug)}>Do it</button>
+                      <button type="button" className="btn text-sm min-h-[44px] shrink-0" disabled={isResponding || answeringAll} onClick={() => void doSuggestion(offer, sug)}>Do it</button>
                     </div>
                   );
                 })()}
@@ -530,7 +530,7 @@ export default function OffersPage() {
                 </div>
 
                 {isResponding && (
-                  <p className="text-[11px] text-[var(--text-tertiary)] mt-2 flex items-center gap-1">
+                  <p className="text-xs text-[var(--text-tertiary)] mt-2 flex items-center gap-1">
                     <Loader2 className="w-3 h-3 animate-spin" /> Sending to eBay...
                   </p>
                 )}
@@ -549,7 +549,7 @@ export default function OffersPage() {
                         }}
                       >
                         <span>{formatMoney(p.price)}</span>
-                        <span className="text-[10px] font-medium" style={{ color: "var(--text-tertiary)" }}>{p.label}</span>
+                        <span className="text-xs font-medium" style={{ color: "var(--text-tertiary)" }}>{p.label}</span>
                       </button>
                     ))}
                   </div>

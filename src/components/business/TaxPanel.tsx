@@ -41,8 +41,8 @@ export default function TaxPanel({ thisYear }: { thisYear: number }) {
         <select className="input py-1" value={quarter} onChange={(e) => { setQuarter(e.target.value); setSummary(null); }}>
           <option value="">Whole year</option><option value="1">Q1</option><option value="2">Q2</option><option value="3">Q3</option><option value="4">Q4</option>
         </select>
-        <button type="button" className="btn text-xs py-1.5 px-2.5" disabled={busy} onClick={() => void preview()}>{busy ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Show totals</button>
-        <a className="btn btn-primary text-xs py-1.5 px-2.5" href={`/api/business/tax-export?${qs}`}><Download className="w-3.5 h-3.5" /> Download CSV</a>
+        <button type="button" className="btn text-sm py-1.5 px-2.5" disabled={busy} onClick={() => void preview()}>{busy ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Show totals</button>
+        <a className="btn btn-primary text-sm py-1.5 px-2.5" href={`/api/business/tax-export?${qs}`}><Download className="w-3.5 h-3.5" /> Download CSV</a>
       </div>
       {error && <p className="text-xs" style={{ color: "var(--danger)" }}>{error}</p>}
       {summary && (

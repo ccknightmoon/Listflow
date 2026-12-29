@@ -18,7 +18,7 @@ export function OwnSalesView({ summary, onUsePrice }: { summary: OwnSummary | nu
         You sold <strong>{summary.count}</strong> like this for <strong>{formatMoney(summary.low)}{summary.high !== summary.low ? `–${formatMoney(summary.high)}` : ""}</strong>
         {summary.avgDaysToSell != null ? ` in ~${summary.avgDaysToSell} days` : ""} (typical {formatMoney(summary.median)}).
       </p>
-      <button type="button" className="btn text-xs py-1 px-2 mt-1" onClick={() => onUsePrice(summary.median)}>Use {formatMoney(summary.median)}</button>
+      <button type="button" className="btn text-sm py-1 px-2 mt-1" onClick={() => onUsePrice(summary.median)}>Use {formatMoney(summary.median)}</button>
       <ul className="mt-1" style={{ color: "var(--text-secondary)" }}>
         {summary.matches.map((m) => <li key={m.listingId + m.soldAt} className="truncate">{formatMoney(m.price)} · {m.title}{m.daysToSell != null ? ` · ${m.daysToSell}d` : ""}</li>)}
       </ul>
@@ -45,7 +45,7 @@ export default function OwnSalesPanel({ title, brand, itemType, size, onUsePrice
   }
   return (
     <div className="mt-2">
-      <button type="button" className="btn text-xs py-1.5 px-2.5" disabled={state === "loading"} onClick={() => void load()}>
+      <button type="button" className="btn text-sm py-1.5 px-2.5" disabled={state === "loading"} onClick={() => void load()}>
         {state === "loading" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <History className="w-3.5 h-3.5" />} What did I sell these for?
       </button>
       {error && <p className="text-xs mt-1" style={{ color: "var(--danger)" }}>{error}</p>}

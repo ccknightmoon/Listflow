@@ -80,7 +80,7 @@ export default function LotIdeasCard({ ideas, under, onMade, onDismiss, compact 
   return (
     <section className={`card p-3 ${compact ? "" : "mb-4"}`} data-testid="lot-ideas">
       <div className="flex items-center gap-2">
-        <Layers className="w-4 h-4" style={{ color: "var(--accent)" }} />
+        <Layers className="w-4 h-4" style={{ color: "var(--accent-text)" }} />
         <p className="text-sm font-semibold">Lot ideas</p>
       </div>
       <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>

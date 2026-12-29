@@ -10,6 +10,7 @@ import { isValidCostBasis } from "@/lib/profit";
 import { aiPriceFill, withoutMissingColumn, packageOverrideError, packageOverrideValue, photoExtrasError, photoOriginalsValue } from "@/lib/draft-row";
 import { storedFloorError } from "@/lib/offer-floor";
 import { skuHolder, skuTakenMessage } from "@/lib/sku-holder";
+import { freeSkuFromCopy } from "@/lib/sku-clash-server";
 
 // Same guard as POST /api/drafts -- see that file for why isHeavy/
 // shippingCost are persisted here now instead of living only in
@@ -204,7 +205,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // more than one draft: name the first.
     const first = (other ?? [])[0];
     const holder = first ? skuHolder(first) : null;
-    if (holder?.canTake && body.takeSku === true) {
+    // An older unlisted copy of this same item (same photos, Dec 20) gives
+    // its SKU up by itself.
+    let freedCopy = false;
+    if (holder?.canTake && body.takeSku !== true) {
+      let self: { title?: string | null; photo_hash?: string | null } = { title: patch.title as string | undefined, photo_hash: patch.photo_hash as string | undefined };
+      if (self.title === undefined || self.photo_hash === undefined) {
+        const { data: cur } = await auth.supabase.from("drafts").select("title, photo_hash").eq("id", id).eq("user_id", auth.user.id).maybeSingle();
+        const c = (cur as { title?: string | null; photo_hash?: string | null } | null) ?? {};
+        self = { title: self.title ?? c.title ?? null, photo_hash: self.photo_hash ?? c.photo_hash ?? null };
+      }
+      freedCopy = (await freeSkuFromCopy(auth.supabase, auth.user.id, wantedSku, { id, ...self })).freedCopy;
+      if (freedCopy) ({ data, error } = await run(values));
+    }
+    if (!freedCopy && holder?.canTake && body.takeSku === true) {
       const { data: freed } = await auth.supabase
         .from("drafts")
         .update({ custom_sku: null })

@@ -8,6 +8,16 @@
 // Depop ~3.3% + $0.45 payment processing. Etsy (US): 6.5% transaction +
 // 3% + $0.25 payment processing + $0.20 listing fee.
 
+/**
+ * Cross-listing is paused (Sel: not now): the draft editor hides it, except
+ * for an item already marked as listed somewhere else, so it can still be
+ * unticked. The take-down reminders after a sale keep working.
+ */
+export const CROSSLIST_PAUSED = true;
+export function showCrossList(listedOn: readonly Platform[] | undefined, paused: boolean = CROSSLIST_PAUSED): boolean {
+  return !paused || (listedOn?.length ?? 0) > 0;
+}
+
 export type Platform = "poshmark" | "mercari" | "depop" | "etsy";
 export const PLATFORMS: Platform[] = ["poshmark", "mercari", "depop", "etsy"];
 
@@ -100,7 +110,7 @@ export function buildCrossDraft(platform: Platform, it: CrossItem): CrossDraft {
   }
   let warning: string | null = null;
   if (platform === "poshmark" && price < 15) warning = "Under $15 Poshmark keeps a flat $2.95 — often not worth it for cheap items.";
-  if (!it.cost && !it.floor) warning = (warning ? warning + " " : "") + "No cost or floor on this item, so the break-even is a guess.";
+  if (!it.cost && !it.floor) warning = (warning ? warning + " " : "") + "No cost or lowest offer on this item, so the break-even is a guess.";
   return { platform, title: clip(it.title, info.titleMax), description: clip(description, info.descMax), price, breakEven, keeps: netAfterFees(platform, price), warning };
 }
 

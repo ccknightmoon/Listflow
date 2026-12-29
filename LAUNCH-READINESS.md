@@ -1,5 +1,7 @@
 # Launch readiness — opening Listflow to other sellers
 
+> **Dec 23, 2026:** the plain-language to-do list Sel works from, in order, is the Doc [Before Listflow opens to other sellers](https://claude.ai/artifact/CNHEwwQJomMjkM8XGu7L93). It merges this file, the Dec 22 review items 16-22 and the eBay policy findings. Two blockers this file was missing: **each seller's own ZIP** (`listingPostalCode` falls back to 33125 for everyone) and **non-calculated shipping policies** (`calculated-policy.ts` refuses sellers without one). Item 5 below (eBay account-deletion notices) is done. Cloudflare (own domain, R2) is the very last step (Sel).
+
 **Status today (Nov 18, 2026):** personal use by Sel only. This is the checklist of everything that must be true before other sellers can sign up. Keep it current: when an item changes, update its status and date here.
 
 **Design rule until then:** every feature stays per-user (rows keyed by `user_id`, RLS-scoped, per-user eBay context). No single-user shortcuts, even while there is only one user.

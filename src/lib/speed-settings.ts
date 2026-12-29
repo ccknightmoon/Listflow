@@ -164,7 +164,7 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
   const b = body as Record<string, unknown>;
   const values: Partial<SpeedSettings> = {};
   if ("skuCardMode" in b) {
-    if (!["auto", "first", "last", "off"].includes(String(b.skuCardMode))) return { error: "SKU card: pick Automatic, First, Last or Off." };
+    if (!["auto", "first", "last", "off"].includes(String(b.skuCardMode))) return { error: "SKU photo: pick Automatic, First, Last or Off." };
     values.skuCardMode = b.skuCardMode as SkuCardMode;
   }
   if ("autoStart" in b) {
@@ -173,7 +173,7 @@ export function speedPatch(body: unknown): { values: Partial<SpeedSettings> } | 
   }
   if ("floorPercent" in b) {
     const n = Number(b.floorPercent);
-    if (!Number.isFinite(n) || n < FLOOR_PERCENT_MIN || n > FLOOR_PERCENT_MAX) return { error: `Offer floor must be ${FLOOR_PERCENT_MIN}–${FLOOR_PERCENT_MAX}% of the price.` };
+    if (!Number.isFinite(n) || n < FLOOR_PERCENT_MIN || n > FLOOR_PERCENT_MAX) return { error: `Lowest offer must be ${FLOOR_PERCENT_MIN}–${FLOOR_PERCENT_MAX}% of the price.` };
     values.floorPercent = Math.round(n);
   }
   if ("autoListReady" in b) {

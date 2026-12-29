@@ -569,7 +569,7 @@ export default function DraftsView() {
         <Link
           href="/dashboard"
           aria-label="Back to Home"
-          className="w-[34px] h-[34px] rounded-[11px] flex items-center justify-center flex-none lg:hidden"
+          className="w-11 h-11 rounded-[11px] flex items-center justify-center flex-none lg:hidden"
           style={{ background: "var(--glass)", border: "1px solid var(--glass-line)" }}
         >
           <ArrowLeft className="w-4 h-4" />
@@ -708,7 +708,7 @@ export default function DraftsView() {
                     header: "Item",
                     className: "w-full max-w-0",
                     cell: (d) => (
-                      <Link href={`/drafts/${d.id}`} tabIndex={-1} className="flex items-center gap-3 min-w-0 hover:text-[var(--accent)]">
+                      <Link href={`/drafts/${d.id}`} tabIndex={-1} className="flex items-center gap-3 min-w-0 hover:text-[var(--accent-text)]">
                         {d.thumbnail_url ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img src={d.thumbnail_url} alt="" loading="lazy" decoding="async" className="w-10 h-10 rounded-md object-cover flex-none" />
@@ -817,16 +817,16 @@ export default function DraftsView() {
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-medium truncate">{d.title ?? "Untitled item"}</p>
                       {Array.isArray(d.lot_items) && d.lot_items.length > 0 ? (
-                        <span className="flex-none text-[10px] font-bold rounded-full px-1.5 py-0.5" style={{ background: "var(--accent-tint)", color: "var(--accent)" }} data-testid="lot-pill">Lot of {d.lot_items.length}</span>
+                        <span className="flex-none text-xs font-bold rounded-full px-1.5 py-0.5" style={{ background: "var(--accent-tint)", color: "var(--accent-text)" }} data-testid="lot-pill">Lot of {d.lot_items.length}</span>
                       ) : isLotCandidate(d.suggested_price, lotUnder) ? (
-                        <span className="flex-none text-[10px] font-semibold rounded-full px-1.5 py-0.5" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)", color: "var(--text-secondary)" }} data-testid="lot-it-pill">Lot it?</span>
+                        <span className="flex-none text-xs font-semibold rounded-full px-1.5 py-0.5" style={{ background: "var(--glass)", border: "1px solid var(--glass-line)", color: "var(--text-secondary)" }} data-testid="lot-it-pill">Lot it?</span>
                       ) : null}
                     </div>
                     {(() => {
                       const fix = draftFixes(d);
                       return (
-                        <span className="inline-block text-[11px] font-semibold rounded-full px-2 py-0.5 mt-1" data-testid="draft-status"
-                          style={fix.length ? { background: "var(--warning-bg)", color: "var(--warning-text)" } : { background: "var(--accent-tint)", color: "var(--accent)" }}>
+                        <span className="inline-block text-xs font-semibold rounded-full px-2 py-0.5 mt-1" data-testid="draft-status"
+                          style={fix.length ? { background: "var(--warning-bg)", color: "var(--warning-text)" } : { background: "var(--accent-tint)", color: "var(--accent-text)" }}>
                           {fix.length ? `Fix: ${fix.join(", ")}` : "Ready"}
                         </span>
                       );

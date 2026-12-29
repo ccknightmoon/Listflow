@@ -58,23 +58,23 @@ export default function AlertsPrompt({ where }: { where: "home" | "approvals" })
 
   return (
     <div className="card p-3 mb-3 flex items-start gap-3" data-testid={`alerts-prompt-${where}`}>
-      <BellRing className="w-5 h-5 mt-0.5 shrink-0" style={{ color: "var(--accent)" }} />
+      <BellRing className="w-5 h-5 mt-0.5 shrink-0" style={{ color: "var(--accent-text)" }} />
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium">Turn on alerts on this phone</p>
-        <p className="text-[12px]" style={{ color: "var(--text-secondary)" }}>
+        <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
           Get a notice when something sells or when price drops and offers are waiting for your OK. Without it, those requests expire unseen.
         </p>
         {!supported && (
-          <p className="text-[12px] mt-1" style={{ color: "var(--text-tertiary)" }}>
+          <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>
             On iPhone: tap Share → Add to Home Screen, open Listflow from the Home Screen, then tap Turn on.
           </p>
         )}
-        {msg && <p className="text-[12px] mt-1" role="status">{msg}</p>}
+        {msg && <p className="text-xs mt-1" role="status">{msg}</p>}
         <div className="flex gap-2 mt-2">
-          <button type="button" className="btn btn-primary text-sm min-h-[40px]" onClick={() => void turnOn()} disabled={busy || !supported}>
+          <button type="button" className="btn btn-primary text-sm min-h-[44px]" onClick={() => void turnOn()} disabled={busy || !supported}>
             {busy ? "Turning on…" : "Turn on"}
           </button>
-          <button type="button" className="btn text-sm min-h-[40px]" onClick={notNow}>Not now</button>
+          <button type="button" className="btn text-sm min-h-[44px]" onClick={notNow}>Not now</button>
         </div>
       </div>
       <button type="button" aria-label="Hide" className="p-1 -m-1" onClick={notNow}><X className="w-4 h-4" /></button>

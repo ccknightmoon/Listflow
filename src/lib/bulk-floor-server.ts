@@ -59,25 +59,25 @@ export async function applyBulkFloors(ids: unknown, confirm: unknown, deps: Appl
     if (deps.budgetMs && now() - started > deps.budgetMs) { out.rest = list.slice(k); break; }
     const { data: row } = await deps.db.from("drafts").select(COLS).eq("user_id", deps.userId).eq("id", id).maybeSingle();
     let plan = planBulkFloors(row ? [row as FloorCandidateRow] : [], deps.pct).items[0];
-    if (!plan) { out.failed.push({ id, error: "Not live, already has a floor, or no price a floor fits under." }); continue; }
+    if (!plan) { out.failed.push({ id, error: "Not live, already has a lowest offer, or no price a lowest offer fits under." }); continue; }
     if (deps.livePrice) {
       const live = await deps.livePrice(plan.listingId).catch(() => null);
       if (!live) { out.failed.push({ id, error: "Couldn't read the listing from eBay — try again." }); continue; }
       if (!live.active) { out.failed.push({ id, error: "No longer live on eBay." }); continue; }
       if (live.price !== null && live.price !== plan.price) {
         plan = planBulkFloors([{ ...(row as FloorCandidateRow), suggested_price: live.price }], deps.pct).items[0];
-        if (!plan) { out.failed.push({ id, error: "No floor fits under the price on eBay." }); continue; }
+        if (!plan) { out.failed.push({ id, error: "No lowest offer fits under the price on eBay." }); continue; }
       }
     }
     const r = await deps.call("ReviseFixedPriceItem", { itemId: plan.listingId, title: "", descriptionHtml: "", bestOffer: { enabled: true, autoDecline: plan.floor } });
     if (!r.ok && isEbayRateLimit(r.errors)) { out.rateLimited = true; out.ok = false; break; }
-    if (!r.ok) { out.failed.push({ id, error: describeTradingErrors(r, "eBay didn't accept the floor") }); continue; }
+    if (!r.ok) { out.failed.push({ id, error: describeTradingErrors(r, "eBay didn't accept the lowest offer") }); continue; }
     await deps.db.from("drafts").update({ best_offer_floor: plan.floor }).eq("user_id", deps.userId).eq("id", id);
     out.done.push({ id, floor: plan.floor });
     if (deps.gapMs) await new Promise((res) => setTimeout(res, deps.gapMs));
   }
   if (out.done.length) {
-    await logAppEvent(deps.db, deps.userId, { source: "server", level: "info", code: "automation.bulk_floor", message: `Added a ${deps.pct}% offer floor to ${out.done.length} live listing${out.done.length === 1 ? "" : "s"}.`, detail: { count: out.done.length, failed: out.failed.length } }).catch(() => false);
+    await logAppEvent(deps.db, deps.userId, { source: "server", level: "info", code: "automation.bulk_floor", message: `Added a ${deps.pct}% lowest offer to ${out.done.length} live listing${out.done.length === 1 ? "" : "s"}.`, detail: { count: out.done.length, failed: out.failed.length } }).catch(() => false);
   }
   return out;
 }

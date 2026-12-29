@@ -56,7 +56,7 @@ describe("POST /api/ebay/update-price", () => {
     state.supabase = fakeSupabase({ drafts: { data: { cost_basis: 6, best_offer_floor: 85 } } }).client;
     const atFloor = await POST(req({ listingId: ID, price: 85, draftId: "d1", keepAboveOfferFloor: true }));
     expect(atFloor.status).toBe(400);
-    expect((await atFloor.json()).error).toMatch(/Best Offer floor/);
+    expect((await atFloor.json()).error).toMatch(/lowest offer/);
     const underMin = await POST(req({ listingId: ID, price: 30, draftId: "d1", minPrice: 32 }));
     expect(underMin.status).toBe(400);
     expect(trading).not.toHaveBeenCalled();

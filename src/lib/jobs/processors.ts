@@ -3,17 +3,18 @@
 // with mocked AI / eBay / database.
 import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE, OUT_OF_CREDIT_WAITING } from "@/lib/ai-credit";
 import { isPrivatePhotoRef } from "@/lib/private-photos";
-import { emptyPrivatePhotos, externalPhotoUrls, OPENAI_URL_TTL_S, resolveImagesForOpenAI } from "@/lib/private-photos-server";
+import { emptyPrivatePhotos, resolveImagesForOpenAI } from "@/lib/private-photos-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AiResult } from "@/lib/ai-result";
 import { currentConfidence, isMixedResult } from "@/lib/ai-result";
 import { analyzeAndEnrich, isOwnPhotoUrl } from "@/lib/analyze-core";
+import { fetchOwnPhotoBase64 } from "@/lib/own-photo-fetch";
 import type { Correction } from "@/lib/learned-fixes";
 import { loadLearnedRules, loadTitleFixes } from "@/lib/learned-fixes-server";
 import { titleFixesPromptText } from "@/lib/learned-fixes";
 import { loadSellerHistory } from "@/lib/seller-history-server";
 import type { HistoryLookup } from "@/lib/seller-history";
-import { checkAndConsumeAiUsage, type UsageCheckResult } from "@/lib/ai-usage";
+import { AI_LIMIT_WAITING_DAY, AI_LIMIT_WAITING_MONTH, checkAndConsumeAiUsage, msUntilLimitReset, type UsageCheckResult } from "@/lib/ai-usage";
 import { buildDraftPayload } from "@/lib/draft-payload";
 import { logStepTiming, type TimingStep } from "@/lib/step-timing";
 import { PRESETS_DEFAULT, type ShippingPresetSettings } from "@/lib/shipping-presets";
@@ -33,7 +34,8 @@ import { applyChunk, initialGroupingState, isGroupingDone, nextChunk, type Group
 import type { Job, JobKind, JobStore, NewJob, Outcome } from "./types";
 import { parseSpeedSettings, defaultCostFor, floorPercentFor, templateFor, applyTemplateSpecifics, AUTO_LIST_DELAY_MS, type SpeedSettings } from "@/lib/speed-settings";
 import { decidePrice, floorFromPercent, type AutopilotPrice, type HouseInput } from "@/lib/price-autopilot";
-import { autoListGate } from "@/lib/auto-list";
+import { autoListGate, readyCheck } from "@/lib/auto-list";
+import { skuRequired } from "@/lib/sku-assign";
 import { getListingReadiness } from "@/lib/listing-readiness";
 import { checkPriceAndFloor, withPriceCheck } from "@/lib/offer-floor";
 import type { OwnSummary } from "@/lib/own-sales-pricing";
@@ -45,11 +47,15 @@ import { cachedOwnSales } from "@/lib/own-sales-cache";
 import { findDuplicates, type DupRow } from "@/lib/duplicates";
 import { selectAllRows } from "@/lib/db-pages";
 import type { Processor, ProcessorContext } from "./worker";
+import { isUsersPhotoUrl } from "./server";
+import { tagPhotoNumbers } from "@/lib/quick-facts";
 import { processPrice, type PriceJobDeps } from "./price-job";
 import { createPriceBatcher, keepAutoAcceptShare, reviseListingFloor } from "@/lib/ebay-price";
 import { invalidateListings } from "@/lib/ebay-listings";
 import { loadSellingWordsPrompt } from "@/lib/selling-words-server";
-import { backstopDecision, BACKSTOP_RECHECK_MS, type SessionStatus } from "@/lib/batch-session";
+import { phoneWait, withArrived } from "@/lib/phone-app";
+import { phoneArrived } from "@/lib/phone-app-server";
+import { backstopDecision, groupBackstopDecision, BACKSTOP_RECHECK_MS, HEARTBEAT_STALE_MS, photoIdOf, type SessionStatus } from "@/lib/batch-session";
 import { aheadInLine, MAX_TURN_WAIT_MS, type LineEntry } from "@/lib/sku-order";
 
 export interface DraftWriter {
@@ -127,6 +133,16 @@ export interface ProcessorDeps {
   batchSession?(userId: string, sessionId: string): Promise<SessionStatus | null | undefined>;
   /** A backstop the server takes over becomes a normal job (shown in the tray / Batches). */
   takeOverBackstop?(job: Job): Promise<void>;
+  /**
+   * Takes a quiet batch over: its photos move into this job, then its server
+   * copy is closed, in one step that fails if the page came back. Returns the
+   * job's new input, or null (page is back, or a photo isn't uploaded).
+   */
+  takeOverBatch?(job: Job, sessionId: string): Promise<Record<string, unknown> | null>;
+  /** iPhone photo app: which of this waiting batch's photos have arrived. */
+  phoneArrived?(job: Job, count: number): Promise<{ have: Set<number>; lastAt: number }>;
+  /** Saves a job's new input (a phone batch that stopped waiting). */
+  saveInput?(job: Job, input: Record<string, unknown>): Promise<void>;
   env?: Record<string, string | undefined>;
 }
 
@@ -155,6 +171,19 @@ export function outOfCreditOutcome(job: Job, deps: Pick<ProcessorDeps, "creditAl
   return Number.isFinite(age) && age < CREDIT_WAIT_MAX_MS
     ? { type: "later", ms: CREDIT_WAIT_MS, error: OUT_OF_CREDIT_WAITING }
     : { type: "dead", error: OUT_OF_CREDIT_MESSAGE };
+}
+
+// ---------- AI usage limit reached (Dec 23, 2026) ----------
+// The daily safety limit used to fail the rest of a big batch for good. Now
+// the job waits for the reset (no attempt used, finished parts kept) and
+// carries on by itself. Only a month limit more than two days away stops it.
+export const LIMIT_WAIT_MAX_MS = 48 * 3_600_000;
+export function aiLimitOutcome(job: Pick<Job, "id">, usage: Pick<UsageCheckResult, "message" | "reason">, result?: Record<string, unknown>, now = Date.now()): Outcome {
+  const wait = usage.reason ? msUntilLimitReset(usage.reason, now) : Infinity;
+  if (!usage.reason || wait > LIMIT_WAIT_MAX_MS) return { type: "dead", error: usage.message, ...(result ? { result } : {}) };
+  // Spread over the first 10 minutes, so a whole batch doesn't start in one second.
+  const spread = [...job.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 600, 0) * 1000;
+  return { type: "later", ms: wait + 5_000 + spread, error: usage.reason === "day" ? AI_LIMIT_WAITING_DAY : AI_LIMIT_WAITING_MONTH, ...(result ? { result } : {}) };
 }
 
 // ---------- analyze: photos -> AI (Pass A/B, category, specifics, title) -> price -> draft ----------
@@ -188,7 +217,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
   const r: Record<string, unknown> = { ...(job.result ?? {}) };
   if (!r.analysis) {
     const usage = await deps.checkAiUsage(userId, 1);
-    if (!usage.allowed) return { type: "dead", error: usage.message };
+    if (!usage.allowed) return aiLimitOutcome(job, usage);
     const conn = await deps.ebayConnection(userId).catch(() => null);
     const runWithEbay = conn ? <T,>(fn: () => Promise<T>) => ebayContext.run(conn, fn) : null;
     try {
@@ -246,6 +275,12 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
   // AI's first-photo pick (biggest graphic side first, Sel Dec 10).
   // A re-read keeps the order the seller just arranged on Check photos.
   const photoOrder = replaceId ? urls : withCoverFirst(urls, aiCoverIndex((analysis as { coverPhoto?: unknown }).coverPhoto, Math.min(urls.length, MAX_ANALYSIS_PHOTOS), (analysis as { tapePhotos?: unknown }).tapePhotos));
+  // Shown beside brand/size and the SKU on the review card (Dec 23).
+  const tagAt = tagPhotoNumbers((analysis as { tagPhotos?: unknown }).tagPhotos, Math.min(urls.length, MAX_ANALYSIS_PHOTOS))[0];
+  const proof = {
+    ...(tagAt !== undefined ? { tagPhoto: urls[tagAt] } : {}),
+    ...(isUsersPhotoUrl(job.input.skuPhoto, userId) ? { skuPhoto: job.input.skuPhoto as string } : {}),
+  };
   const built = buildDraftPayload(applyTemplateSpecifics(analysis, tpl), r.pricing as PriceSuggestion | null, photoOrder, presets);
   // Speed plan: SKU from the item's card, default cost for its type, floor at
   // Settings % of the price (never under cost). Without speed settings
@@ -276,7 +311,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       return { type: "retry", error: `Saving the draft failed: ${errMsg(e)}` };
     }
     // Never auto-lists: the seller just reorganised this batch by hand.
-    const conf = currentConfidence(analysis, urls.length);
+    const check = await serverReady(job, replaceId, analysis, payload, r.pricing as AutopilotPrice | null, speed, sku ?? null, deps);
     return {
       type: "done",
       draftId: replaceId,
@@ -286,8 +321,9 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
         price: payload.suggestedPrice,
         floor: payload.bestOfferFloor,
         reread: true,
-        ready: conf.ready,
-        reasons: [...(skuNoteIn ? [skuNoteIn] : []), ...conf.reasons.filter((x) => x.blocking).map((x) => x.message)].slice(0, 5),
+        ...proof,
+        ready: check.ready,
+        reasons: [...(skuNoteIn ? [skuNoteIn] : []), ...check.reasons].slice(0, 5),
         timings: r.timings,
       },
     };
@@ -308,7 +344,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
   } catch (e) {
     return { type: "retry", error: `Saving the draft failed: ${errMsg(e)}` };
   }
-  const conf = currentConfidence(analysis, urls.length);
+  const check = await serverReady(job, draftId, analysis, payload, r.pricing as AutopilotPrice | null, speed, skuNote ? null : sku ?? null, deps);
   const auto = speed ? await scheduleAutoList(job, draftId, analysis, payload, r.pricing as AutopilotPrice | null, speed, deps).catch(() => null) : null;
   return {
     type: "done",
@@ -320,6 +356,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       price: payload.suggestedPrice,
       floor: payload.bestOfferFloor,
       sku: skuNote ? null : sku ?? null,
+      ...proof,
       // The batch page turns a handed-off item back into a normal card from
       // this (Sel, Dec 14): the AI answer, its pricing, the photo order and
       // what the draft was saved with.
@@ -330,8 +367,8 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
         cost: payload.costBasis ?? null,
         storeCategory: payload.storeCategoryId ? { id: payload.storeCategoryId, name: payload.storeCategoryName ?? "" } : null,
       },
-      ready: conf.ready,
-      reasons: [...(groupCheck ? [groupCheck] : []), ...(skuNote ? [skuNote] : []), ...(skuNoteIn ? [skuNoteIn] : []), ...conf.reasons.filter((x) => x.blocking).map((x) => x.message)].slice(0, 5),
+      ready: check.ready && !groupCheck,
+      reasons: [...(groupCheck ? [groupCheck] : []), ...(skuNote ? [skuNote] : []), ...(skuNoteIn ? [skuNoteIn] : []), ...check.reasons].slice(0, 5),
       timings: r.timings,
     },
   };
@@ -380,7 +417,67 @@ export async function processPublish(job: Job, _ctx: ProcessorContext, deps: Pro
 // ---------- group: a whole batch of photos -> items, then one analyze job per item ----------
 const CHUNK_MS_RESERVE = 20_000;
 
+/** Production deps.takeOverBatch. Safe to run again after a crash at any line. */
+export async function takeOverBatch(db: SupabaseClient, job: Job, sessionId: string, now = Date.now()): Promise<Record<string, unknown> | null> {
+  const save = async (input: Record<string, unknown>) => {
+    const { error } = await db.from("listing_jobs").update({ input }).eq("id", job.id).eq("user_id", job.user_id);
+    if (error) throw new Error(error.message);
+  };
+  const { data, error } = await db.from("batch_sessions").select("closed_at, state").eq("id", sessionId).eq("user_id", job.user_id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  const { backstop, ...rest } = job.input;
+  const state = (data.state ?? {}) as { photos?: unknown; serverFinish?: { cards?: unknown } | null; takenBy?: unknown };
+  let taken = rest;
+  if (data.closed_at) {
+    if (state.takenBy !== job.batch_id) return null;
+  } else {
+    const photos = (Array.isArray(state.photos) ? state.photos : []) as Array<{ url?: unknown; takenAt?: unknown; fileTime?: unknown }>;
+    const photoUrls = photos.map((p) => p?.url).filter((u): u is string => isUsersPhotoUrl(u, job.user_id));
+    if (!state.serverFinish || !photos.length || photoUrls.length !== photos.length) return null;
+    // One clock for the whole batch, like the screen (groupingTimes).
+    const clock = (["takenAt", "fileTime"] as const).find((k) => photos.every((p) => typeof p[k] === "number"));
+    taken = { ...rest, photoUrls, ...(state.serverFinish.cards ? { cards: true, ...(clock ? { times: photos.map((p) => p[clock]) } : {}) } : {}) };
+    // Photos are safe in the job BEFORE the batch's copy is let go.
+    await save({ ...taken, backstop });
+    const at = new Date(now).toISOString();
+    const { data: closed, error: cErr } = await db.from("batch_sessions")
+      .update({ closed_at: at, updated_at: at, state: { takenBy: job.batch_id, takenIds: photos.map(photoIdOf).filter(Boolean) } })
+      .eq("id", sessionId).eq("user_id", job.user_id).is("closed_at", null)
+      .in("step", ["upload", "grouping"]).lt("heartbeat_at", new Date(now - HEARTBEAT_STALE_MS).toISOString())
+      .select("id");
+    if (cErr) throw new Error(cErr.message);
+    if (!closed?.length) return null; // the page came back meanwhile
+  }
+  const input = { ...taken, tookOver: true };
+  await save(input);
+  return input;
+}
+
 export async function processGroup(job: Job, ctx: ProcessorContext, deps: ProcessorDeps): Promise<Outcome> {
+  // Safe to leave (Dec 22, 2026): waits while the batch page is alive, sorts
+  // and reads the batch here only if the page went quiet before it could.
+  const waiting = (job.input.backstop as { sessionId?: unknown } | undefined)?.sessionId;
+  if (typeof waiting === "string") {
+    const session = deps.batchSession ? await deps.batchSession(job.user_id, waiting).catch(() => undefined) : undefined;
+    const decision = groupBackstopDecision(session, job.batch_id, job.created_at, Date.now());
+    if (decision === "skip") return { type: "done", result: { skipped: "Sorted in the app" } };
+    const input = decision === "run" ? await deps.takeOverBatch?.(job, waiting) : null;
+    if (!input) return { type: "later", ms: BACKSTOP_RECHECK_MS };
+    job = { ...job, input };
+  }
+  // iPhone photo app: the photos are still on their way from the phone.
+  if (job.input.phone === true) {
+    const all = photoUrlsOf(job.input);
+    const got = await deps.phoneArrived?.(job, all.length).catch(() => null);
+    if (!got) return { type: "later", ms: BACKSTOP_RECHECK_MS };
+    const next = phoneWait(all.length, got.have.size, got.lastAt, Date.parse(job.created_at), Date.now());
+    if (next.do === "wait") return { type: "later", ms: next.ms, error: `${got.have.size} of ${all.length} photos have arrived from the iPhone app` };
+    if (next.do === "skip") return { type: "done", result: { skipped: "No photos arrived from the iPhone app" } };
+    const input = withArrived(job.input, got.have);
+    await deps.saveInput?.(job, input);
+    job = { ...job, input };
+  }
   const urls = photoUrlsOf(job.input);
   if (urls.length === 0) return { type: "dead", error: "No uploaded photos to group." };
   if (!deps.apiKey) return { type: "dead", error: "OPENAI_API_KEY is not configured on the server." };
@@ -398,7 +495,7 @@ export async function processGroup(job: Job, ctx: ProcessorContext, deps: Proces
   while (!isGroupingDone(state, urls.length)) {
     if (ctx.deadline - ctx.now() < CHUNK_MS_RESERVE) return { type: "continue", result: { ...carry, grouping: state } };
     const usage = await deps.checkAiUsage(job.user_id, 1);
-    if (!usage.allowed) return { type: "dead", error: usage.message, result: { ...carry, grouping: state } };
+    if (!usage.allowed) return aiLimitOutcome(job, usage, { ...carry, grouping: state });
     const chunk = nextChunk(state, urls.length);
     const chunkUrls = await deps.resolveImages(chunk.map((i) => ({ url: urls[i] })), job.user_id);
     const parts: GroupImagePart[] = chunkUrls.map((img) => ({ type: "image_url", image_url: { url: img.url as string, detail: "low" } }));
@@ -439,7 +536,7 @@ async function processCardGroup(job: Job, ctx: ProcessorContext, deps: Processor
   while (scan.cursor < total) {
     if (ctx.deadline - ctx.now() < CHUNK_MS_RESERVE) return { type: "continue", result: { cardScan: scan } };
     const usage = await deps.checkAiUsage(job.user_id, 1);
-    if (!usage.allowed) return { type: "dead", error: usage.message, result: { cardScan: scan } };
+    if (!usage.allowed) return aiLimitOutcome(job, usage, { cardScan: scan });
     const chunk = nextCardChunk(scan, total);
     let answer: CardDetectResult | null = null;
     try {
@@ -464,7 +561,7 @@ async function processCardGroup(job: Job, ctx: ProcessorContext, deps: Processor
   if (scan.unread.length === total) {
     // Nothing could be checked: try the whole search again later.
     await ctx.checkpoint({});
-    return { type: "retry", error: "Couldn't check the photos for SKU cards." };
+    return { type: "retry", error: "Couldn't check the photos for SKU photos." };
   }
   if (scan.markers.length === 0) {
     await ctx.checkpoint({ cardsDone: true, cardScan: scan });
@@ -498,7 +595,7 @@ async function processCardGroup(job: Job, ctx: ProcessorContext, deps: Processor
         item_key: `${key}-look`,
         kind: "group",
         // The SKU photo closes its item, so the stretch's SKU goes to its LAST garment.
-        input: { photoUrls, look: true, keyPrefix: key, ...(it.sku ? { lastSku: it.sku } : {}) },
+        input: { photoUrls, look: true, keyPrefix: key, ...(it.sku ? { lastSku: it.sku } : {}), ...(it.card !== undefined ? { lastSkuPhoto: urls[it.card] } : {}) },
       });
       return;
     }
@@ -511,6 +608,7 @@ async function processCardGroup(job: Job, ctx: ProcessorContext, deps: Processor
         photoUrls,
         skuCards: true,
         ...(it.sku ? { sku: it.sku } : {}),
+        ...(it.card !== undefined ? { skuPhoto: urls[it.card] } : {}),
         ...(it.photos.length > MAX_ANALYSIS_PHOTOS
           ? { checkPhotos: `${it.photos.length} photos in one item: probably several items with no SKU photo between them. Split it before listing.` }
           : it.check ? { checkPhotos: it.check } : {}),
@@ -551,7 +649,7 @@ async function processLookGroup(job: Job, ctx: ProcessorContext, deps: Processor
     if (!deps.lookChunk) break;
     if (ctx.deadline - ctx.now() < CHUNK_MS_RESERVE) return { type: "continue", result: { look: state } };
     const usage = await deps.checkAiUsage(job.user_id, 1);
-    if (!usage.allowed) return { type: "dead", error: usage.message, result: { look: state } };
+    if (!usage.allowed) return aiLimitOutcome(job, usage, { look: state });
     const chunk = chunks[c];
     try {
       const resolved = await deps.resolveImages(chunk.photos.map((i) => ({ url: urls[i] })), job.user_id);
@@ -588,6 +686,7 @@ async function processLookGroup(job: Job, ctx: ProcessorContext, deps: Processor
       input: {
         photoUrls: photos.map((p) => urls[p]),
         skuCards: true,
+        ...(i === joined.items.length - 1 && job.input.lastSkuPhoto ? { skuPhoto: job.input.lastSkuPhoto } : {}),
         ...(lastSku && i === joined.items.length - 1 ? { sku: lastSku } : { skuNote: "No SKU photo for this item (split by look): add its SKU." }),
         ...(check ? { checkPhotos: check } : {}),
         ...(photos.some((p) => unsure.has(p)) ? { unsurePhotos: photos.filter((p) => unsure.has(p)).map((p) => urls[p]) } : {}),
@@ -649,20 +748,6 @@ export function supabaseDraftWriter(db: SupabaseClient): DraftWriter {
   };
 }
 
-/** Fetches one of OUR stored photos as base64 (for eBay image search). */
-export async function fetchOwnPhotoBase64(url: string, userId?: string): Promise<string | undefined> {
-  if (isPrivatePhotoRef(url)) {
-    if (!userId) return undefined;
-    [url] = await externalPhotoUrls([url], OPENAI_URL_TTL_S, userId);
-    if (!url) return undefined;
-  }
-  if (!isOwnPhotoUrl(url)) return undefined;
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!res.ok) return undefined;
-  const buf = Buffer.from(await res.arrayBuffer());
-  return buf.length > 4_000_000 ? undefined : buf.toString("base64");
-}
-
 export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDeps {
   return {
     apiKey: process.env.OPENAI_API_KEY,
@@ -676,16 +761,22 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     fetchImageBase64: fetchOwnPhotoBase64,
     ebayConnection: (userId) => ebayConnectionForUser(db, userId),
     batchSession: async (userId, sessionId) => {
-      const { data, error } = await db.from("batch_sessions").select("closed_at, heartbeat_at, done_keys").eq("id", sessionId).eq("user_id", userId).maybeSingle();
+      const { data, error } = await db.from("batch_sessions").select("closed_at, heartbeat_at, done_keys, step, serverFinish:state->serverFinish, takenBy:state->>takenBy").eq("id", sessionId).eq("user_id", userId).maybeSingle();
       if (error) return undefined;
       if (!data) return null;
-      return { closed: !!data.closed_at, heartbeatAt: (data.heartbeat_at as string | null) ?? null, doneKeys: (data.done_keys as string[] | null) ?? [] };
+      return { closed: !!data.closed_at, heartbeatAt: (data.heartbeat_at as string | null) ?? null, doneKeys: (data.done_keys as string[] | null) ?? [], step: data.step as string | null, serverFinish: !!data.serverFinish, takenBy: (data.takenBy as string | null) ?? null };
     },
     takeOverBackstop: async (job) => {
       const rest = { ...job.input };
       delete rest.backstop;
       await db.from("listing_jobs").update({ input: { ...rest, tookOver: true } }).eq("id", job.id).eq("user_id", job.user_id);
     },
+    phoneArrived: (job, count) => phoneArrived(db, job.user_id, job.batch_id, count, false),
+    saveInput: async (job, input) => {
+      const { error } = await db.from("listing_jobs").update({ input }).eq("id", job.id).eq("user_id", job.user_id);
+      if (error) throw new Error(error.message);
+    },
+    takeOverBatch: (job, sessionId) => takeOverBatch(db, job, sessionId),
     async publish(ctx, draftId, opts) {
       const res = await publishDraft({ ...ctx, supabase: db }, { draftId, ...(opts?.verifyOnly ? { verifyOnly: true } : {}), ...(opts?.scheduleAt ? { scheduleAt: opts.scheduleAt } : {}) });
       return { status: res.status, json: (await res.json()) as Record<string, unknown> };
@@ -777,6 +868,38 @@ export function autoListLive(env: Record<string, string | undefined> = process.e
   return env.AUTO_LIST_ENABLED === "1";
 }
 
+type ReadyPayload = { suggestedPrice?: number | null; bestOfferFloor?: number | null };
+
+/** The listing checks shared by Ready and auto-list, on what was just saved. */
+function draftChecks(job: Job, analysis: AiResult, payload: ReadyPayload) {
+  const photoCount = photoUrlsOf(job.input).length;
+  const pc = checkPriceAndFloor(payload.suggestedPrice ?? null, payload.bestOfferFloor ?? null);
+  const readiness = getListingReadiness({
+    photoCount, title: analysis.suggestedTitle, price: pc.price, bestOfferFloor: payload.bestOfferFloor ?? null, condition: analysis.condition,
+    shippingMode: "calculated", missingRequiredSpecifics: analysis.missingRequired, categoryNeedsReview: analysis.categoryNeedsReview,
+    categoryIssues: analysis.issues, invalidSpecifics: (analysis as { invalidSpecifics?: Array<{ name: string; value: string }> }).invalidSpecifics,
+    // A high-risk brand never auto-lists: the seller confirms it's genuine first.
+    brand: analysis.brand ?? null, description: analysis.description ?? null, authenticityChecked: false,
+    mixedPhotos: isMixedResult(analysis),
+  });
+  return { pc, readiness, confidence: withPriceCheck(currentConfidence(analysis, photoCount), pc) };
+}
+
+/** The same Ready rule as the batch screen (readyCheck), for the item that was just saved. */
+async function serverReady(
+  job: Job, draftId: string, analysis: AiResult, payload: ReadyPayload, pricing: AutopilotPrice | null, speed: SpeedSettings | null, sku: string | null, deps: ProcessorDeps,
+): Promise<{ ready: boolean; reasons: string[] }> {
+  const { pc, readiness, confidence } = draftChecks(job, analysis, payload);
+  // A lookup that failed isn't a duplicate: say nothing rather than guess.
+  const dups = deps.duplicates ? await deps.duplicates(job.user_id, { title: analysis.suggestedTitle ?? null, brand: analysis.brand ?? null, size: analysis.size ?? null }, draftId).catch(() => 0) : 0;
+  const check = readyCheck({
+    confidence, blockers: readiness.blockers, priceOk: pc.ok, sellerPriced: false, duplicate: dups > 0, hasSku: !!sku,
+    requireSku: skuRequired(speed?.skuCardMode ?? "off", typeof job.input.sku === "string" && !!job.input.sku),
+    priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, houseCount: pricing?.houseCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: pricing?.priceWarning,
+  });
+  return { ready: check.ready, reasons: check.reasons.map((x) => x.message) };
+}
+
 /**
  * After an analyze job saved its draft: if Sel turned auto-list on (Settings
  * AND AUTO_LIST_ENABLED=1, automations not paused) and the item passes the
@@ -789,19 +912,10 @@ export async function scheduleAutoList(
   pricing: AutopilotPrice | null, speed: SpeedSettings, deps: ProcessorDeps,
 ): Promise<{ scheduled: boolean; reasons: string[] }> {
   if (!speed.autoListReady || !autoListLive(deps.env) || speed.automationsPaused) return { scheduled: false, reasons: ["Auto-list is off"] };
-  const urls = photoUrlsOf(job.input);
-  const pc = checkPriceAndFloor(payload.suggestedPrice ?? null, payload.bestOfferFloor ?? null);
-  const readiness = getListingReadiness({
-    photoCount: urls.length, title: analysis.suggestedTitle, price: pc.price, bestOfferFloor: payload.bestOfferFloor ?? null, condition: analysis.condition,
-    shippingMode: "calculated", missingRequiredSpecifics: analysis.missingRequired, categoryNeedsReview: analysis.categoryNeedsReview,
-    categoryIssues: analysis.issues, invalidSpecifics: (analysis as { invalidSpecifics?: Array<{ name: string; value: string }> }).invalidSpecifics,
-    // A high-risk brand never auto-lists: the seller confirms it's genuine first.
-    brand: analysis.brand ?? null, description: analysis.description ?? null, authenticityChecked: false,
-    mixedPhotos: isMixedResult(analysis),
-  });
+  const { pc, readiness, confidence } = draftChecks(job, analysis, payload);
   const dups = deps.duplicates ? await deps.duplicates(job.user_id, { title: analysis.suggestedTitle ?? null, brand: analysis.brand ?? null, size: analysis.size ?? null }, draftId).catch(() => 1) : 1;
   const gate = autoListGate({
-    confidence: withPriceCheck(currentConfidence(analysis, urls.length), pc), blockers: readiness.blockers, priceOk: pc.ok,
+    confidence, blockers: readiness.blockers, priceOk: pc.ok,
     priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, houseCount: pricing?.houseCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: pricing?.priceWarning,
     duplicate: dups > 0, ebayCheck: "ok", hasSku: !!payload.customSku, requireSku: job.input.skuCards === true, listedOrListing: false, undone: false,
   });

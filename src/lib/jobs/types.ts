@@ -48,7 +48,7 @@ export type Outcome =
   /** Won't work by retrying (cap reached, eBay not connected, invalid draft): straight to Needs a look. */
   | { type: "dead"; error: string; result?: Record<string, unknown> }
   /** Not its turn yet (an analysis backstop while the page is still working): check again in `ms`, no attempt used. */
-  | { type: "later"; ms: number; error?: string };
+  | { type: "later"; ms: number; error?: string; /** Finished parts to keep. */ result?: Record<string, unknown> };
 
 export interface ClaimOptions {
   kinds: JobKind[];

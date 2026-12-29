@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { reviewItemsFromJobs, draftIdsToList, nextUndecided, swipeDecision, needsPrice, parsePriceInput, willList, type ReviewItem } from "@/lib/review-queue";
+import { reviewItemsFromJobs, draftIdsToList, nextUndecided, swipeDecision, needsPrice, parsePriceInput, willList, shouldOpenReview, stableOrder, type ReviewItem } from "@/lib/review-queue";
 import type { JobRow } from "@/lib/jobs/client";
 
 const job = (over: Partial<JobRow>): JobRow => ({
@@ -68,5 +68,27 @@ describe("stableOrder (queue keeps its place)", () => {
     expect(stableOrder(prev, [it_("a"), it_("b"), it_("c")])).toEqual(["b", "c", "a"]);
     expect(stableOrder(prev, [it_("b"), it_("c")])).toBe(prev); // unchanged = same array
     expect(stableOrder(prev, [it_("c")])).toEqual(["c"]);
+  });
+});
+
+describe("one review screen (Dec 23)", () => {
+  const it2 = (id: string) => ({ draftId: id, title: id, thumbnail: null, price: 20, ready: true, reasons: [] });
+  const base = { opened: false, usingList: false, busy: false, needsNumbers: false, items: [it2("a")], decisions: {}, firstDraftId: "a", pending: 5 };
+  it("late items join in the batch's order after the card on screen, which never moves", () => {
+    expect(stableOrder(["b", "d"], ["a", "b", "c", "d"].map(it2), "b")).toEqual(["b", "a", "c", "d"]);
+    const prev = ["b", "a", "c", "d"];
+    expect(stableOrder(prev, ["a", "b", "c", "d"].map(it2), "b")).toBe(prev);
+    expect(stableOrder(prev, ["a", "b", "d"].map(it2), "a")).toEqual(["b", "a", "d"]);
+  });
+  it("opens once, with the first item; a slow first item doesn't hold it up for long", () => {
+    expect(shouldOpenReview(base)).toBe(true);
+    expect(shouldOpenReview({ ...base, items: [it2("c")] })).toBe(false);
+    expect(shouldOpenReview({ ...base, items: ["c", "d", "e"].map(it2) })).toBe(true);
+    expect(shouldOpenReview({ ...base, items: [it2("c")], pending: 0 })).toBe(true);
+  });
+  it("never over the seller's work, without SKU numbers, or with nothing left to decide", () => {
+    for (const x of [{ opened: true }, { usingList: true }, { busy: true }, { needsNumbers: true }, { items: [] }, { decisions: { a: "hold" as const } }]) {
+      expect(shouldOpenReview({ ...base, ...x })).toBe(false);
+    }
   });
 });

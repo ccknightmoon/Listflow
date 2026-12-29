@@ -192,5 +192,5 @@ export function storeCategoryConflict(
   // A jersey is a top too.
   if (kind === "sports-jersey" && kinds.includes("top")) return null;
   const what = (item.itemType ?? "").trim() || kind;
-  return `Store category "${category.name}" doesn't fit a ${what.toLowerCase()} — pick the right shelf`;
+  return `Store category "${category.name}" doesn't fit a ${what.toLowerCase()} — pick the right category`;
 }

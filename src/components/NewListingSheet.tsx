@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Camera, Images, FileText } from "lucide-react";
 import Sheet from "@/components/Sheet";
 import { setPendingPhotos } from "@/lib/pending-photos";
+import PhotoPickerInput from "@/components/PhotoPickerInput";
 import PhotoDropZone from "@/components/PhotoDropZone";
 import { useIsDesktop } from "@/lib/use-is-desktop";
 
@@ -60,14 +61,14 @@ export default function NewListingSheet({ open, onClose }: { open: boolean; onCl
             </button>
           )}
           <label className={`${row} focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]`} style={rowStyle} tabIndex={0} role="button" onKeyDown={openPickerOnKey}>
-            <span className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "var(--accent-tint)", color: "var(--accent)" }}>
+            <span className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "var(--accent-tint)", color: "var(--accent-text)" }}>
               <Images className="w-5 h-5" />
             </span>
             <span className="flex-1">
               <span className="block text-sm font-semibold">{isDesktop ? "Choose photos" : "Upload from camera roll"}</span>
-              <span className="block text-xs" style={{ color: "var(--text-secondary)" }}>One item or many · split by SKU cards or AI</span>
+              <span className="block text-xs" style={{ color: "var(--text-secondary)" }}>One item or many · split by SKU photos or AI</span>
             </span>
-            <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => go("batch", e.target.files, "/batch-upload")} />
+            <PhotoPickerInput onFiles={(files) => go("batch", files, "/batch-upload")} />
           </label>
           <button type="button" className={row} style={rowStyle} onClick={() => { onClose(); router.push("/inventory?status=draft"); }}>
             <span className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "var(--glass)", color: "var(--text-secondary)" }}>

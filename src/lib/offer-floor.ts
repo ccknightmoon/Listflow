@@ -43,9 +43,9 @@ export function checkPriceAndFloor(priceIn: string | number | null | undefined, 
   else if (price < MIN_PRICE) priceError = `eBay's lowest price is $${MIN_PRICE.toFixed(2)}.`;
 
   if (!floorBlank) {
-    if (floor === null || floor <= 0) floorError = "Enter a floor above $0, or leave it blank for no offers.";
-    else if (floor < MIN_PRICE) floorError = `Floor must be at least $${MIN_PRICE.toFixed(2)}.`;
-    else if (price !== null && !priceError && floor >= price) floorError = "Floor must be lower than the price.";
+    if (floor === null || floor <= 0) floorError = "Enter a lowest offer above $0, or leave it blank for no offers.";
+    else if (floor < MIN_PRICE) floorError = `Lowest offer must be at least $${MIN_PRICE.toFixed(2)}.`;
+    else if (price !== null && !priceError && floor >= price) floorError = "Lowest offer must be lower than the price.";
   }
 
   return { ok: !priceError && !floorError, price, floor: floorBlank ? null : floor, priceError, floorError };
@@ -86,6 +86,6 @@ export function bestOfferTerms(price: unknown, floor: unknown): { enabled: boole
 export function withPriceCheck<C extends { ready: boolean; status: "ready" | "needs-look"; reasons: { field: string; message: string; blocking: boolean; points: number }[] }>(conf: C, check: PriceFloorCheck): C {
   if (check.ok) return conf;
   const message = check.priceError ?? check.floorError ?? "Check the price";
-  const field = check.priceError ? "Price" : "Offer floor";
+  const field = check.priceError ? "Price" : "Lowest offer";
   return { ...conf, ready: false, status: "needs-look", reasons: [{ field, message, blocking: true, points: 0 }, ...conf.reasons] };
 }

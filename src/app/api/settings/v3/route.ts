@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
+import { smartRelistLive } from "@/lib/smart-relist-server";
 import { v3FromRow, v3PatchToColumns, V3_COLUMNS } from "@/lib/v3-settings";
 
 export const runtime = "nodejs";
@@ -9,11 +10,12 @@ const COLS = Object.values(V3_COLUMNS).join(", ");
 // release/v3 settings (migration 053): auto photo fix, AI history, smart
 // relisting, weekly summary. Missing columns = defaults
 // (everything off except photo fix for new uploads).
+// smartRelistLive: the server switch; Settings hides the card while it is off.
 export async function GET() {
   const auth = await requireUser();
   if (!auth.user) return auth.unauthorized;
   const { data, error } = await auth.supabase.from("app_settings").select(COLS).eq("user_id", auth.user.id).maybeSingle();
-  return NextResponse.json({ available: !error, settings: v3FromRow(error ? null : (data as Record<string, unknown> | null)) });
+  return NextResponse.json({ available: !error, settings: v3FromRow(error ? null : (data as Record<string, unknown> | null)), smartRelistLive: smartRelistLive() });
 }
 
 export async function PATCH(req: NextRequest) {

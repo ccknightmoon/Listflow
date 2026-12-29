@@ -7,7 +7,7 @@ describe("Settings → Photos", () => {
   it("explains what auto-fix does and that originals are kept", () => {
     const html = renderToString(createElement(PhotoFixSettingsView, { enabled: true, onChange: () => {} }));
     expect(html).toContain("Auto-fix new photos");
-    expect(html).toContain("original is kept");
+    expect(html).toContain("original is always kept");
     expect(html).toContain('aria-checked="true"');
   });
 });
@@ -27,11 +27,11 @@ describe("List all ready progress list", () => {
 
 import { SmartRelistView } from "./V3Settings";
 describe("Smart relisting card", () => {
-  const base = { enabled: false, minDays: 60, onEnabled: () => {}, onMinDays: () => {}, onPreview: () => {}, onRelist: () => {}, busy: false, note: null };
+  const base = { enabled: false, minDays: 60, onEnabled: () => {}, onMinDays: () => {}, onPreview: () => {}, onRelist: () => {}, busy: false, note: null, startOpen: true };
   it("off by default and explains the safety rules", () => {
     const html = renderToString(createElement(SmartRelistView, { ...base, preview: null }));
     expect(html).toContain('aria-checked="false"');
-    expect(html).toContain("under its floor or cost");
+    expect(html).toContain("under its lowest offer or cost");
   });
   it("preview lists items; the relist button stays disabled until switch + server switch are on", () => {
     const preview = { live: false, plan: { relist: [{ listingId: "1", title: "Old Tee", price: 20, ageDays: 95 }], skipped: [] }, labels: {} };

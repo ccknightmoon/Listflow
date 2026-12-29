@@ -25,4 +25,9 @@ describe("SEO titles from validated specifics", () => {
     ]);
     expect(titleIssues("NIKE HOODIE Size M", { Brand: ["Nike"], Size: ["M"] })).toContain("Title has ALL-CAPS words.");
   });
+
+  it("SzL / Sz L / Sz.L count as showing the size (Dec 24)", () => {
+    for (const sz of ["SzL", "Sz L", "Sz.L"]) expect(titleIssues(`Nike Penguins Tee ${sz} White`, { Brand: ["Nike"], Size: ["L"] })).toEqual([]);
+    expect(titleIssues("Nike Penguins Tee SzXL White", { Brand: ["Nike"], Size: ["L"] })).toHaveLength(1);
+  });
 });

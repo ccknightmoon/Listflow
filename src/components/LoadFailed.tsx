@@ -12,7 +12,7 @@ export default function LoadFailed({ what, message, onRetry }: { what: string; m
         <strong>Couldn&apos;t load {what}.</strong> {message ? <span>{message}</span> : null}
       </p>
       <p className="text-xs" style={{ color: "var(--text-secondary)" }}>This doesn&apos;t mean there are none — Listflow just couldn&apos;t check.</p>
-      <button type="button" className="btn text-xs py-1.5 px-2.5 self-start inline-flex items-center gap-1" onClick={onRetry}>
+      <button type="button" className="btn text-sm py-1.5 px-2.5 self-start inline-flex items-center gap-1" onClick={onRetry}>
         <RefreshCw className="w-3 h-3" /> Retry
       </button>
     </div>

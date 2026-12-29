@@ -15,9 +15,14 @@ export async function loadHiddenKeys(db: SupabaseClient, userId: string): Promis
   return new Set(((data ?? []) as Array<{ key: string }>).map((r) => r.key));
 }
 
+/** How far back phone batches are read (also what settleFinishedBatches checks). */
+export function sessionsSince(now = Date.now()): string {
+  return new Date(now - Math.max(SESSION_MAX_AGE_MS, DAYS * 86400_000)).toISOString();
+}
+
 export async function loadBatchRows(db: SupabaseClient, userId: string): Promise<BatchRow[]> {
   const sinceJobs = new Date(Date.now() - DAYS * 86400_000).toISOString();
-  const sinceSessions = new Date(Date.now() - Math.max(SESSION_MAX_AGE_MS, DAYS * 86400_000)).toISOString();
+  const sinceSessions = sessionsSince();
 
   const [jobsRes, sessRes] = await Promise.all([
     db

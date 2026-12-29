@@ -162,8 +162,8 @@ export const SKIP_LABELS: Record<SkipReason, string> = {
   too_new: "Listed too recently",
   sent_recently: "Offer sent recently",
   no_price: "No price",
-  no_floor_or_cost: "Needs a floor or cost first (so offers can't go too low)",
-  at_floor: "Already at its floor/cost — even 5% off would go below it",
+  no_floor_or_cost: "Needs a lowest offer or cost first (so offers can't go too low)",
+  at_floor: "Already at its lowest offer/cost — even 5% off would go below it",
   price_dropped_today: "Price was lowered today — offer waits until tomorrow",
 };
 

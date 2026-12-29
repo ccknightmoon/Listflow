@@ -13,10 +13,14 @@ export interface PaceInput {
   goal: number;
   /** Newest listing time ever (ISO) or null. */
   lastListedAt: string | null;
+  /** The device's Date.getTimezoneOffset(); null = no device (the evening reminder), plain 7 x 24 h. */
+  tzOffsetMin?: number | null;
 }
 
 export interface Pace {
   thisWeek: number;
+  /** Listed per local day, oldest first, today last (adds up to thisWeek); null without a time zone. */
+  days: number[] | null;
   goal: number;
   draftsWaiting: number;
   daysSinceLast: number | null;
@@ -27,8 +31,18 @@ export interface Pace {
 }
 
 export function listingPace(i: PaceInput, now = Date.now()): Pace {
-  const weekAgo = now - 7 * 86_400_000;
-  const thisWeek = i.listedAt.filter((t) => t && Date.parse(t) >= weekAgo && Date.parse(t) <= now).length;
+  const times = i.listedAt.map((t) => (t ? Date.parse(t) : NaN)).filter((t) => t <= now);
+  let days: number[] | null = null;
+  if (typeof i.tzOffsetMin === "number") {
+    const dayOf = (t: number) => Math.floor((t - i.tzOffsetMin! * 60_000) / 86_400_000);
+    const today = dayOf(now);
+    days = new Array(7).fill(0);
+    for (const t of times) {
+      const ago = today - dayOf(t);
+      if (ago < 7) days[6 - ago]++;
+    }
+  }
+  const thisWeek = days ? days.reduce((a, b) => a + b, 0) : times.filter((t) => t >= now - 7 * 86_400_000).length;
   const last = i.lastListedAt ? Date.parse(i.lastListedAt) : NaN;
   const daysSinceLast = Number.isFinite(last) ? Math.max(0, Math.floor((now - last) / 86_400_000)) : null;
   const goal = Math.max(0, Math.round(i.goal));
@@ -38,7 +52,7 @@ export function listingPace(i: PaceInput, now = Date.now()): Pace {
   if (i.draftsWaiting > 0 && thisWeek < goal) tip = `${i.draftsWaiting} draft${i.draftsWaiting === 1 ? " is" : "s are"} ready to finish.`;
   else if (daysSinceLast != null && daysSinceLast >= PACE_REMINDER_DAYS) tip = `Nothing new in ${daysSinceLast} days. Items take about 2 months to sell, so a gap now means fewer sales later.`;
   else if (goal > 0 && thisWeek >= goal) tip = "Goal reached this week. Nice.";
-  return { thisWeek, goal, draftsWaiting: i.draftsWaiting, daysSinceLast, percent, headline, tip };
+  return { thisWeek, days, goal, draftsWaiting: i.draftsWaiting, daysSinceLast, percent, headline, tip };
 }
 
 /** Send the reminder? Only with a goal, after 3+ quiet days, and not again within 3 days. */

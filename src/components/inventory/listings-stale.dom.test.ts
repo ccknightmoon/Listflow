@@ -131,7 +131,7 @@ describe("Inventory → Live: stale age chips", () => {
     await click(byTestId("bulk-lower"));
     const sheet = document.body.textContent ?? "";
     expect(sheet).toContain("Lower 2 prices");
-    expect(byTestIdDoc("floor-default")?.textContent).toMatch(/Best Offer floor \(1 item\), otherwise 80% of its current price \(1 item\)/);
+    expect(byTestIdDoc("floor-default")?.textContent).toMatch(/lowest offer \(1 item\), otherwise 80% of its current price \(1 item\)/);
     expect(byTestIdDoc("biggest-changes")?.textContent).toContain("Leather Jacket$100.00 → $90.00");
     const apply = [...document.querySelectorAll("button")].find((b) => /^Lower 2 prices$/.test(b.textContent ?? ""))!;
     await act(async () => apply.click());
