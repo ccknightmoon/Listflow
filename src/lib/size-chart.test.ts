@@ -81,7 +81,7 @@ describe("noTagFill with the seller's chart", () => {
   const defs: AspectDef[] = [{ name: "Size", required: true, mode: "SELECTION_ONLY", values: ["S", "M", "L", "XL", "2XL"], valuesTruncated: false } as AspectDef];
   const ctx = (pit: number, teeChart = learnTeeChart(SEL)) => ({
     brandFromTag: false, sizeFromTag: false, tagSeen: true, kind: "top", title: "Vintage Band T-Shirt", itemType: "T-Shirt",
-    measurements: [{ key: "pitToPit" as const, inches: pit }], teeChart,
+    measurements: [{ key: "pitToPit" as const, inches: pit, approx: false }], teeChart,
   });
   it("uses the seller's sizes (23\" = XL, the modern chart said L/M)", () => {
     const r = noTagFill({}, defs, ctx(23));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeReread, rereadPhotos, rereadReason, settleFromClues, tagSeen } from "./size-reread";
+import { dropGuessedSize, mergeReread, rereadPhotos, rereadReason, settleFromClues, tagSeen } from "./size-reread";
 import { assessConfidence } from "./confidence";
 
 // Sel's Slayer tee (Dec 18, 2026): Hanes tag "ADULT 2XL (50-52)(2TG/2XG)", faded.
@@ -76,7 +76,6 @@ describe("confidence", () => {
   });
 });
 
-import { dropGuessedSize } from "./size-reread";
 describe("dropGuessedSize", () => {
   it("drops a men's top size with no tag size behind it", () => {
     expect(dropGuessedSize({ size: "M", itemType: "T-Shirt", measurements: { pitToPit: 22.5 }, tag: {} }).size).toBe("");
@@ -88,7 +87,6 @@ describe("dropGuessedSize", () => {
   });
 });
 
-import { rereadReason } from "./size-reread";
 describe("rereadReason reads numeric tape values", () => {
   it("a faded 2XL read as XL with a 27.5\" chest gets a second look", () => {
     expect(rereadReason({ tag: { brand: "Hanes", size: "XL" }, measurements: { pitToPit: 27.5 } })).toBe("tape says another size");
