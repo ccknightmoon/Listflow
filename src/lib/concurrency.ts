@@ -66,13 +66,19 @@ export function createLimiter(initial: number) {
 
 /**
  * How many uploads at once: `fast` once the last 6 all worked and were quick,
- * back to `slow` on the first failure or slow one. Call it after each upload.
+ * back to `slow` on the first slow one, and ONE at a time on a failure or a
+ * crawling one (Dec 30: four at once on a weak signal all ran out of time and
+ * started over, so nothing ever finished). Two decent ones in a row end that.
+ * Call it after each upload.
  */
-export function createLanePacer(slow: number, fast: number, quickMs = 2500, slowMs = 6000) {
+export function createLanePacer(slow: number, fast: number, quickMs = 2500, slowMs = 6000, crawlMs = 20_000) {
   let quickInARow = 0;
+  let decentInARow = 0;
   let lanes = slow;
   return (ms: number, ok: boolean): number => {
-    if (!ok || ms > slowMs) { quickInARow = 0; lanes = slow; }
+    if (!ok || ms > crawlMs) { quickInARow = 0; decentInARow = 0; lanes = 1; }
+    else if (lanes === 1 && slow > 1) { if (ms > slowMs) decentInARow = 0; else if (++decentInARow >= 2) lanes = slow; }
+    else if (ms > slowMs) { quickInARow = 0; lanes = slow; }
     else if (ms <= quickMs) { if (++quickInARow >= 6) lanes = fast; }
     else quickInARow = 0;
     return lanes;

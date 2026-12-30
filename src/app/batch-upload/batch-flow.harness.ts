@@ -36,7 +36,7 @@ export interface FakeServerOptions {
   /** The fingerprint reader returns nothing (older answers / failed reads). */
   noLooks?: boolean;
   /** The first N SKU card searches fail (weak signal). */
-  cardFailFirst?: number;
+  cardWeakOver?: number; cardFailFirst?: number;
   /** SKU card searches never answer (the phone is closed while they run). */
   cardHang?: boolean;
   /** Step-only writes of the server copy (the page claiming its batch) fail. */
@@ -115,6 +115,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
         return json(200, { cards: images.map((im, index) => ({ index, code: unb64(im.data).slice(5), sure: true })) });
       }
       if (opts.cardHang) return new Promise<Response>(() => {});
+      if (images.length > (opts.cardWeakOver ?? Infinity)) throw new TypeError("Load failed"); // weak signal: big requests never arrive
       if (cardFailed < (opts.cardFailFirst ?? 0)) { cardFailed++; return json(500, { error: "dropped" }); }
       const markers = images.flatMap((im, index) => {
         const t = unb64(im.data);

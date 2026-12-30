@@ -2,7 +2,7 @@ import { createBrowserClient } from "@supabase/ssr";
 import { isAlreadyExists, photoFileName } from "@/lib/photo-pipeline";
 import { privatePhotosEnabled, privatePhotoRef, PRIVATE_BUCKET } from "@/lib/private-photos";
 import { StorageClient } from "@supabase/storage-js";
-import { timedAuthFetch } from "@/lib/upload-timeout";
+import { LONE_UPLOAD_TIMEOUT_MS, PHOTO_UPLOAD_TIMEOUT_MS, timedAuthFetch } from "@/lib/upload-timeout";
 
 // Uses the same cookie-based browser client as login/BottomNav (not the bare
 // anon singleton from "./supabase") so the upload actually carries the
@@ -24,6 +24,7 @@ const uploadStorage = new StorageClient(
     (input, init) => fetch(input, init),
     async () => (await supabase.auth.getSession()).data.session?.access_token,
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+    () => (photoUploadsActive <= 1 ? LONE_UPLOAD_TIMEOUT_MS : PHOTO_UPLOAD_TIMEOUT_MS),
   ),
 );
 
@@ -82,8 +83,8 @@ function releaseHoldWaiters(): void {
   w.forEach((f) => f());
   scheduleEbayCopies();
 }
-/** Pauses new photo uploads until the returned function is called. */
-export function holdPhotoUploads(): () => void {
+/** Pauses new photo uploads until the returned function is called (or `maxMs` passes). */
+export function holdPhotoUploads(maxMs = HOLD_MAX_MS): () => void {
   uploadHolds++;
   let done = false;
   const release = () => {
@@ -92,10 +93,11 @@ export function holdPhotoUploads(): () => void {
     uploadHolds--;
     releaseHoldWaiters();
   };
-  if (typeof setTimeout === "function") setTimeout(release, HOLD_MAX_MS);
+  if (typeof setTimeout === "function") setTimeout(release, maxMs);
   return release;
 }
-function whenUploadsAllowed(): Promise<void> {
+/** Resolves once no hold is on. */
+export function whenUploadsAllowed(): Promise<void> {
   if (uploadHolds <= 0) return Promise.resolve();
   return new Promise((resolve) => holdWaiters.push(resolve));
 }

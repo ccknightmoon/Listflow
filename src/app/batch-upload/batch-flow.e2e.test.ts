@@ -503,6 +503,23 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(new Set(savedDrafts().map((d) => d.customSku ?? d.custom_sku)).size).toBe(10);
   }, 60_000);
 
+  it("weak signal (Dec 30): big search parts never arrive, small pieces do, every SKU is found", async () => {
+    start({ cardWeakOver: 5 });
+    setPendingPhotos("batch", batchFiles(12, 3, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 12, "12 drafts", 40_000);
+    expect(new Set(savedDrafts().map((d) => d.customSku ?? d.custom_sku)).size).toBe(12);
+    expect(new Set(uploads).size).toBe(uploads.length);
+  }, 60_000);
+
+  it("no usable signal (Dec 30): the search stops and says so instead of trying forever", async () => {
+    start({ cardWeakOver: 0 });
+    setPendingPhotos("batch", batchFiles(12, 3, "last"));
+    mount();
+    await until(() => /Couldn't check the photos for SKU photos/.test(text()), "weak signal message", 30_000);
+    expect(savedDrafts().length).toBe(0);
+  }, 60_000);
+
   it("one photo that can't be read is left out, named, and a second pick keeps every photo with its own item", async () => {
     start({ speed: { autoStart: false } });
     mount();

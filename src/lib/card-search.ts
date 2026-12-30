@@ -30,10 +30,27 @@ export async function boundedImage<T>(
   return { image: blank, failed: true };
 }
 
+/** Photos per request once the signal is weak (~50 KB each, so ~0.3 MB a piece). */
+export const WEAK_PIECE_PHOTOS = 5;
+/** This many pieces in a row that never got through = no usable signal: stop and say so. */
+export const DEAD_SIGNAL_PIECES = 2;
+
+/** A small piece back this fast = the signal is fine again. */
+export const QUICK_PIECE_MS = 2500;
+/** Nothing new checked for this long = tell the seller the signal is weak. */
+export const SLOW_SEARCH_MS = 12_000;
+
+/** One search part cut into small pieces, in order, every photo exactly once. */
+export function smallPieces(count: number, size = WEAK_PIECE_PHOTOS): Array<{ start: number; count: number }> {
+  const out: Array<{ start: number; count: number }> = [];
+  for (let start = 0; start < count; start += size) out.push({ start, count: Math.min(size, count - start) });
+  return out;
+}
+
 /** Progress line for the card search (shows retries, so a weak signal never looks frozen). */
-export function cardSearchLine(checked: number, total: number, retrying: number): string {
+export function cardSearchLine(checked: number, total: number, weak: boolean): string {
   const base = `Finding SKU photos — ${checked} of ${total} photos checked…`;
-  return retrying > 0 ? `${base} Weak signal, trying again…` : base;
+  return weak ? `${base} Weak signal: sending a few at a time. Keep Listflow open. Wi-Fi is faster.` : base;
 }
 
 /**
