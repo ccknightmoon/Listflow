@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtDuration, type StepStats } from "@/lib/step-timing";
-import { correctedLine, sessionLine, stepsLine, type SessionSummary } from "@/lib/session-metrics";
+import { correctedLine, kindsLine, sessionLine, stepsLine, type SessionSummary } from "@/lib/session-metrics";
 
 interface Issue { code: string; level: "error" | "warning"; count: number; text: string; fixable: boolean }
 interface Health {
@@ -35,6 +35,7 @@ export function LastSession({ s, now }: { s: (SessionSummary & { at: string }) |
       </p>
       <p style={sec}>Fields you corrected: {correctedLine(s.corrected)}{s.itemsCorrected ? ` (on ${s.itemsCorrected} of ${s.items} items)` : ""}</p>
       {stepsLine(s) && <p style={sec}>Per item, by screen: {stepsLine(s)}</p>}
+      {kindsLine(s) && <p style={sec}>Review, per item: {kindsLine(s)}</p>}
       {s.readyItems !== undefined && (
         <p style={sec}>Came in Ready to list: {s.readyItems} of {s.items}{s.readyItems ? ` (you still changed ${s.readyCorrected ?? 0})` : ""}</p>
       )}

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { planGate } from "@/lib/billing/entitlements";
-import { findComps } from "@/lib/pricing-comps";
+import { findComps, findEraComps } from "@/lib/pricing-comps";
 import { estimateShipping } from "@/lib/shipping";
 import { fetchOwnPhotoBase64 } from "@/lib/own-photo-fetch";
 import { isUuid } from "@/lib/input-validation";
@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
   if (!auth.user) return auth.unauthorized;
   const gated = await planGate(auth.user.id, "ai");
   if (gated) return gated;
-  let body: { draftId?: unknown; useImage?: unknown; title?: unknown; brand?: unknown; size?: unknown; condition?: unknown };
+  let body: { draftId?: unknown; useImage?: unknown; title?: unknown; brand?: unknown; size?: unknown; condition?: unknown; era?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -48,14 +48,15 @@ export async function POST(req: NextRequest) {
     : undefined;
 
   try {
-    const { summary, query } = await findComps({
+    const target = {
       title: d.title,
       brand: d.brand,
       size: d.size,
       condition: d.condition,
       estShipping: estimateShipping(d.item_type, d.size, d.material).cost,
-      imageBase64,
-    });
+    };
+    // era = only ones whose own title says vintage/90s... (review card, after the seller says so).
+    const { summary, query } = body.era === true ? await findEraComps(target) : await findComps({ ...target, imageBase64 });
     return NextResponse.json({ summary, query }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 502 });

@@ -5,6 +5,7 @@
 import { aspectsFromDraft, measurementAspects, measurementsFromDescription, mergeAspects, sanitizeStoredSpecifics, type AspectDef, type Aspects, type DraftFacts, type Measurement } from "@/lib/item-specifics";
 import { classifyGarment, defsForKind, measurementKeysFor, type GarmentKind } from "@/lib/garment";
 import { normalizeSpecifics } from "@/lib/normalize-specifics";
+import { eraAspects, eraOfTitle } from "@/lib/era";
 import { effectiveMode, strictDefs } from "@/lib/size-mapping";
 
 export interface PublishAspects {
@@ -32,10 +33,13 @@ export function buildPublishAspects(
   const keys = measurementKeysFor(kind);
   const ms = measurementsAll.filter((m) => keys.size === 0 || keys.has(m.key));
   const fitting = defsForKind(defs, kind);
-  const vintageOk = (/^y/i.test(draft.vintage ?? "") && !!draft.year_manufactured) || !!stored?.aspects?.["Vintage"]?.length;
+  // An era in the title (evidenced, or typed by the seller) goes in eBay's
+  // own fields too, so the two always agree (Dec 29, 2026).
+  const titleEra = eraAspects(eraOfTitle(draft.title, draft.brand));
+  const vintageOk = Object.keys(titleEra).length > 0 || (/^y/i.test(draft.vintage ?? "") && !!draft.year_manufactured) || !!stored?.aspects?.["Vintage"]?.length;
   // Fixed draft columns + measurements + saved specifics, then the same
   // normalization the review screens use (src/lib/normalize-specifics.ts).
-  const merged = mergeAspects([aspectsFromDraft(draft), measurementAspects(ms, fitting), stored?.aspects ?? {}], fitting, { onlyKnown: true });
+  const merged = mergeAspects([aspectsFromDraft(draft), measurementAspects(ms, fitting), stored?.aspects ?? {}, titleEra], fitting, { onlyKnown: true });
   const layered = merged.aspects;
   const n = normalizeSpecifics(layered, defs, { kind, vintageEvidence: vintageOk });
   const aspects = n.aspects;

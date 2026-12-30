@@ -337,4 +337,52 @@ describe("ReviewQueue", () => {
     expect(onSavePrice).toHaveBeenCalledWith("x", 45, null, false);
     expect(onDecide).toHaveBeenCalledWith("x", "hold");
   });
+
+  it("era: one tap on the chip, then prices of the same age; nothing changes until Use is tapped", async () => {
+    vi.useFakeTimers();
+    try {
+      host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+      const onSaveFacts = vi.fn(async () => null);
+      const eraPrice = vi.fn(async () => ({ low: 40, typical: 75, high: 120, used: 9 }));
+      const base = { ...item("x"), title: "Pearl Jam Tee XL", eraHint: { era: "90s" as const, why: "single stitch" } };
+      render([base], {}, { onSaveFacts, eraPrice });
+      const hint = host.querySelector('[data-testid="review-era-hint"]') as HTMLButtonElement;
+      expect(hint.textContent).toContain("Vintage 90s? Tap to add. single stitch");
+      await act(async () => { hint.click(); });
+      expect(onSaveFacts).toHaveBeenCalledWith("x", { era: "90s" });
+      render([{ ...base, title: "Vintage 90s Pearl Jam Tee XL" }], {}, { onSaveFacts, eraPrice });
+      expect(host.querySelector('[data-testid="review-era-hint"]')).toBeNull();
+      expect((host.querySelector('[data-testid="review-era"]') as HTMLSelectElement).value).toBe("90s");
+      await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+      expect(eraPrice).toHaveBeenCalledTimes(1);
+      const line = host.querySelector('[data-testid="era-price"]')!;
+      expect(line.textContent).toContain("ask $40.00 to $120.00 (9 on eBay)");
+      const price = host.querySelector('input[id^="review-x"]') as HTMLInputElement;
+      expect(price.value).toBe("20");
+      await act(async () => { (line.querySelector("button") as HTMLButtonElement).click(); });
+      expect(price.value).toBe("75");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("an item that already had its era asks for no prices", async () => {
+    vi.useFakeTimers();
+    try {
+      host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+      const eraPrice = vi.fn(async () => null);
+      render([{ ...item("x"), title: "Vintage 90s Pearl Jam Tee XL" }], {}, { onSaveFacts: vi.fn(), eraPrice });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(eraPrice).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("the next card opens at its top, not where the last one was scrolled to", async () => {
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    render([item("a"), item("b")], {});
+    const box = host.querySelector('[data-testid="review-scroll"]') as HTMLDivElement;
+    box.scrollTop = 300;
+    expect(box.scrollTop).toBe(300);
+    await act(async () => { [...host.querySelectorAll("button")].find((b) => /Approve/.test(b.textContent ?? ""))!.click(); });
+    expect(text()).toContain("Title b");
+    expect(box.scrollTop).toBe(0);
+  });
 });

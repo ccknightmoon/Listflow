@@ -17,6 +17,8 @@ import { isAutoListJob, itemsFromJobs, statusOf } from "@/lib/jobs/items";
 import ReviewQueue, { type SkuSaveResult } from "@/components/ReviewQueue";
 import CheckPhotosSheet from "@/components/CheckPhotosSheet";
 import BatchItemsList from "@/components/BatchItemsList";
+import { eraHintOf, type EraHint } from "@/lib/era";
+import { fetchEraPrice } from "@/lib/era-price";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import { applyQuickFacts, sizeChoices, type QuickFacts } from "@/lib/quick-facts";
 import { draftPatchFor, factsOfDraft, type DraftFactsRow, type ReviewFacts } from "@/lib/review-facts";
@@ -153,8 +155,12 @@ function BatchesInner() {
     const defs = (j.result?.card?.analysis as { aspectDefs?: AspectDef[] } | undefined)?.aspectDefs;
     return j.draft_id && Array.isArray(defs) ? [[j.draft_id, defs] as const] : [];
   })), [jobs]);
+  const eraHints = useMemo(() => new Map(jobs.flatMap((j): Array<[string, EraHint]> => {
+    const h = eraHintOf(j.result?.card?.analysis as { eraGuess?: unknown; eraGuessWhy?: unknown } | undefined);
+    return j.draft_id && h ? [[j.draft_id, h]] : [];
+  })), [jobs]);
   const reviewItems = reviewItemsFromJobs(jobs).map((it) => {
-    const x = { ...it, ...facts[it.draftId], ...(it.draftId in skus ? { sku: skus[it.draftId] } : {}), ...(defsFor.has(it.draftId) ? { sizeOptions: sizeChoices(defsFor.get(it.draftId)) } : {}) };
+    const x = { ...it, eraHint: eraHints.get(it.draftId) ?? null, ...facts[it.draftId], ...(it.draftId in skus ? { sku: skus[it.draftId] } : {}), ...(defsFor.has(it.draftId) ? { sizeOptions: sizeChoices(defsFor.get(it.draftId)) } : {}) };
     return titles[it.draftId] ? { ...x, title: titles[it.draftId] } : x;
   });
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -416,6 +422,7 @@ function BatchesInner() {
         <ReviewQueue
           open={reviewOpen}
           checkWithEbay={ebayCheckDraft}
+          eraPrice={fetchEraPrice}
           items={reviewItems}
           decisions={decisions}
           onDecide={decide}

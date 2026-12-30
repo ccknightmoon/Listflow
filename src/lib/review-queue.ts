@@ -5,6 +5,7 @@
 // What gets listed: every item Sel approved, plus every item the server
 // already marked Ready that Sel didn't hold back. Items never reviewed keep
 // the server's verdict, so "List all Ready" works with or without a review.
+import type { EraHint } from "./era";
 import type { JobRow } from "./jobs/client";
 
 export type Decision = "approve" | "hold";
@@ -44,6 +45,8 @@ export interface ReviewItem {
    * the SKU photo beside the number. null = looked, none; missing = not known. */
   tagPhoto?: ProofPhoto | null;
   skuPhoto?: ProofPhoto | null;
+  /** The AI's hunch about age with its clue: offered as a button, never applied by itself. */
+  eraHint?: EraHint | null;
   flaws?: string | null;
   /** One line: "Measurements: ...". */
   measurements?: string | null;

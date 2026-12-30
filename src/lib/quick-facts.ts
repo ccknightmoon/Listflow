@@ -6,11 +6,14 @@ import { aspectProblems } from "@/lib/listing-problems";
 import { isEnforcedList, mapSizeForDef } from "@/lib/size-mapping";
 import { syncSizeInText, TITLE_MAX } from "@/lib/listing-consistency";
 import { eraFirst } from "@/lib/seo-title";
+import { ERA_ASPECTS, eraAspects, isEra, titleWithEra } from "@/lib/era";
 
 export interface QuickFacts {
   brand?: string;
   size?: string;
   condition?: string;
+  /** "90s", "Vintage", "Y2K"... ("" = no era). The seller's word: goes in the title and eBay's fields. */
+  era?: string;
 }
 
 export interface FactSource {
@@ -28,6 +31,9 @@ export interface FactResult {
   title: string;
   aspects: Aspects;
   missingRequired?: string[];
+  /** Only after an era fix: the item's own Vintage / Year Manufactured fields. */
+  vintage?: string;
+  yearManufactured?: string;
 }
 
 const tidy = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -100,6 +106,16 @@ export function applyQuickFacts(src: FactSource, patch: QuickFacts, defs?: Aspec
     out.size = size;
     out.aspects["Size"] = [size];
     fixSizeTypeForSize(out.aspects, (defs ?? []).find((d) => d.name === "Size Type"));
+  }
+  if (patch.era !== undefined) {
+    const era = patch.era;
+    if (era && !isEra(era)) return { error: "Pick an era from the list." };
+    out.title = titleWithEra(out.title, isEra(era) ? era : "", { brand: out.brand, size: out.size });
+    for (const k of ERA_ASPECTS) delete out.aspects[k];
+    const all = eraAspects(isEra(era) ? era : "");
+    Object.assign(out.aspects, eraAspects(isEra(era) ? era : "", defs));
+    out.vintage = all["Vintage"]?.[0] ?? "";
+    out.yearManufactured = all["Year Manufactured"]?.[0] ?? "";
   }
   if (defs?.length) out.missingRequired = missingRequiredAspects(out.aspects, defs);
   return out;

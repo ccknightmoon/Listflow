@@ -19,6 +19,8 @@ import ReviewQueue from "@/components/ReviewQueue";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import type { Decisions, ProofPhoto, ReviewItem } from "@/lib/review-queue";
 import { shouldOpenReview } from "@/lib/review-queue";
+import { eraHintOf } from "@/lib/era";
+import { fetchEraPrice } from "@/lib/era-price";
 import { applyQuickFacts, invalidAfter, sizeChoices, tagPhotoNumbers } from "@/lib/quick-facts";
 import PhotoDropZone from "@/components/PhotoDropZone";
 import PhotoPickerInput from "@/components/PhotoPickerInput";
@@ -106,7 +108,7 @@ import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
 import TitleCounter from "@/components/TitleCounter";
 import { reportSession, reportTiming } from "@/lib/timing-report";
-import { carryAutoFix, correctedFields, newSession, recordInteraction, recordItemDone, reviewSnapshot, summarizeSession, type ItemSnapshot, type ReviewField, type SessionState, type SessionStep } from "@/lib/session-metrics";
+import { carryAutoFix, correctedFields, isTapKind, lastWasScroll, newSession, recordInteraction, recordItemDone, reviewSnapshot, summarizeSession, type ItemSnapshot, type ReviewField, type SessionState, type SessionStep, type TapKind } from "@/lib/session-metrics";
 import { PackageFieldsRow, useShippingPresets } from "@/components/ShippingPresets";
 import { fillFromPreset, packageOverrideFor, presetFor, weightLooksOff } from "@/lib/shipping-presets";
 import { aiCoverIndex, coverCropRect, parseCoverBox, pickCover, withCoverFirst, type CoverBox } from "@/lib/photo-enhance";
@@ -960,11 +962,15 @@ export default function BatchUploadPage() {
         recordInteraction(sessionRef.current, Date.now(), item, {
           step: screen ?? (st === "upload" ? "photos" : st === "results" ? "list" : "grouping"),
           key: e.type === "keydown",
+          ...(screen === "review" ? { kind: tapKindOf(el) } : {}),
         });
       } catch {
         /* measuring must never break a tap */
       }
     };
+    // The browser cancels the touch when it becomes a scroll.
+    const onScroll = () => lastWasScroll(sessionRef.current);
+    document.addEventListener("pointercancel", onScroll, { capture: true, passive: true });
     const onHide = () => {
       if (document.visibilityState !== "hidden") return;
       reportSession(summarizeSession(sessionRef.current), true);
@@ -977,6 +983,7 @@ export default function BatchUploadPage() {
     return () => {
       document.removeEventListener("pointerdown", onInteract, { capture: true });
       document.removeEventListener("keydown", onInteract, { capture: true });
+      document.removeEventListener("pointercancel", onScroll, { capture: true });
       document.removeEventListener("visibilitychange", onHide);
       reportSession(summarizeSession(sessionRef.current), true);
     };
@@ -5180,6 +5187,7 @@ export default function BatchUploadPage() {
         condition: r.condition || null,
         brand: r.brand || null,
         sizeOptions: sizeChoices(r.aspectDefs),
+        eraHint: eraHintOf(r),
         tagPhoto: proofPhotoOf(r.tagPhotoId !== undefined && group.includes(r.tagPhotoId) ? r.tagPhotoId : undefined),
         skuPhoto: proofPhotoOf(cardPhotoOf(group, cardPosRef.current, skuCardInfo)),
         flaws: r.flaws || null,
@@ -7825,6 +7833,7 @@ export default function BatchUploadPage() {
           open={queueOpen && editSheet === null}
           startAt={reviewAt}
           checkWithEbay={ebayCheckDraft}
+          eraPrice={fetchEraPrice}
           items={queueOpen ? reviewNow : []}
           decisions={queueDecisions}
           onDecide={(draftId, d) => setQueueDecisions((prev) => {
@@ -7900,6 +7909,7 @@ export default function BatchUploadPage() {
               if ("error" in next) return x;
               return {
                 ...x, brand: next.brand, size: next.size, condition: next.condition as Condition, suggestedTitle: next.title,
+                ...(next.vintage !== undefined ? { vintage: next.vintage, yearManufactured: next.yearManufactured } : {}),
                 ...(x.itemSpecifics || x.aspectDefs?.length ? { itemSpecifics: next.aspects } : {}),
                 ...(x.aspectDefs?.length ? { missingRequired: next.missingRequired, invalidSpecifics: invalidAfter(next.aspects, x.aspectDefs) } : {}),
               };
@@ -7930,6 +7940,12 @@ export default function BatchUploadPage() {
       )}
     </main>
   );
+}
+
+/** What a tap in the review was for (data-lf-tap on the card's parts). */
+function tapKindOf(el: Element | null): TapKind {
+  const k = el?.closest?.("[data-lf-tap]")?.getAttribute("data-lf-tap");
+  return isTapKind(k) ? k : "other";
 }
 
 /** Ticks once a second by itself, so the big page doesn't redraw. */

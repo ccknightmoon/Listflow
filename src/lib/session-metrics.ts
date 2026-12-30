@@ -35,6 +35,16 @@ export const STEP_LABELS: Record<SessionStep, string> = {
 };
 export type StepTotals = Partial<Record<SessionStep, { taps: number; ms: number }>>;
 
+/** What a tap in the review was for (Dec 29: Dec 27's 20 taps per item couldn't be told apart). */
+export const TAP_KINDS = ["scroll", "photos", "facts", "title", "sku", "price", "fields", "decide", "other"] as const;
+export type TapKind = (typeof TAP_KINDS)[number];
+export const TAP_LABELS: Record<TapKind, string> = {
+  scroll: "Scrolling", photos: "Photos", facts: "Brand/size/condition/era", title: "Title", sku: "SKU", price: "Price",
+  fields: "Other fields", decide: "Approve/skip/next", other: "Other",
+};
+export type KindTotals = Partial<Record<TapKind, { taps: number; ms: number }>>;
+export const isTapKind = (v: unknown): v is TapKind => (TAP_KINDS as readonly unknown[]).includes(v);
+
 export type ItemSnapshot = Partial<Record<ReviewField, string>>;
 
 export interface ItemMetrics {
@@ -60,6 +70,9 @@ export interface SessionState {
   photos: number;
   /** Taps and attention per screen. */
   steps?: StepTotals;
+  /** The review's taps by what they were for. */
+  kinds?: KindTotals;
+  lastKind?: { kind: TapKind; ms: number } | null;
   /** How many of `taps` were keys typed on a keyboard. */
   keys?: number;
   /** Grouping: spots the split self-check flagged, and moves/splits/merges Sel made on the group screen. */
@@ -87,11 +100,13 @@ function itemOf(s: SessionState, i: number): ItemMetrics {
 }
 
 /** One tap/keypress. `item` = the card it landed on (null = not a card), `at` = which screen, and whether it was a key. */
-export function recordInteraction(s: SessionState, now: number, item: number | null, at: { step?: SessionStep; key?: boolean } = {}): void {
+export function recordInteraction(s: SessionState, now: number, item: number | null, at: { step?: SessionStep; key?: boolean; kind?: TapKind } = {}): void {
   const gap = s.lastAt === null ? 0 : Math.max(0, Math.min(ATTENTION_GAP_CAP_MS, now - s.lastAt));
   s.lastAt = now;
   s.taps++;
   s.activeMs += gap;
+  s.lastKind = at.kind ? { kind: at.kind, ms: gap } : null;
+  if (at.kind) addKind(s, at.kind, 1, gap);
   if (at.key) s.keys = (s.keys ?? 0) + 1;
   if (at.step) {
     const t = ((s.steps ??= {})[at.step] ??= { taps: 0, ms: 0 });
@@ -106,6 +121,22 @@ export function recordInteraction(s: SessionState, now: number, item: number | n
     s.batchTaps++;
     s.batchActiveMs += gap;
   }
+}
+
+function addKind(s: SessionState, kind: TapKind, taps: number, ms: number): void {
+  const t = ((s.kinds ??= {})[kind] ??= { taps: 0, ms: 0 });
+  t.taps += taps;
+  t.ms += ms;
+  if (t.taps <= 0) delete s.kinds[kind];
+}
+
+/** The last touch turned out to be a scroll, not a tap on what was under the finger. */
+export function lastWasScroll(s: SessionState): void {
+  const k = s.lastKind;
+  if (!k || k.kind === "scroll") return;
+  addKind(s, k.kind, -1, -k.ms);
+  addKind(s, "scroll", 1, k.ms);
+  s.lastKind = { kind: "scroll", ms: k.ms };
 }
 
 const norm = (v: string | undefined) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -161,6 +192,7 @@ export interface SessionSummary {
   readyCorrected?: number;
   /** Taps and attention per screen, and how many of the taps were typed keys. */
   steps?: StepTotals;
+  kinds?: KindTotals;
   keys?: number;
 }
 
@@ -185,6 +217,7 @@ export function summarizeSession(s: SessionState, now = Date.now()): SessionSumm
     itemsCorrected: done.filter((m) => (m.fields ?? []).length > 0).length,
     corrected,
     ...(s.steps && Object.keys(s.steps).length ? { steps: s.steps } : {}),
+    ...(s.kinds && Object.keys(s.kinds).length ? { kinds: s.kinds } : {}),
     ...(s.keys ? { keys: s.keys } : {}),
     ...(s.groupFlags ? { groupFlags: s.groupFlags } : {}),
     ...(s.groupFixes ? { groupFixes: s.groupFixes } : {}),
@@ -213,13 +246,18 @@ export function parseSessionSummary(body: unknown): SessionSummary | null {
     const v = num(c[f], 2000);
     if (v) corrected[f] = Math.round(v);
   }
-  const steps: StepTotals = {};
-  const st = (o.steps ?? {}) as Record<string, unknown>;
-  for (const k of SESSION_STEPS) {
-    const v = (st[k] ?? {}) as Record<string, unknown>;
-    const t = num(v.taps, 100_000), ms = num(v.ms, 24 * 3_600_000);
-    if (t && ms !== null) steps[k] = { taps: Math.round(t), ms: Math.round(ms) };
-  }
+  const totals = <K extends string>(raw: unknown, names: readonly K[]) => {
+    const out: Partial<Record<K, { taps: number; ms: number }>> = {};
+    const from = (raw ?? {}) as Record<string, unknown>;
+    for (const k of names) {
+      const v = (from[k] ?? {}) as Record<string, unknown>;
+      const t = num(v.taps, 100_000), ms = num(v.ms, 24 * 3_600_000);
+      if (t && ms !== null) out[k] = { taps: Math.round(t), ms: Math.round(ms) };
+    }
+    return out;
+  };
+  const steps: StepTotals = totals(o.steps, SESSION_STEPS);
+  const kinds: KindTotals = totals(o.kinds, TAP_KINDS);
   const startedAt = typeof o.startedAt === "string" && !Number.isNaN(Date.parse(o.startedAt)) ? o.startedAt : new Date().toISOString();
   return {
     sessionId: o.sessionId,
@@ -236,6 +274,7 @@ export function parseSessionSummary(body: unknown): SessionSummary | null {
     itemsCorrected: Math.round(num(o.itemsCorrected, 2000) ?? 0),
     corrected,
     ...(Object.keys(steps).length ? { steps } : {}),
+    ...(Object.keys(kinds).length ? { kinds } : {}),
     ...(num(o.keys, 100_000) ? { keys: Math.round(num(o.keys, 100_000)!) } : {}),
     ...(num(o.groupFlags, 2000) ? { groupFlags: Math.round(num(o.groupFlags, 2000)!) } : {}),
     ...(num(o.groupFixes, 5000) ? { groupFixes: Math.round(num(o.groupFixes, 5000)!) } : {}),
@@ -268,12 +307,21 @@ export function sessionLine(s: Pick<SessionSummary, "msPerItem" | "tapsPerItem" 
 
 /** "Review 12 taps · 40 s, Fixing fields 5 taps · 20 s" per item, longest first. "" = not measured. */
 export function stepsLine(s: Pick<SessionSummary, "steps" | "items">): string {
-  if (!s.steps || !s.items) return "";
-  return (Object.entries(s.steps) as Array<[SessionStep, { taps: number; ms: number }]>)
+  return perItem(s.steps, s.items, STEP_LABELS);
+}
+
+/** The review's taps per item by what they were for, longest first. "" = not measured. */
+export function kindsLine(s: Pick<SessionSummary, "kinds" | "items">): string {
+  return perItem(s.kinds, s.items, TAP_LABELS);
+}
+
+function perItem<K extends string>(t: Partial<Record<K, { taps: number; ms: number }>> | undefined, items: number, labels: Record<K, string>): string {
+  if (!t || !items) return "";
+  return (Object.entries(t) as Array<[K, { taps: number; ms: number }]>)
     .sort((a, b) => b[1].ms - a[1].ms)
     .map(([k, v]) => {
-      const n = Math.round((v.taps / s.items) * 10) / 10;
-      return `${STEP_LABELS[k]} ${n} tap${n === 1 ? "" : "s"} · ${Math.round(v.ms / s.items / 1000)} s`;
+      const n = Math.round((v.taps / items) * 10) / 10;
+      return `${labels[k]} ${n} tap${n === 1 ? "" : "s"} · ${Math.round(v.ms / items / 1000)} s`;
     })
     .join(", ");
 }
