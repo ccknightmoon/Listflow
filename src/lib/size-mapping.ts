@@ -184,3 +184,9 @@ export function mapSizeForDef(raw: string, def: Pick<AspectDef, "name" | "values
   if (!isSizeAspect(def.name) || effectiveMode(def) !== "SELECTION_ONLY") return null;
   return mapTagSize(raw, def.values, ctx);
 }
+
+/** Canonical letter size ("2XL", "XL", ...) for any spelling, or null. */
+export function letterSize(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  return letterFrom(stripNoise(raw));
+}

@@ -19,6 +19,8 @@ import { tightenSummary } from "@/lib/description-tighten";
 import { readTapeMeasurements, measurementFlagIssues, type MeasurementFlag, type TapeResult } from "@/lib/tape-measurements";
 import { assessConfidence, type Confidence } from "@/lib/confidence";
 import { chooseCategory } from "@/lib/ebay-category";
+import { tagSeen, dropGuessedSize } from "@/lib/size-reread";
+import type { TeeChart } from "@/lib/size-chart";
 import { classifyGarment, consistencyIssues, dedupeAspects, defsForKind, measurementKeysFor, PHOTO_ONLY_ASPECTS, sanitizeForItem, type GarmentKind } from "@/lib/garment";
 import { fetchAspectDefs, defsForClient } from "@/lib/ebay-aspects";
 import {
@@ -277,7 +279,7 @@ export function titleExtras(v: Vision, now = new Date()): { model: string | null
 
 const specific = (v: Vision, k: string) => str(((v.specifics ?? {}) as Record<string, unknown>)[k]);
 
-export async function enrichListing(apiKey: string, v: Vision, history: HistoryLookup | null = null): Promise<EnrichedListing> {
+export async function enrichListing(apiKey: string, v: Vision, history: HistoryLookup | null = null, teeChart: TeeChart | null = null): Promise<EnrichedListing> {
   const facts = visionFacts(v);
   const hints = { team: specific(v, "Team") || null, league: specific(v, "League") || null, player: specific(v, "Player") || null };
   const titleForCategory = fitTitle(facts.title) || [facts.brand, facts.item_type].filter(Boolean).join(" ");
@@ -330,6 +332,10 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
         raw[k] = raw[k].filter((x) => factsText.includes(x.toLowerCase()));
         if (!raw[k].length) delete raw[k];
       }
+      // Size only from a tag (Dec 18, 2026: the text model copied "XL" from a
+      // title the photo step guessed, over a faded 2XL tag). Without a tag
+      // size, noTagFill picks it from the tape and says so on the card.
+      if (!tagEvidence(v).sizeFromTag && !str(v.size)) for (const k of Object.keys(raw)) if (k.toLowerCase() === "size") delete raw[k];
       ai = sanitizeForItem(raw, kind, { vintageEvidence: evidence, photoFeatures, requiredAspects: required }).aspects;
     } catch {
       ai = {};
@@ -342,7 +348,7 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
   const deduped = dedupeAspects(merged0.aspects, defs.map((d) => d.name));
   // Items with no tag: Brand "Unbranded" / Size from the tape (said on the card), never a dead end.
   const tagEv = tagEvidence(v);
-  const noTag = noTagFill(deduped, defs, { brandFromTag: tagEv.brandFromTag, sizeFromTag: tagEv.sizeFromTag, kind, title: titleForCategory, itemType: facts.item_type, measurements: ms, material: facts.material ?? null });
+  const noTag = noTagFill(deduped, defs, { brandFromTag: tagEv.brandFromTag, sizeFromTag: tagEv.sizeFromTag, tagSeen: tagSeen(v), kind, title: titleForCategory, itemType: facts.item_type, measurements: ms, material: facts.material ?? null, teeChart });
   const merged = { ...merged0, aspects: noTag.aspects, missingRequired: missingRequiredAspects(noTag.aspects, defs) };
   const rejected = [...baseMerge.dropped, ...merged0.dropped]
     // Only worth a word when eBay needs that field and it's still empty; an
@@ -351,6 +357,8 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
     .map((d) => `${d.name}: "${d.value}" isn't one of eBay's values — pick one from the list.`);
   const issues = [...measurementFlagIssues(tape), ...consistencyIssues({ title: titleForCategory, kind, categoryPath: cat?.categoryPath ?? null, aspects: merged.aspects, measurementKeys: ms.map((m) => m.key) }), ...new Set(rejected)];
   issues.push(...noTag.notes);
+  // The size was corrected from the tag's chest range / a closer look: said once on the card.
+  if (str(v.sizeNote)) issues.push(str(v.sizeNote));
   if (cat?.needsReview) issues.unshift("Couldn't find an eBay category that clearly fits this item — please choose one.");
   // Possible reprint/bootleg (plan item 16): a warning to check before listing as original/vintage.
   if (str(v.reprintSigns)) issues.push(`Check it's not a reprint: ${str(v.reprintSigns).slice(0, 140)}`);
@@ -418,8 +426,9 @@ export async function enrichVisionResult(
   vision: Vision,
   runWithEbay: (<T>(fn: () => Promise<T>) => Promise<T>) | null,
   history: HistoryLookup | null = null,
+  teeChart: TeeChart | null = null,
 ): Promise<Vision & Partial<EnrichedListing> & { measurementLines?: string[]; historyHint?: string }> {
-  const v0 = flattenVision(vision);
+  const v0 = dropGuessedSize(flattenVision(vision));
   // The buyer summary must agree with the print (a "2002" on a "2005" shirt is dropped) and
   // can't say "vintage" without evidence: one short factual sentence (description-tighten.ts).
   const v = {
@@ -445,11 +454,13 @@ export async function enrichVisionResult(
   const hint = h ? { historyHint: historyHintText(h) } : {};
   if (!runWithEbay) return { ...plain(), ...hint };
   try {
-    const e = await runWithEbay(() => enrichListing(apiKey, v, history));
+    const e = await runWithEbay(() => enrichListing(apiKey, v, history, teeChart));
     // A size label read as the brand ("XXX") never stays in the brand field (Dec 13, 2026: SKU 1753).
     const top = withTrustedTopLevel(v, e.measurementsList) as Vision & { brand?: unknown };
     const brandFix = typeof top.brand === "string" && isSizeLikeBrand(top.brand) ? { brand: "" } : {};
-    return { ...top, ...e, ...brandFix, measurementLines: measurementLines(e.measurementsList), ...hint };
+    // The size chip and drafts.size follow the listing's Size when the photo step left it empty.
+    const sizeFill = !str(top.size) && e.itemSpecifics?.["Size"]?.[0] ? { size: e.itemSpecifics["Size"][0] } : {};
+    return { ...top, ...e, ...brandFix, ...sizeFill, measurementLines: measurementLines(e.measurementsList), ...hint };
   } catch {
     return { ...plain(), ...hint };
   }
