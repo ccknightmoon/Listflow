@@ -53,6 +53,8 @@ import { processPrice, type PriceJobDeps } from "./price-job";
 import { createPriceBatcher, keepAutoAcceptShare, reviseListingFloor } from "@/lib/ebay-price";
 import { invalidateListings } from "@/lib/ebay-listings";
 import { loadSellingWordsPrompt } from "@/lib/selling-words-server";
+import { loadTeeChart } from "@/lib/size-chart-server";
+import type { TeeChart } from "@/lib/size-chart";
 import { phoneWait, withArrived } from "@/lib/phone-app";
 import { phoneArrived } from "@/lib/phone-app-server";
 import { backstopDecision, groupBackstopDecision, BACKSTOP_RECHECK_MS, HEARTBEAT_STALE_MS, photoIdOf, type SessionStatus } from "@/lib/batch-session";
@@ -101,6 +103,8 @@ export interface ProcessorDeps {
   sellerHistory?(userId: string): Promise<HistoryLookup | null>;
   /** Plan item 25: prompt text with the seller's own title fixes. */
   titleHints?(userId: string): Promise<string>;
+  /** The seller's own tee sizes (size-chart.ts), null = modern chart. */
+  teeChart?(userId: string): Promise<TeeChart | null>;
   /** Settings → Shipping presets (defaults when missing). Optional. */
   shippingPresets?(userId: string): Promise<ShippingPresetSettings>;
   /** Step timing for App health (best-effort). Optional. */
@@ -225,8 +229,9 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       const rules = deps.learnedRules ? await deps.learnedRules(userId).catch(() => []) : [];
       const history = deps.sellerHistory ? await deps.sellerHistory(userId).catch(() => null) : null;
       const hints = deps.titleHints ? await deps.titleHints(userId).catch(() => "") : "";
+      const teeChart = deps.teeChart ? await deps.teeChart(userId).catch(() => null) : null;
       const fillStart = Date.now();
-      const { enriched, timings } = await deps.analyze(deps.apiKey, images, runWithEbay, rules, history, hints);
+      const { enriched, timings } = await deps.analyze(deps.apiKey, images, runWithEbay, rules, history, hints, teeChart);
       r.analysis = enriched;
       r.timings = timings;
       await deps.logTiming?.(userId, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, route: "queue" }).catch(() => {});
@@ -833,6 +838,7 @@ export function productionDeps(db: SupabaseClient, store: JobStore): ProcessorDe
     },
     learnedRules: (userId) => loadLearnedRules(db, userId),
     sellerHistory: (userId) => loadSellerHistory(db, userId),
+    teeChart: (userId) => loadTeeChart(db, userId),
     titleHints: async (userId) => titleFixesPromptText(await loadTitleFixes(db, userId)) + (await loadSellingWordsPrompt(db, userId)),
     logTiming: (userId, step, ms, detail) => logStepTiming(db, userId, step, ms, detail, "server"),
     speedSettings: async (userId) => {

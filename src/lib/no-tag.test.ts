@@ -69,3 +69,13 @@ describe("required fabric fills itself (Dec 12, Carhartt jacket)", () => {
     expect(noTagFill({ Brand: ["x"] }, defs, ctx("Levi's Denim Trucker Jacket")).aspects["Outer Shell Material"]).toEqual(["Cotton"]);
   });
 });
+
+describe("tag seen but size unreadable (Dec 18, 2026)", () => {
+  it("says the tag couldn't be read instead of 'no size tag'", async () => {
+    const { noTagFill } = await import("./no-tag");
+    const defs = [{ name: "Size", required: true, mode: "SELECTION_ONLY", values: ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL", "6XL"], valuesTruncated: false }] as never;
+    const r = noTagFill({ Department: ["Men"] }, defs, { brandFromTag: true, sizeFromTag: false, tagSeen: true, kind: "top", title: "Slayer T-Shirt", itemType: "T-Shirt", measurements: [{ key: "pitToPit", inches: 25.25 }] as never });
+    expect(r.aspects.Size).toEqual(["XL"]);
+    expect(r.notes[0]).toMatch(/^Couldn't read the size on the tag, so Size XL is a guess/);
+  });
+});

@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
 
   // "Learn my fixes": [] unless the seller turned it on (migration 043).
   // "AI learns your history": null unless switched on (migration 053).
-  const { rules, history, titleHints } = ctx;
+  const { rules, history, titleHints, teeChart } = ctx;
 
   for (let i = 0; i < groups.length; i++) {
     if (i >= processLimit) {
@@ -123,7 +123,7 @@ export async function POST(req: NextRequest) {
       const pricingP = priceHint && typeof priceHint === "object"
         ? timedPrice(() => lookupPrice(priceInputFor(applyLearnedFixes(result, rules), priceHint), defaultPriceDeps(auth.supabase, auth.user!.id, connection)), timings)
         : null;
-      const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history), rules);
+      const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history, teeChart ?? null), rules);
       timings.enrichMs = Date.now() - t;
       // Waits at most PRICE_WAIT_MS past the fill; a late or failed lookup is
       // left to the browser (it asks /api/pricing/suggest as before).
