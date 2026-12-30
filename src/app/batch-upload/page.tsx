@@ -106,6 +106,7 @@ import { keepAwake } from "@/lib/keep-awake";
 import { checkRecovery, clearBatchRecovery, loadBatchRecovery, saveBatchRecovery, type DraftServerStatus } from "@/lib/batch-recovery";
 import { afterListedOnEbay } from "@/lib/listed-local";
 import { isOnline, offlineMessage, photosNeedingUpload } from "@/lib/offline-queue";
+import { fitInline, fitsInline, INLINE_BUDGET, INLINE_BUDGET_SMALL } from "@/lib/inline-photos";
 import TitleCounter from "@/components/TitleCounter";
 import { reportSession, reportTiming } from "@/lib/timing-report";
 import { carryAutoFix, correctedFields, isTapKind, lastWasScroll, newSession, recordInteraction, recordItemDone, reviewSnapshot, summarizeSession, type ItemSnapshot, type ReviewField, type SessionState, type SessionStep, type TapKind } from "@/lib/session-metrics";
@@ -854,6 +855,8 @@ export default function BatchUploadPage() {
   // 6 at once on a good signal, UPLOAD_CONCURRENCY normally, one at a time on a weak one.
   const uploadPace = useRef(createLanePacer(UPLOAD_CONCURRENCY, UPLOAD_CONCURRENCY_FAST));
   const uploadPromises = useRef<Record<number, Promise<string | undefined>>>({});
+  /** Photos whose background upload gave up (tried again when they're needed). */
+  const failedUploads = useRef<Set<number>>(new Set());
   // Server copy already had these photos' links: use them, skip their uploads.
   onServerFilled.current = (filled) => {
     const byHash = new Map(Object.entries(filled));
@@ -1818,6 +1821,7 @@ export default function BatchUploadPage() {
     uploadedOriginalUrls.current = {};
     originalUploads.current = new Set();
     uploadPromises.current = {};
+    failedUploads.current = new Set();
     setUploadProgress({ done: 0, failed: 0, total: 0 });
     timingsRef.current = newTimings();
     bumpTimings();
@@ -1833,7 +1837,9 @@ export default function BatchUploadPage() {
     const fresh = items.filter(({ idx }) => !(idx in uploadPromises.current) && !uploadedPhotoUrls.current[idx]);
     if (fresh.length === 0) return;
     const gen = uploadGen.current;
-    setUploadProgress((p) => ({ ...p, total: p.total + fresh.length }));
+    // A photo that failed before is tried again, not a new one.
+    const again = fresh.filter(({ idx }) => failedUploads.current.delete(idx)).length;
+    setUploadProgress((p) => ({ ...p, failed: Math.max(0, p.failed - again), total: p.total + fresh.length - again }));
     for (const { idx, photo } of fresh) {
       // Each try waits for its own turn (Dec 30): on a weak signal the lanes
       // drop to one, and tries that already held a lane must give it back.
@@ -1882,6 +1888,7 @@ export default function BatchUploadPage() {
           console.error("Background photo upload failed:", (err as Error).message);
           if (gen === uploadGen.current) {
             delete uploadPromises.current[idx];
+            failedUploads.current.add(idx);
             setUploadProgress((p) => ({ ...p, failed: p.failed + 1 }));
           }
           return undefined;
@@ -3489,41 +3496,57 @@ export default function BatchUploadPage() {
   }
 
   // Every photo of the item (up to MAX_ANALYSIS_PHOTOS), in order. Uploaded
-  // photos go by URL (keeps the request small); a photo whose upload isn't
-  // done goes inline, but only up to MAX_PHOTOS_PER_ITEM of those so the
-  // request stays under Vercel's body-size limit.
-  async function groupImagesForRequest(group: number[], photoList: SlotImage[] = photos) {
+  // photos go by URL (keeps the request small). A photo whose upload gave up
+  // is uploaded again first (Dec 30: Sel's polo had four of those and every
+  // Retry sent them full size, over the server's size limit). What still has
+  // no URL goes inline, up to MAX_PHOTOS_PER_ITEM and never over `budget`.
+  async function groupImagesForRequest(group: number[], photoList: SlotImage[] = photos, budget = INLINE_BUDGET) {
     const idxs = group.slice(0, MAX_ANALYSIS_PHOTOS);
+    const gaveUp = new Set(photosNeedingUpload(photoList, uploadedPhotoUrls.current, uploadPromises.current));
+    startBackgroundUploads(idxs.filter((idx) => gaveUp.has(idx)).map((idx) => ({ idx, photo: photoList[idx] })));
     const urls = await Promise.all(idxs.map((idx) => waitForPhotoUrl(idx)));
-    // Phase 1: more photos still uploading than fit inline? Give those
-    // uploads extra time instead of silently skipping tag shots at the end.
-    if (urls.filter((u) => !u).length > MAX_PHOTOS_PER_ITEM) {
+    const readInline = async () => {
+      const full: (string | null)[] = idxs.map(() => null);
+      let inline = 0;
+      for (let k = 0; k < idxs.length; k++) {
+        if (urls[k] || inline >= MAX_PHOTOS_PER_ITEM || !photoList[idxs[k]]) continue;
+        // A dead photo blob (iPhone, after a reload) can hang the read: skip it after 8 s.
+        full[k] = await withTimeout(photoBase64(photoList[idxs[k]]), 8000, () => null);
+        if (full[k]) inline++;
+      }
+      return full;
+    };
+    let full = await readInline();
+    // More photos still uploading than can go inline (by count or by size)?
+    // Give the uploads extra time: the AI reads tags best at full size.
+    if (urls.filter((u) => !u).length > MAX_PHOTOS_PER_ITEM || !fitsInline(full, INLINE_BUDGET)) {
       const late = await Promise.all(idxs.map((idx, k) => (urls[k] ? Promise.resolve(urls[k]) : waitForPhotoUrl(idx, UPLOAD_WAIT_MS * 2))));
       late.forEach((u, k) => { if (u) urls[k] = u; });
+      full = await readInline();
     }
+    const fitted = await fitInline(full, async (k, maxDim) => {
+      const blob = photoList[idxs[k]]?.blob;
+      if (!blob) return null;
+      return withTimeout(processPhoto(blob, { fix: false, maxDim }).then((px) => blobToBase64(px.blob)).catch(() => null), 8000, () => null);
+    }, budget);
     const out: { url?: string; data?: string; mediaType?: string }[] = [];
-    let inline = 0;
     const sent: number[] = [];
-    for (let k = 0; k < idxs.length; k++) {
-      const idx = idxs[k];
-      if (urls[k]) { out.push({ url: urls[k] }); sent.push(idx); }
-      else if (inline < MAX_PHOTOS_PER_ITEM && photoList[idx]) {
-        // A dead photo blob (iPhone, after a reload) can hang the read: skip it after 8 s.
-        const data = await withTimeout(photoBase64(photoList[idx]), 8000, () => null);
-        if (data) {
-          out.push({ data, mediaType: photoList[idx].mediaType });
-          sent.push(idx);
-          inline++;
-        }
-      }
-    }
+    idxs.forEach((idx, k) => {
+      const url = urls[k];
+      const data = fitted[k];
+      if (url) out.push({ url });
+      else if (data) out.push({ data, mediaType: photoList[idx].mediaType });
+      else return;
+      sent.push(idx);
+    });
     return Object.assign(out, { sent });
   }
 
   // One analyze-batch call for one item, retried after a pause when
   // OpenAI rate-limited it (the server already backed off once inside).
   async function analyzeItem(group: number[], photoList?: SlotImage[]): Promise<{ results?: AiResult[]; error?: string }> {
-    const images = await groupImagesForRequest(group, photoList);
+    let images = await groupImagesForRequest(group, photoList);
+    let madeSmaller = false;
     // Speed review (Dec 18): the price lookup runs on the server alongside the
     // category fill, so the card (and its first save) already has the price.
     // Same front photo the separate lookup uses.
@@ -3551,6 +3574,14 @@ export default function BatchUploadPage() {
           clearTimeout(timer);
           recordSpan(timingsRef.current, "analysis", start, Date.now());
           await delay(2000 * netTries);
+          continue;
+        }
+        // Over the server's size limit after all: once more with small copies, never an error to tap at.
+        if ((error as { status?: number })?.status === 413 && !madeSmaller) {
+          madeSmaller = true;
+          clearTimeout(timer);
+          reportClientError("analysis.too_large", new Error(`${images.filter((im) => im.data).length} photos sent inline were over the size limit; sent again smaller`), { inline: images.filter((im) => im.data).length, photos: images.length }, "warning");
+          images = await groupImagesForRequest(group, photoList, INLINE_BUDGET_SMALL);
           continue;
         }
         data = { error: ctrl.signal.aborted ? "The answer took too long (weak signal?). Tap Redo with AI." : error instanceof Error ? error.message : "Analysis failed" };
