@@ -11,7 +11,7 @@ export function friendlyHttpError(status: number, serverMessage: string | null |
   if (status === 403) return "You don't have access to that.";
   if (status === 404) return "That item no longer exists (it may have been deleted on another device).";
   if (status === 409) return "This was changed somewhere else. Reload to see the latest version.";
-  if (status === 413) return "That's too large to send. Try fewer or smaller photos.";
+  if (status === 413) return "Some photos were too big to send in one go. Check your signal, then tap Retry.";
   if (status === 429) return "Too many requests at once. Wait a few seconds and tap Retry.";
   if (status === 504 || status === 408) return "The server took too long to answer. It may still have finished — check before trying again, then tap Retry.";
   if (status >= 500) return "Something went wrong on our side. Tap Retry; if it keeps happening, check Settings → App health.";

@@ -152,7 +152,7 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   const [error, setError] = useState<string | null>(null);
   const [needsReconnect, setNeedsReconnect] = useState(false);
   const [needsConnect, setNeedsConnect] = useState(false);
-  const [reanalyzePhotos, setReanalyzePhotos] = useState<Array<{ data: string; mediaType: string; previewUrl: string }>>([]);
+  const [reanalyzePhotos, setReanalyzePhotos] = useState<Array<{ previewUrl: string; url?: string }>>([]);
   const [reanalyzing, setReanalyzing] = useState(false);
   const [isHeavy, setIsHeavy] = useState(false);
   const [shippingCost, setShippingCost] = useState("");
@@ -835,14 +835,12 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
   }
 
   async function handleAddReanalyzePhoto(file: File) {
+    // Listing size (1600 px), like every other photo: a camera original is several MB.
+    const { processPhoto } = await import("@/lib/photo-pipeline-client");
+    const small = await processPhoto(file, { fix: false }).then((p) => p.blob, () => file);
     const reader = new FileReader();
-    reader.onload = (e) => {
-      const dataUrl = e.target?.result as string;
-      const mediaType = file.type || "image/jpeg";
-      const b64 = dataUrl.split(",")[1];
-      setReanalyzePhotos((prev) => [...prev.slice(0, 2), { data: b64, mediaType, previewUrl: dataUrl }]);
-    };
-    reader.readAsDataURL(file);
+    reader.onload = (e) => setReanalyzePhotos((prev) => [...prev.slice(0, 2), { previewUrl: e.target?.result as string }]);
+    reader.readAsDataURL(small);
   }
 
   async function handleReanalyze() {
@@ -851,10 +849,18 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
     setError(null);
     try {
       // Dec 2026: the AI reads EVERY photo of the draft (labels can be in any
-      // of them), plus any new ones -- not just the new ones.
+      // of them), plus any new ones -- not just the new ones. New ones are
+      // uploaded first and sent as links: inside the request, two or three
+      // photos were over the server's size limit (Dec 30).
+      const uploadedUrls = await Promise.all(reanalyzePhotos.map(async (p) => {
+        if (p.url) return p.url; // a retry never uploads it twice
+        const url = await uploadThumbnail(p.previewUrl);
+        setReanalyzePhotos((prev) => prev.map((x) => (x.previewUrl === p.previewUrl ? { ...x, url } : x)));
+        return url;
+      })).catch(() => { throw new Error("A new photo didn't upload. Check your signal and try again."); });
       const images = [
         ...photoUrls.map((url) => ({ url })),
-        ...reanalyzePhotos.map((p) => ({ data: p.data, mediaType: p.mediaType })),
+        ...uploadedUrls.map((url) => ({ url })),
       ].slice(-MAX_ANALYSIS_PHOTOS);
       const data = await apiFetch<AiResult>("/api/analyze-item", {
         method: "POST",
@@ -884,18 +890,6 @@ export default function DraftDetailPage({ params }: { params: Promise<{ id: stri
       // refresh text fields and then thrown away, which is surprising: a
       // seller who retakes a flaw/measurement shot expects it to become a
       // real listing photo, not vanish with no indication why.
-      const uploadedUrls = (
-        await Promise.all(
-          reanalyzePhotos.map(async (p) => {
-            try {
-              return await uploadThumbnail(p.previewUrl);
-            } catch {
-              return null;
-            }
-
-          })
-        )
-      ).filter((u): u is string => !!u);
       if (uploadedUrls.length > 0) {
         const nextPhotoUrls = [...photoUrls, ...uploadedUrls];
         setPhotoUrls(nextPhotoUrls);

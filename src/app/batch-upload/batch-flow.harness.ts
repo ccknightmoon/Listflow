@@ -27,6 +27,8 @@ export interface FakeServerOptions {
   autoListLive?: boolean;
   /** Make /api/analyze-batch return this AI result shape (merged). */
   aiExtra?: Record<string, unknown>;
+  /** The first N AI reads are refused as too large (413), like Vercel over 4.5 MB. */
+  tooLargeFirst?: number;
   /** The first N items analysed fail (like a rate limit); later calls work. */
   aiFailFirst?: number;
   /** Enforce one draft per SKU like the real database (409 on a repeat). */
@@ -64,6 +66,7 @@ export function unb64(s: string): string { return Buffer.from(s, "base64").toStr
 let serverGen = 0;
 export function makeServer(opts: FakeServerOptions = {}) {
   let aiFailed = 0;
+  let tooLarge = 0;
   let cardFailed = 0;
   const gen = ++serverGen;
   const calls: Call[] = [];
@@ -131,6 +134,10 @@ export function makeServer(opts: FakeServerOptions = {}) {
       const ctx = b.context ?? 0;
       const starts = b.images.flatMap((im, k) => (k >= ctx && (k === 0 || item(im) !== item(b.images[k - 1])) ? [k] : []));
       return json(200, { starts, unsure: [], kinds: b.images.map(() => "full") });
+    }
+    if (p === "/api/analyze-batch" && tooLarge < (opts.tooLargeFirst ?? 0)) {
+      tooLarge++;
+      return new Response("Request Entity Too Large", { status: 413, headers: { "content-type": "text/plain" } });
     }
     if (p === "/api/analyze-batch") {
       aiCalls++;

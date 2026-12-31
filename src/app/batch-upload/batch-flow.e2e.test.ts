@@ -14,7 +14,7 @@ const shared = vi.hoisted(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fake.supabase.co";
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_fake";
-  return { uploads: [] as string[], uploadMs: 2, prepMs: 0, recovery: { snap: null as unknown }, router: { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() } };
+  return { uploads: [] as string[], uploadMs: 2, prepMs: 0, failUploads: {} as Record<string, number>, recovery: { snap: null as unknown }, router: { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() } };
 });
 const uploads = shared.uploads;
 vi.mock("@/lib/storage", async (orig) => {
@@ -23,6 +23,8 @@ vi.mock("@/lib/storage", async (orig) => {
     ...real,
     uploadThumbnail: vi.fn(async (src: unknown, opts: { key?: string } = {}) => {
       await new Promise((r) => setTimeout(r, shared.uploadMs));
+      const k = String(opts.key).split("-").pop()!; // the photo's number in the batch
+      if ((shared.failUploads[k] ?? 0) > 0) { shared.failUploads[k]--; throw new Error("weak signal"); }
       shared.uploads.push(opts.key ?? "?");
       const what = src instanceof Blob ? await src.text() : "";
       // The file name carries what the photo is, so the fake AI can read uploaded photos too.
@@ -123,6 +125,7 @@ beforeEach(() => {
   uploads.length = 0;
   shared.uploadMs = 2;
   shared.prepMs = 0;
+  shared.failUploads = {};
   shared.router.push.mockClear();
   shared.router.replace.mockClear();
   recovery.snap = null;
@@ -510,6 +513,31 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     await until(() => savedDrafts().length >= 12, "12 drafts", 40_000);
     expect(new Set(savedDrafts().map((d) => d.customSku ?? d.custom_sku)).size).toBe(12);
     expect(new Set(uploads).size).toBe(uploads.length);
+  }, 60_000);
+
+  type Sent = { groups: Array<{ images: Array<{ data?: string; url?: string }> }> };
+  it("uploads that gave up (Dec 30, Sel's polo): they go up again before the AI read, never full size inside it", async () => {
+    // All three tries of the first item's photos fail while the photos are still being checked.
+    shared.failUploads = { 0: 3, 1: 3, 2: 3 };
+    start({ speed: { autoStart: false } });
+    setPendingPhotos("batch", batchFiles(3, 3, "last"));
+    mount();
+    await until(() => Object.values(shared.failUploads).every((n) => n === 0) && uploads.length === 9, "first uploads gave up", 40_000);
+    await settle(20, 10);
+    await click(buttons(/Make drafts/)[0], "Make drafts");
+    await until(() => savedDrafts().length >= 3, "3 drafts", 30_000);
+    const images = analyzeCalls().flatMap((c) => (c.body as Sent).groups.flatMap((g) => g.images));
+    expect(images.length).toBe(9);
+    expect(images.every((im) => im.url && !im.data)).toBe(true);
+    expect(new Set(uploads).size).toBe(uploads.length);
+  }, 90_000);
+
+  it("the server says too large anyway (Dec 30): the item is sent again by itself and gets read", async () => {
+    start({ tooLargeFirst: 1 });
+    setPendingPhotos("batch", batchFiles(3, 3, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 3, "3 drafts", 30_000);
+    expect(text()).not.toMatch(/too (big|large) to send/i);
   }, 60_000);
 
   it("no usable signal (Dec 30): the search stops and says so instead of trying forever", async () => {
