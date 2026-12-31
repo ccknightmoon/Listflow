@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/ebay-listings", () => ({ fetchAllOfListType: vi.fn(), isListTypeError: () => false, toListing: (x: unknown) => x }));
 import { fetchAllOfListType } from "@/lib/ebay-listings";
-import { findLiveSkuHolder, forgetSkuLists } from "@/lib/sku-live";
+import { findLiveSkuHolder, followEbaySku, forgetSkuLists } from "@/lib/sku-live";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 function db(rows: unknown[] | Error) {
@@ -53,5 +53,31 @@ describe("listing many items in a row", () => {
     vi.mocked(fetchAllOfListType).mockResolvedValueOnce(onEbay("7")).mockResolvedValue(onEbay("8"));
     await findLiveSkuHolder(db([]), "a", "1", {});
     expect((await findLiveSkuHolder(db([]), "b", "7", {})).status).toBe("free");
+  });
+});
+
+describe("followEbaySku", () => {
+  const setup = (ebaySku: string) => {
+    forgetSkuLists();
+    vi.mocked(fetchAllOfListType).mockResolvedValue({ items: [{ listingId: "111", title: "Polo", sku: ebaySku }], total: 1 } as never);
+    const updates: unknown[] = [];
+    const chain = {
+      select: () => (updates.length ? Promise.resolve({ data: [{ id: "d" }], error: null }) : chain), eq: () => chain,
+      maybeSingle: async () => ({ data: { id: "d", custom_sku: "1905", ebay_listing_id: "111" }, error: null }),
+      update: (v: unknown) => { updates.push(v); return chain; },
+    };
+    return { db: { from: () => chain } as unknown as SupabaseClient, updates };
+  };
+  it("takes the number eBay shows now", async () => {
+    const { db: d, updates } = setup("1705");
+    expect(await followEbaySku(d, "u", "1905", "d")).toBe(true);
+    expect(updates).toEqual([{ custom_sku: "1705" }]);
+  });
+  it("leaves it alone while eBay still shows the SKU, or none", async () => {
+    for (const sku of ["1905", ""]) {
+      const { db: d, updates } = setup(sku);
+      expect(await followEbaySku(d, "u", "1905", "d")).toBe(false);
+      expect(updates).toEqual([]);
+    }
   });
 });

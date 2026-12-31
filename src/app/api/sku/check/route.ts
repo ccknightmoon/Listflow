@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
-import { findLiveSkuHolder } from "@/lib/sku-live";
+import { findLiveSkuHolder, followEbaySku } from "@/lib/sku-live";
 import { liveSkuText } from "@/lib/sku-live-core";
 
 export const runtime = "nodejs";
@@ -32,4 +32,21 @@ export async function GET(req: NextRequest) {
     : await findLiveSkuHolder(auth.supabase, userId, sku, self, { ebay: false });
   if (r.status !== "live") return NextResponse.json(r);
   return NextResponse.json({ ...r, ...liveSkuText(sku, r.holder) });
+}
+
+// POST /api/sku/check {sku, holderDraftId}: the seller said "use it here" for
+// a SKU eBay no longer shows on the other listing. That item takes the number
+// eBay shows now (checked again here). Never touches eBay.
+export async function POST(req: NextRequest) {
+  const auth = await requireUser();
+  if (!auth.user) return auth.unauthorized;
+  const b = (await req.json().catch(() => null)) as { sku?: unknown; holderDraftId?: unknown } | null;
+  const sku = typeof b?.sku === "string" ? b.sku.replace(/[^a-zA-Z0-9]/g, "").slice(0, 50) : "";
+  const holderDraftId = typeof b?.holderDraftId === "string" && UUID_RE.test(b.holderDraftId) ? b.holderDraftId : null;
+  if (!sku || !holderDraftId) return NextResponse.json({ error: "sku and holderDraftId are required." }, { status: 400 });
+  const connection = await requireEbayConnection(auth).catch(() => null);
+  if (!connection) return NextResponse.json({ moved: false });
+  const userId = auth.user.id;
+  const moved = await ebayContext.run(connection, () => followEbaySku(auth.supabase, userId, sku, holderDraftId)).catch(() => false);
+  return NextResponse.json({ moved });
 }

@@ -16,6 +16,8 @@ import { bestListTime, bestTimePick, bestTimeWhy, type BestTime } from "@/lib/be
 import { Z } from "@/lib/z-layers";
 import { formatMoney } from "@/lib/format";
 import PriceFloorFields from "@/components/PriceFloorFields";
+import ProblemBox, { type ProblemAction } from "@/components/ProblemBox";
+import { decisionsWithProblems } from "@/lib/listing-problem-fix";
 import StoreIntroHint from "@/components/StoreIntroHint";
 import PhotoViewer from "@/components/PhotoViewer";
 import { floorPercentOf, followFloor } from "@/lib/price-autopilot";
@@ -57,6 +59,12 @@ interface Props {
   eraPrice?: (item: ReviewItem) => Promise<EraPrice | null>;
   /** Saves a new SKU ("" = none); returns an error message or null. */
   onSaveSku?: (draftId: string, sku: string, take?: boolean) => Promise<SkuSaveResult>;
+  /** "List it now" on an item that didn't list (one item, right away). */
+  onListOne?: (draftId: string) => void;
+  /** Sets one eBay field; returns an error message or null. */
+  onFixField?: (draftId: string, aspect: string, value: string) => Promise<string | null>;
+  /** One-tap fixes: upload photos again, not a duplicate, all one item. */
+  onProblemAction?: (draftId: string, kind: ProblemAction) => Promise<string | null>;
   /** Open on this item (e.g. coming back from the editor). */
   startAt?: string | null;
   /** Where "Fix other fields in the editor" goes (default /drafts/<id>). */
@@ -74,7 +82,9 @@ interface Props {
 /** A SKU save: null = saved; text = error; canTake = it's on an unlisted draft and can be moved here. */
 export type SkuSaveResult = string | null | { error: string; canTake: boolean };
 
-export default function ReviewQueue({ open, items: rawItems, decisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, onSaveTitle, onSaveFacts, paused, checkWithEbay, eraPrice, onSaveSku, startAt, editHref, listing, pending = 0, unread = 0, hasList, onClose }: Props) {
+export default function ReviewQueue({ open, items: rawItems, decisions: savedDecisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, onSaveTitle, onSaveFacts, paused, checkWithEbay, eraPrice, onSaveSku, onListOne, onFixField, onProblemAction, startAt, editHref, listing, pending = 0, unread = 0, hasList, onClose }: Props) {
+  // An approved item that didn't list isn't done: it comes back up first.
+  const decisions = useMemo(() => decisionsWithProblems(savedDecisions, rawItems), [savedDecisions, rawItems]);
   const hrefFor = (id: string) => (editHref ? editHref(id) : `/drafts/${id}`);
   // The card on screen is remembered by draft id, not by position, and the
   // order is kept while open: an item finishing mid-review joins at the end
@@ -146,6 +156,11 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     const n = nextUndecided(items, decisions);
     setCurId(n === -1 ? null : items[n].draftId);
   }
+  // Never an empty "All reviewed" while something still needs fixing.
+  if (open && openedFor && !curId) {
+    const stuck = items.find((i) => i.problem && !i.busy && !decisions[i.draftId]);
+    if (stuck) setCurId(stuck.draftId);
+  }
   const item = curId ? byId.get(curId) ?? null : null;
   if ((item?.draftId ?? null) !== prevCardId) { setPrevCardId(item?.draftId ?? null); setViewerAt(null); setProofAt(null); }
   const newSinceOpen = Math.max(0, items.length - openedCount);
@@ -215,13 +230,21 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     setPriceError(null);
   }
 
+  // The card came up to be fixed: once it's done, on to whatever is still
+  // open (or the end), not to the next one already approved.
+  const [fixing, setFixing] = useState<string | null>(null);
+  if (item?.problem && fixing !== item.draftId) setFixing(item.draftId);
   const advance = useCallback(() => {
     setDrag(null);
     setIndex((i) => {
       const n = nextUndecided(items, decisions, i + 1);
+      if (n === -1 && items[i]?.draftId === fixing) {
+        const k = items.findIndex((x, j) => j !== i && !decisions[x.draftId]);
+        return k === -1 ? items.length : k;
+      }
       return n === -1 ? Math.min(i + 1, items.length) : n;
     });
-  }, [items, decisions, setIndex]);
+  }, [items, decisions, setIndex, fixing]);
 
   // What's typed on the card is saved before the card is left, whichever way
   // (Dec 24, Sel: a title typed without tapping Save was lost on Approve).
@@ -256,7 +279,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
 
   const deciding = useRef(false);
   const decide = useCallback(async (d: Decision) => {
-    if (!item || deciding.current) return; // a double swipe / Enter while saving
+    if (!item || item.busy || deciding.current) return; // a double swipe / Enter while saving
     deciding.current = true;
     try {
       await decideInner(d);
@@ -272,9 +295,11 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     }
     if (!(await saveTyped()) || !(await saveTypedPrice())) { setDrag(null); return; }
     onDecide(item.draftId, d);
+    // A fixed item is listed right here; the card stays until it's in or says why not.
+    if (d === "approve" && item.problem && onListOne) { setDrag(null); onListOne(item.draftId); return; }
     advance();
     }
-  }, [item, priceCheck, saveTyped, saveTypedPrice, onDecide, advance]);
+  }, [item, priceCheck, saveTyped, saveTypedPrice, onDecide, onListOne, advance]);
 
   // Back, Close and "Fix other fields" keep what was typed too.
   const leaveCard = useCallback(async (go: () => void) => {
@@ -315,6 +340,14 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
     if (!floorTyped) setFloorInput((f) => followFloor({ price: v, floor: f, pct: item.floorPercent ?? floorPercentOf(saved?.price, saved?.floor), cost: item.cost }));
     setPriceError(null);
   };
+  // One SKU row on the card: inside the problem box when that's the fix.
+  const skuInProblem = !item?.busy && !!item?.problem?.steps.some((s) => s.kind === "sku" || s.kind === "skuConfirm");
+  const skuLine = item && (
+    <SkuLine key={item.draftId} sku={item.sku} suggest={item.skuSuggest ?? skuFromNeighbors(items.map((x) => x.sku), items.indexOf(item))} onLeave={onLeaveCard} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
+  );
+  const openDetails = () => { if (item) void leaveCard(() => { if (onEdit) onEdit(item.draftId); else router.push(hrefFor(item.draftId)); }); };
+  const listOne = !!item?.problem && !!onListOne;
+  const sending = items.filter((i) => i.busy).length;
   const toList = draftIdsToList(items, decisions);
   const decided = items.filter((it) => decisions[it.draftId]).length;
   const dx = drag?.x ?? 0;
@@ -375,6 +408,17 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             }}
             onPointerCancel={() => { start.current = null; setDrag(null); }}
           >
+            {item.busy
+              ? <p className="rounded-xl p-3 mb-2 text-sm font-semibold flex items-center gap-2" role="status" data-testid="item-busy" style={{ background: "var(--glass)" }}><Loader2 className="w-4 h-4 animate-spin shrink-0" /> {item.busy}</p>
+              : item.problem && (
+                <ProblemBox
+                  key={`p-${item.draftId}`} problem={item.problem} skuFix={skuLine}
+                  onUseSku={onSaveSku ? async (v) => { const e = await onSaveSku(item.draftId, v); return e && typeof e !== "string" ? e.error : e; } : undefined}
+                  onField={onFixField ? (a, v) => onFixField(item.draftId, a, v) : undefined}
+                  onAction={onProblemAction ? (k) => onProblemAction(item.draftId, k) : undefined}
+                  onDetails={openDetails}
+                />
+              )}
             <div data-lf-tap="photos">
             {/* The main photo with the tag beside it: brand and size are checked without scrolling. */}
             <div className="flex gap-2 mb-2 h-[25vh] min-h-[150px]">
@@ -468,7 +512,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
             <div className="flex items-center gap-2 mt-2" data-lf-tap="sku">
             {item.skuPhoto && <ProofThumb key={item.skuPhoto.src} photo={item.skuPhoto} label="SKU" className="w-12 h-12" onOpen={() => setProofAt(proof.length - 1)} />}
             <div className="flex-1 min-w-0">
-            <SkuLine key={item.draftId} sku={item.sku} suggest={skuFromNeighbors(items.map((x) => x.sku), items.indexOf(item))} onLeave={onLeaveCard} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
+            {skuInProblem ? null : skuLine}
             </div>
               <span className="shrink-0 text-xs rounded-full px-2 py-0.5" style={{ background: "var(--glass)", color: willList({ ...item }, decisions) ? "var(--success)" : "var(--text-secondary)" }}>
                 {decisions[item.draftId] === "approve" ? "Approved" : decisions[item.draftId] === "hold" ? "Skipped" : item.ready ? "Ready" : "Needs a look"}
@@ -490,7 +534,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
                     : <><AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" /> eBay would refuse this: {ebayCheck.text}</>}
               </p>
             )}
-            {item.reasons.length > 0 && (
+            {!item.problem && item.reasons.length > 0 && (
               <ul className="mt-3 flex flex-col gap-1">
                 {item.reasons.map((r) => (
                   <li key={r} className="text-xs flex items-start gap-1.5" style={{ color: "var(--warning-text)" }}>
@@ -514,8 +558,11 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
           <div className="card w-full p-6 text-center">
             <p className="font-semibold">{pending > 0 ? "All reviewed so far" : "All reviewed"}</p>
             <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
-              {toList.length} item{toList.length === 1 ? "" : "s"} ready to list · {items.length - toList.length} skipped or still need a look (they stay in Drafts).
+              {toList.length} item{toList.length === 1 ? "" : "s"} ready to list · {items.length - toList.length - sending} skipped or still need a look (they stay in Drafts).
             </p>
+            {sending > 0 && (
+              <p className="text-sm mt-2 flex items-center justify-center gap-2" role="status"><Loader2 className="w-4 h-4 animate-spin" /> {sending} on the way to eBay.</p>
+            )}
             {pending > 0 && (
               <p className="text-sm mt-2 flex items-center justify-center gap-2" role="status" data-testid="review-pending">
                 <Loader2 className="w-4 h-4 animate-spin" /> {pending} more still being read. They show up here.
@@ -556,13 +603,18 @@ export default function ReviewQueue({ open, items: rawItems, decisions, onDecide
         )}
       </div>
 
-      {item && (
+      {item?.busy && (
+        <div data-lf-tap="decide" className="px-4 pt-3 pb-[calc(16px+env(safe-area-inset-bottom))] max-w-xl w-full mx-auto">
+          <button type="button" className="btn w-full min-h-[52px] font-semibold" onClick={() => void leaveCard(advance)}>Next item</button>
+        </div>
+      )}
+      {item && !item.busy && (
         <div data-lf-tap="decide" className="grid grid-cols-2 gap-3 px-4 pt-3 pb-[calc(16px+env(safe-area-inset-bottom))] max-w-xl w-full mx-auto">
           <button type="button" className="btn min-h-[52px] font-semibold" onClick={() => void decide("hold")} disabled={savingPrice}>
             <X className="w-4 h-4" /> Skip <span className="hidden lg:inline text-xs opacity-60">←</span>
           </button>
           <button type="button" className="btn btn-primary min-h-[52px] font-semibold" onClick={() => void decide("approve")} disabled={savingPrice}>
-            {savingPrice ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Approve <span className="hidden lg:inline text-xs opacity-70">Enter</span>
+            {savingPrice ? <Loader2 className="w-4 h-4 animate-spin" /> : listOne ? <Send className="w-4 h-4" /> : <Check className="w-4 h-4" />} {listOne ? "List it now" : "Approve"} <span className="hidden lg:inline text-xs opacity-70">Enter</span>
           </button>
 {index === 0 && (<p className="col-span-2 text-center text-xs" style={{ color: "var(--text-tertiary)" }}>
             <span className="lg:hidden">Approved items list when you finish. Skipped ones stay in Drafts. Swipe right to approve, left to skip.</span>

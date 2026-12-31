@@ -32,7 +32,11 @@ export interface FakeServerOptions {
   /** The first N items analysed fail (like a rate limit); later calls work. */
   aiFailFirst?: number;
   /** Enforce one draft per SKU like the real database (409 on a repeat). */
-  uniqueSku?: boolean | "raw" | "holder";
+  uniqueSku?: boolean | "raw" | "holder" | "strict"; // strict = on every save, not only the first
+  /** SKUs another live eBay listing already has. */
+  liveSkus?: string[];
+  /** eBay (or publish) refuses this draft: the error text, or null to take it. */
+  refuse?: (draft: Record<string, unknown>, body: Record<string, unknown>) => string | null;
   /** First (thumbnail) read of a card: true code -> what the reader says. The sharp re-read gets it right. */
   misreadCards?: Record<string, string>;
   /** The fingerprint reader returns nothing (older answers / failed reads). */
@@ -199,13 +203,21 @@ export function makeServer(opts: FakeServerOptions = {}) {
     if (dm) {
       const d = drafts.get(dm[1]);
       if (!d) return json(404, { error: "Draft not found" });
+      const wants = (body as { customSku?: string } | null)?.customSku;
+      if (method === "PATCH" && opts.uniqueSku === "strict" && wants && [...drafts.values()].some((x) => x !== d && (x.customSku ?? x.custom_sku) === wants)) return json(409, { error: `SKU ${wants} is on an item that's listed or scheduled: "Old polo". Choose a different SKU.`, skuHolder: { id: "x", title: "Old polo", canTake: false } });
       if (method === "PATCH") Object.assign(d, body as object, { updated_at: new Date(Date.now() + ++seq).toISOString() });
       return json(200, { id: dm[1], draft: d });
+    }
+    if (p === "/api/sku/check") {
+      const sku = new URL(`http://x${path}`).searchParams.get("sku") ?? "";
+      return json(200, opts.liveSkus?.includes(sku) ? { status: "live", title: `SKU ${sku} is already on a live eBay listing`, message: "Old polo" } : { status: "free" });
     }
     if (p === "/api/ebay/list") {
       const { draftId, verifyOnly } = body as { draftId: string; verifyOnly?: boolean };
       if (!drafts.has(draftId)) return json(404, { error: "Draft not found" });
       if (verifyOnly) return json(200, { verified: true, feesTotal: 0.35, warnings: [] });
+      const refused = opts.refuse?.(drafts.get(draftId)!, body as Record<string, unknown>);
+      if (refused) return json(409, { error: refused });
       const existing = ebayListings.get(draftId);
       if (existing) return json(200, { success: true, listingId: existing, url: `https://www.ebay.com/itm/${existing}`, alreadyListed: true });
       ebayAddCalls++;

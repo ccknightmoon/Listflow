@@ -75,3 +75,32 @@ async function lookUp(
   if (error && !active) return { status: "unknown" };
   return { status: "free" };
 }
+
+/**
+ * The seller said "use it here" for a SKU that eBay no longer shows on the
+ * other listing (Sel, Dec 30: the polo was changed to 1705 on eBay, Listflow
+ * kept 1905): that item's copy takes eBay's number. Checked with eBay again;
+ * a listing that still carries the SKU is left alone.
+ */
+export async function followEbaySku(supabase: SupabaseClient, userId: string, sku: string, holderDraftId: string): Promise<boolean> {
+  const active = await activeListings(userId, true);
+  if (!active) return false;
+  const { data } = await supabase
+    .from("drafts")
+    .select("id, custom_sku, ebay_listing_id")
+    .eq("id", holderDraftId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  const d = data as { custom_sku?: string | null; ebay_listing_id?: string | null } | null;
+  if (!d?.custom_sku || !d.ebay_listing_id || normSku(d.custom_sku) !== normSku(sku)) return false;
+  const onEbay = (active.find((a) => a.listingId === String(d.ebay_listing_id))?.sku ?? "").trim();
+  if (!/^[A-Za-z0-9]{1,50}$/.test(onEbay) || normSku(onEbay) === normSku(sku)) return false;
+  const { data: moved, error } = await supabase
+    .from("drafts")
+    .update({ custom_sku: onEbay })
+    .eq("id", holderDraftId)
+    .eq("user_id", userId)
+    .eq("custom_sku", d.custom_sku)
+    .select("id");
+  return !error && !!moved?.length;
+}

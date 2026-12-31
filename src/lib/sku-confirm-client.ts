@@ -7,7 +7,7 @@ import { normSku } from "@/lib/sku-live-core";
 
 export type SkuAnswer = "ok" | "accepted" | "change";
 
-interface CheckReply { status?: string; title?: string; message?: string }
+interface CheckReply { status?: string; title?: string; message?: string; holder?: { draftId?: string; ebaySku?: string } }
 
 /** Remembered "use it anyway" answers on this page: draftId|sku. */
 const accepted = new Set<string>();
@@ -37,10 +37,17 @@ export async function confirmSkuIfLive(sku: string | null | undefined, draftId?:
   const yes = await confirmAction({
     title: r.title ?? `SKU ${s} is already on a live eBay listing`,
     message: r.message,
-    confirmLabel: `Use ${s} anyway`,
+    confirmLabel: r.holder?.ebaySku ? `Use ${s} here` : `Use ${s} anyway`,
     cancelLabel: "Change the SKU",
   });
   if (!yes) return "change";
   markSkuAccepted(draftId, s);
+  if (r.holder?.ebaySku && r.holder.draftId) {
+    // Best effort: the seller's yes stands even if this doesn't get through.
+    await apiFetch("/api/sku/check", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sku: s, holderDraftId: r.holder.draftId }), timeoutMs: 15_000,
+    }).catch(() => {});
+  }
   return "accepted";
 }

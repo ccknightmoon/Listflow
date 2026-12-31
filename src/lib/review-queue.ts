@@ -7,6 +7,7 @@
 // the server's verdict, so "List all Ready" works with or without a review.
 import type { EraHint } from "./era";
 import type { JobRow } from "./jobs/client";
+import type { ListingProblem } from "./listing-problem-fix";
 
 export type Decision = "approve" | "hold";
 export type Decisions = Record<string, Decision>;
@@ -60,13 +61,33 @@ export interface ReviewItem {
   photoAlts?: string[][];
   /** The item's SKU (null = none saved; undefined = not known yet). */
   sku?: string | null;
+  /** The number this item should have (its SKU photo, or the run): one tap to use it. */
+  skuSuggest?: string | null;
+  /** Why it didn't list, with the fixes (listing-problem-fix.ts). Shown first on the card. */
+  problem?: ListingProblem | null;
+  /** Being sent right now ("Listing it now…"): nothing to decide. */
+  busy?: string | null;
+}
+
+/** Each draft's newest failed listing in this batch: draft id -> job. */
+export function failedPublishes(jobs: JobRow[]): Map<string, JobRow> {
+  const out = new Map<string, JobRow>();
+  for (const j of jobs) {
+    if (j.kind !== "publish" || j.status !== "dead") continue;
+    const id = j.item_key.replace(/^auto-/, "");
+    const had = out.get(id);
+    if (!had || had.updated_at < j.updated_at) out.set(id, j);
+  }
+  return out;
 }
 
 /** Finished, not-yet-listed drafts from a batch's jobs, in item order. */
 export function reviewItemsFromJobs(jobs: JobRow[]): ReviewItem[] {
-  const published = new Set(jobs.filter((j) => j.kind === "publish" && j.status !== "canceled").map((j) => j.item_key));
+  // A listing that failed is still the seller's to fix (Dec 30): only one
+  // that's listed or on its way leaves the review.
+  const published = new Set(jobs.filter((j) => j.kind === "publish" && j.status !== "canceled" && j.status !== "dead").map((j) => j.item_key.replace(/^auto-/, "")));
   return jobs
-    .filter((j) => j.kind === "analyze" && j.status === "done" && j.draft_id && !published.has(j.draft_id) && !(j.result as { joined?: unknown } | null)?.joined)
+    .filter((j) => j.kind === "analyze" && j.status === "done" && j.draft_id && !j.result?.listedNow && !published.has(j.draft_id) && !(j.result as { joined?: unknown } | null)?.joined)
     .sort((a, b) => a.item_key.localeCompare(b.item_key))
     .map((j) => ({
       draftId: j.draft_id as string,
@@ -90,7 +111,7 @@ export function willList(item: ReviewItem, decisions: Decisions): boolean {
 }
 
 export function draftIdsToList(items: ReviewItem[], decisions: Decisions): string[] {
-  return items.filter((it) => willList(it, decisions)).map((it) => it.draftId);
+  return items.filter((it) => !it.busy && !it.problem && willList(it, decisions)).map((it) => it.draftId);
 }
 
 /** First item at or after `from` that hasn't been decided yet (else -1). */

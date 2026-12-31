@@ -23,7 +23,9 @@ import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import { applyQuickFacts, sizeChoices, type QuickFacts } from "@/lib/quick-facts";
 import { draftPatchFor, factsOfDraft, type DraftFactsRow, type ReviewFacts } from "@/lib/review-facts";
 import type { AspectDef } from "@/lib/item-specifics";
-import { draftIdsToList, loadDecisions, reviewItemsFromJobs, saveDecisions, type Decisions } from "@/lib/review-queue";
+import { listingProblem } from "@/lib/listing-problem-fix";
+import { NO_SKU_MESSAGE } from "@/lib/sku-assign";
+import { draftIdsToList, failedPublishes, loadDecisions, reviewItemsFromJobs, saveDecisions, type Decisions } from "@/lib/review-queue";
 
 const TONE: Record<string, string> = { busy: "var(--accent)", ok: "var(--success)", warn: "var(--warning-text)", bad: "var(--danger)", muted: "var(--text-secondary)" };
 
@@ -159,9 +161,15 @@ function BatchesInner() {
     const h = eraHintOf(j.result?.card?.analysis as { eraGuess?: unknown; eraGuessWhy?: unknown } | undefined);
     return j.draft_id && h ? [[j.draft_id, h]] : [];
   })), [jobs]);
+  // Listings that failed: the review says why and lists them again.
+  const failedJobs = useMemo(() => failedPublishes(jobs), [jobs]);
+  const [skuOks, setSkuOks] = useState<Record<string, string>>({});
   const reviewItems = reviewItemsFromJobs(jobs).map((it) => {
     const x = { ...it, eraHint: eraHints.get(it.draftId) ?? null, ...facts[it.draftId], ...(it.draftId in skus ? { sku: skus[it.draftId] } : {}), ...(defsFor.has(it.draftId) ? { sizeOptions: sizeChoices(defsFor.get(it.draftId)) } : {}) };
-    return titles[it.draftId] ? { ...x, title: titles[it.draftId] } : x;
+    const failed = failedJobs.get(it.draftId);
+    const sku = x.sku ?? null;
+    const problem = failed ? listingProblem({ failed: true, error: failed.error, sku, requireSku: failed.error === NO_SKU_MESSAGE, skuOk: !!sku && skuOks[it.draftId] === sku, fields: [], blockers: [] }) : null;
+    return { ...x, problem, ...(titles[it.draftId] ? { title: titles[it.draftId] } : {}) };
   });
   const [reviewOpen, setReviewOpen] = useState(false);
   // Check photos (Dec 15): move photos between the batch's items before listing.
@@ -211,6 +219,7 @@ function BatchesInner() {
         return j.skuHolder?.canTake && !take ? { error: msg, canTake: true } : msg;
       }
       setSkus((p) => ({ ...p, [draftId]: sku || null }));
+      if (ans === "accepted") setSkuOks((p) => ({ ...p, [draftId]: sku }));
       return null;
     } catch {
       return "Couldn't save the SKU — check your connection.";
@@ -433,6 +442,7 @@ function BatchesInner() {
           startAt={startAt}
           editHref={(id) => `/drafts/${id}?from=${encodeURIComponent(`/batches?batch=${current.batchId}&review=${id}`)}`}
           listing={busy === "publish"}
+          onListOne={(id) => { const j = failedJobs.get(id); if (j) void run("publish", () => retryJob(j.id)); }}
           onListAll={async (ids, scheduleAt) => {
             if (!scheduleAt && !(await confirmAction({ title: `List ${ids.length} item${ids.length === 1 ? "" : "s"} on eBay?`, message: "They'll be published in the background, even if you close the app.", confirmLabel: "List them" }))) return;
             closeReview();

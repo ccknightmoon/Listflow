@@ -385,4 +385,47 @@ describe("ReviewQueue", () => {
     expect(text()).toContain("Title b");
     expect(box.scrollTop).toBe(0);
   });
+
+  const mountNew = () => { host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host); };
+  const button = (re: RegExp) => [...host.querySelectorAll("button")].find((b) => re.test(b.textContent ?? ""));
+  const noSku = { headline: "This didn't list", steps: [{ kind: "sku" as const, text: "It has no SKU." }], note: null };
+
+  it("an approved item that didn't list: opens on it with the fix, never an empty page (Sel, Dec 30)", async () => {
+    mountNew();
+    const onSaveSku = vi.fn(async () => null);
+    const onListOne = vi.fn();
+    const onDecide = vi.fn();
+    const failed = { ...item("tee"), sku: null, skuSuggest: "1905", problem: noSku };
+    render([failed], { tee: "approve" }, { onSaveSku, onListOne, onDecide });
+    expect(text()).not.toContain("All reviewed");
+    expect(host.querySelector('[data-testid="problem-box"]')!.textContent).toContain("It has no SKU.");
+    await act(async () => { button(/SKU 1905\? Tap to use it/)!.click(); });
+    expect(onSaveSku).toHaveBeenCalledWith("tee", "1905", undefined);
+    await act(async () => { button(/List it now/)!.click(); });
+    expect(onDecide).toHaveBeenCalledWith("tee", "approve");
+    expect(onListOne).toHaveBeenCalledWith("tee");
+    render([{ ...failed, busy: "Listing it now…" }], { tee: "approve" }, { onSaveSku, onListOne, onDecide });
+    expect(text()).toContain("Listing it now…");
+    render([{ ...failed, problem: { ...noSku, steps: [{ kind: "details", text: "eBay said no." }] } }], { tee: "approve" }, { onSaveSku, onListOne, onDecide });
+    expect(text()).toContain("eBay said no.");
+  });
+
+  it("fails while the end page is showing: the card comes up by itself; Skip leaves it", async () => {
+    mountNew();
+    render([item("a")], { a: "approve" });
+    expect(text()).toContain("All reviewed");
+    render([{ ...item("a"), problem: noSku }], { a: "approve" });
+    expect(text()).toContain("Title a");
+    render([{ ...item("a"), problem: noSku }], { a: "hold" });
+    expect(host.querySelector('[data-testid="problem-box"]')).not.toBeNull();
+  });
+
+  it("a missing eBay field is picked right in the box", async () => {
+    mountNew();
+    const onFixField = vi.fn(async () => null);
+    render([{ ...item("a"), problem: { headline: "This didn't list", note: null, steps: [{ kind: "field", aspect: "Department", options: ["Men", "Women"], strict: true, text: "eBay needs Department." }] } }], {}, { onFixField, onListOne: () => {} });
+    const sel = host.querySelector('select[aria-label="Department"]') as HTMLSelectElement;
+    await act(async () => { sel.value = "Men"; sel.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onFixField).toHaveBeenCalledWith("a", "Department", "Men");
+  });
 });
