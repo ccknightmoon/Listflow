@@ -37,7 +37,7 @@ import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqu
 import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
 import { fallbackToServerCopy, repairDeadPhotos } from "@/lib/photo-blob-check";
 import { withTimeout, isNetworkFailure } from "@/lib/with-timeout";
-import { BLANK_JPEG_B64, boundedImage, cardSearchLine, numberItems } from "@/lib/card-search";
+import { BLANK_JPEG_B64, boundedImage, cardSearchLine, numberItems, DEAD_SIGNAL_PIECES, QUICK_PIECE_MS, SLOW_SEARCH_MS, smallPieces } from "@/lib/card-search";
 import NumberItemsCard from "@/components/NumberItemsCard";
 import { completeRequired } from "@/lib/complete-required";
 import { doneKeysOf, fromServerSnapshot, leftoverPhotos, photoIdOf, HEARTBEAT_EVERY_MS, itemKey, pickNewer, toServerSnapshot, type SessionSnapshot } from "@/lib/batch-session";
@@ -84,7 +84,7 @@ import { DRAFTS_WAITING_KEY, formatScheduled } from "@/lib/schedule-time";
 import BatchDoneCard from "@/components/BatchDoneCard";
 import { batchDoneSummary } from "@/lib/batch-done";
 import { getPriceSuggestion, Condition, PriceSuggestion } from "@/lib/pricing";
-import { dataUrlToBlob, holdPhotoUploads, uploadThumbnail } from "@/lib/storage";
+import { dataUrlToBlob, holdPhotoUploads, uploadThumbnail, whenUploadsAllowed } from "@/lib/storage";
 import { apiFetch } from "@/lib/api";
 import { AiResult as BaseAiResult, formatMeasurements, storedSpecificsFrom, currentConfidence, isMixedResult } from "@/lib/ai-result";
 import SpecificsEditor from "@/components/SpecificsEditor";
@@ -320,9 +320,10 @@ const ANALYZE_TIMEOUT_MS = 75_000;
 const ANALYZE_NETWORK_RETRIES = 2;
 const STALE_NET_ERROR = /^(No connection|No answer from the server|The answer took too long)/i;
 const GROUPING_CHUNK_SIZE = 15;
-/** One SKU-card search part gives up after this (weak signal: never wait forever). */
-const DIVIDER_CHUNK_TIMEOUT_MS = 75_000;
-const DIVIDER_CHUNK_ATTEMPTS = 3;
+/** One SKU-card search part (~1 MB) gives up after this, then goes in small pieces (weak signal). */
+const DIVIDER_CHUNK_TIMEOUT_MS = 40_000;
+/** The search never holds the full photo uploads back longer than this. */
+const CARD_SEARCH_HOLD_MS = 10 * 60_000;
 /** A sharper copy for the card search that takes longer than this uses the small one. */
 const MARKER_THUMB_TIMEOUT_MS = 8_000;
 // An item this big (or bigger than the first-24 analysis cap) offers "Split by look".
@@ -850,7 +851,7 @@ export default function BatchUploadPage() {
   // of starting a second one. uploadGen invalidates uploads from a
   // discarded batch so a late finish can't land on a new batch's photo.
   const uploadLimiter = useRef(createLimiter(UPLOAD_CONCURRENCY));
-  // 6 at once on a good signal, back to UPLOAD_CONCURRENCY when it slows down.
+  // 6 at once on a good signal, UPLOAD_CONCURRENCY normally, one at a time on a weak one.
   const uploadPace = useRef(createLanePacer(UPLOAD_CONCURRENCY, UPLOAD_CONCURRENCY_FAST));
   const uploadPromises = useRef<Record<number, Promise<string | undefined>>>({});
   // Server copy already had these photos' links: use them, skip their uploads.
@@ -1834,21 +1835,28 @@ export default function BatchUploadPage() {
     const gen = uploadGen.current;
     setUploadProgress((p) => ({ ...p, total: p.total + fresh.length }));
     for (const { idx, photo } of fresh) {
-      const promise = uploadLimiter.current
-        .run(() =>
-          gen !== uploadGen.current
-            ? Promise.resolve(undefined)
-            : uploadedPhotoUrls.current[idx]
-            ? Promise.resolve(uploadedPhotoUrls.current[idx])
-            : (() => {
-                // Step timing (Settings → App health): each photo's upload, retries included.
-                const upStart = Date.now();
-                return timed(timingsRef.current, "upload", () => retry(() => uploadThumbnail(uploadSource(photo), { key: photoKey(batchKey.current, idx) }), 3)).then(
-                  (u) => { reportTiming("upload", Date.now() - upStart, !!u); uploadLimiter.current.setLimit(uploadPace.current(Date.now() - upStart, !!u)); return u; },
-                  (e) => { reportTiming("upload", Date.now() - upStart, false); uploadLimiter.current.setLimit(uploadPace.current(Date.now() - upStart, false)); throw e; },
-                );
-              })()
-        )
+      // Each try waits for its own turn (Dec 30): on a weak signal the lanes
+      // drop to one, and tries that already held a lane must give it back.
+      const promise = retry(() => uploadLimiter.current
+        .run(async () => {
+          await whenUploadsAllowed(); // a pause isn't a slow upload
+          if (gen !== uploadGen.current) return undefined;
+          if (uploadedPhotoUrls.current[idx]) return uploadedPhotoUrls.current[idx];
+          // Step timing (Settings → App health): each try of each photo.
+          const upStart = Date.now();
+          const paced = (ok: boolean) => {
+            reportTiming("upload", Date.now() - upStart, ok);
+            uploadLimiter.current.setLimit(uploadPace.current(Date.now() - upStart, ok));
+          };
+          try {
+            const u = await timed(timingsRef.current, "upload", () => uploadThumbnail(uploadSource(photo), { key: photoKey(batchKey.current, idx) }));
+            paced(!!u);
+            return u;
+          } catch (e) {
+            paced(false);
+            throw e;
+          }
+        }), 3)
         .then((url) => {
           if (gen !== uploadGen.current || !url) return undefined;
           uploadedPhotoUrls.current[idx] = url;
@@ -2862,18 +2870,28 @@ export default function BatchUploadPage() {
           checked += ch.count;
         });
         let detectCursor = 0;
-        let detectDone = 0;
         let sending = 0;
         let retrying = 0;
+        // Dec 30 (Sel's 94-photo batch, 0 checked after 6 minutes): three
+        // 1 MB parts at once never fit through a weak signal, and each one
+        // started over from nothing. Once a part fails, the rest go as small
+        // pieces, one at a time, each counted as soon as it's back.
+        let weak = earlyCards.current.failed;
+        let deadPieces = 0;
+        const pieceLimiter = createLimiter(1);
         // Requests stop on Stop and on Skip ("No SKU photos in this batch").
         const searchCtl = new AbortController();
         stopCtl.signal.addEventListener("abort", () => searchCtl.abort(), { once: true });
         let skipped = false;
         const SKIP = "__card_search_skipped__";
+        let lastChecked = 0;
+        let movedAt = Date.now();
         const showProgress = () => {
           if (stopped() || skipped) return;
+          if (checked !== lastChecked) { lastChecked = checked; movedAt = Date.now(); }
+          const slow = sending > 0 && Date.now() - movedAt > SLOW_SEARCH_MS;
           if (checked === 0 && sending === 0) setGroupingProgress(`Getting photos ready — ${Math.min(prepared, totalPhotos)} of ${totalPhotos}…`);
-          else setGroupingProgress(cardSearchLine(checked, totalPhotos, retrying));
+          else setGroupingProgress(cardSearchLine(checked, totalPhotos, retrying > 0 || slow));
         };
         // Photos already uploaded go as their links (the server reads them
         // from storage); only a part with an unsent photo sends pictures.
@@ -2913,12 +2931,12 @@ export default function BatchUploadPage() {
               if (skipped) throw new Error(SKIP);
               if (found) {
                 chunkMarkers[c] = found.map((m) => ({ index: m.index + chunk.start, code: m.code }));
-                detectDone++;
                 checked += chunk.count;
                 showProgress();
                 continue;
               }
               prepared -= chunk.count;
+              if (earlyCards.current.failed) weak = true;
             }
             // Dec 17 (Sel's 159-photo batch): a part never waits for the full
             // ~1 MB uploads. Photos already uploaded go as links; otherwise the
@@ -2933,46 +2951,73 @@ export default function BatchUploadPage() {
             if (skipped) throw new Error(SKIP);
             sending++;
             showProgress();
-            let data: Awaited<ReturnType<typeof detectChunk>> | null = null;
-            // Tries again after a short wait (2 s, then 6 s); a part that
-            // still fails is flagged for a look instead of failing the batch.
-            for (let attempt = 0; attempt < DIVIDER_CHUNK_ATTEMPTS && !data; attempt++) {
+            // One request; null when it didn't get through (worth another try).
+            const ask = async (p: typeof payload) => {
               try {
-                data = await detectChunk(payload);
+                return await detectChunk(p);
               } catch (e) {
                 if (stopped()) throw new Error(STOPPED);
                 if (skipped) throw new Error(SKIP);
                 const why = (e as { data?: { error?: string } }).data?.error ?? (e as Error).message;
                 // No credit, signed out, or the AI usage limit: retrying can't help, say so.
                 if (looksOutOfCredit(why) || (e as { status?: number }).status === 401 || /usage limit|safety limit/i.test(why)) throw new Error(why);
-                if (attempt < DIVIDER_CHUNK_ATTEMPTS - 1) {
-                  retrying++;
-                  showProgress();
-                  await new Promise((r) => setTimeout(r, attempt === 0 ? 2000 : 6000));
-                  retrying--;
-                  if (skipped) throw new Error(SKIP);
+                return null;
+              }
+            };
+            chunkMarkers[c] = [];
+            const take = (data: Awaited<ReturnType<typeof detectChunk>>, piece: { start: number; count: number }) => {
+              const at = chunk.start + piece.start;
+              chunkMarkers[c].push(...(data.markers ?? []).map((m) => ({ index: m.index + at, code: m.code })));
+              (data.fingerprints ?? []).forEach((f, k) => { if (f && at + k < totalPhotos) prints[at + k] = f; });
+              deadPieces = 0;
+              checked += piece.count;
+              showProgress();
+            };
+            const whole = weak ? null : await ask(payload);
+            if (whole) {
+              take(whole, { start: 0, count: chunk.count });
+            } else {
+              weak = true;
+              retrying++;
+              showProgress();
+              try {
+                for (const piece of smallPieces(chunk.count)) {
+                  await pieceLimiter.run(async () => {
+                    const cut = <T,>(list: T[]) => list.slice(piece.start, piece.start + piece.count);
+                    const small = links.every((u) => u?.startsWith("/api/photos/")) ? { urls: cut(links as string[]) } : { images: cut((payload as { images: Thumbnail[] }).images) };
+                    for (let attempt = 0; attempt < 2; attempt++) {
+                      if (stopped()) throw new Error(STOPPED);
+                      if (skipped) throw new Error(SKIP);
+                      if (deadPieces >= DEAD_SIGNAL_PIECES) break; // nothing gets through: stop and say so
+                      if (attempt) await new Promise((r) => setTimeout(r, 2000));
+                      const sentAt = Date.now();
+                      const data = await ask(small);
+                      if (data) {
+                        take(data, piece);
+                        weak = Date.now() - sentAt > QUICK_PIECE_MS; // signal's back: later parts go whole again
+                        return;
+                      }
+                    }
+                    // Still unread: named to the seller, never guessed.
+                    deadPieces++;
+                    for (let k = 0; k < piece.count; k++) unread.push(chunk.start + piece.start + k);
+                  });
                 }
+              } finally {
+                retrying--;
               }
             }
-            if (!data) {
-              chunkMarkers[c] = [];
-              for (let k = 0; k < chunk.count; k++) unread.push(chunk.start + k);
-            } else {
-              chunkMarkers[c] = (data.markers ?? []).map((m) => ({ index: m.index + chunk.start, code: m.code }));
-              (data.fingerprints ?? []).forEach((f, k) => { if (f && chunk.start + k < totalPhotos) prints[chunk.start + k] = f; });
-            }
-            detectDone++;
-            checked += chunk.count;
             showProgress();
           }
         }
         if (!cachedMarkers) {
           showProgress();
           // The full photo uploads pause while the search sends its small
-          // copies (uploads already going finish; auto-resumes after 3 min).
-          const releaseUploads = holdPhotoUploads();
+          // copies (uploads already going finish; auto-resumes after a while).
+          const releaseUploads = holdPhotoUploads(CARD_SEARCH_HOLD_MS);
           skipCardSearch.current = () => { skipped = true; searchCtl.abort(); dropEarlyCards(); };
           setCardSearchOn(true);
+          const slowTimer = setInterval(showProgress, 5000); // says "weak signal" when nothing has moved
           try {
             await Promise.all(
               Array.from({ length: Math.min(DIVIDER_DETECT_CONCURRENCY, chunks.length) }, () => detectWorker())
@@ -2980,6 +3025,7 @@ export default function BatchUploadPage() {
           } catch (e) {
             if ((e as Error).message !== SKIP) throw e;
           } finally {
+            clearInterval(slowTimer);
             releaseUploads();
             skipCardSearch.current = null;
             setCardSearchOn(false);
@@ -6128,7 +6174,7 @@ export default function BatchUploadPage() {
             <button
               type="button"
               data-testid="skip-card-search"
-              className="btn btn-primary w-full min-h-[48px] mt-5 text-sm"
+              className="btn w-full min-h-[48px] mt-5 text-sm"
               onClick={() => skipCardSearch.current?.()}
             >
               No SKU photos in this batch — skip

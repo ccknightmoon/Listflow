@@ -44,7 +44,14 @@ describe("upload lanes", () => {
     expect(p(4000, true)).toBe(6);
     expect(p(9000, true)).toBe(4);
     for (let i = 0; i < 6; i++) p(1000, true);
-    expect(p(100, false)).toBe(4);
+    expect(p(100, false)).toBe(1);
+  });
+  it("one at a time on a weak signal, back to normal after two decent uploads (Dec 30)", () => {
+    const p = createLanePacer(4, 6);
+    expect(p(30_000, true)).toBe(1);
+    expect(p(12_000, true)).toBe(1);
+    expect(p(3000, true)).toBe(1);
+    expect(p(3000, true)).toBe(4);
   });
   it("a raised limit starts waiting work at once", async () => {
     const l = createLimiter(1);

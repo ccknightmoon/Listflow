@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { BLANK_JPEG_B64, boundedImage, cardSearchLine, nextInRun, numberItems } from "./card-search";
+import { BLANK_JPEG_B64, boundedImage, cardSearchLine, nextInRun, numberItems, smallPieces } from "./card-search";
 
 describe("boundedImage", () => {
   it("uses the sharp copy when it comes in time", async () => {
@@ -29,9 +29,9 @@ describe("boundedImage", () => {
 });
 
 describe("cardSearchLine", () => {
-  it("says so while a part is being tried again", () => {
-    expect(cardSearchLine(15, 73, 0)).toBe("Finding SKU photos — 15 of 73 photos checked…");
-    expect(cardSearchLine(15, 73, 1)).toMatch(/Weak signal, trying again/);
+  it("says so when the signal is weak", () => {
+    expect(cardSearchLine(15, 73, false)).toBe("Finding SKU photos — 15 of 73 photos checked…");
+    expect(cardSearchLine(15, 73, true)).toMatch(/Weak signal: sending a few at a time/);
   });
 });
 
@@ -57,5 +57,13 @@ describe("nextInRun", () => {
   });
   it("null when there's no number SKU", () => {
     expect(nextInRun([null, "", "A1"])).toBeNull();
+  });
+});
+
+describe("smallPieces (weak signal, Dec 30)", () => {
+  it("covers every photo once, in order", () => {
+    expect(smallPieces(15)).toEqual([{ start: 0, count: 5 }, { start: 5, count: 5 }, { start: 10, count: 5 }]);
+    expect(smallPieces(4)).toEqual([{ start: 0, count: 4 }]);
+    expect(smallPieces(11).reduce((n, p) => n + p.count, 0)).toBe(11);
   });
 });

@@ -6,6 +6,8 @@
 
 /** One photo upload (~1 MB) gives up after this. Healthy uploads take 1-22 s. */
 export const PHOTO_UPLOAD_TIMEOUT_MS = 45_000;
+/** ...but a photo going up on its own (weak signal) gets longer, or it would start over forever (Dec 30). */
+export const LONE_UPLOAD_TIMEOUT_MS = 90_000;
 
 export const UPLOAD_TIMEOUT_MESSAGE = "The photo upload took too long (weak signal). It will be tried again.";
 
@@ -19,7 +21,7 @@ export function timedAuthFetch(
   baseFetch: FetchFn,
   getToken: () => Promise<string | null | undefined>,
   apikey: string,
-  ms = PHOTO_UPLOAD_TIMEOUT_MS,
+  ms: number | (() => number) = PHOTO_UPLOAD_TIMEOUT_MS,
 ): FetchFn {
   return async (input, init = {}) => {
     const token = await getToken();
@@ -28,7 +30,7 @@ export function timedAuthFetch(
     headers.set("Authorization", `Bearer ${token || apikey}`);
     const ctl = new AbortController();
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, ms);
+    const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, typeof ms === "function" ? ms() : ms);
     const outer = init.signal;
     const onOuter = () => ctl.abort();
     if (outer) {
