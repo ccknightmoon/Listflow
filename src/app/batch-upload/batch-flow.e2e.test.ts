@@ -338,11 +338,11 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     setPendingPhotos("batch", batchFiles(2, 2, "last"));
     mount();
     await until(() => savedDrafts().length >= 2, "2 drafts");
-    await until(() => host.querySelectorAll("[data-testid=price-is-right]").length === 2, "both cards ask about the price");
+    await until(() => host.querySelectorAll("[data-ready-compact] [data-testid=quick-price]").length === 2, "both rows ask about the price");
     expect(buttons(/List \d+ ready now/i).length).toBe(0);
-    expect(text()).toContain("The price is a guess: check it");
-    await click(host.querySelector<HTMLButtonElement>("[data-testid=price-is-right]")!, "Price is right");
-    await until(() => host.querySelectorAll("[data-testid=price-is-right]").length === 1, "one left");
+    // One tap in the short row; the card needn't be opened (Dec 31).
+    await click(host.querySelector<HTMLButtonElement>("[data-ready-compact] [data-testid=quick-price] button")!, "Price is right");
+    await until(() => host.querySelectorAll("[data-ready-compact] [data-testid=quick-price]").length === 1, "one left");
     await until(() => buttons(/List 1 ready now/i).length > 0, "the confirmed one is Ready");
   }, 60_000);
 

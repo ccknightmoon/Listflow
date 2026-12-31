@@ -3,6 +3,7 @@
 // category because the category search was just "men's used Jersey" — the
 // fabric meaning won — and nothing checked the result.) Pure, tested.
 
+import { isKidsDepartment } from "@/lib/kids-tag";
 import { titlePolicyIssues } from "@/lib/listing-policy";
 
 export type GarmentKind =
@@ -93,7 +94,7 @@ export function kindFromTypeValue(value: string | null | undefined): GarmentKind
 /** eBay category-suggestion queries to try, most precise first. */
 export function categoryQueries(f: { kind: GarmentKind; itemType?: string | null; brand?: string | null; department?: string | null; team?: string | null; league?: string | null; player?: string | null; title?: string | null }): string[] {
   const clean = (s: string | null | undefined) => (s ?? "").replace(/[^\w\s&'-]/g, " ").replace(/\s+/g, " ").trim();
-  const dept = /^wom/i.test(f.department ?? "") ? "women's" : /^men/i.test(f.department ?? "") ? "men's" : "";
+  const dept = /^wom/i.test(f.department ?? "") ? "women's" : /^men/i.test(f.department ?? "") ? "men's" : /^girl/i.test(f.department ?? "") ? "girls'" : isKidsDepartment(f.department) ? "boys'" : "";
   const type = clean(f.itemType) || (f.kind === "sports-jersey" ? "jersey" : "");
   const out: string[] = [];
   if (f.kind === "sports-jersey") {

@@ -221,3 +221,26 @@ export function skuFromNeighbors(skus: Array<string | null | undefined>, i: numb
   const s = String(guess.v).padStart(guess.w, "0");
   return skus.some((x) => x?.trim() === s) ? null : s;
 }
+
+/**
+ * The number offered for every item without a SKU, all worked out together
+ * (Dec 31, 2026: two items between 1951 and 1954 were both offered 1952,
+ * because one of them had the other's SKU photo). A gap that fits the row
+ * exactly is numbered by the row; else the SKU photo's place in the run, else
+ * what the photo reads. Never a number another item has or is being offered.
+ * Offers only: nothing is numbered until the seller taps.
+ */
+export function suggestSkus(skus: Array<string | null | undefined>, photos: Array<{ expected?: string | null; read?: string | null } | null | undefined>): Array<string | null> {
+  const used = new Set(skus.map((s) => s?.trim()).filter((s): s is string => !!s));
+  const open = skus.map((s, i) => (s?.trim() ? -1 : i)).filter((i) => i >= 0);
+  const out: Array<string | null> = skus.map(() => null);
+  const offer = (i: number, v: string | null | undefined) => {
+    if (out[i] || !v || used.has(v)) return;
+    out[i] = v;
+    used.add(v);
+  };
+  for (const i of open) offer(i, skuFromNeighbors(skus, i));
+  for (const i of open) offer(i, photos[i]?.expected);
+  for (const i of open) offer(i, photos[i]?.read);
+  return out;
+}

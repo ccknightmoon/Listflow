@@ -43,6 +43,8 @@ export interface TitleEvidence {
   subject?: string | null;
   /** Model/designation read from the labels (e.g. "M-65 Field Jacket", "501"). */
   model?: string | null;
+  /** Whose size it is when the tag says so ("Youth"); wins over the Department. */
+  deptWord?: string | null;
   /** Extra buyer search words the photos support (fill the space up to 80). */
   keywords?: string[] | null;
 }
@@ -136,7 +138,7 @@ function subjectTitle(a: Aspects, ev: TitleEvidence, subject: string): string {
     ? "T-Shirt"
     : BUYER_TERMS.find(([re]) => re.test(typeRaw.trim()))?.[1](false) ?? typeRaw.replace(/^NFL |^NBA |Men's |Women's /gi, "");
   const dept = first(a, "Department");
-  const deptWord = dept ? (/^wom/i.test(dept) ? "Women's" : /^men/i.test(dept) ? "Men's" : /^boy/i.test(dept) ? "Boys" : /^girl/i.test(dept) ? "Girls" : null) : null;
+  const deptWord = ev.deptWord ? ev.deptWord : dept ? (/^wom/i.test(dept) ? "Women's" : /^men/i.test(dept) ? "Men's" : /^boy/i.test(dept) ? "Boys" : /^girl/i.test(dept) ? "Girls" : null) : null;
   const decade = first(a, "Decade");
   const era = ev.era ?? (decade ? decade.replace(/^19(\d0)s$/, "$1s") : null);
   const pattern = [first(a, "Pattern"), ...(a["Features"] ?? []), ...(a["Accents"] ?? [])].filter(Boolean).join(" ");
@@ -191,7 +193,7 @@ export function seoTitle(a: Aspects, ev: TitleEvidence = {}): string {
   const graphic = !!ev.graphic || /graphic/i.test(first(a, "Pattern", "Style") ?? "");
   const term = BUYER_TERMS.find(([re]) => re.test(typeRaw.trim()))?.[1](graphic) ?? typeRaw.replace(/^NFL |^NBA |Men's |Women's /gi, "");
   const dept = first(a, "Department");
-  const deptWord = dept ? (/^wom/i.test(dept) ? "Women's" : /^men/i.test(dept) ? "Men's" : /^boy/i.test(dept) ? "Boys" : /^girl/i.test(dept) ? "Girls" : null) : null;
+  const deptWord = ev.deptWord ? ev.deptWord : dept ? (/^wom/i.test(dept) ? "Women's" : /^men/i.test(dept) ? "Men's" : /^boy/i.test(dept) ? "Boys" : /^girl/i.test(dept) ? "Girls" : null) : null;
   const decade = first(a, "Decade");
   const era = ev.era ?? (decade ? decade.replace(/^19(\d0)s$/, "$1s") : null);
   const num = first(a, "Jersey Number", "Player Number");
@@ -231,6 +233,12 @@ export function seoTitle(a: Aspects, ev: TitleEvidence = {}): string {
   return eraFirst(fitTitle(deCaps([...head, ...parts, ...core, ...featureParts, ...tail].join(" "))), brand);
 }
 
+/** Same brand however it's written: "Abercrombie and Fitch" = "Abercrombie & Fitch", "Levis" = "Levi's". */
+function titleHasBrand(title: string, brand: string): boolean {
+  const plain = (s: string) => ` ${s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f'’.]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim()} `;
+  return title.toLowerCase().includes(brand.toLowerCase()) || plain(title).includes(plain(brand));
+}
+
 /** Does the title agree with the specifics? Returns problems (empty = good). */
 export function titleIssues(title: string, a: Aspects, opts: { subject?: string | null } = {}): string[] {
   const t = title.toLowerCase();
@@ -239,7 +247,7 @@ export function titleIssues(title: string, a: Aspects, opts: { subject?: string 
   if (title.length > TITLE_MAX) out.push(`Title is over ${TITLE_MAX} characters.`);
   const brand = first(a, "Brand");
   // A blank-tee brand (Gildan, Fruit of the Loom...) may be dropped for space; a real brand may not.
-  if (brand && !/^unbranded$/i.test(brand) && !isBlankBrand(brand) && !isSizeLikeBrand(brand) && !t.includes(brand.toLowerCase())) out.push(`Title doesn't mention the brand (${brand}).`);
+  if (brand && !/^unbranded$/i.test(brand) && !isBlankBrand(brand) && !isSizeLikeBrand(brand) && !titleHasBrand(title, brand)) out.push(`Title doesn't mention the brand (${brand}).`);
   if (opts.subject && !titleHasSubject(title, opts.subject)) out.push(`Title tip: buyers search for “${subjectKey(opts.subject)}” (printed on the item) — put it first in the title.`);
   const size = first(a, "Size");
   const sizeWord = size ? LETTER_SIZE_WORD[size.replace(/^size\s*/i, "").trim().toUpperCase()] : undefined;

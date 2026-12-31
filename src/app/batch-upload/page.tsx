@@ -18,6 +18,8 @@ import BatchCamera, { type CapturedShot } from "@/components/BatchCamera";
 import ReviewQueue from "@/components/ReviewQueue";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import type { Decisions, ProofPhoto, ReviewItem } from "@/lib/review-queue";
+import { quickQuestions, type QuickKey, type QuickResult } from "@/lib/quick-questions";
+import QuickAnswers from "@/components/QuickAnswers";
 import { shouldOpenReview } from "@/lib/review-queue";
 import { eraHintOf } from "@/lib/era";
 import { fetchEraPrice } from "@/lib/era-price";
@@ -124,7 +126,7 @@ import { buildSkuGroups, inferCardPosition, skuSplitNotice, type Marker } from "
 import { type Fingerprint } from "@/lib/photo-fingerprint";
 import { suspectText, type Suspect } from "@/lib/split-check";
 import { missingCode, NO_MARKERS_MESSAGE, openTail, splitAtFoundMarker, strictSuspects } from "@/lib/strict-marker-grouping";
-import { solveSkuRun, shiftFrom, skuFromNeighbors } from "@/lib/sku-run";
+import { solveSkuRun, shiftFrom, suggestSkus } from "@/lib/sku-run";
 import { inSkuOrder, staggeredTimes, waitingFor } from "@/lib/sku-order";
 import { NO_SKU_MESSAGE, skuRequired } from "@/lib/sku-assign";
 import { confirmSkuIfLive } from "@/lib/sku-confirm-client";
@@ -5275,10 +5277,52 @@ export default function BatchUploadPage() {
   /** The number this item should have: its SKU photo's place in the run, what the photo reads, or its neighbours. */
   function skuSuggestFor(i: number): string | null {
     if (skuForItem(i)) return null;
+    skuOffers.v ??= suggestSkus(groups.map((_, k) => skuForItem(k)), groups.map((_, k) => skuPhotoSays(k)));
+    return skuOffers.v[i] ?? null;
+  }
+  // All items' offers at once (never one number for two items), once per render.
+  const skuOffers: { v: Array<string | null> | null } = { v: null };
+  function skuPhotoSays(i: number): { expected: string | null; read: string | null } {
     const card = cardPhotoOf(groups[i], cardPosRef.current, skuCardInfo);
     const info = card !== undefined ? skuCardInfo[card] : undefined;
-    const read = info?.read && /^[A-Za-z0-9]{1,50}$/.test(info.read) ? info.read : null;
-    return info?.expected || skuFromNeighbors(groups.map((_, k) => customSkus[k]), i) || read;
+    return { expected: info?.expected ?? null, read: info?.read && /^[A-Za-z0-9]{1,50}$/.test(info.read) ? info.read : null };
+  }
+  /** One-tap answers for what holds item i (quick-questions.ts). */
+  function quickFor(i: number, reasons: string[]): QuickResult {
+    const r = results[i];
+    const read = skuPhotoSays(i).read;
+    return quickQuestions({
+      reasons: reasons.flatMap((x) => (x === "Looks like something you already have" && dupMatches[i]?.length ? [duplicateMessage(dupMatches[i][0])] : [x])),
+      price: parseMoneyText(priceTextFor(i)), size: r?.size || r?.itemSpecifics?.Size?.[0] || null, sizeOptions: sizeChoices(r?.aspectDefs),
+      skuSuggest: skuSuggestFor(i), skuRead: read && !results.some((_, j) => skuForItem(j) === read || (j !== i && skuSuggestFor(j) === read)) ? read : null,
+    });
+  }
+  async function answerQuick(i: number, key: QuickKey, value: string): Promise<string | null> {
+    if (!results[i]) return "This item isn't in the batch any more.";
+    if (key === "size") return saveFactsAt(i, { size: value });
+    if (key === "sku") return saveSkuAt(i, value);
+    if (key === "duplicate") { setDupDismissed((p) => ({ ...p, [i]: true })); return null; }
+    if (key === "price") {
+      // The seller's own price from here on, even when it's the one already shown.
+      setResults((prev) => prev.map((x, j) => (j === i && x.serverPrice !== undefined ? { ...x, serverPrice: undefined } : x)));
+      setCustomPrices((prev) => ({ ...prev, [i]: value }));
+    } else {
+      setResults((prev) => prev.map((x, j) => (j === i ? { ...x, ...(key === "genuine" ? { authenticityChecked: true } : { mixedOk: true }) } : x)));
+    }
+    markEdited(i);
+    return null;
+  }
+  async function saveSkuAt(i: number, sku: string): Promise<string | null> {
+    if (sku && results.some((_, j) => j !== i && skuForItem(j) === sku)) return `SKU ${sku} is already on another item in this batch.`;
+    if (sku) {
+      const ans = await confirmSkuIfLive(sku, draftIds[i] ?? draftIdRef.current[i] ?? null);
+      if (ans === "change") return `SKU ${sku} is on another live listing. Type the right one.`;
+      if (ans === "accepted") skuLiveOkRef.current[i] = sku;
+    }
+    touchField(i, "sku");
+    setCustomSkus((prev) => ({ ...prev, [i]: sku }));
+    markEdited(i);
+    return null;
   }
   /** Why item i didn't list (or can't yet, though approved), with its fixes. */
   function problemFor(i: number): ListingProblem | null {
@@ -5315,7 +5359,9 @@ export default function BatchUploadPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per tap, with this render's state
   }, [listWanted]);
   async function saveFactsFor(draftId: string, patch: QuickFacts): Promise<string | null> {
-    const i = queueIndexOf(draftId);
+    return saveFactsAt(queueIndexOf(draftId), patch);
+  }
+  async function saveFactsAt(i: number, patch: QuickFacts): Promise<string | null> {
     const r = results[i];
     if (i < 0 || !r) return "This item isn't in the batch any more.";
     const fix = (x: AiResult) => applyQuickFacts({ brand: x.brand, size: x.size, condition: x.condition, title: x.suggestedTitle, aspects: x.itemSpecifics ?? {} }, patch, x.aspectDefs);
@@ -5329,6 +5375,7 @@ export default function BatchUploadPage() {
       if ("error" in next) return x;
       return {
         ...x, brand: next.brand, size: next.size, condition: next.condition as Condition, suggestedTitle: next.title,
+        ...(patch.size?.trim() ? { sizeChecked: true } : {}),
         ...(next.vintage !== undefined ? { vintage: next.vintage, yearManufactured: next.yearManufactured } : {}),
         ...(x.itemSpecifics || x.aspectDefs?.length ? { itemSpecifics: next.aspects } : {}),
         ...(x.aspectDefs?.length ? { missingRequired: next.missingRequired, invalidSpecifics: invalidAfter(next.aspects, x.aspectDefs) } : {}),
@@ -5370,6 +5417,7 @@ export default function BatchUploadPage() {
       const group = groups[i] ?? [];
       const shown = group.filter((idx) => photos[idx]?.thumbUrl || photos[idx]?.previewUrl);
       const g = gateFor(i);
+      const reasons = g ? [...new Set([...g.check.reasons.map((x) => x.message), ...g.confidence.reasons.filter((x) => x.points >= 15).map((x) => x.message)])] : [];
       out.push({
         draftId,
         title: r.suggestedTitle || `Item ${i + 1}`,
@@ -5399,7 +5447,7 @@ export default function BatchUploadPage() {
         floorTyped: customFloors[i] !== undefined,
         floorPercent: floorPercentFor(speed, r.itemType),
         cost: costs[i] ? parseMoneyText(costs[i]) : null,
-        reasons: g ? [...new Set([...g.check.reasons.map((x) => x.message), ...g.confidence.reasons.filter((x) => x.points >= 15).map((x) => x.message)])] : [],
+        reasons, quick: quickFor(i, reasons),
       });
     });
     return out;
@@ -7302,9 +7350,14 @@ export default function BatchUploadPage() {
             // open fully so the fields to fix are in view.
             const showDetails = expandedCards[i] ?? !itemReady;
 
+            // Items where every doubt has a one-tap answer stay short too, with
+            // the answers right on the row (Dec 31).
+            const quick = itemReady || locked ? null : quickFor(i, [...new Set([...check.reasons, ...(gateFor(i)?.confidence.reasons ?? []).filter((r) => r.points >= 15)].map((r) => r.message))]);
+            const quickRow = !!quick && quick.questions.length > 0 && quick.rest.length === 0;
+
             // Speed plan P1-7: Ready items fold to one line on the review screen.
             // A title being typed keeps its row: a half-typed title must not flip the card open.
-            if (((reviewView === "attention" && itemReady && !expandedReady.has(i)) || closedCards.has(i) || titleEdit?.i === i) && listStatus[i] !== "error") {
+            if (((reviewView === "attention" && (itemReady || quickRow) && !expandedReady.has(i)) || closedCards.has(i) || titleEdit?.i === i) && listStatus[i] !== "error") {
               const title = result.suggestedTitle || `Item ${i + 1}`;
               const tLen = (result.suggestedTitle ?? "").length;
               const editing = titleEdit?.i === i;
@@ -7382,7 +7435,8 @@ export default function BatchUploadPage() {
                     </div>
                   )}
                   {!customSkus[i] && !listedRef.current[i] && (() => {
-                    const next = skuFromNeighbors(groups.map((_, k) => customSkus[k]), i);
+                    if (quickRow) return null; // asked below, with the rest
+                    const next = skuSuggestFor(i);
                     return next ? (
                       <button type="button" className="tap mt-2 rounded-lg px-3 min-h-[44px] text-sm font-semibold" data-testid="row-sku-suggest"
                         style={{ background: "var(--warning-bg)", color: "var(--warning-text)", border: "1px solid var(--warning-border)" }}
@@ -7391,6 +7445,9 @@ export default function BatchUploadPage() {
                       </button>
                     ) : null;
                   })()}
+                  {quickRow && quick && (
+                    <div className="mt-2"><QuickAnswers questions={quick.questions} disabled={busy} onAnswer={(k, v) => answerQuick(i, k, v)} /></div>
+                  )}
                   {skuNotes[i] && !customSkus[i] && (
                     <p className="text-xs mt-1" style={{ color: "var(--warning-text, var(--danger))" }} data-testid="sku-note">SKU {skuNotes[i].match(/SKU (\S+)/)?.[1]} was already used, so this was saved without one. Tap Open to type it.</p>
                   )}
@@ -7693,7 +7750,7 @@ export default function BatchUploadPage() {
                           disabled={locked}
                           onChange={(e) => {
                             const val = e.target.value;
-                            markEdited(i); setResults((prev) => prev.map((r, j) => j === i ? { ...r, size: val } : r));
+                            markEdited(i); setResults((prev) => prev.map((r, j) => j === i ? { ...r, size: val, sizeChecked: !!val.trim() } : r));
                           }}
                         />
                       </div>
@@ -7706,9 +7763,9 @@ export default function BatchUploadPage() {
                         const cardUrl = card !== undefined ? photos[card]?.previewUrl || photos[card]?.url : undefined;
                         // No card read for this item: the next number in the run, from its
                         // neighbours (one tap to use; never filled in by itself).
-                        const suggest = info?.expected && info.expected !== customSkus[i]
+                        const suggest = info?.expected && customSkus[i] && info.expected !== customSkus[i]
                           ? info.expected
-                          : (!customSkus[i] ? skuFromNeighbors(groups.map((_, k) => customSkus[k]), i) : null);
+                          : skuSuggestFor(i);
                         const shift = skuShift?.at === i && skuShift.items.length ? skuShift.items : null;
                         return (
                           <>
@@ -8069,17 +8126,11 @@ export default function BatchUploadPage() {
           }}
           onSaveSku={async (draftId, sku) => {
             const i = queueIndexOf(draftId);
-            if (i < 0) return "This item isn't in the batch any more.";
-            if (sku && results.some((_, j) => j !== i && skuForItem(j) === sku)) return `SKU ${sku} is already on another item in this batch.`;
-            if (sku) {
-              const ans = await confirmSkuIfLive(sku, draftId);
-              if (ans === "change") return `SKU ${sku} is on another live listing. Type the right one.`;
-              if (ans === "accepted") skuLiveOkRef.current[i] = sku;
-            }
-            touchField(i, "sku");
-            setCustomSkus((prev) => ({ ...prev, [i]: sku }));
-            markEdited(i);
-            return null;
+            return i < 0 ? "This item isn't in the batch any more." : saveSkuAt(i, sku);
+          }}
+          onAnswer={async (draftId, key, value) => {
+            const i = queueIndexOf(draftId);
+            return i < 0 ? "This item isn't in the batch any more." : answerQuick(i, key, value);
           }}
           listing={listingAll}
           hasList

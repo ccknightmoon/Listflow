@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { harmonizeListing, syncSizeInText, fixBrandInTitle, dropFillerWords, addLongSleeve } from "@/lib/listing-consistency";
+import { harmonizeListing, syncSizeInText, fixBrandInTitle, dropFillerWords, addLongSleeve, tidyTitleSlips } from "@/lib/listing-consistency";
 import { learnedFixesSafe } from "./listing-consistency.test-helpers";
 
 // Cases are Sel's real listings from Dec 11-12, 2026.
@@ -64,5 +64,19 @@ describe("syncSizeInText", () => {
 describe("learn my fixes", () => {
   it("never learns a size label as a brand", () => {
     expect(learnedFixesSafe()).toBe(true);
+  });
+});
+
+describe("small title slips (Dec 31)", () => {
+  it.each([
+    ["Peshtigo, Wi Wi T-Shirt Men's Large", "Peshtigo, WI T-Shirt Men's Large"],
+    ["Key West Diving Club & Long Sleeve T-Shirt Medium", "Key West Diving Club Long Sleeve T-Shirt Medium"],
+    ["Vintage Lsu Tigers T-Shirt Size Xl", "Vintage LSU Tigers T-Shirt Size XL"],
+    ["1995 Nfc Champions Tee", "1995 NFC Champions Tee"],
+    ["Portland, Or Or Brewing Tee", "Portland, OR Brewing Tee"],
+    ["Camp Tee Large &", "Camp Tee Large"],
+  ])("%s", (from, to) => expect(tidyTitleSlips(from)).toBe(to));
+  it("leaves good titles alone", () => {
+    for (const t of ["Abercrombie & Fitch T-Shirt Men's Medium", "Black & White Graphic Tee Large", "Truth, Or Dare T-Shirt Large", "Harley-Davidson T-Shirt Size 2XL", "Levi's 501 Jeans Size 32x30", "Shirt & Hoodie Lot Large"]) expect(tidyTitleSlips(t)).toBe(t);
   });
 });

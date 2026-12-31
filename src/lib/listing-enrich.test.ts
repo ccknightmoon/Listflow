@@ -86,6 +86,27 @@ describe("enrichListing", () => {
     expect(r.issues.some((i) => /pick the size on the card/.test(i))).toBe(true);
   });
 
+  it("a Youth tag never lists as an adult size (Sel's SpongeBob tees, Dec 31)", async () => {
+    ai.mockImplementation(async (_k: string, body: unknown) => passBAnswer(body, {}));
+    const TEE_DEFS = parseAspectDefs({ aspects: [
+      { localizedAspectName: "Brand", aspectConstraint: { aspectRequired: true, aspectMode: "FREE_TEXT" } },
+      { localizedAspectName: "Size", aspectConstraint: { aspectRequired: true, aspectMode: "FREE_TEXT" }, aspectValues: ["S", "M", "L"].map((localizedValue) => ({ localizedValue })) },
+      { localizedAspectName: "Department", aspectConstraint: { aspectRequired: true, aspectMode: "SELECTION_ONLY" }, aspectValues: ["Boys", "Girls", "Unisex Kids"].map((localizedValue) => ({ localizedValue })) },
+    ] });
+    defs.mockResolvedValue(TEE_DEFS);
+    const r = await enrichListing("k", {
+      itemType: "T-Shirt", department: "", brand: "GILDAN", color: "White", size: "L", condition: "Good", subject: "SpongeBob SquarePants", material: "Cotton", measurements: { pitToPit: "18" }, specifics: {},
+      suggestedTitle: "SpongeBob SquarePants Cartoon Graphic Crewneck Cotton Blend T-Shirt Large White",
+      tagText: "GILDAN ACTIVEWEAR / ULTRA BLEND / HEAVYWEIGHT / Youth L / 50% COTTON / 50% POLYESTER / MADE IN HONDURAS",
+      tag: { brand: "GILDAN", size: "L", sizeLine: "Youth L" },
+    });
+    expect(r.suggestedTitle).toMatch(/SpongeBob.*Youth (Size L|Large)/);
+    expect(String(r.suggestedTitle).length).toBeLessThanOrEqual(80);
+    expect(r.itemSpecifics.Size).toEqual(["L"]);
+    expect(r.itemSpecifics.Department?.[0]).not.toMatch(/^(Men|Women|Teens|Unisex Adult)$/);
+    expect(cat.mock.calls[0][0]).toMatchObject({ department: expect.stringMatching(/kid|boy/i) });
+  });
+
   it("survives a failing text model", async () => {
     ai.mockRejectedValue(new Error("rate limited"));
     const r = await enrichListing("k", CARHARTT);

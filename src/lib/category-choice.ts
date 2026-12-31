@@ -1,6 +1,7 @@
 // Pure part of category selection (tested): turn eBay category suggestions
 // into a path and pick the first one that fits the garment.
 import { categoryFits, type GarmentKind } from "@/lib/garment";
+import { isKidsPath } from "@/lib/kids-tag";
 
 export interface Suggestion {
   id: string;
@@ -29,11 +30,12 @@ export interface CategoryPick {
 }
 
 /** First suggestion (query by query, in eBay's order) whose path fits the item. */
-export function pickFitting(kind: GarmentKind, results: Array<{ query: string; suggestions: Suggestion[] }>, itemText?: string | null): CategoryPick {
+export function pickFitting(kind: GarmentKind, results: Array<{ query: string; suggestions: Suggestion[] }>, itemText?: string | null, kids = false): CategoryPick {
   const rejected: Array<{ path: string; reason: string }> = [];
   for (const { query, suggestions } of results) {
     for (const s of suggestions) {
       const fit = categoryFits(kind, s.path, { itemText });
+      if (fit.ok && kids && !isKidsPath(s.path)) { rejected.push({ path: s.path, reason: "a child's size in an adult category" }); continue; }
       if (fit.ok) return { categoryId: s.id, categoryPath: s.path, needsReview: false, query, rejected };
       rejected.push({ path: s.path, reason: fit.reason ?? "doesn't fit" });
     }

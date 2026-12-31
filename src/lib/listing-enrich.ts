@@ -9,6 +9,7 @@
 // Runs inside an eBay request context (taxonomy calls use the seller's token).
 import { harmonizeListing } from "@/lib/listing-consistency";
 import { noTagFill } from "@/lib/no-tag";
+import { kidsTag, kidsTitle, withKidsTag } from "@/lib/kids-tag";
 import { openAIPost } from "@/lib/openai-request";
 import { historyHintText, type HistoryLookup } from "@/lib/seller-history";
 import { textModel } from "@/lib/ai-models";
@@ -279,7 +280,10 @@ export function titleExtras(v: Vision, now = new Date()): { model: string | null
 
 const specific = (v: Vision, k: string) => str(((v.specifics ?? {}) as Record<string, unknown>)[k]);
 
-export async function enrichListing(apiKey: string, v: Vision, history: HistoryLookup | null = null, teeChart: TeeChart | null = null): Promise<EnrichedListing> {
+export async function enrichListing(apiKey: string, seen: Vision, history: HistoryLookup | null = null, teeChart: TeeChart | null = null): Promise<EnrichedListing> {
+  // A tag that says "Youth M" makes it a kids' item everywhere (kids-tag.ts).
+  const kids = kidsTag(seen);
+  const v = withKidsTag(seen);
   const facts = visionFacts(v);
   const hints = { team: specific(v, "Team") || null, league: specific(v, "League") || null, player: specific(v, "Player") || null };
   const titleForCategory = fitTitle(facts.title) || [facts.brand, facts.item_type].filter(Boolean).join(" ");
@@ -368,11 +372,11 @@ export async function enrichListing(apiKey: string, v: Vision, history: HistoryL
   const subject = titleSubject({ subject: str(v.subject), printedText: str(v.printedText), aspects: merged.aspects });
   const evWithSubject = { ...ev, subject: subject || null };
   const era = evidence ? str(v.era) || eraFromYear(contractYear(v)) : null;
-  const composed = seoTitle(merged.aspects, { vintage: evidence, era, singleStitch: ev.singleStitch, graphic: /graphic/i.test(str(v.pattern)) || !!str(v.printedText) && kind === "top", subject, ...titleExtras(v) });
+  const composed = seoTitle(merged.aspects, { vintage: evidence, era, singleStitch: ev.singleStitch, graphic: /graphic/i.test(str(v.pattern)) || !!str(v.printedText) && kind === "top", subject, deptWord: kids?.word ?? null, ...titleExtras(v) });
   const titled = ensureSubjectInTitle(composed.split(" ").length >= 4 ? composed : chooseTitle(v, merged.aspects), subject, merged.aspects["Brand"]?.[0]);
   // Free check (Dec 13, 2026): long sleeve in the title, graphic != Solid, no "Organic" fabric, brand spelling, filler words.
   const checked = harmonizeListing({ title: titled, aspects: merged.aspects });
-  const finalTitle = eraFirst(checked.title, merged.aspects["Brand"]?.[0]);
+  const finalTitle = eraFirst(kids ? kidsTitle(checked.title, kids) : checked.title, merged.aspects["Brand"]?.[0]);
   merged.aspects = checked.aspects;
   merged.missingRequired = missingRequiredAspects(merged.aspects, defs);
   return {
@@ -428,7 +432,7 @@ export async function enrichVisionResult(
   history: HistoryLookup | null = null,
   teeChart: TeeChart | null = null,
 ): Promise<Vision & Partial<EnrichedListing> & { measurementLines?: string[]; historyHint?: string }> {
-  const v0 = dropGuessedSize(flattenVision(vision));
+  const v0 = dropGuessedSize(withKidsTag(flattenVision(vision)));
   // The buyer summary must agree with the print (a "2002" on a "2005" shirt is dropped) and
   // can't say "vintage" without evidence: one short factual sentence (description-tighten.ts).
   const v = {
