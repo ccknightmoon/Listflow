@@ -151,6 +151,12 @@ export function createPublishQueue(publish: Publisher, concurrency = PUBLISH_CON
       update(draftId, { status: "queued", error: undefined });
       pump();
     },
+    /** A failed item is being listed again from its own card: its old error goes. */
+    forgetFailed(draftId: string) {
+      if (!items.some((i) => i.draftId === draftId && i.status === "failed")) return;
+      items = items.filter((i) => i.draftId !== draftId);
+      emit();
+    },
     clearFinished() {
       items = items.filter((i) => i.status === "queued" || i.status === "listing");
       emit();

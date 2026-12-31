@@ -14,11 +14,13 @@ import { formatScheduled } from "@/lib/schedule-time";
 
 const money = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 
-export default function BatchDoneCard({ summary, timeText, onFix, onShowAll, onDone }: {
+export default function BatchDoneCard({ summary, problems = [], timeText, onFix, onShowAll, onDone }: {
   summary: DoneSummary;
+  /** The items that didn't list, and why. */
+  problems?: { key: string; title: string; reason: string }[];
   /** "6 min" etc.; null hides it. */
   timeText: string | null;
-  /** Opens the list on the items that need the seller. */
+  /** Opens the first item that needs the seller, with its fix. */
   onFix: () => void;
   onShowAll: () => void;
   /** Leaving for Home (flush saves first). */
@@ -66,6 +68,17 @@ export default function BatchDoneCard({ summary, timeText, onFix, onShowAll, onD
         <p className="text-sm flex items-center gap-1.5" style={{ color: "var(--danger)" }}>
           <AlertTriangle className="w-4 h-4" /> {summary.needYou} didn&apos;t list
         </p>
+      )}
+      {problems.length > 0 && (
+        <ul className="w-full max-w-md text-left flex flex-col gap-2" data-testid="batch-done-problems">
+          {problems.slice(0, 3).map((p) => (
+            <li key={p.key} className="text-sm rounded-lg p-2" style={{ background: "var(--glass)" }}>
+              <span className="font-semibold block truncate">{p.title}</span>
+              <span style={{ color: "var(--text-secondary)" }}>{p.reason}</span>
+            </li>
+          ))}
+          {problems.length > 3 && <li className="text-sm" style={{ color: "var(--text-secondary)" }}>and {problems.length - 3} more</li>}
+        </ul>
       )}
       {!summary.finished && <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>They keep sending if you leave.</p>}
 

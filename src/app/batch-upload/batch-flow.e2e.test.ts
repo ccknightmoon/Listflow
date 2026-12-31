@@ -1192,6 +1192,61 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(host.querySelector('[data-testid="results-body"]')).not.toBeNull();
   }, 60_000);
 
+  // ---- items that didn't list (Sel, Dec 30) ----
+  const OLD = "00000000-0000-4999-8000-000000000001";
+  const approveAll = async (n: number) => {
+    for (let k = 0; k < n; k++) { await until(() => buttons(/Approve/).length > 0, `card ${k + 1}`); await click(buttons(/Approve/)[0], "Approve"); await settle(5, 5); }
+  };
+  it("a SKU the seller confirmed always lists, even when the database refuses to save it twice", async () => {
+    start({ uniqueSku: "strict", liveSkus: ["2001"], speed: { autoStart: true, skuCardMode: "last" }, refuse: (d, b) => ((d.customSku === "2001" || (b.customSku === "2001" && b.confirmSkuDuplicate)) || d.customSku ? null : "This item has no SKU. Type the number from its SKU photo, then list it.") });
+    server.drafts.set(OLD, { id: OLD, customSku: "2001", ebay_listing_id: "9", updated_at: new Date().toISOString() });
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 4, "3 drafts");
+    await settle(20, 20);
+    await approveAll(3);
+    // The one with no SKU comes back with its problem instead of an empty page.
+    await until(() => !!document.querySelector('[data-testid="problem-sku"]'), "problem card");
+    expect(text()).not.toContain("All reviewed");
+    await click(document.querySelector<HTMLButtonElement>('[data-testid="review-sku-suggest"]')!, "Use 2001");
+    await until(() => /SKU 2001/.test(document.querySelector('[data-testid="review-sku"]')?.textContent ?? ""), "SKU kept on the card");
+    await settle(20, 60); // the edit sync runs and must not drop it
+    expect(document.querySelector('[data-testid="review-sku"]')!.textContent).toContain("SKU 2001");
+    const again = [...buttons(/List it now/), ...buttons(/Approve/)][0];
+    await click(again, "approve again");
+    if (buttons(/List now \(3\)/).length) await click(buttons(/List now \(3\)/)[0], "List now");
+    else { await until(() => buttons(/List now \(\d\)/).length > 0, "end page"); await click(buttons(/List now \(\d\)/)[0], "List now"); }
+    await until(() => server.ebayListings.size >= 3, "all 3 listed", 20_000);
+    const sent = server.calls.filter((c) => c.path === "/api/ebay/list" && (c.body as { customSku?: string }).customSku === "2001");
+    expect(sent.length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("eBay refuses one: the done page says which and why, Fix opens it, List it now lists it", async () => {
+    let bad = true;
+    start({ refuse: (d) => (bad && d.customSku === "2001" ? "This title has a word eBay doesn't allow." : null) });
+    setPendingPhotos("batch", batchFiles(3, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 3, "3 drafts");
+    await settle(20, 20);
+    await approveAll(3);
+    await until(() => buttons(/List now \(3\)/).length > 0, "end page");
+    await click(buttons(/List now \(3\)/)[0], "List now");
+    await until(() => !!document.querySelector('[data-testid="batch-done-problems"]'), "done page with the reason", 20_000);
+    expect(document.querySelector('[data-testid="batch-done-problems"]')!.textContent).toContain("a word eBay doesn't allow");
+    await click(buttons(/Fix 1 item/)[0], "Fix 1 item");
+    await until(() => !!document.querySelector('[data-testid="problem-box"]'), "problem card");
+    expect(document.querySelector('[data-testid="problem-box"]')!.textContent).toContain("a word eBay doesn't allow");
+    // Still there after a reload.
+    await settle(20, 45);
+    unmount(); mount();
+    await until(() => !!document.querySelector('[data-testid="batch-done-problems"], [data-testid="problem-box"]'), "problem after a reload", 20_000);
+    if (!document.querySelector('[data-testid="problem-box"]')) { await click(buttons(/Fix 1 item/)[0], "Fix"); await until(() => !!document.querySelector('[data-testid="problem-box"]'), "problem card"); }
+    bad = false;
+    await click(buttons(/List it now/)[0], "List it now");
+    await until(() => server.ebayListings.size >= 3, "listed", 20_000);
+    await until(() => /3 listed/.test(text()), "done");
+  }, 60_000);
+
   // ---- templates (Settings -> Listing speed) ----
   it("templates: the item type's fixed specifics fill empty ones (AI wins) and its floor % sets the floor", async () => {
     start({ speed: { autoStart: true, templates: { "t-shirt": { floorPercent: 70, specifics: { Department: "Unisex Adults", Theme: "Sports" } } } } });

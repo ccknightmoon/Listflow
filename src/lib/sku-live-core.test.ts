@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { findHolder, liveSkuText, normSku, skuConfirmed } from "./sku-live-core";
+import { findHolder, liveSkuText, normSku, skuConfirmed, skuToConfirm } from "./sku-live-core";
 
 const listed = { id: "d1", title: "Wilsons Leather Jacket", custom_sku: "1777", ebay_listing_id: "111" };
 
@@ -19,6 +19,16 @@ describe("findHolder", () => {
   });
   it("a listed draft that eBay no longer shows live doesn't count", () => {
     expect(findHolder("1777", {}, [listed], [{ listingId: "999", title: "other", sku: "5" }])).toBeNull();
+  });
+  it("changed on eBay since (Sel's polo, 1905 -> 1705): says so, and a real holder still wins", () => {
+    const active = [{ listingId: "111", title: "Polo", sku: "1705" }];
+    expect(findHolder("1777", {}, [listed], active)).toMatchObject({ draftId: "d1", ebaySku: "1705" });
+    expect(findHolder("1777", {}, [listed], [...active, { listingId: "5", title: "Other", sku: "1777" }])).toEqual({ itemId: "5", title: "Other" });
+    const t = liveSkuText("1777", { itemId: "111", title: "Polo", ebaySku: "1705" });
+    expect(t.message).toContain("Listflow updates that item to 1705");
+    expect(skuToConfirm(t.message)).toBe("1777");
+    expect(skuToConfirm(liveSkuText("1777", { itemId: "111", title: "Polo" }).message)).toBe("1777");
+    expect(skuToConfirm("No connection")).toBeNull();
   });
   it("scheduled drafts count", () => {
     expect(findHolder("1777", {}, [{ ...listed, ebay_listing_id: null, ebay_scheduled_for: "2026-12-20" }], null)?.scheduled).toBe(true);

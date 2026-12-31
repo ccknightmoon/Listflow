@@ -34,7 +34,7 @@ export interface JobRow {
   status: "queued" | "running" | "done" | "dead" | "canceled";
   attempts: number;
   max_attempts: number;
-  result: { title?: string; thumbnail?: string | null; price?: number; floor?: number | null; sku?: string | null; tagPhoto?: string; skuPhoto?: string; card?: HandoffCardData; autoList?: { scheduled?: boolean } | null; from?: number | null; to?: number; listingId?: string; ready?: boolean; reasons?: string[]; url?: string | null; items?: number } | null;
+  result: { title?: string; thumbnail?: string | null; price?: number; floor?: number | null; sku?: string | null; tagPhoto?: string; skuPhoto?: string; card?: HandoffCardData; autoList?: { scheduled?: boolean } | null; /** The draft is listed or scheduled by now (however it got there). */ listedNow?: boolean; from?: number | null; to?: number; listingId?: string; ready?: boolean; reasons?: string[]; url?: string | null; items?: number } | null;
   draft_id: string | null;
   error: string | null;
   created_at: string;

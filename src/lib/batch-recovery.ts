@@ -23,6 +23,8 @@ export interface BatchRecoverySnapshot {
   listedUrls?: Record<number, string>;
   /** Review queue Approve/Skip choices by draft id (absent in older snapshots). */
   queueDecisions?: Record<string, "approve" | "hold">;
+  /** Why an item didn't list (index -> reason): still said after a reload. */
+  listErrors?: Record<number, string>;
   /** SKU-card code per photo index, read during grouping. */
   skuByPhoto?: Record<number, string>;
   /** The SKU photos (by photo index) and where they sit, for the review card's proof. */
