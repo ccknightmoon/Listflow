@@ -10,6 +10,8 @@ import { fitsLikeLine } from "@/lib/fits-like";
 export interface AiResult {
   /** Seller ticked "I checked it's genuine" (often-faked brand; plan item 16). */
   authenticityChecked?: boolean;
+  /** The seller picked or confirmed the size: a hard-to-read tag isn't a doubt any more (Dec 31). */
+  sizeChecked?: boolean;
   /** "AI learns your history" (release/v3): e.g. "You've listed 4 like this before (2 sold), typical $32.00." */
   historyHint?: string;
   itemType: string;
@@ -122,20 +124,23 @@ function formatMeasurementsOnly(r: AiResult): string {
   return parts.length > 0 ? `Measurements: ${parts.join(", ")}.` : "";
 }
 
+/** Notes about a size nobody could read for sure (no-tag.ts); answered once the seller picks one. */
+const SIZE_DOUBT = /^(Couldn't read the size on the tag|Between \S+ and \S+ by the measurements|No size tag seen)/;
+
 /**
  * Ready / Needs a look for an item as it is NOW (after the seller's edits):
  * same rules as the server, re-run on the current title and specifics.
  */
-export function currentConfidence(r: Pick<AiResult, "evidence" | "missingRequired" | "issues" | "categoryNeedsReview" | "suggestedTitle" | "itemSpecifics">, photoCount?: number) {
+export function currentConfidence(r: Pick<AiResult, "evidence" | "missingRequired" | "issues" | "categoryNeedsReview" | "suggestedTitle" | "itemSpecifics" | "sizeChecked">, photoCount?: number) {
   const aspects = r.itemSpecifics ?? {};
   return assessConfidence({
     categoryNeedsReview: r.categoryNeedsReview,
-    issues: r.issues,
+    issues: r.sizeChecked ? r.issues?.filter((x) => !SIZE_DOUBT.test(x)) : r.issues,
     missingRequired: r.missingRequired,
     titleIssues: titleIssues(r.suggestedTitle ?? "", aspects, { subject: r.evidence?.subject }),
     brandFromTag: !!r.evidence?.brandFromTag,
     brandUnbranded: /^unbranded$/i.test(aspects["Brand"]?.[0] ?? ""),
-    sizeFromTag: !!r.evidence?.sizeFromTag,
+    sizeFromTag: !!r.evidence?.sizeFromTag || !!r.sizeChecked,
     photoCount,
   });
 }

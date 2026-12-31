@@ -7,6 +7,7 @@
 // looks only at the size-tag photo at full detail and copies the size line.
 // It never guesses: an unreadable tag stays empty and the card says so.
 import { checkTagSize, tapeDisagrees } from "@/lib/size-line";
+import { kidsTag } from "@/lib/kids-tag";
 import { letterSize } from "@/lib/size-mapping";
 
 type Vision = Record<string, unknown>;
@@ -66,6 +67,8 @@ export function rereadReason(v: Vision): string | null {
   const size = str(tagOf(v).size) || str(v.size);
   if (!size) return "size not read";
   if (v.sizeConflict === true) return "size clues disagree";
+  // A child's size: the adult chest chart doesn't apply.
+  if (kidsTag(v)) return null;
   if (tapeDisagrees(size, pitToPit(v), FULL_CUT.test(`${str(v.itemType)} ${str(v.suggestedTitle)}`))) return "tape says another size";
   return null;
 }

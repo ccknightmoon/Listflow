@@ -45,6 +45,31 @@ describe("ReviewQueue", () => {
     expect(onEdit).toHaveBeenCalledWith("x");
   });
 
+  it("a doubt is a question with buttons: one tap answers it, a refused one says why (Dec 31)", async () => {
+    host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+    const onAnswer = vi.fn(async (_id: string, key: string): Promise<string | null> => (key === "size" ? "No signal. Try again." : null));
+    const quick = {
+      questions: [
+        { key: "price" as const, text: "Which price?", choices: [{ label: "$149.99 like eBay", value: "149.99" }, { label: "$34.99 as usual", value: "34.99" }] },
+        { key: "size" as const, text: "Which size?", choices: [{ label: "L", value: "L" }, { label: "XL", value: "XL" }] },
+      ],
+      rest: ["The title doesn't show the brand"],
+    };
+    render([{ ...item("x"), price: 149.99, floor: 120, ready: false, reasons: ["old words"], quick }], {}, { onAnswer });
+    expect(text()).toContain("The title doesn't show the brand");
+    expect(text()).not.toContain("old words");
+    const tap = (label: string) => act(async () => { [...host.querySelectorAll("button")].find((b) => b.textContent!.trim() === label)!.click(); });
+    await tap("$34.99 as usual");
+    // The lowest offer moves with the price.
+    expect(onAnswer).toHaveBeenCalledWith("x", "price", "34.99", 26.99);
+    // The page hands the item back without the answered question.
+    render([{ ...item("x"), price: 34.99, floor: 26.99, ready: false, reasons: [], quick: { ...quick, questions: [quick.questions[1]] } }], {}, { onAnswer });
+    expect(host.querySelector("[data-testid=quick-price]")).toBeNull();
+    expect([...host.querySelectorAll("input")].some((i) => i.value === "34.99")).toBe(true);
+    await tap("XL");
+    expect(host.querySelector("[data-testid=quick-size]")!.textContent).toContain("No signal. Try again.");
+  });
+
   it("shows the SKU under the title and saves a fix in place", async () => {
     host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
     const onSaveSku = vi.fn(async () => null);

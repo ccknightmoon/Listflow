@@ -80,6 +80,27 @@ export function addLongSleeve(title: string, aspects: Aspects): string | null {
   return next.length <= TITLE_MAX ? next : null;
 }
 
+const STATES = "AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC";
+const ACRONYMS = "LSU|TCU|BYU|UCLA|USC|UNC|FSU|UNLV|SMU|VCU|NFL|NBA|MLB|NHL|MLS|NCAA|WNBA|NFC|AFC|USA|WWE|WWF|UFC|NASA|NASCAR|YMCA|XL|XXL|XLT";
+const AFTER_AMP = "(?:vintage|graphic|long sleeve|short sleeve|t-?shirts?|tee|shirt|hoodie|sweatshirt|men's|women's|youth|size|small|medium|large)";
+/** State codes that are also words ("Or", "Me", "Hi") only change when said twice. */
+const WORDY_STATES = /^(IN|OR|ME|HI|OK|OH|MA|PA|LA|ID|DE|AL)$/i;
+
+/**
+ * Small slips when a title is put together from what's printed (Dec 31, 2026,
+ * seen in Sel's batch): "Peshtigo, Wi Wi" → "Peshtigo, WI", "Diving Club &
+ * Long Sleeve" → "Diving Club Long Sleeve", "Lsu" → "LSU". Never adds a word.
+ */
+export function tidyTitleSlips(title: string): string {
+  let t = title;
+  t = t.replace(new RegExp(`,\\s*(${STATES})(,?\\s+\\1)?(?=\\s|$)`, "gi"), (m, st: string, twice?: string) => (twice || !WORDY_STATES.test(st) ? `, ${st.toUpperCase()}` : m));
+  // An "&" with nothing to join: the next word starts the item type or size.
+  t = t.replace(new RegExp(`(\\S+)\\s+[&+]\\s+(?=${AFTER_AMP}(?:\\s|$))`, "gi"), (m, before: string) => (new RegExp(`^${AFTER_AMP}$`, "i").test(before) ? m : `${before} `));
+  t = t.replace(/\s+[&+,-]\s*$/, "");
+  t = t.replace(new RegExp(`(^|\\s)(${ACRONYMS})(?=\\s|$)`, "gi"), (_m, sp: string, w: string) => `${sp}${w.toUpperCase()}`);
+  return tidy(t);
+}
+
 const NOT_A_MATERIAL = /^(organic|natural|soft|vintage|blend|mixed|unknown|n\/?a|other material)$/i;
 
 export function harmonizeListing(input: ConsistencyInput): ConsistencyResult {
@@ -104,6 +125,12 @@ export function harmonizeListing(input: ConsistencyInput): ConsistencyResult {
   if (ls) {
     title = ls;
     fixes.push(`Title: added "Long Sleeve" (it's a long-sleeve shirt).`);
+  }
+
+  const slips = tidyTitleSlips(title);
+  if (slips !== tidy(title)) {
+    title = slips;
+    fixes.push("Title: small slips tidied (a doubled or dangling word, capitals).");
   }
 
   // Graphic tees aren't "Solid".

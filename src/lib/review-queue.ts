@@ -6,6 +6,7 @@
 // already marked Ready that Sel didn't hold back. Items never reviewed keep
 // the server's verdict, so "List all Ready" works with or without a review.
 import type { EraHint } from "./era";
+import type { QuickResult } from "./quick-questions";
 import type { JobRow } from "./jobs/client";
 import type { ListingProblem } from "./listing-problem-fix";
 
@@ -36,6 +37,8 @@ export interface ReviewItem {
   ready: boolean;
   /** The flagged fields (blocking reasons), in plain English. */
   reasons: string[];
+  /** The same reasons as one-tap questions, and what's left in words (quick-questions.ts). */
+  quick?: QuickResult;
   /** Quick facts shown as chips (the usual clothing mistakes). */
   size?: string | null;
   condition?: string | null;

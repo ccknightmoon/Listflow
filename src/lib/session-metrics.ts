@@ -36,10 +36,10 @@ export const STEP_LABELS: Record<SessionStep, string> = {
 export type StepTotals = Partial<Record<SessionStep, { taps: number; ms: number }>>;
 
 /** What a tap in the review was for (Dec 29: Dec 27's 20 taps per item couldn't be told apart). */
-export const TAP_KINDS = ["scroll", "photos", "facts", "title", "sku", "price", "fields", "decide", "other"] as const;
+export const TAP_KINDS = ["scroll", "photos", "answers", "facts", "title", "sku", "price", "fields", "decide", "other"] as const;
 export type TapKind = (typeof TAP_KINDS)[number];
 export const TAP_LABELS: Record<TapKind, string> = {
-  scroll: "Scrolling", photos: "Photos", facts: "Brand/size/condition/era", title: "Title", sku: "SKU", price: "Price",
+  scroll: "Scrolling", photos: "Photos", answers: "One-tap answers", facts: "Brand/size/condition/era", title: "Title", sku: "SKU", price: "Price",
   fields: "Other fields", decide: "Approve/skip/next", other: "Other",
 };
 export type KindTotals = Partial<Record<TapKind, { taps: number; ms: number }>>;

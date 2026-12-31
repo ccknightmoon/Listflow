@@ -42,8 +42,20 @@ export interface AutoListGate {
 
 type PriceBacking = Pick<AutoListInput, "priceSource" | "ownCount" | "houseCount" | "comparableActiveCount">;
 
-/** Real numbers behind the suggested price: 2+ own sales, 3+ own similar listings, or 3+ eBay listings. */
+/**
+ * Real numbers behind the suggested price: 2+ own sales, 3+ own similar
+ * listings, or 3+ eBay listings; or the seller's usual price for this kind of
+ * item with 3+ eBay listings looked at (Dec 31, 2026: Sel kept 16 of the 23
+ * usual prices listed since Dec 18 and moved 4 more by $5 or less, yet every
+ * one was held as "a guess"). One that's far from eBay's prices still comes
+ * with a price warning (price-autopilot.ts), and that holds the item.
+ */
 export function isPriceBacked(i: PriceBacking): boolean {
+  return strictlyBacked(i) || (i.priceSource === "kind" && (i.comparableActiveCount ?? 0) >= MIN_COMPS_FOR_AUTO);
+}
+
+/** For listing without a look: never on the usual price for a kind alone. */
+function strictlyBacked(i: PriceBacking): boolean {
   return (i.priceSource === "own" && (i.ownCount ?? 0) >= 2)
     || (i.priceSource === "house" && (i.houseCount ?? 0) >= 3)
     || (i.priceSource === "comps" && (i.comparableActiveCount ?? 0) >= MIN_COMPS_FOR_AUTO);
@@ -116,7 +128,7 @@ export function autoListGate(i: AutoListInput): AutoListGate {
   if (!i.confidence.ready || i.confidence.score < AUTO_LIST_MIN_SCORE) reasons.push(`Confidence ${i.confidence.score} (needs ${AUTO_LIST_MIN_SCORE})`);
   for (const b of i.blockers) reasons.push(b);
   if (!i.priceOk) reasons.push("Price or lowest offer needs fixing");
-  if (!isPriceBacked(i)) reasons.push("Price isn't backed by your sales, 3+ of your similar listings, or 3+ eBay listings");
+  if (!strictlyBacked(i)) reasons.push("Price isn't backed by your sales, 3+ of your similar listings, or 3+ eBay listings");
   if (i.priceWarning) reasons.push("Price flagged");
   if (i.duplicate) reasons.push("Looks like something you already have");
   if (i.requireSku && !i.hasSku) reasons.push("No SKU");

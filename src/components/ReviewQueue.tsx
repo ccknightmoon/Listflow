@@ -18,6 +18,8 @@ import { formatMoney } from "@/lib/format";
 import PriceFloorFields from "@/components/PriceFloorFields";
 import ProblemBox, { type ProblemAction } from "@/components/ProblemBox";
 import { decisionsWithProblems } from "@/lib/listing-problem-fix";
+import QuickAnswers from "@/components/QuickAnswers";
+import type { QuickKey } from "@/lib/quick-questions";
 import StoreIntroHint from "@/components/StoreIntroHint";
 import PhotoViewer from "@/components/PhotoViewer";
 import { floorPercentOf, followFloor } from "@/lib/price-autopilot";
@@ -49,6 +51,8 @@ interface Props {
   onSaveTitle?: (draftId: string, title: string) => Promise<string | null>;
   /** Saves a tap-to-fix on brand, size or condition; returns an error message or null. */
   onSaveFacts?: (draftId: string, patch: QuickFacts) => Promise<string | null>;
+  /** Saves a one-tap answer (floor = the lowest offer that goes with a new price); returns an error message or null. */
+  onAnswer?: (draftId: string, key: QuickKey, value: string, floor: number | null) => Promise<string | null>;
   /** Another screen is open over the queue (e.g. the item's fields): keys and swipes pause. */
   paused?: boolean;
   /** Edit the rest of an item without leaving the app (batch upload: opens its card). */
@@ -82,7 +86,7 @@ interface Props {
 /** A SKU save: null = saved; text = error; canTake = it's on an unlisted draft and can be moved here. */
 export type SkuSaveResult = string | null | { error: string; canTake: boolean };
 
-export default function ReviewQueue({ open, items: rawItems, decisions: savedDecisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, onSaveTitle, onSaveFacts, paused, checkWithEbay, eraPrice, onSaveSku, onListOne, onFixField, onProblemAction, startAt, editHref, listing, pending = 0, unread = 0, hasList, onClose }: Props) {
+export default function ReviewQueue({ open, items: rawItems, decisions: savedDecisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, onSaveTitle, onSaveFacts, onAnswer, paused, checkWithEbay, eraPrice, onSaveSku, onListOne, onFixField, onProblemAction, startAt, editHref, listing, pending = 0, unread = 0, hasList, onClose }: Props) {
   // An approved item that didn't list isn't done: it comes back up first.
   const decisions = useMemo(() => decisionsWithProblems(savedDecisions, rawItems), [savedDecisions, rawItems]);
   const hrefFor = (id: string) => (editHref ? editHref(id) : `/drafts/${id}`);
@@ -340,10 +344,29 @@ export default function ReviewQueue({ open, items: rawItems, decisions: savedDec
     if (!floorTyped) setFloorInput((f) => followFloor({ price: v, floor: f, pct: item.floorPercent ?? floorPercentOf(saved?.price, saved?.floor), cost: item.cost }));
     setPriceError(null);
   };
+  const answer = async (key: QuickKey, value: string): Promise<string | null> => {
+    if (!item || !onAnswer) return null;
+    const id = item.draftId;
+    const pct = item.floorPercent ?? floorPercentOf(saved?.price, saved?.floor);
+    const next = key === "price" ? checkPriceAndFloor(value, floorTyped ? floorInput : followFloor({ price: value, floor: floorInput, pct, cost: item.cost })) : null;
+    const err = await onAnswer(id, key, value, next?.floor ?? null);
+    if (err) return err;
+    if (next?.price != null) {
+      changePrice(value);
+      setPrices((prev) => ({ ...prev, [id]: { price: next.price!, floor: next.floor, floorTyped } }));
+    }
+    // eBay's earlier answer was for the item before this.
+    setEbayChecks((prev) => (id in prev ? { ...prev, [id]: null } : prev));
+    return null;
+  };
+  // The problem box asks some of these itself.
+  const asked = new Set(item?.problem?.steps.map((s) => s.kind) ?? []);
+  const questions = item && !item.busy && onAnswer ? (item.quick?.questions ?? []).filter((q) => !(q.key !== "genuine" && q.key !== "size" && item.problem) && !asked.has(q.key as never)) : [];
+  const words = item?.quick && onAnswer ? item.quick.rest : item?.reasons ?? [];
   // One SKU row on the card: inside the problem box when that's the fix.
   const skuInProblem = !item?.busy && !!item?.problem?.steps.some((s) => s.kind === "sku" || s.kind === "skuConfirm");
   const skuLine = item && (
-    <SkuLine key={item.draftId} sku={item.sku} suggest={item.skuSuggest ?? skuFromNeighbors(items.map((x) => x.sku), items.indexOf(item))} onLeave={onLeaveCard} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
+    <SkuLine key={item.draftId} sku={item.sku} suggest={questions.some((q) => q.key === "sku") ? null : item.skuSuggest ?? skuFromNeighbors(items.map((x) => x.sku), items.indexOf(item))} onLeave={onLeaveCard} onSave={onSaveSku ? (v, take) => onSaveSku(item.draftId, v, take) : undefined} />
   );
   const openDetails = () => { if (item) void leaveCard(() => { if (onEdit) onEdit(item.draftId); else router.push(hrefFor(item.draftId)); }); };
   const listOne = !!item?.problem && !!onListOne;
@@ -446,6 +469,7 @@ export default function ReviewQueue({ open, items: rawItems, decisions: savedDec
               </div>
             )}
             </div>
+            {questions.length > 0 && <div className="mb-2"><QuickAnswers key={`q-${item.draftId}`} questions={questions} onAnswer={answer} disabled={savingPrice} /></div>}
             <div className="mb-2" data-lf-tap="facts">
               <FactChips
                 key={`f-${item.draftId}`} item={item} onLeave={onLeaveCard}
@@ -534,9 +558,9 @@ export default function ReviewQueue({ open, items: rawItems, decisions: savedDec
                     : <><AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" /> eBay would refuse this: {ebayCheck.text}</>}
               </p>
             )}
-            {!item.problem && item.reasons.length > 0 && (
+            {!item.problem && words.length > 0 && (
               <ul className="mt-3 flex flex-col gap-1">
-                {item.reasons.map((r) => (
+                {words.map((r) => (
                   <li key={r} className="text-xs flex items-start gap-1.5" style={{ color: "var(--warning-text)" }}>
                     <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" /> {r}
                   </li>

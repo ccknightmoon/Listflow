@@ -20,6 +20,7 @@ import BatchItemsList from "@/components/BatchItemsList";
 import { eraHintOf, type EraHint } from "@/lib/era";
 import { fetchEraPrice } from "@/lib/era-price";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
+import { quickQuestions, type QuickKey } from "@/lib/quick-questions";
 import { applyQuickFacts, sizeChoices, type QuickFacts } from "@/lib/quick-facts";
 import { draftPatchFor, factsOfDraft, type DraftFactsRow, type ReviewFacts } from "@/lib/review-facts";
 import type { AspectDef } from "@/lib/item-specifics";
@@ -164,12 +165,17 @@ function BatchesInner() {
   // Listings that failed: the review says why and lists them again.
   const failedJobs = useMemo(() => failedPublishes(jobs), [jobs]);
   const [skuOks, setSkuOks] = useState<Record<string, string>>({});
+  const [answered, setAnswered] = useState<Record<string, QuickKey[]>>({});
   const reviewItems = reviewItemsFromJobs(jobs).map((it) => {
     const x = { ...it, eraHint: eraHints.get(it.draftId) ?? null, ...facts[it.draftId], ...(it.draftId in skus ? { sku: skus[it.draftId] } : {}), ...(defsFor.has(it.draftId) ? { sizeOptions: sizeChoices(defsFor.get(it.draftId)) } : {}) };
     const failed = failedJobs.get(it.draftId);
     const sku = x.sku ?? null;
     const problem = failed ? listingProblem({ failed: true, error: failed.error, sku, requireSku: failed.error === NO_SKU_MESSAGE, skuOk: !!sku && skuOks[it.draftId] === sku, fields: [], blockers: [] }) : null;
-    return { ...x, problem, ...(titles[it.draftId] ? { title: titles[it.draftId] } : {}) };
+    // The server's reasons don't change while the page is open: answered ones are left out.
+    const done = answered[it.draftId] ?? [];
+    const asked = quickQuestions({ reasons: x.reasons, price: x.price, size: x.size, sizeOptions: x.sizeOptions, can: ["price", "size"] });
+    const quick = { ...asked, questions: asked.questions.filter((q) => !done.includes(q.key)) };
+    return { ...x, quick, problem, ...(titles[it.draftId] ? { title: titles[it.draftId] } : {}) };
   });
   const [reviewOpen, setReviewOpen] = useState(false);
   // Check photos (Dec 15): move photos between the batch's items before listing.
@@ -280,6 +286,12 @@ function BatchesInner() {
     } catch {
       return "Couldn't save the price — check your connection.";
     }
+  };
+
+  const answerQuick = async (draftId: string, key: QuickKey, value: string, floor: number | null): Promise<string | null> => {
+    const err = key === "price" ? await savePrice(draftId, Number(value), floor) : key === "size" ? await saveFacts(draftId, { size: value }) : null;
+    if (!err) setAnswered((p) => ({ ...p, [draftId]: [...(p[draftId] ?? []), key] }));
+    return err;
   };
 
   async function run(label: string, fn: () => Promise<unknown>) {
@@ -439,6 +451,7 @@ function BatchesInner() {
           onSaveSku={saveSku}
           onSaveTitle={saveTitle}
           onSaveFacts={saveFacts}
+          onAnswer={answerQuick}
           startAt={startAt}
           editHref={(id) => `/drafts/${id}?from=${encodeURIComponent(`/batches?batch=${current.batchId}&review=${id}`)}`}
           listing={busy === "publish"}

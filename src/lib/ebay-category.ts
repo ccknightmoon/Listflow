@@ -4,6 +4,7 @@
 // category for the garment and marks it for review instead of guessing.
 import { inventoryRequest, getSafeFallbackCategory } from "@/lib/ebay-inventory";
 import { classifyGarment, categoryQueries, type GarmentKind } from "@/lib/garment";
+import { isKidsDepartment } from "@/lib/kids-tag";
 import { parseSuggestions, pickFitting, type CategoryPick, type Suggestion } from "@/lib/category-choice";
 import { dbCacheGet, dbCacheSet } from "@/lib/metadata-cache";
 
@@ -46,13 +47,15 @@ export async function chooseCategory(item: ItemForCategory): Promise<CategoryPic
   const kind = classifyGarment(item.itemType, item.title, item);
   const queries = categoryQueries({ kind, ...item });
   const results: Array<{ query: string; suggestions: Suggestion[] }> = [];
+  // A child's size never goes in an adult category (Dec 31: "Youth M" sat in Men's T-Shirts).
+  const kids = isKidsDepartment(item.department);
   const itemText = `${item.itemType ?? ""} ${item.title ?? ""}`;
   for (const q of queries) {
     results.push({ query: q, suggestions: await suggestCategories(q) });
-    const pick = pickFitting(kind, results, itemText);
+    const pick = pickFitting(kind, results, itemText, kids);
     if (!pick.needsReview) return { ...pick, kind };
   }
-  const pick = pickFitting(kind, results, itemText);
+  const pick = pickFitting(kind, results, itemText, kids);
   // Nothing fit: a known-safe leaf for this garment, flagged for review.
   const fallbackTitle = `${item.department ?? ""} ${kind === "sports-jersey" ? "jersey shirt" : item.itemType ?? ""} ${item.title ?? ""}`;
   return { ...pick, categoryId: getSafeFallbackCategory(fallbackTitle), categoryPath: null, needsReview: true, kind };

@@ -81,6 +81,13 @@ describe("Ready means ready (Dec 23)", () => {
       expect(withReadyCheck(sure, c)).toMatchObject({ ready: false, status: "needs-look" });
     }
   });
+  it("the usual price for the kind counts once eBay's prices were looked at, but never for auto-list (Dec 31)", () => {
+    const kind = { priceSource: "kind" as const, comparableActiveCount: 3 };
+    expect(readyCheck({ ...ok, ...kind }).ready).toBe(true);
+    expect(readyCheck({ ...ok, ...kind, comparableActiveCount: 2 }).ready).toBe(false);
+    expect(readyCheck({ ...ok, ...kind, priceWarning: "far over" }).ready).toBe(false);
+    expect(autoListGate({ confidence: sure, blockers: [], priceOk: true, ...kind, duplicate: false, ebayCheck: "ok", hasSku: true, requireSku: true, listedOrListing: false, undone: false }).ok).toBe(false);
+  });
   it("a price the seller typed or confirmed is not a guess", () => {
     expect(readyCheck({ ...ok, priceSource: "estimate", priceWarning: "Too low?", sellerPriced: true }).ready).toBe(true);
   });
