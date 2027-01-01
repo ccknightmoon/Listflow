@@ -48,13 +48,17 @@ const isVision = (body: unknown) =>
   JSON.stringify((body as { messages?: unknown }).messages ?? "").includes("image_url");
 
 let visionCalls = 0;
+let rareAnswer: unknown = { rare: "no" };
 let groupCalls = 0;
 beforeEach(() => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = HOST;
   visionCalls = 0;
   groupCalls = 0;
   ai.mockReset();
+  rareAnswer = { rare: "no" };
   ai.mockImplementation(async (_k: string, body: unknown) => {
+    // The separate "could this be rare?" look isn't the item's read (rare-check-server.ts).
+    if (JSON.stringify(body).includes("one of the FEW")) return { choices: [{ message: { content: JSON.stringify(rareAnswer) } }] };
     if (isVision(body)) {
       visionCalls++;
       return {
@@ -192,6 +196,18 @@ describe("background pipeline (mocked AI + eBay)", () => {
     expect(ebay.listings.size).toBe(10);
     expect(ebay.calls).toBe(10);
     expect(store.jobs.filter((j) => j.kind === "publish").every((j) => j.status === "done" && (j.result as { url?: string }).url)).toBe(true);
+  });
+
+  it("could be rare: the item waits for the seller with the reason, its price untouched", async () => {
+    rareAnswer = { rare: "yes", why: "Original 1998 DMX tour shirt", check: "the copyright line", low: 150, search: "DMX 1998 tour shirt" };
+    const { store, drafts, drain } = setup();
+    await store.enqueue([{ user_id: USER, batch_id: BATCH, item_key: "0", kind: "analyze", input: { photoUrls: [photo(0), photo(1)] } }]);
+    await drain();
+    const result = store.jobs[0].result as { ready: boolean; reasons: string[]; card: { analysis: { rare?: { search: string } } } };
+    expect(result.ready).toBe(false);
+    expect(result.reasons).toContain("Could be rare: Original 1998 DMX tour shirt. Copies may sell for $150 or more. Check: the copyright line.");
+    expect(result.card.analysis.rare?.search).toBe("DMX 1998 tour shirt");
+    expect([...drafts.rows.values()][0]).toMatchObject({ suggested_price: 24 });
   });
 
   it("a crash after the AI step doesn't pay for the AI again, and never makes two drafts", async () => {

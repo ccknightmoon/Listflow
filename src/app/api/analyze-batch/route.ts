@@ -7,7 +7,8 @@ import { checkAndConsumeAiUsage, AI_USAGE_LIMIT_MESSAGE } from "@/lib/ai-usage";
 import { requireEbayConnection } from "@/lib/ebay-connection";
 import { ebayContext } from "@/lib/ebay-request-context";
 import { enrichVisionResult } from "@/lib/listing-enrich";
-import { analyzeGroupSmart, type InImage } from "@/lib/analyze-core";
+import { analyzeGroupSmart, rarePhoto, type InImage } from "@/lib/analyze-core";
+import { askRare, withRare } from "@/lib/rare-check-server";
 import { applyLearnedFixes } from "@/lib/learned-fixes";
 import { loadAnalyzeContext } from "@/lib/analyze-context";
 import { resolveImagesForOpenAI } from "@/lib/private-photos-server";
@@ -119,20 +120,24 @@ export async function POST(req: NextRequest) {
       const images = await resolveImagesForOpenAI(groups[i].images ?? [], auth.user.id);
       const result = await analyzeGroupSmart(apiKey, images, timings, titleHints ?? "");
       const t = Date.now();
+      const rareP = askRare(apiKey, result, rarePhoto(result, images));
       const priceHint = groups[i].price;
       const pricingP = priceHint && typeof priceHint === "object"
         ? timedPrice(() => lookupPrice(priceInputFor(applyLearnedFixes(result, rules), priceHint), defaultPriceDeps(auth.supabase, auth.user!.id, connection)), timings)
         : null;
-      const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history, teeChart ?? null), rules);
+      const filled = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history, teeChart ?? null), rules);
       timings.enrichMs = Date.now() - t;
       // Waits at most PRICE_WAIT_MS past the fill; a late or failed lookup is
       // left to the browser (it asks /api/pricing/suggest as before).
-      const pricing = pricingP ? await withinMs(pricingP, PRICE_WAIT_MS) : null;
+      const [pricing, enriched] = await Promise.all([
+        pricingP ? withinMs(pricingP, PRICE_WAIT_MS) : null,
+        withRare(filled, rareP, timings),
+      ]);
       if (pricing) (enriched as Record<string, unknown>).pricing = pricing;
       // Per-stage timings: returned to the page and logged for Vercel logs.
       console.log(JSON.stringify({ event: "analyze_item", ...timings }));
       results.push({ ...enriched, timings });
-      await logStepTiming(auth.supabase, auth.user.id, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, visionMs: timings.visionMs, enrichMs: timings.enrichMs, ...(timings.priceMs !== undefined ? { priceMs: timings.priceMs, priced: "pricing" in enriched ? 1 : 0 } : {}), route: "batch" });
+      await logStepTiming(auth.supabase, auth.user.id, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, visionMs: timings.visionMs, enrichMs: timings.enrichMs, rare: timings.rare, rareWaitMs: timings.rareWaitMs, ...(timings.priceMs !== undefined ? { priceMs: timings.priceMs, priced: "pricing" in enriched ? 1 : 0 } : {}), route: "batch" });
     } catch (err) {
       results.push({ error: (err as Error).message, rateLimited: !!(err as { isRateLimit?: boolean }).isRateLimit, timings });
       await logStepTiming(auth.supabase, auth.user.id, "ai_fill", Date.now() - fillStart, { ok: false, route: "batch" });

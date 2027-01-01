@@ -8,6 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AiResult } from "@/lib/ai-result";
 import { currentConfidence, isMixedResult } from "@/lib/ai-result";
 import { analyzeAndEnrich, isOwnPhotoUrl } from "@/lib/analyze-core";
+import { rareReason } from "@/lib/rare-check";
 import { fetchOwnPhotoBase64 } from "@/lib/own-photo-fetch";
 import type { Correction } from "@/lib/learned-fixes";
 import { loadLearnedRules, loadTitleFixes } from "@/lib/learned-fixes-server";
@@ -234,7 +235,7 @@ export async function processAnalyze(job: Job, ctx: ProcessorContext, deps: Proc
       const { enriched, timings } = await deps.analyze(deps.apiKey, images, runWithEbay, rules, history, hints, teeChart);
       r.analysis = enriched;
       r.timings = timings;
-      await deps.logTiming?.(userId, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, route: "queue" }).catch(() => {});
+      await deps.logTiming?.(userId, "ai_fill", Date.now() - fillStart, { ok: true, photos: images.length, route: "queue", rare: timings?.rare, rareWaitMs: timings?.rareWaitMs }).catch(() => {});
     } catch (e) {
       // Out of AI credit: stop now with a plain message; Retry after adding credit.
       if ((e as { outOfCredit?: boolean })?.outOfCredit || looksOutOfCredit(errMsg(e))) return outOfCreditOutcome(job, deps);
@@ -901,7 +902,7 @@ async function serverReady(
   const check = readyCheck({
     confidence, blockers: readiness.blockers, priceOk: pc.ok, sellerPriced: false, duplicate: dups > 0, hasSku: !!sku,
     requireSku: skuRequired(speed?.skuCardMode ?? "off", typeof job.input.sku === "string" && !!job.input.sku),
-    priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, houseCount: pricing?.houseCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: pricing?.priceWarning,
+    priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, houseCount: pricing?.houseCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: rareReason(analysis.rare, pc.price) ?? pricing?.priceWarning,
   });
   return { ready: check.ready, reasons: check.reasons.map((x) => x.message) };
 }
@@ -922,7 +923,7 @@ export async function scheduleAutoList(
   const dups = deps.duplicates ? await deps.duplicates(job.user_id, { title: analysis.suggestedTitle ?? null, brand: analysis.brand ?? null, size: analysis.size ?? null }, draftId).catch(() => 1) : 1;
   const gate = autoListGate({
     confidence, blockers: readiness.blockers, priceOk: pc.ok,
-    priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, houseCount: pricing?.houseCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: pricing?.priceWarning,
+    priceSource: pricing?.priceSource, ownCount: pricing?.ownCount, houseCount: pricing?.houseCount, comparableActiveCount: pricing?.comparableActiveCount, priceWarning: rareReason(analysis.rare, pc.price) ?? pricing?.priceWarning,
     duplicate: dups > 0, ebayCheck: "ok", hasSku: !!payload.customSku, requireSku: job.input.skuCards === true, listedOrListing: false, undone: false,
   });
   if (!gate.ok) return { scheduled: false, reasons: gate.reasons };
