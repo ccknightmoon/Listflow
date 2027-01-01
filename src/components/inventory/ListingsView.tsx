@@ -712,9 +712,9 @@ export default function ListingsView() {
       </div>
 
       {!loading && !error && tab === "active" && (
-        <div className="flex justify-end gap-2 mb-2">
+        <div className="flex flex-wrap justify-end gap-2 mb-2">
           <RefreshListingsBulk mode="measure" />
-          <RefreshListingsBulk mode="fix" />
+          <Link href="/cleanup" className="btn text-sm inline-flex items-center gap-1.5" data-testid="open-cleanup"><Tag className="w-4 h-4" /> Clean up</Link>
           <RefreshListingsBulk />
         </div>
       )}

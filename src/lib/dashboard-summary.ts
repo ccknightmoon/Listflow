@@ -13,6 +13,7 @@ import { fetchUnshippedOrders } from "@/lib/ebay-ship-orders";
 import { countPendingOffers } from "@/lib/ebay-offers";
 import { fetchUnansweredQuestions } from "@/lib/ebay-messages";
 import { getEbayContext } from "@/lib/ebay-request-context";
+import { cleanupReadyCount } from "@/lib/listing-cleanup-store";
 import { reviewsToAnswer } from "@/lib/reviews-server";
 import { getServiceClient } from "@/lib/supabase-service";
 import { STALE_DAYS_THRESHOLD } from "@/lib/stale-listings";
@@ -34,6 +35,8 @@ export interface DashboardSummary {
   buyerQuestions: number | null;
   /** Reviews that ask something, mention a problem, or are neutral/negative, with no reply yet. */
   reviewsToAnswer: number | null;
+  /** Suggested listing fixes waiting for an OK (Clean up listings). */
+  cleanupReady?: number | null;
   /** Live 30+ days (the whole "aging" pile -- context, not a to-do). */
   staleListings: number | null;
   /** Crossed 30 days in the last 7: the ones worth acting on this week. */
@@ -198,7 +201,7 @@ async function fetchActiveCount(): Promise<number | null> {
 const settled = <T,>(r: PromiseSettledResult<T>): T | null => (r.status === "fulfilled" ? r.value : null);
 
 export async function buildDashboardSummary(nowMs = Date.now()): Promise<DashboardSummary> {
-  const [active, salesBodies, ship, offers, questions, stale, reviews] = await Promise.allSettled([
+  const [active, salesBodies, ship, offers, questions, stale, reviews, cleanup] = await Promise.allSettled([
     fetchActiveCount(),
     fetchSalesPages(nowMs),
     fetchUnshippedOrders(),
@@ -206,6 +209,7 @@ export async function buildDashboardSummary(nowMs = Date.now()): Promise<Dashboa
     fetchUnansweredQuestions(),
     fetchStaleCounts(nowMs),
     (async () => reviewsToAnswer(getServiceClient(), getEbayContext(), nowMs))(),
+    (async () => cleanupReadyCount(getServiceClient(), getEbayContext().userId))(),
   ]);
   const bodies = settled(salesBodies);
   const trend = bodies ? parseTrendSales(bodies, nowMs - TREND_DAYS * DAY_MS) : null;
@@ -223,6 +227,7 @@ export async function buildDashboardSummary(nowMs = Date.now()): Promise<Dashboa
     pendingOffers: settled(offers),
     buyerQuestions: q && !q.error ? q.questions.length : null,
     reviewsToAnswer: settled(reviews)?.length ?? null,
+    cleanupReady: settled(cleanup),
     staleListings: settled(stale)?.stale ?? null,
     newlyStale: settled(stale)?.newlyStale ?? null,
     generatedAt: new Date(nowMs).toISOString(),

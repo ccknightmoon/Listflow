@@ -35,6 +35,7 @@ const DISPLAY_NAME_CACHE_KEY = "dashboard:displayName";
 const TREND_SALES_CACHE_KEY = "dashboard:trendSales";
 const PENDING_OFFERS_CACHE_KEY = "dashboard:pendingOffers";
 const BUYER_QUESTIONS_CACHE_KEY = "dashboard:buyerQuestions";
+const CLEANUP_CACHE_KEY = "dashboard:cleanupReady";
 const REVIEWS_CACHE_KEY = "dashboard:reviewsToAnswer";
 const STALE_LISTINGS_CACHE_KEY = "dashboard:staleListings";
 const NEWLY_STALE_CACHE_KEY = "dashboard:newlyStale";
@@ -59,6 +60,7 @@ interface DashboardSummaryResponse {
   pendingOffers?: number | null;
   buyerQuestions?: number | null;
   reviewsToAnswer?: number | null;
+  cleanupReady?: number | null;
   staleListings?: number | null;
   newlyStale?: number | null;
 }
@@ -86,6 +88,7 @@ interface HomeSnapshot {
   pendingOffers?: number;
   buyerQuestions?: number;
   reviewsToAnswer?: number;
+  cleanupReady?: number;
   staleListings?: number;
   newlyStale?: number;
   draftGaps?: { photo: number; price: number };
@@ -141,6 +144,7 @@ export default function DashboardPage() {
   // cheap call, fired once when the dashboard loads), so it's fine to
   // check on every visit the same way.
   const [buyerQuestionsCount, setBuyerQuestionsCount] = useState<number | null>(() => getPageCache<number>(BUYER_QUESTIONS_CACHE_KEY) ?? null);
+  const [cleanupCount, setCleanupCount] = useState(() => getPageCache<number>(CLEANUP_CACHE_KEY) ?? 0);
   const [reviewsCount, setReviewsCount] = useState(() => getPageCache<number>(REVIEWS_CACHE_KEY) ?? 0);
   // Stale listings (30+ days active, no sale) -- every other "needs
   // attention" state already has a Dashboard tile; this one didn't, so it
@@ -176,6 +180,7 @@ export default function DashboardPage() {
     if (v.weekSales) setWeekSales(v.weekSales);
     if (v.pendingOffers != null) setPendingOffersCount(v.pendingOffers);
     if (v.buyerQuestions != null) setBuyerQuestionsCount(v.buyerQuestions);
+    if (v.cleanupReady != null) setCleanupCount(v.cleanupReady);
     if (v.reviewsToAnswer != null) setReviewsCount(v.reviewsToAnswer);
     if (v.staleListings != null) setStaleListingsCount(v.staleListings);
     if (v.newlyStale != null) setNewlyStaleCount(v.newlyStale);
@@ -207,7 +212,7 @@ export default function DashboardPage() {
           clearSnapshots();
           snapshotUser.current = null;
           setStats(null); setShipCount(null); setDisplayName(null); setTrendSales(null); setWeekSales(null);
-          setPendingOffersCount(null); setBuyerQuestionsCount(null); setReviewsCount(0); setStaleListingsCount(null); setNewlyStaleCount(null); setDraftGaps(null);
+          setPendingOffersCount(null); setBuyerQuestionsCount(null); setReviewsCount(0); setCleanupCount(0); setStaleListingsCount(null); setNewlyStaleCount(null); setDraftGaps(null);
         }
         const prev = getPageCache<Stats>(STATS_CACHE_KEY);
         const keep = (v: number | null | undefined, old: number | null | undefined) =>
@@ -230,6 +235,7 @@ export default function DashboardPage() {
         apply(s.weekSales, setWeekSales, WEEK_SALES_CACHE_KEY);
         apply(s.pendingOffers, setPendingOffersCount, PENDING_OFFERS_CACHE_KEY);
         apply(s.buyerQuestions, setBuyerQuestionsCount, BUYER_QUESTIONS_CACHE_KEY);
+        apply(s.cleanupReady, setCleanupCount, CLEANUP_CACHE_KEY);
         apply(s.reviewsToAnswer, setReviewsCount, REVIEWS_CACHE_KEY);
         apply(s.staleListings, setStaleListingsCount, STALE_LISTINGS_CACHE_KEY);
         apply(s.newlyStale, setNewlyStaleCount, NEWLY_STALE_CACHE_KEY);
@@ -244,6 +250,7 @@ export default function DashboardPage() {
           pendingOffers: s.pendingOffers ?? undefined,
           buyerQuestions: s.buyerQuestions ?? undefined,
           reviewsToAnswer: s.reviewsToAnswer ?? undefined,
+          cleanupReady: s.cleanupReady ?? undefined,
           staleListings: s.staleListings ?? undefined,
           newlyStale: s.newlyStale ?? undefined,
         }, s.userId ?? null);
@@ -377,6 +384,7 @@ export default function DashboardPage() {
             questions: buyerQuestionsCount,
             approvals,
             reviews: reviewsCount,
+            cleanup: cleanupCount,
             failedListings,
             draftsNeedPhoto: draftGaps?.photo ?? null,
             draftsNeedPrice: draftGaps?.price ?? null,

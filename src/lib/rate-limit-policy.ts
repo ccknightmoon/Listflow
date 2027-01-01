@@ -28,6 +28,7 @@ const SKIP_PREFIXES = [
   "/api/photos/", // image proxy: a grid loads dozens at once
   "/api/cron/", // CRON_SECRET
   "/api/jobs/worker", // server-to-server queue worker
+  "/api/cleanup/run", // the same, for Clean up listings
   "/api/jobs/wake", // the database's one-minute alarm (its own token)
   "/api/billing/webhook", // Stripe-signed
 ];

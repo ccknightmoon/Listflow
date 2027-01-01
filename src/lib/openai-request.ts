@@ -13,7 +13,7 @@ export async function collectOpenAIUsage<T>(fn: () => Promise<T>): Promise<{ res
   return { result, usage };
 }
 
-interface OpenAIError extends Error {
+export interface OpenAIError extends Error {
   status?: number;
   isRateLimit?: boolean;
   /** OpenAI has no credit left: retrying can't help. */
