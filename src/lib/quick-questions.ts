@@ -6,6 +6,7 @@
 // ever answered for the seller. Pure, tested.
 import { moneyText } from "@/lib/offer-floor";
 import { toNinetyNine } from "@/lib/price-autopilot";
+import { rareApplies, rareLowOf, rarePrice, soldSearchUrl } from "@/lib/rare-check";
 
 export type QuickKey = "price" | "genuine" | "size" | "sku" | "duplicate" | "mixed" | "kids";
 
@@ -20,6 +21,8 @@ export interface QuickQuestion {
   key: QuickKey;
   text: string;
   choices: QuickChoice[];
+  /** Something to look at first (opens beside the app; answers nothing). */
+  link?: { label: string; href: string };
 }
 
 export interface QuickInput {
@@ -33,6 +36,8 @@ export interface QuickInput {
   /** The number this item should have, and what its SKU photo reads. */
   skuSuggest?: string | null;
   skuRead?: string | null;
+  /** Words for eBay's sold listings, for an item that could be rare. */
+  soldSearch?: string | null;
   /** Which answers this screen can save (missing = all). */
   can?: QuickKey[];
 }
@@ -61,7 +66,7 @@ export function otherPrice(warning: string): { price: number; whose: "usual" | "
 }
 
 const KIDS = /^The tag says (.+), but it's set up as an adult size/;
-const isPrice = (r: string) => /^The price is a guess/.test(r) || otherPrice(r) !== null;
+const isPrice = (r: string) => /^The price is a guess/.test(r) || otherPrice(r) !== null || rareLowOf(r) !== null;
 const isSize = (r: string) => /^(Couldn't read the size on the tag|Between \S+ and \S+ by the measurements|No size tag\b|Size wasn't read from a tag)/.test(r);
 
 function sizeButtons(i: QuickInput, reasons: string[]): QuickChoice[] {
@@ -86,8 +91,20 @@ function sizeText(reasons: string[]): string {
   return `Which size?${why}${pit ? ` It measures ${pit[1]}" ${pit[2]}.` : ""}`;
 }
 
-function priceQuestion(now: number, reasons: string[]): { text: string; choices: QuickChoice[] } {
+type Asked = Omit<QuickQuestion, "key">;
+
+function priceQuestion(now: number, reasons: string[], soldSearch?: string | null): Asked {
   const right = [{ label: `${money(now)} is right`, value: moneyText(now) }];
+  const rare = reasons.find((r) => rareLowOf(r) !== null);
+  if (rare) {
+    const up = rarePrice(rareLowOf(rare)!);
+    const href = soldSearchUrl(soldSearch);
+    return {
+      text: rare,
+      choices: [{ label: `Keep ${money(now)}`, value: moneyText(now) }, { label: `Make it ${money(up)}`, value: moneyText(up) }],
+      ...(href ? { link: { label: "See what they sold for on eBay", href } } : {}),
+    };
+  }
   const other = reasons.map(otherPrice).find(Boolean) ?? null;
   if (!other) return { text: "Is this price right?", choices: right };
   const usual = other.whose === "usual";
@@ -104,8 +121,9 @@ function priceQuestion(now: number, reasons: string[]): { text: string; choices:
 
 export function quickQuestions(i: QuickInput): QuickResult {
   const questions: QuickQuestion[] = [];
-  let rest = [...new Set(i.reasons)];
-  const ask = (key: QuickKey, covers: (r: string) => boolean, make: (mine: string[]) => { text: string; choices: QuickChoice[] } | null) => {
+  // A price raised since (here or in the editor) has already answered "could be rare".
+  let rest = [...new Set(i.reasons)].filter((r) => { const low = rareLowOf(r); return low === null || rareApplies(low, i.price); });
+  const ask = (key: QuickKey, covers: (r: string) => boolean, make: (mine: string[]) => Asked | null) => {
     const mine = rest.filter(covers);
     if (!mine.length || (i.can && !i.can.includes(key))) return;
     const q = make(mine);
@@ -130,7 +148,7 @@ export function quickQuestions(i: QuickInput): QuickResult {
     };
   });
   ask("size", isSize, (mine) => ({ text: sizeText(mine), choices: sizeButtons(i, mine) }));
-  ask("price", isPrice, (mine) => (i.price ? priceQuestion(i.price, mine) : null));
+  ask("price", isPrice, (mine) => (i.price ? priceQuestion(i.price, mine, i.soldSearch) : null));
   ask("sku", (r) => /^No SKU yet/.test(r), () => {
     const nums = [...new Set([i.skuSuggest, i.skuRead].filter((x): x is string => !!x))];
     return {

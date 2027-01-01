@@ -2,6 +2,7 @@ import type { Condition } from "@/lib/pricing";
 import { assessConfidence } from "@/lib/confidence";
 import { titleIssues } from "@/lib/seo-title";
 import { fitsLikeLine } from "@/lib/fits-like";
+import type { RareHint } from "@/lib/rare-check";
 
 // Shape of a single item's AI vision analysis, as returned by
 // /api/analyze-item and /api/analyze-batch (see src/lib/vision-prompt.ts for
@@ -34,6 +35,8 @@ export interface AiResult {
   /** The AI's hunch about age and the clue it saw: only offered as a button on the review card (era.ts). */
   eraGuess?: string;
   eraGuessWhy?: string;
+  /** What makes it worth far more than an ordinary one, in the AI's words: only ever asked about (rare-check.ts). */
+  rare?: RareHint;
   theme?: string;
   character?: string;
   characterFamily?: string;
