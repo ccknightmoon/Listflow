@@ -793,6 +793,13 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - eBay's rules (Negotiation API): 5% off or more, lasts 2 days, no counteroffers, only to people eBay calls interested. iPhone web alerts can't carry their own buttons, so the alert opens the card instead. Discount sizes unchanged: no trustworthy numbers say another size sells better.
 - Color: `--brand-600` is gone from globals.css; the picked chip on price drops and the ladder was white on white. Use `--accent` for backgrounds.
 
+### Jan 1, 2027: "Could be rare" question (Sel: warn when an item could be worth far more than its price)
+- Checked on 177 past items first: Sel raised 13 by 1.5x and $25+. eBay asking prices alone can't spot them (a rule catching 9 of the 13 also flagged 60 ordinary items; the 2.5x rule catches 3). What the item IS does.
+- `askRare` (rare-check-server.ts): a SEPARATE small AI look (facts already read + the cover photo at low detail, `visionModel()`), started beside the category fill in `analyzeAndEnrich` and `/api/analyze-batch`, waited at most 2.5 s past the fill. Late / failed / `AI_RARE_CHECK=0` = no warning. Never put it into the main vision prompt: the normal read must not change.
+- `rareHintOf` (rare-check.ts): only a clear yes that names the thing counts (age, stitching, "graphic" alone = silence). `rareReason` asks only when the AI's careful low end is 2x+ AND $30+ over the price. It travels as the item's `priceWarning`, so it holds Ready and auto-list, and any price the seller typed or confirmed settles it. Never changes a price, title or field.
+- One-tap question (`quickQuestions`, key price): "Keep $29.99" / "Make it $149.99" + a link to eBay's sold listings (opened by the seller; Listflow never reads it).
+- Not measured on real photos before release (no AI key outside the app). `timing.ai_fill` events carry `rare` (the low end it named, 0 = ordinary, -1 = no answer) and `rareWaitMs`; compare with `ai_price` vs `suggested_price` after the next batches. Own-sales matching in `decidePrice` is a separate piece of work.
+
 ### Jan 1, 2027: Clean up listings (Sel: older listings, suggested fixes approved in groups)
 - `/cleanup` (Inventory → Live → **Clean up**; Home to-do row "Listing fixes to OK" once suggestions are ready). Replaces the "Fix brand & size" button; `/api/listings/refresh/candidates?fix=1` still exists.
 - Finds (pure rules, `src/lib/listing-cleanup.ts`, tried on all 1,355 live titles): kids' sizes sold as adult, title size ≠ eBay Size, men's/women's mixed up, sweatshirts/jackets filed under Sweaters, missing brand, missing size. Finding is free; **Check** reads the tag photos (2 AI calls an item, about 2¢, a guess). It stops at half the daily AI limit and waits while a batch is being read.

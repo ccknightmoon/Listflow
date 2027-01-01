@@ -23,6 +23,7 @@ import { kidsMismatch, kidsReason, kidsTag, kidsTitle, plainKidsSize } from "@/l
 import QuickAnswers from "@/components/QuickAnswers";
 import { shouldOpenReview } from "@/lib/review-queue";
 import { eraHintOf } from "@/lib/era";
+import { rareReason } from "@/lib/rare-check";
 import { fetchEraPrice } from "@/lib/era-price";
 import { applyQuickFacts, invalidAfter, sizeChoices, tagPhotoNumbers, type QuickFacts } from "@/lib/quick-facts";
 import PhotoDropZone from "@/components/PhotoDropZone";
@@ -5294,7 +5295,7 @@ export default function BatchUploadPage() {
     const read = skuPhotoSays(i).read;
     return quickQuestions({
       reasons: reasons.flatMap((x) => (x === "Looks like something you already have" && dupMatches[i]?.length ? [duplicateMessage(dupMatches[i][0])] : [x])),
-      price: parseMoneyText(priceTextFor(i)), size: r?.size || r?.itemSpecifics?.Size?.[0] || null, sizeOptions: sizeChoices(r?.aspectDefs),
+      price: parseMoneyText(priceTextFor(i)), soldSearch: r?.rare?.search, size: r?.size || r?.itemSpecifics?.Size?.[0] || null, sizeOptions: sizeChoices(r?.aspectDefs),
       skuSuggest: skuSuggestFor(i), skuRead: read && !results.some((_, j) => skuForItem(j) === read || (j !== i && skuSuggestFor(j) === read)) ? read : null,
     });
   }
@@ -5504,18 +5505,20 @@ export default function BatchUploadPage() {
     const duplicate = (dupMatches[i]?.length ?? 0) > 0 && !dupDismissed[i];
     const kidsSize = kidsMismatch(r);
     const kidsOff = kidsSize ? kidsReason(kidsSize) : null;
+    // "Could be rare" comes before eBay's usual prices: it says why they don't fit.
+    const priceWarning = rareReason(r.rare, pc.price) ?? ap.priceWarning;
     return {
       check: readyCheck({
         kidsOff,
         confidence, blockers: readiness.blockers, priceOk: pc.ok, sellerPriced: sellerPriced(i), duplicate, weightOff: weightOffFor(i),
         hasSku: !!skuForItem(i), requireSku: skuCardsOn && skuRequired(speed.skuCardMode, Object.keys(skuCardInfo).length > 0),
-        priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount, houseCount: ap.houseCount, comparableActiveCount: ap.comparableActiveCount, priceWarning: ap.priceWarning,
+        priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount, houseCount: ap.houseCount, comparableActiveCount: ap.comparableActiveCount, priceWarning,
       }),
       readiness,
       confidence,
       gate: autoListGate({
         confidence, blockers: kidsOff ? [kidsOff, ...readiness.blockers] : readiness.blockers, priceOk: pc.ok, priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount, houseCount: ap.houseCount,
-        comparableActiveCount: ap.comparableActiveCount, priceWarning: ap.priceWarning, duplicate,
+        comparableActiveCount: ap.comparableActiveCount, priceWarning, duplicate,
         ebayCheck: checkStatus[i]?.state, hasSku: !!customSkus[i], requireSku: skuCardsOn,
         listedOrListing: listStatus[i] === "listed" || listStatus[i] === "listing" || listStatus[i] === "saving", undone: autoUndone.current.has(i),
       }),

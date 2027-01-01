@@ -10,6 +10,7 @@ import { openAIPost } from "@/lib/openai-request";
 import { ITEM_VISION_PROMPT as PROMPT } from "@/lib/vision-prompt";
 import { enrichVisionResult } from "@/lib/listing-enrich";
 import { withBackoff } from "@/lib/backoff";
+import { askRare, withRare } from "@/lib/rare-check-server";
 import { mergeReread, rereadPhotos, rereadReason, settleFromClues, sizeRereadOn, SIZE_REREAD_PROMPT } from "@/lib/size-reread";
 import { ALL_HIGH_UP_TO, MAX_ANALYSIS_PHOTOS, planDetail, TAG_FINDER_PROMPT, type Detail, type TagFinderAnswer } from "@/lib/photo-plan";
 
@@ -191,7 +192,15 @@ export async function analyzeAndEnrich(apiKey: string, images: InImage[], runWit
   const timings: Record<string, number> = {};
   const result = await analyzeGroupSmart(apiKey, images, timings, extraPrompt);
   const t = Date.now();
+  const rareP = askRare(apiKey, result, rarePhoto(result, images));
   const enriched = applyLearnedFixes(await enrichVisionResult(apiKey, result, runWithEbay, history, teeChart), rules);
   timings.enrichMs = Date.now() - t;
-  return { enriched, timings };
+  return { enriched: await withRare(enriched, rareP, timings), timings };
+}
+
+/** The one photo the "could this be rare?" look gets: the best side of the item (rare-check-server.ts). */
+export function rarePhoto(vision: unknown, images: InImage[]) {
+  const k = Number((vision as { coverPhoto?: unknown } | null)?.coverPhoto);
+  const img = images[Number.isInteger(k) && k >= 0 && k < images.length ? k : 0];
+  return img ? imagePart(img, "low") : null;
 }
