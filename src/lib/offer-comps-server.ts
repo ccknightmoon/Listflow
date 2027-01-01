@@ -1,8 +1,8 @@
 // Offer advisor (Dec 17, 2026): the seller's own past sales as CompSale rows.
 //  - Last ~90 days: real sold prices from the cached Sales feed (no extra
 //    eBay calls when it's warm), refunds marked from eBay Finances.
-//  - Older (up to 12 months): own_sale_history (migration 077), which this
-//    module fills from the feed so history outlives eBay's 90-day window.
+//  - Older (up to 12 months): own_sale_history, which the hourly sync fills
+//    (sale-history-server.ts) so history outlives eBay's 90-day window.
 //  - Older Listflow items with only drafts.sold_at: listing price, marked
 //    approximate (only ever used for "same item").
 // Own data only (eBay API License §9.5). Every step fails open.
@@ -15,9 +15,7 @@ import { WINDOW_DAYS, type CompSale } from "@/lib/offer-comps";
 
 const DAY_MS = 86_400_000;
 const CACHE_MS = 10 * 60_000;
-const SAVE_EVERY_MS = 30 * 60_000;
 const cache = new Map<string, { at: number; sales: CompSale[] }>();
-const lastSaved = new Map<string, number>();
 
 interface DraftAttrs { brand: string | null; item_type: string | null; size: string | null; condition: string | null; lot_items: unknown; thumbnail_url: string | null }
 
@@ -55,30 +53,16 @@ export async function loadCompSales(db: SupabaseClient, userId: string, connecti
   for (const s of feedSales) { const id = normalizeOrderId(s.orderId); if (id) byOrder.set(id, (byOrder.get(id) ?? 0) + s.itemTotal); }
   const refunds = feed && !("error" in feed) ? refundedOrders(feed.ledger, byOrder) : new Set<string>();
 
-  const recent: Array<CompSale & { key: string; orderId: string | null; qty: number }> = feedSales.map((s) => {
+  const recent: CompSale[] = feedSales.map((s) => {
     const a = attrs.get(s.listingId);
     const oid = normalizeOrderId(s.orderId);
     return {
-      key: s.key, orderId: oid, qty: s.qty,
       listingId: s.listingId, title: s.title, price: s.qty > 0 ? s.itemTotal / s.qty : s.itemTotal, soldAt: s.soldAt,
       brand: a?.brand ?? null, itemType: a?.item_type ?? s.itemType ?? null, size: a?.size ?? null, condition: a?.condition ?? null,
       refunded: oid != null && refunds.has(oid), isLot: Array.isArray(a?.lot_items) && (a!.lot_items as unknown[]).length > 0,
       thumbnail: s.thumbnail ?? a?.thumbnail_url ?? null,
     };
   });
-
-  // Keep them past eBay's 90 days (best effort; table may not exist yet).
-  if (recent.length && now - (lastSaved.get(userId) ?? 0) > SAVE_EVERY_MS) {
-    lastSaved.set(userId, now);
-    const rows = recent.map((s) => ({
-      user_id: userId, sale_key: s.key, listing_id: s.listingId || null, order_id: s.orderId, title: s.title, brand: s.brand, item_type: s.itemType, size: s.size,
-      condition: s.condition, price: Math.round(s.price * 100) / 100, qty: s.qty || 1, sold_at: s.soldAt, refunded: !!s.refunded, is_lot: !!s.isLot, thumbnail: s.thumbnail, updated_at: new Date(now).toISOString(),
-    }));
-    for (let i = 0; i < rows.length; i += 200) {
-      const { error } = await db.from("own_sale_history").upsert(rows.slice(i, i + 200), { onConflict: "user_id,sale_key" });
-      if (error) break;
-    }
-  }
 
   const sales: CompSale[] = recent.map((s) => ({ listingId: s.listingId, title: s.title, price: s.price, soldAt: s.soldAt, brand: s.brand, itemType: s.itemType, size: s.size, condition: s.condition, refunded: s.refunded, isLot: s.isLot, thumbnail: s.thumbnail }));
   const seen = new Set(recent.map((s) => s.listingId).filter(Boolean));
@@ -105,13 +89,14 @@ export async function loadStoredCompSales(db: SupabaseClient, userId: string, op
   const since = new Date(now - WINDOW_DAYS * DAY_MS).toISOString();
   const before = new Date(opts.before ?? now + DAY_MS).toISOString();
   const sales: CompSale[] = [];
-  const hist = await db.from("own_sale_history").select("listing_id, title, brand, item_type, size, condition, price, sold_at, refunded, is_lot, thumbnail").eq("user_id", userId).gte("sold_at", since).lt("sold_at", before).limit(5000);
+  const hist = await selectAllRows<Record<string, unknown>>(() => db.from("own_sale_history").select("*").eq("user_id", userId).gte("sold_at", since).lt("sold_at", before), { maxRows: 10_000, orderBy: "sale_key" }).catch(() => ({ data: [] as Record<string, unknown>[], error: { message: "unreadable" } }));
   if (!hist.error) {
-    for (const r of hist.data ?? []) {
+    for (const r of hist.data) {
       const lid = String(r.listing_id ?? "");
       if (lid && seen.has(lid)) continue;
       if (lid) seen.add(lid);
-      sales.push({ listingId: lid, title: String(r.title ?? ""), price: Number(r.price), soldAt: String(r.sold_at), brand: r.brand ?? null, itemType: r.item_type ?? null, size: r.size ?? null, condition: r.condition ?? null, refunded: !!r.refunded, isLot: !!r.is_lot, thumbnail: r.thumbnail ?? null });
+      if (r.sold_format === "AUCTION") continue; // a clearance auction isn't what the item is worth
+      sales.push({ listingId: lid, title: String(r.title ?? ""), price: Number(r.price), soldAt: String(r.sold_at), brand: (r.brand as string) ?? null, itemType: (r.item_type as string) ?? null, size: (r.size as string) ?? null, condition: (r.condition as string) ?? null, refunded: !!r.refunded, isLot: !!r.is_lot, thumbnail: (r.thumbnail as string) ?? null });
     }
   }
 

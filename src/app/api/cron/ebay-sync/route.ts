@@ -7,6 +7,7 @@ import { importAfterSync } from "@/lib/ebay-auto-import-sync";
 import { featureBlocked } from "@/lib/billing/entitlements";
 import { maybeSendShipAlert } from "@/lib/ship-alert-server";
 import { maybeBuyerAlerts } from "@/lib/buyer-alerts-server";
+import { saveSaleHistory } from "@/lib/sale-history-server";
 import { maybeAutoFeedback } from "@/lib/feedback-server";
 import { runPhotoCleanupForUser } from "@/lib/photo-cleanup-server";
 import { maybeWarnUsage } from "@/lib/storage-usage-server";
@@ -66,6 +67,9 @@ export async function GET(req: NextRequest) {
           const pass = await runSyncPass(db, userId, { editLimit: 15 });
           // Listings made in the eBay app -> Listflow (read-only on eBay).
           const imp = await importAfterSync(db, userId, pass.state, pass.persisted, { budgetMs: 20_000 });
+          // Every sale kept in own_sale_history, before the offer alerts that read it.
+          const history = await saveSaleHistory(db, userId, conn.grantedScopes, { budgetMs: 12_000 }).catch((e: Error) => ({ error: e.message }));
+          console.log(JSON.stringify({ event: "sale_history", userId, ...history }));
           // 3 PM local: phone alert for orders due to ship today (once a day).
           const shipAlert = await maybeSendShipAlert(db, userId).catch(() => ({ skipped: "error" }));
           await maybeBuyerAlerts(db, userId).catch(() => null);
