@@ -8,6 +8,7 @@
 // "CARD:1234" = a SKU card), so the fake AI / card reader can answer
 // deterministically. Used by batch-flow.e2e.test.ts.
 import { vi } from "vitest";
+import { OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
 import { groupBackstopDecision, HEARTBEAT_STALE_MS, photoIdOf } from "@/lib/batch-session";
 
 export type Call = { method: string; path: string; body: unknown; at: number };
@@ -31,6 +32,8 @@ export interface FakeServerOptions {
   tooLargeFirst?: number;
   /** The first N items analysed fail (like a rate limit); later calls work. */
   aiFailFirst?: number;
+  /** The AI account is out of credit whenever this says so (given the number of reads so far). */
+  noCredit?: (reads: number) => boolean;
   /** Enforce one draft per SKU like the real database (409 on a repeat). */
   uniqueSku?: boolean | "raw" | "holder" | "strict"; // strict = on every save, not only the first
   /** SKUs another live eBay listing already has. */
@@ -70,6 +73,7 @@ export function unb64(s: string): string { return Buffer.from(s, "base64").toStr
 let serverGen = 0;
 export function makeServer(opts: FakeServerOptions = {}) {
   let aiFailed = 0;
+  let creditReads = 0;
   let tooLarge = 0;
   let cardFailed = 0;
   const gen = ++serverGen;
@@ -156,7 +160,7 @@ export function makeServer(opts: FakeServerOptions = {}) {
       await new Promise((r) => setTimeout(r, opts.analyzeMs ?? 5));
       inflightAi--;
       const groups = (body as { groups: Array<{ images: Array<{ data?: string; url?: string }> }> }).groups;
-      return json(200, { results: groups.map((g) => (aiFailed < (opts.aiFailFirst ?? 0) ? (aiFailed++, { error: "Rate limited, try again." }) : aiFor(g.images))) });
+      return json(200, { results: groups.map((g) => opts.noCredit?.(++creditReads) ? { error: OUT_OF_CREDIT_MESSAGE } : (aiFailed < (opts.aiFailFirst ?? 0) ? (aiFailed++, { error: "Rate limited, try again." }) : aiFor(g.images))) });
     }
     if (p === "/api/batch-session" && method === "GET") {
       const open = [...sessions.entries()].filter(([, v]) => !v.closed).sort((a, b) => b[1].updatedAt - a[1].updatedAt)[0];

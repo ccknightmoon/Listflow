@@ -783,3 +783,8 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 ### Jan 1, 2027: youth tags caught in batches already read (Sel: "Why won't it be flagged though?")
 - The Dec 31 youth check ran only while photos were read. What the tag said (`tag.sizeLine`) is saved with each batch item, so `kidsMismatch` (kids-tag.ts) now looks again every time a batch is shown: child's size on the tag + an adult category = held, with "Make it Youth M" / "Keep it adult" (`kidsOk`). Checks that can be worked out from saved data belong here, not only in the read.
 - "Make it" = `POST /api/ebay/specifics-refill` with `kids` (kids' category + fields re-checked, no AI call), then `kidsTitle`. Not on /batches or for drafts outside a batch: a draft doesn't keep the tag's text.
+
+### Jan 1, 2027: why the results list got slow on Dec 30 (9 -> 21 s per item)
+- Records: the AI account ran out of credit at 23:43:18 UTC with 2 items unread; they were read only at 00:03:48, and most of the list time (288 of 492 s) fell before the first listing, when those were the open ones. Then SKU 1905 didn't list (6 min, fixed in PR 95). On the next batch without either (32 items, Dec 31) the list took 2 s per item and the whole batch 27 s / 14.3 taps.
+- The page's own "try again" timer hung on `results`, so every edit started its 3 minutes over. It now hangs on "is anything waiting for credit": one free try a minute and right when the app is opened again, then the rest. `handleRetry` returns the error (null = read) and no longer looks up prices for an item that wasn't read.
+- `CreditNote` (list and review screen): how many items wait, a link to OpenAI billing, and that they finish by themselves. Keep timers off `results` in batch-upload.
