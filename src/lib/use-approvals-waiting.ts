@@ -16,15 +16,17 @@ let inFlight: Promise<number | null> | null = null;
 // "not known": the menu can have the answer before Home has finished loading,
 // and Home would then paint something other than what the server sent.
 let current: number | null = null;
+/** Of those, offers to watchers (their own row on Home). */
+let currentOffers: number | null = null;
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
-const setCurrent = (n: number) => { if (n !== current) { current = n; listeners.forEach((l) => l()); } };
+const setCurrent = (n: number, offers: number) => { if (n !== current || offers !== currentOffers) { current = n; currentOffers = offers; listeners.forEach((l) => l()); } };
 
 export function fetchApprovalsWaiting(force = false): Promise<number | null> {
   const kept = force ? undefined : getPageCache<number>(KEY, FRESH_MS);
   if (kept !== undefined) return Promise.resolve(kept);
-  inFlight ??= apiFetch<{ waiting?: number }>("/api/automation/proposals?count=1", { redirectOnUnauthorized: false })
-    .then((r) => { const n = r.waiting ?? 0; setPageCache(KEY, n); setCurrent(n); return n; }, () => null)
+  inFlight ??= apiFetch<{ waiting?: number; offers?: number }>("/api/automation/proposals?count=1", { redirectOnUnauthorized: false })
+    .then((r) => { const n = r.waiting ?? 0; setPageCache(KEY, n); setCurrent(n, r.offers ?? 0); return n; }, () => null)
     .finally(() => { inFlight = null; });
   return inFlight;
 }
@@ -42,4 +44,9 @@ export function useApprovalsWaiting(on = true): number | null {
     void fetchApprovalsWaiting(force);
   }, [on, pathname]);
   return n;
+}
+
+/** Offers to watchers ready to send; read together with useApprovalsWaiting. */
+export function useOffersWaiting(): number | null {
+  return useSyncExternalStore(subscribe, () => currentOffers, () => null);
 }

@@ -54,7 +54,7 @@ export function automationResults(actions: ActionRow[], sales: SaleRow[], now = 
 export function resultLine(r: KindResult): string {
   const what = r.kind === "price_drops" ? "price drop" : "offer to watchers";
   if (!r.items) return `No ${r.kind === "price_drops" ? "price drops" : "offers to watchers"} sent in the last 60 days.`;
-  const base = `${r.items} item${r.items === 1 ? "" : "s"} got a ${what}: ${r.sold} sold within ${RESULT_WINDOW_DAYS} days ($${r.revenue.toFixed(2)})`;
+  const base = `${r.items} item${r.items === 1 ? "" : "s"} got ${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}: ${r.sold} sold within ${RESULT_WINDOW_DAYS} days ($${r.revenue.toFixed(2)})`;
   const avg = r.avgDaysToSell != null ? `, about ${r.avgDaysToSell} days after` : "";
   const wait = r.waiting ? `. ${r.waiting} still within the ${RESULT_WINDOW_DAYS} days` : "";
   return `${base}${avg}${wait}.`;

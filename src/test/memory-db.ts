@@ -55,7 +55,7 @@ export function memoryDb(init: Record<string, Row[]> = {}, opts: { unique?: Uniq
           out.push(row);
         }
         log.push({ table, op, payload });
-        return { data: returning ? out.map(project) : null, error: null };
+        return { data: !returning ? null : single ? (out[0] ? project(out[0]) : null) : out.map(project), error: null };
       }
       let rows = t.filter((r) => filters.every((f) => f(r)));
       if (op === "update") {
