@@ -437,6 +437,38 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     expect(server.maxInflightAi).toBeGreaterThanOrEqual(Math.min(2, inflightBefore || 2));
   }, 60_000);
 
+  const comeBack = async () => {
+    for (const v of ["hidden", "visible"]) {
+      Object.defineProperty(document, "visibilityState", { value: v, configurable: true });
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    }
+  };
+
+  it("AI credit runs out mid-batch: coming back after adding credit reads the rest, no tap, no price lookups for unread items", async () => {
+    let added = false;
+    start({ noCredit: (reads) => !added && reads > 4, analyzeMs: 30 });
+    setPendingPhotos("batch", batchFiles(6, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 4 && document.querySelector('[data-testid="credit-note"]') !== null, "4 drafts and the credit note");
+    await until(() => server.aiCalls >= 6, "all 6 tried");
+    await settle(20, 5);
+    const priced = server.count("/api/pricing/suggest");
+    // Back without credit: one free try, everything stays waiting.
+    await comeBack();
+    await until(() => server.aiCalls === 7, "one try");
+    await settle(20, 8);
+    expect(server.aiCalls).toBe(7);
+    expect(server.count("/api/pricing/suggest")).toBe(priced);
+    expect(text()).toMatch(/2 items are waiting to be read/);
+    // Credit added.
+    added = true;
+    await comeBack();
+    await until(() => savedDrafts().length >= 6, "the last 2 items");
+    await until(() => document.querySelector('[data-testid="credit-note"]') === null, "the note goes away");
+    expect(server.aiCalls).toBe(9);
+    expect(new Set(savedDrafts().map((d) => d.customSku ?? d.custom_sku)).size).toBe(6);
+  }, 60_000);
+
   it("Done for now, then Upload new photos: a NEW batch (old photos never re-analysed, old drafts untouched)", async () => {
     start({ analyzeMs: 20 });
     setPendingPhotos("batch", batchFiles(3, 2, "last"));

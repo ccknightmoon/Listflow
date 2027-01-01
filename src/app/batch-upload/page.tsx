@@ -38,7 +38,8 @@ import { retryDelayMs } from "@/lib/backoff";
 import { fmtMs, newTimings, recordItemServer, recordSpan, summarize as summarizeTimings, timed, type BatchTimings, type ItemServerTiming } from "@/lib/batch-timings";
 import BatchTimingsPanel, { type PublishSpan } from "@/components/BatchTimingsPanel";
 import { beaconEnqueue, cancelBatch as cancelServerBatch, enqueueBackstops, enqueueGroup, enqueueGroupBackstop, enqueueItems, fetchBatches, publishReady } from "@/lib/jobs/client";
-import { looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
+import { CREDIT_PROBE_MS, looksOutOfCredit, OUT_OF_CREDIT_MESSAGE } from "@/lib/ai-credit";
+import { CreditNote } from "@/components/CreditNote";
 import { fallbackToServerCopy, repairDeadPhotos } from "@/lib/photo-blob-check";
 import { withTimeout, isNetworkFailure } from "@/lib/with-timeout";
 import { BLANK_JPEG_B64, boundedImage, cardSearchLine, numberItems, DEAD_SIGNAL_PIECES, QUICK_PIECE_MS, SLOW_SEARCH_MS, smallPieces } from "@/lib/card-search";
@@ -2301,30 +2302,40 @@ export default function BatchUploadPage() {
     await Promise.all(Array.from({ length: Math.min(RETRY_CONCURRENCY, failedIndices.length) }, () => worker()));
   }
 
-  // Out of AI credit (Dec 13, 2026): while this page is open, try one item
-  // every 3 minutes; once it works (credit added), retry the rest. Free: a
-  // call with no credit fails at once without using any.
+  // Out of AI credit (Dec 13, 2026): while this page is open, one item is
+  // tried every minute and right when the seller comes back from adding
+  // credit; once it works, the rest follow. Free: a call with no credit fails
+  // at once without using any. The timer hangs on "is anything waiting", not
+  // on `results`: every edit used to start the wait over (Dec 30, 2026: two
+  // items sat unread for 20 minutes while the seller worked on the others).
   const creditProbe = useRef(false);
-  const handleRetryRef = useRef<(index: number) => Promise<void>>(async () => {});
+  const handleRetryRef = useRef<(index: number) => Promise<string | null>>(async () => null);
+  const creditWaiting = results.filter((r) => looksOutOfCredit(r?.error)).length;
+  const waitingForCredit = creditWaiting > 0;
+  const retryingRef = useRef(retrying);
+  useEffect(() => { retryingRef.current = retrying; }, [retrying]);
   useEffect(() => {
-    if (!results.some((r) => r?.error === OUT_OF_CREDIT_MESSAGE)) return;
-    const t = window.setInterval(async () => {
+    if (!waitingForCredit) return;
+    const probe = async () => {
       if (creditProbe.current || document.visibilityState !== "visible") return;
-      const waiting = resultsRef.current.map((r, i) => (r?.error === OUT_OF_CREDIT_MESSAGE ? i : -1)).filter((i) => i >= 0);
+      if (Object.values(retryingRef.current).some(Boolean)) return; // the seller just tapped Retry
+      const waiting = resultsRef.current.map((r, i) => (looksOutOfCredit(r?.error) ? i : -1)).filter((i) => i >= 0);
       if (!waiting.length) return;
       creditProbe.current = true;
       try {
-        await handleRetryRef.current(waiting[0]);
-        if (resultsRef.current[waiting[0]]?.error === OUT_OF_CREDIT_MESSAGE) return;
+        if (await handleRetryRef.current(waiting[0])) return;
         let cursor = 1;
         const worker = async () => { while (cursor < waiting.length) await handleRetryRef.current(waiting[cursor++]); };
         await Promise.all(Array.from({ length: Math.min(RETRY_CONCURRENCY, waiting.length - 1) }, () => worker()));
       } finally {
         creditProbe.current = false;
       }
-    }, 3 * 60_000);
-    return () => window.clearInterval(t);
-  }, [results]);
+    };
+    const onBack = () => void probe();
+    const t = window.setInterval(onBack, CREDIT_PROBE_MS);
+    document.addEventListener("visibilitychange", onBack);
+    return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", onBack); };
+  }, [waitingForCredit]);
 
   async function handleRetryFailedListings() {
     const failedIndices = results
@@ -4481,7 +4492,8 @@ export default function BatchUploadPage() {
       .finally(() => setRetryingPricing((prev) => ({ ...prev, [index]: false }))));
   }
 
-  async function handleRetry(index: number) {
+  /** Reads item `index` again. Returns the error text, or null when it worked. */
+  async function handleRetry(index: number): Promise<string | null> {
     setRetrying((prev) => ({ ...prev, [index]: true }));
     setRedoNotes((n) => { if (!(index in n)) return n; const c = { ...n }; delete c[index]; return c; });
 
@@ -4500,6 +4512,7 @@ export default function BatchUploadPage() {
         next[index] = retryResult;
         return next;
       });
+      if (retryResult.error) return retryResult.error; // nothing to save or price
       // A saved item gets the new answer in its draft too.
       autoSaveTries.current[index] = 0;
       if (draftIdRef.current[index]) queueEditSync(index);
@@ -4541,6 +4554,7 @@ export default function BatchUploadPage() {
           });
         })
         .catch(() => {});
+      return null;
     } catch (err) {
       setResults((prev) => {
         const next = [...prev];
@@ -4553,6 +4567,7 @@ export default function BatchUploadPage() {
         next[index] = { ...cur, error: (err as Error).message };
         return next;
       });
+      return (err as Error).message || "Retry failed";
     } finally {
       setRetrying((prev) => ({ ...prev, [index]: false }));
     }
@@ -6111,7 +6126,12 @@ export default function BatchUploadPage() {
         onFiles={(files) => { if (addPhotoTargetGroup !== null) void handleAddPhotosToGroup(addPhotoTargetGroup, files); }}
       />
 
-      {error && (
+      {(waitingForCredit || error === OUT_OF_CREDIT_MESSAGE) && (
+        <div className="card p-3 mb-4 text-sm" style={{ color: "var(--danger)" }}>
+          <CreditNote waiting={creditWaiting} />
+        </div>
+      )}
+      {error && error !== OUT_OF_CREDIT_MESSAGE && (
         <div className="card p-3 mb-4 text-sm" style={{ color: "var(--danger)" }}>
           {error}
         </div>
@@ -8166,6 +8186,7 @@ export default function BatchUploadPage() {
           hasList
           pending={pendingReads}
           unread={results.filter((r) => r?.error).length}
+          creditWaiting={creditWaiting}
           onListAll={(ids, scheduleAt) => {
             const idx = ids.map(queueIndexOf).filter((i) => i >= 0);
             setQueueOpen(false);
