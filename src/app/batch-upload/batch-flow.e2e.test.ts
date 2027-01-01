@@ -346,6 +346,26 @@ describe("batch upload, end to end (fake AI/eBay, iPhone viewport)", () => {
     await until(() => buttons(/List 1 ready now/i).length > 0, "the confirmed one is Ready");
   }, 60_000);
 
+  it("a batch read before the youth check is caught when it's opened again: one tap makes it a kids' item (Jan 1)", async () => {
+    start({ aiExtra: { tag: { size: "L", sizeLine: "Youth L" }, categoryPath: "Clothing, Shoes & Accessories > Men > Men's Clothing > Shirts > T-Shirts" } });
+    setPendingPhotos("batch", batchFiles(2, 2, "last"));
+    mount();
+    await until(() => savedDrafts().length >= 2, "2 drafts");
+    await settle(20, 10);
+    unmount();
+    mount(); // reopened: nothing is read again
+    const asked = () => host.querySelectorAll("[data-ready-compact] [data-testid=quick-kids]").length;
+    await until(() => asked() === 2, "both ask about the youth tag");
+    expect(analyzeCalls().length).toBe(2);
+    expect(buttons(/List \d+ ready now/i).length).toBe(0);
+    await click(host.querySelector<HTMLButtonElement>("[data-ready-compact] [data-testid=quick-kids] button")!, "Make it Youth L");
+    await until(() => asked() === 1, "one left");
+    await until(() => savedDrafts().some((d) => /Youth (Size )?L/.test(String(d.title)) && JSON.stringify(d).includes("175521") && JSON.stringify(d).includes('"Department":["Boys"]')), "title, category and department saved");
+    await click(buttons(/Keep it adult/)[0], "Keep it adult");
+    await until(() => asked() === 0, "answered");
+    await until(() => buttons(/List 2 ready now/i).length > 0, "both Ready");
+  }, 60_000);
+
   // Regression (Dec 4): with 4+ items, 2 of List all's 3 workers ran past the
   // end of the list after an await, the whole action threw and -- on the
   // server path -- nothing was ever handed to the server ("Listing…" forever).

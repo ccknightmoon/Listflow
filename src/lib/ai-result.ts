@@ -12,6 +12,8 @@ export interface AiResult {
   authenticityChecked?: boolean;
   /** The seller picked or confirmed the size: a hard-to-read tag isn't a doubt any more (Dec 31). */
   sizeChecked?: boolean;
+  /** The tag says a child's size; the seller sells it as an adult size on purpose (kids-tag.ts). */
+  kidsOk?: boolean;
   /** "AI learns your history" (release/v3): e.g. "You've listed 4 like this before (2 sold), typical $32.00." */
   historyHint?: string;
   itemType: string;

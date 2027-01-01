@@ -74,6 +74,8 @@ export interface ReadyInput extends PriceBacking {
   requireSku: boolean;
   /** Ship weight far off its type (weightLooksOff), in words. */
   weightOff?: string | null;
+  /** The tag says a child's size, the setup an adult's (kids-tag.ts), in words. */
+  kidsOff?: string | null;
 }
 
 export interface ReadyCheck {
@@ -92,6 +94,7 @@ export function readyCheck(i: ReadyInput): ReadyCheck {
   const reasons: ReadyCheck["reasons"] = [];
   const add = (field: string, message: string) => { if (!reasons.some((r) => r.message === message)) reasons.push({ field, message }); };
   if (i.requireSku && !i.hasSku) add("No SKU", "No SKU yet: type it in");
+  if (i.kidsOff) add("Kids size", i.kidsOff);
   for (const r of i.confidence.reasons) if (r.blocking) add(r.field, r.message);
   for (const b of i.blockers) {
     const field = blockerField(b);
