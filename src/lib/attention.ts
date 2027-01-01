@@ -12,6 +12,8 @@ export interface AttentionCounts {
   approvals?: number | null;
   /** Offers to watchers ready to send (their own row: one tap, and they don't keep). */
   watcherOffers?: number | null;
+  /** Suggested fixes for older listings, read and ready (Clean up listings). */
+  cleanup?: number;
   failedListings: number | null;
   draftsNeedPhoto: number | null;
   draftsNeedPrice: number | null;
@@ -38,6 +40,7 @@ const DEFS: Array<Omit<AttentionItem, "count"> & { one: string }> = [
   { key: "failedListings", label: "Listings that failed", one: "Listing that failed", detail: "Tap to see them: fix in the draft, then Retry", href: "#publish-tray", tone: "danger" },
   { key: "draftsNeedPhoto", label: "Drafts missing photos", one: "Draft missing photos", detail: "Add a photo to list them", href: "/inventory?status=draft&filter=needs-photo", tone: "warning" },
   { key: "draftsNeedPrice", label: "Drafts missing a price", one: "Draft missing a price", detail: "Set a price to list them", href: "/inventory?status=draft&filter=needs-price", tone: "warning" },
+  { key: "cleanup", label: "Listing fixes to OK", one: "Listing fix to OK", detail: "Brands, sizes and categories, in groups", href: "/cleanup", tone: "warning" },
   { key: "stale", label: "Listings turned 30 days this week", one: "Listing turned 30 days this week", detail: "Lower the price or send offers", href: "/inventory?status=live&filter=stale&age=30&maxAge=37", tone: "warning" },
 ];
 

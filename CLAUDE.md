@@ -792,3 +792,12 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 - Sending runs `SEND_LANES` (4) at a time (27 offers took ~25-30 s one by one). Each is still logged before it goes, so none goes twice.
 - eBay's rules (Negotiation API): 5% off or more, lasts 2 days, no counteroffers, only to people eBay calls interested. iPhone web alerts can't carry their own buttons, so the alert opens the card instead. Discount sizes unchanged: no trustworthy numbers say another size sells better.
 - Color: `--brand-600` is gone from globals.css; the picked chip on price drops and the ladder was white on white. Use `--accent` for backgrounds.
+
+### Jan 1, 2027: Clean up listings (Sel: older listings, suggested fixes approved in groups)
+- `/cleanup` (Inventory → Live → **Clean up**; Home to-do row "Listing fixes to OK" once suggestions are ready). Replaces the "Fix brand & size" button; `/api/listings/refresh/candidates?fix=1` still exists.
+- Finds (pure rules, `src/lib/listing-cleanup.ts`, tried on all 1,355 live titles): kids' sizes sold as adult, title size ≠ eBay Size, men's/women's mixed up, sweatshirts/jackets filed under Sweaters, missing brand, missing size. Finding is free; **Check** reads the tag photos (2 AI calls an item, about 2¢, a guess). It stops at half the daily AI limit and waits while a batch is being read.
+- The tag decides, never the look or the print. Unclear = unticked or "Check these yourself". Often-faked brands are never ticked. The old imports' "Material: Cotton" is not trusted: a new category's required fabric comes only from the care tag.
+- Nothing reaches eBay without "Update N on eBay", which only sends ticked rows that were on screen (25 at a time). Only the changed fields go (ReviseFixedPriceItem; specifics = eBay's own list with those values replaced; never price, quantity, photos, description, policies). eBay is re-read first: edited since = left alone. Undo for 7 days puts the saved values back.
+- Table `listing_fixes` (migration 083, NOT applied yet; until then the screen says it isn't set up; the service role writes, sellers read their own). Own worker `/api/cleanup/run` (worker secret, chains itself, hourly safety net in ebay-sync), apart from `listing_jobs` so it can't slow a batch.
+- Fixed on the way: `categoryFits` read eBay-app category paths (":" between levels) as one level, so every one looked like shoes.
+- Not tried on live eBay or with live AI yet.
