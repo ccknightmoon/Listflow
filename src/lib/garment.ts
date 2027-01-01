@@ -53,7 +53,9 @@ const isTopLike = (k: GarmentKind) => k === "top" || k === "sports-jersey" || k 
 export function categoryFits(kind: GarmentKind, path: string, opts: { itemText?: string | null } = {}): { ok: boolean; reason?: string } {
   // Judge by everything below the top-level vertical: eBay's root
   // "Clothing, Shoes & Accessories" would otherwise look like "shoes".
-  const segs = path.split(">").map((x) => x.trim()).filter(Boolean);
+  // Listings made in the eBay app carry eBay's own ":" between the levels;
+  // read as one level, every one of them looked like "shoes" (Jan 1, 2027).
+  const segs = path.split(/>|:/).map((x) => x.trim()).filter(Boolean);
   const p = ` ${(segs.length > 1 ? segs.slice(1) : segs).join(" > ").toLowerCase()} `;
   const has = (re: RegExp) => re.test(p);
   const bottoms = /\b(pants|jeans|shorts|trousers|leggings|joggers|sweatpants|skirts?|bottoms|overalls)\b/;
