@@ -783,3 +783,12 @@ Sel's decision: no free or flat-rate shipping. `parseShippingMode()` always retu
 ### Jan 1, 2027: youth tags caught in batches already read (Sel: "Why won't it be flagged though?")
 - The Dec 31 youth check ran only while photos were read. What the tag said (`tag.sizeLine`) is saved with each batch item, so `kidsMismatch` (kids-tag.ts) now looks again every time a batch is shown: child's size on the tag + an adult category = held, with "Make it Youth M" / "Keep it adult" (`kidsOk`). Checks that can be worked out from saved data belong here, not only in the read.
 - "Make it" = `POST /api/ebay/specifics-refill` with `kids` (kids' category + fields re-checked, no AI call), then `kidsTitle`. Not on /batches or for drafts outside a batch: a draft doesn't keep the tag's text.
+
+### Jan 1, 2027: watcher offers quicker to approve (Sel's yes to the Dec 30 list)
+- Records: 13 offer lists in a row (Dec 18-31, ~116 items) ran out unanswered while Sel approved price drops on 8 of those days. The 7 PM list waited for the 8 AM roundup, inside "N OKs waiting", and sat last on the page. On Dec 18 all three approved offers were already out of date.
+- Still ask-first: nothing is sent without Sel's tap. Alert type `watcherOffers` ("N offers ready to send", right away in Recommended and Only what needs me) opens `SEND_OFFERS_URL` (/approvals?show=offers); a list still waiting gets one line in the morning roundup (`remindWaitingOffers`).
+- /approvals: offers first (`offersFirst`), `OfferSendCard`: every item ticked with its picture, one "Send N offers" button, no second question (the card says it goes out now and can't be undone). Unticked = skipped for 2 weeks. Home has its own row.
+- A list older than `OFFERS_RECHECK_MS` (2 h) is made again when the page opens (`POST /api/automation/proposals/refresh-offers` → `refreshWatcherOffers`, plans only, never sends); eBay unreadable = the old list stays. The send itself still re-checks every item.
+- Sending runs `SEND_LANES` (4) at a time (27 offers took ~25-30 s one by one). Each is still logged before it goes, so none goes twice.
+- eBay's rules (Negotiation API): 5% off or more, lasts 2 days, no counteroffers, only to people eBay calls interested. iPhone web alerts can't carry their own buttons, so the alert opens the card instead. Discount sizes unchanged: no trustworthy numbers say another size sells better.
+- Color: `--brand-600` is gone from globals.css; the picked chip on price drops and the ladder was white on white. Use `--accent` for backgrounds.

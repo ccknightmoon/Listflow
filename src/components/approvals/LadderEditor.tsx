@@ -13,7 +13,7 @@ export default function LadderEditor({ steps, onSave }: { steps: LadderStep[]; o
   const [custom, setCustom] = useState<boolean>(current === "custom");
   const [rows, setRows] = useState<LadderStep[]>(steps.length ? steps : LADDER_PRESETS.recommended.steps);
   const valid = parseSteps(rows);
-  const chip = (on: boolean) => (on ? { background: "var(--brand-600)", color: "#fff", borderColor: "var(--brand-600)" } : { background: "var(--glass)", borderColor: "var(--glass-line)" });
+  const chip = (on: boolean) => (on ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)" } : { background: "var(--glass)", borderColor: "var(--glass-line)" });
   const pick = (k: LadderPreset) => { setCustom(false); setRows(LADDER_PRESETS[k].steps); void onSave(LADDER_PRESETS[k].steps); };
   const shown = custom ? rows : steps;
   return (

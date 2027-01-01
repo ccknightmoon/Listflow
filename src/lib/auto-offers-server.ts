@@ -16,6 +16,9 @@ import { isMissingRelation } from "@/lib/db-errors";
 
 export const AUTO_OFFER_MESSAGE = "Thanks for watching — here's a special price, just for you.";
 
+/** Offers sent to eBay at the same time. */
+export const SEND_LANES = 4;
+
 export interface AutoOfferRun {
   available: boolean;
   reason?: string;
@@ -173,9 +176,9 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
     const failedIds: Array<{ listingId: string; error: string }> = [];
 
     // Real send (env on + setting on, checked above).
-    let sent = 0, failed = 0;
-    for (const o of plan.send) {
-      if (opts.deadline && Date.now() > opts.deadline) break;
+    // A few at a time: one by one, 27 offers took about half a minute.
+    let sent = 0, failed = 0, next = 0, stop = false;
+    const sendOne = async (o: OfferPlan["send"][number]) => {
       // Record "pending" BEFORE sending, so a run cut off mid-way never sends twice.
       let logId: string | null = null;
       if (deps.logDb) {
@@ -190,13 +193,20 @@ export async function runAutoOffers(deps: AutoOfferDeps, userId: string, opts: {
           status: "pending",
           detail: null,
         }).select("id").single();
-        if (insErr) break;
+        if (insErr) { stop = true; return; } // can't record it -> don't send it
         logId = String((ins as { id: unknown }).id);
       }
       const r = await ebay.send(o.listingId, o.discountPercent, AUTO_OFFER_MESSAGE).catch((e: Error) => ({ ok: false, error: e.message }));
       if (r.ok) { sent++; sentIds.push(o.listingId); } else { failed++; failedIds.push({ listingId: o.listingId, error: r.error ?? "eBay didn't send the offer." }); }
       if (logId) await deps.logDb?.from("auto_offer_log").update({ status: r.ok ? "sent" : "failed", detail: r.ok ? null : (r.error ?? "").slice(0, 500) }).eq("id", logId);
-    }
+    };
+    const lane = async () => {
+      while (!stop && next < plan.send.length) {
+        if (opts.deadline && Date.now() > opts.deadline) return;
+        await sendOne(plan.send[next++]);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SEND_LANES, plan.send.length) }, lane));
     return { available: true, live, settings, plan, sent, failed, sentIds, failedIds, staleIds };
   });
 }

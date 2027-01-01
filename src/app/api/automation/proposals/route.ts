@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { readApprovalModes } from "@/lib/approvals-server";
 import { sentPrice, undoCandidates, undoDaysLeft, undoable, UNDO_NOTES, type UndoItemRow } from "@/lib/approvals-undo";
-import type { ProposalKind } from "@/lib/approvals";
+import { offersFirst, type ProposalKind } from "@/lib/approvals";
 import { parseSteps } from "@/lib/aging";
 
 export const runtime = "nodejs";
@@ -23,7 +23,9 @@ export async function GET(req: Request) {
   const ids = live.map((p) => String(p.id));
   const { data: items } = ids.length ? await db.from("automation_proposal_items").select("id, proposal_id, ebay_listing_id, draft_id, title, action, reason, decision, exec_status, error").eq("user_id", userId).in("proposal_id", ids).limit(2000) : { data: [] };
   const waiting = (items ?? []).filter((i) => i.decision === "pending").length;
-  if (countOnly) return NextResponse.json({ available: true, waiting, kinds: live.map((p) => p.kind) }, { headers: { "Cache-Control": "no-store" } });
+  const offerPlans = new Set(live.filter((p) => p.kind === "watcher_offers").map((p) => String(p.id)));
+  const offersWaiting = (items ?? []).filter((i) => i.decision === "pending" && offerPlans.has(String(i.proposal_id))).length;
+  if (countOnly) return NextResponse.json({ available: true, waiting, offers: offersWaiting, kinds: live.map((p) => p.kind) }, { headers: { "Cache-Control": "no-store" } });
   const { data: recent } = await db.from("automation_proposals").select("id, kind, status, summary, created_at, decided_at").eq("user_id", userId).in("status", ["done", "auto_done"]).gte("created_at", new Date(now - 7 * 86_400_000).toISOString()).order("created_at", { ascending: false }).limit(20);
   const modes = await readApprovalModes(db, userId);
   // Undo (7 days) for price drops Listflow carried out; a note for kinds that can't be undone.
@@ -43,6 +45,10 @@ export async function GET(req: Request) {
       undoneAt: undone ? its.map((i) => (typeof i.action?.undoneAt === "string" ? i.action.undoneAt : "")).filter(Boolean).sort().pop() : null,
     };
   });
+  // A small picture per offer, so the list can be checked at a glance.
+  const offerDrafts = [...new Set((items ?? []).filter((i) => offerPlans.has(String(i.proposal_id)) && i.draft_id).map((i) => String(i.draft_id)))].slice(0, 200);
+  const { data: pics } = offerDrafts.length ? await db.from("drafts").select("id, thumbnail_url").eq("user_id", userId).in("id", offerDrafts) : { data: [] };
+  const picOf = new Map((pics ?? []).map((d) => [String(d.id), (d.thumbnail_url as string | null) ?? null]));
   const { data: st } = await db.from("app_settings").select("price_drop_steps, auto_offers_percent").eq("user_id", userId).maybeSingle();
   const row = (st ?? null) as { price_drop_steps?: unknown; auto_offers_percent?: unknown } | null;
   return NextResponse.json({
@@ -50,7 +56,7 @@ export async function GET(req: Request) {
     waiting,
     modes,
     settings: { ladder: parseSteps(row?.price_drop_steps) ?? null, offerPercent: typeof row?.auto_offers_percent === "number" ? row.auto_offers_percent : null },
-    open: live.map((p) => ({ ...p, items: (items ?? []).filter((i) => i.proposal_id === p.id) })),
+    open: offersFirst(live.map((p) => ({ ...p, kind: p.kind as ProposalKind, items: (items ?? []).filter((i) => i.proposal_id === p.id).map((i) => (i.draft_id && picOf.has(String(i.draft_id)) ? { ...i, thumbnail: picOf.get(String(i.draft_id)) } : i)) }))),
     recent: recentOut,
   }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -11,22 +11,22 @@ import { apiFetch } from "@/lib/api";
 import { goBack } from "@/lib/back-nav";
 import { confirmAction } from "@/lib/confirm";
 import Toast from "@/components/Toast";
-import { APPROVAL_LABELS, allAuto, waitingLabel, type ApprovalModes, type ProposalKind } from "@/lib/approvals";
+import { APPROVAL_LABELS, allAuto, offersNeedRecheck, waitingLabel, type ApprovalModes, type ProposalKind } from "@/lib/approvals";
 import AlertsPrompt from "@/components/AlertsPrompt";
 import ResultsReport from "@/components/approvals/ResultsReport";
 import { describeAction } from "@/lib/approvals-view";
-import { DropAmountEditor, OfferAmountEditor } from "@/components/approvals/AmountEditors";
+import { DropAmountEditor } from "@/components/approvals/AmountEditors";
+import OfferSendCard from "@/components/approvals/OfferSendCard";
 import RecentRow, { type RecentRowData } from "@/components/approvals/RecentRow";
 import { bigDrop, checkTypedPrice, dropEditable, fromNowOnOffer, readDropAction, type ApproveEdits } from "@/lib/approval-edits";
 import type { LadderStep } from "@/lib/aging";
 import { Z } from "@/lib/z-layers";
 
-interface Item { id: string; ebay_listing_id: string | null; title: string; action: Record<string, unknown>; reason: string | null; decision: string; exec_status: string | null; error: string | null }
+interface Item { id: string; ebay_listing_id: string | null; title: string; action: Record<string, unknown>; reason: string | null; decision: string; exec_status: string | null; error: string | null; thumbnail?: string | null }
 interface Proposal { id: string; kind: ProposalKind; summary: { headline?: string; lines?: string[]; count?: number; waitingSince?: string } | null; created_at: string; expires_at: string | null; items: Item[] }
 interface Resp { available: boolean; waiting: number; modes?: ApprovalModes; settings?: { ladder: LadderStep[] | null; offerPercent: number | null }; open: Proposal[]; recent: RecentRowData[] }
 
 const IRREVERSIBLE: Partial<Record<ProposalKind, string>> = {
-  watcher_offers: "Offers go to buyers right away. This can't be undone.",
   buyer_feedback: "Feedback can't be changed once it's left. This can't be undone.",
   smart_relist: "The old listings end; the new ones get new item numbers. This can't be undone.",
   last_chance: "The fixed-price listings end and become 7-day auctions with new item numbers. Until someone bids, you can turn one back to fixed price (Undo under What Listflow did). After a bid, it can't be undone.",
@@ -60,9 +60,26 @@ export default function ApprovalsPage() {
     try { setData(await apiFetch<Resp>("/api/automation/proposals")); setFailed(false); }
     catch { setFailed(true); }
   }, []);
+  const [checking, setChecking] = useState(false);
   useEffect(() => {
-    apiFetch<Resp>("/api/automation/proposals").then((r) => setData(r), () => setFailed(true));
-  }, []);
+    let on = true;
+    (async () => {
+      const first = await apiFetch<Resp>("/api/automation/proposals");
+      const offers = first.open.find((p) => p.kind === "watcher_offers");
+      // Who eBay lets you offer to changes: a list from hours ago is checked
+      // again first. Everything else on the page is usable meanwhile, and if
+      // the check fails the list from before stays.
+      const old = !!offers && offersNeedRecheck(offers.created_at);
+      if (!on) return;
+      setData(first);
+      setChecking(old);
+      if (!old) return;
+      const r = await apiFetch<{ refreshed?: boolean }>("/api/automation/proposals/refresh-offers", { method: "POST", timeoutMs: 25_000 }).catch(() => null);
+      if (r?.refreshed && on) await load();
+      if (on) setChecking(false);
+    })().catch(() => { if (on) setFailed(true); });
+    return () => { on = false; };
+  }, [load]);
 
   function toggle(pid: string, iid: string) {
     setPicked((p) => {
@@ -81,7 +98,7 @@ export default function ApprovalsPage() {
     });
   }
 
-  async function act(p: Proposal, action: "approve" | "skip", ids: string[] | null) {
+  async function act(p: Proposal, action: "approve" | "skip", ids: string[] | null, leftOut: string[] = []) {
     const n = ids ? ids.length : p.items.filter((i) => i.decision === "pending").length;
     const ed = action === "approve" ? edits[p.id] ?? {} : {};
     if (action === "approve" && IRREVERSIBLE[p.kind] && !(await confirmAction({ title: `Approve ${n} change${n === 1 ? "" : "s"}?`, message: IRREVERSIBLE[p.kind], confirmLabel: "Approve" }))) return;
@@ -92,9 +109,12 @@ export default function ApprovalsPage() {
       });
       if (action === "skip") setToast(`Skipped ${r.skipped ?? n}. Listflow won't suggest ${n === 1 ? "it" : "them"} again for 2 weeks.`);
       else {
-        const parts = [`Done: ${r.done ?? 0}`];
+        // Offers the seller unticked: left alone for 2 weeks, like Skip.
+        if (leftOut.length) await apiFetch(`/api/automation/proposals/${p.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "skip", itemIds: leftOut }) }).catch(() => null);
+        const offers = p.kind === "watcher_offers";
+        const parts = [offers ? `Sent ${r.done ?? 0} offer${r.done === 1 ? "" : "s"}` : `Done: ${r.done ?? 0}`];
         if (r.unchanged) parts.push(`${r.unchanged} left as they were`);
-        if (r.stale) parts.push(`${r.stale} changed on eBay since, left alone`);
+        if (r.stale) parts.push(offers ? `${r.stale} can't get an offer right now (price changed, or nobody left to offer to)` : `${r.stale} changed on eBay since, left alone`);
         if (r.failed) parts.push(`${r.failed} didn't go through`);
         const text = parts.join(" · ") + (r.reason ? `. ${r.reason}` : "");
         const verb: Partial<Record<ProposalKind, string>> = { price_drops: "Lowered", promoted: "Promoted", last_chance: "Started auctions for", list_drafts: "Listing" };
@@ -111,6 +131,7 @@ export default function ApprovalsPage() {
       await load();
     } catch (e) {
       setToast((e as Error).message);
+      await load(); // the list may have been replaced or already handled
     } finally {
       setBusy(null);
     }
@@ -132,7 +153,6 @@ export default function ApprovalsPage() {
       </div>
 
       <AlertsPrompt where="approvals" />
-      <ResultsReport />
 
       {!data && !failed && <p className="text-xs flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Loading…</p>}
       {failed && <p className="card p-3 text-sm">Couldn&apos;t load. <button type="button" className="underline" onClick={() => void load()}>Try again</button></p>}
@@ -147,11 +167,25 @@ export default function ApprovalsPage() {
         </div>
       )}
 
+      {/* Came from the offers alert, but they're gone (sent, skipped, or nobody left to offer to). */}
+      {data && data.open.length > 0 && window.location.search.includes("show=offers") && !data.open.some((p) => p.kind === "watcher_offers") && (
+        <p className="card p-3 text-sm mb-3" data-testid="no-offers">No offers to send right now: they&apos;re already sent, or nobody is left to offer to. New ones come in the evening.</p>
+      )}
+
       <div className="flex flex-col gap-3">
         {data?.open.map((p) => {
           const pending = p.items.filter((i) => i.decision === "pending");
           const sel = [...(picked[p.id] ?? [])].filter((id) => pending.some((i) => i.id === id));
           const done = p.items.filter((i) => i.decision !== "pending");
+          if (p.kind === "watcher_offers") {
+            if (!pending.length) return null;
+            return (
+              <OfferSendCard key={p.id} items={pending} goodUntil={p.expires_at ? when(p.expires_at) : null} edits={edits[p.id] ?? {}} busy={busy === p.id} checking={checking}
+                onEdits={(e) => setEdits((x) => ({ ...x, [p.id]: e }))}
+                onSend={(ids, leftOut) => void act(p, "approve", ids, leftOut)}
+                onSkipAll={() => void act(p, "skip", null)} />
+            );
+          }
           return (
             <section key={p.id} className="card p-3" data-testid={`proposal-${p.kind}`}>
               <p className="text-xs uppercase tracking-wide" style={{ color: "var(--text-tertiary)" }}>{APPROVAL_LABELS[p.kind]?.title ?? p.kind}{p.expires_at ? ` · good until ${when(p.expires_at)}` : ""}</p>
@@ -165,7 +199,6 @@ export default function ApprovalsPage() {
                 </ul>
               )}
               {pending.length > 0 && p.kind === "price_drops" && <DropAmountEditor items={pending} edits={edits[p.id] ?? {}} onChange={(e) => setEdits((x) => ({ ...x, [p.id]: e }))} />}
-              {pending.length > 0 && p.kind === "watcher_offers" && <OfferAmountEditor items={pending} edits={edits[p.id] ?? {}} onChange={(e) => setEdits((x) => ({ ...x, [p.id]: e }))} />}
               {pending.length > 0 && (
                 <div className="flex flex-wrap gap-2 mt-3">
                   <button type="button" className="btn btn-primary text-sm min-h-[44px] px-4" disabled={busy === p.id} onClick={() => void act(p, "approve", null)}>
@@ -236,6 +269,8 @@ export default function ApprovalsPage() {
           );
         })}
       </div>
+
+      <div className="mt-3"><ResultsReport /></div>
 
       {!!data?.recent.length && (
         <section className="mt-6">

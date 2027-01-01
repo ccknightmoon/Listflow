@@ -5,13 +5,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EbayConnectionContext } from "@/lib/ebay-request-context";
 import { envOn, runAging, type AgingRun } from "@/lib/aging-server";
-import { runAutoOffers } from "@/lib/auto-offers-server";
+import { runAutoOffers, type AutoOfferDeps } from "@/lib/auto-offers-server";
 import { runSmartRelist, smartRelistLive } from "@/lib/smart-relist-server";
 import { autoOffersLive } from "@/lib/auto-offers";
 import { ageDays, isSaleStep, type PlannedDrop } from "@/lib/aging";
-import { ALWAYS_ASK_OVER, smallDropIds, dropBenefitLines, offerBenefitLines, promotedBenefitLines, relistBenefitLines, type ApprovalModes } from "@/lib/approvals";
+import { ALWAYS_ASK_OVER, SEND_OFFERS_URL, offersNeedRecheck, smallDropIds, dropBenefitLines, offerBenefitLines, promotedBenefitLines, relistBenefitLines, type ApprovalModes } from "@/lib/approvals";
 import { approveItems, createProposal, dropTrackRecord, notifyProposal, readApprovalModes, skippedRecently, type ProposalItemInput } from "@/lib/approvals-server";
 import { executeApproved } from "@/lib/approvals-exec";
+import { loadAlertContext, notify } from "@/lib/notify-server";
 import { parseSpeedSettings, type SpeedSettings } from "@/lib/speed-settings";
 import { proposeListDrafts, proposeCoverPhotos, proposeLastChance, returnUnsoldAuctions } from "@/lib/advisor-round4-server";
 
@@ -133,6 +134,7 @@ export async function runMorningAutomations(db: SupabaseClient, userId: string, 
   await step("listDrafts", () => proposeListDrafts(db, userId, connection, now));
   await step("lastChance", () => proposeLastChance(db, userId, connection, now));
   await step("coverPhotos", () => proposeCoverPhotos(db, userId, deadline, now));
+  await step("offersReminder", () => remindWaitingOffers(db, userId, now));
   out.round4 = round4;
   return out;
 }
@@ -147,10 +149,51 @@ export async function runOffersAutomation(db: SupabaseClient, userId: string, co
     if (did.length) await createProposal(db, userId, "watcher_offers", did.map((o) => ({ listingId: o.listingId, draftId: o.draftId, title: o.title, action: { price: o.price, offerPrice: o.offerPrice, discountPercent: o.discountPercent } })), { headline: `Sent ${did.length} offer${did.length === 1 ? "" : "s"} to watchers by itself.`, lines: [], count: did.length }, now, { status: "auto_done" });
     return { sent: r.sent, failed: r.failed, reason: r.reason };
   }
-  const r = await runAutoOffers({ db, connection }, userId, { send: false });
+  return planOffers(db, userId, connection, now);
+}
+
+/** "Ask first": plans today's offers and puts them on Approvals. Never sends. A plan that couldn't be read leaves the open one alone. */
+async function planOffers(db: SupabaseClient, userId: string, connection: EbayConnectionContext, now: number, opts: { notify?: boolean; ebay?: AutoOfferDeps["ebay"] } = {}): Promise<{ reason?: string; proposal?: string | null; planned?: boolean }> {
+  const r = await runAutoOffers({ db, connection, now, ebay: opts.ebay }, userId, { send: false });
   if (!r.settings?.enabled || !r.plan) return { reason: r.reason ?? "Turned off in Settings." };
   const skipped = await skippedRecently(db, userId, "watcher_offers", now);
   const list = r.plan.send.filter((o) => !skipped.has(o.listingId));
-  const proposal = await createProposal(db, userId, "watcher_offers", list.map((o) => ({ listingId: o.listingId, draftId: o.draftId, title: o.title, action: { price: o.price, offerPrice: o.offerPrice, discountPercent: o.discountPercent, minAllowed: o.minAllowed }, reason: `${o.discountPercent}% off: ${money(o.price)} → ${money(o.offerPrice)}${o.limitedBy ? ` (stopped at your ${o.limitedBy})` : ""}.` })), { headline: `Send ${list.length} offer${list.length === 1 ? "" : "s"} to people watching your items.`, lines: offerBenefitLines(list.map((o) => ({ price: o.price, offerPrice: o.offerPrice }))), count: list.length }, now);
-  return { reason: r.reason, proposal };
+  const proposal = await createProposal(db, userId, "watcher_offers", list.map((o) => ({ listingId: o.listingId, draftId: o.draftId, title: o.title, action: { price: o.price, offerPrice: o.offerPrice, discountPercent: o.discountPercent, minAllowed: o.minAllowed }, reason: `${o.discountPercent}% off: ${money(o.price)} → ${money(o.offerPrice)}${o.limitedBy ? ` (stopped at your ${o.limitedBy})` : ""}.` })), { headline: `Send ${list.length} offer${list.length === 1 ? "" : "s"} to people watching your items.`, lines: offerBenefitLines(list.map((o) => ({ price: o.price, offerPrice: o.offerPrice }))), count: list.length }, now, { notify: opts.notify });
+  return { reason: r.reason, proposal, planned: true };
+}
+
+/**
+ * The seller opened Approvals and the offers were planned a while ago: ask
+ * eBay again who can get one, so the list is what can really go out now
+ * (offers already sent some other way drop off, new watchers come in).
+ * Only plans; nothing is sent. Anything in doubt keeps the open plan.
+ */
+export async function refreshWatcherOffers(db: SupabaseClient, userId: string, connection: EbayConnectionContext, now = Date.now(), ebay?: AutoOfferDeps["ebay"]): Promise<{ refreshed: boolean; reason?: string }> {
+  if (!autoOffersLive()) return { refreshed: false, reason: "off" };
+  if ((await readApprovalModes(db, userId)).watcher_offers !== "ask") return { refreshed: false, reason: "not asking first" };
+  if ((await readSpeed(db, userId)).automationsPaused) return { refreshed: false, reason: "paused" };
+  const { data: open } = await db.from("automation_proposals").select("id, created_at").eq("user_id", userId).eq("kind", "watcher_offers").eq("status", "open").order("created_at", { ascending: false }).limit(1);
+  const cur = (open ?? [])[0] as { id: string; created_at: string } | undefined;
+  if (!cur || !offersNeedRecheck(String(cur.created_at), now)) return { refreshed: false, reason: "fresh" };
+  const { data: running } = await db.from("automation_proposal_items").select("id").eq("proposal_id", cur.id).eq("user_id", userId).eq("exec_status", "executing").limit(1);
+  if (running?.length) return { refreshed: false, reason: "sending" };
+  // Two screens open at once: only one of them checks (per 5 minutes).
+  const { data: mine, error } = await db.rpc("claim_automation_part", { p_user: userId, p_part: "offersRecheck", p_date: String(Math.floor(now / 300_000)) });
+  if (error || mine !== true) return { refreshed: false, reason: "busy" };
+  const r = await planOffers(db, userId, connection, now, { notify: false, ebay });
+  return { refreshed: r.planned === true, reason: r.reason };
+}
+
+/** Offers not answered in the evening get one line in the morning roundup. */
+async function remindWaitingOffers(db: SupabaseClient, userId: string, now: number): Promise<number> {
+  // Roundup sellers: last evening's alert is still in the queue for this morning.
+  if ((await loadAlertContext(db, userId)).prefs.types.watcherOffers !== "now") return 0;
+  const { data: open } = await db.from("automation_proposals").select("id, expires_at").eq("user_id", userId).eq("kind", "watcher_offers").eq("status", "open").limit(1);
+  const p = (open ?? [])[0] as { id: string; expires_at: string | null } | undefined;
+  if (!p || (p.expires_at && Date.parse(p.expires_at) <= now)) return 0;
+  const { data: items } = await db.from("automation_proposal_items").select("id").eq("proposal_id", p.id).eq("user_id", userId).eq("decision", "pending").limit(500);
+  const n = items?.length ?? 0;
+  if (!n) return 0;
+  await notify(db, userId, "approvals", { title: `${n} offer${n === 1 ? "" : "s"} still waiting to be sent`, body: "From last evening. Tap to check and send.", url: SEND_OFFERS_URL }, { dedup: `offersWaiting:${p.id}`, now });
+  return n;
 }

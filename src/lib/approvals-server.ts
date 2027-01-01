@@ -11,7 +11,7 @@ import { notify, loadAlertContext } from "@/lib/notify-server";
 import { approvalExpiryHours } from "@/lib/notifications";
 import { localClock } from "@/lib/automation-schedule";
 import { applyEdits, type ApproveEdits } from "@/lib/approval-edits";
-import { APPROVAL_LABELS, carryFirstAsked, expiresAt, parseApprovalModes, recentlySkipped, type ApprovalModes, type ProposalKind, type DropTrackRecord } from "@/lib/approvals";
+import { APPROVAL_LABELS, SEND_OFFERS_URL, carryFirstAsked, expiresAt, parseApprovalModes, recentlySkipped, type ApprovalModes, type ProposalKind, type DropTrackRecord } from "@/lib/approvals";
 
 export interface ProposalItemInput {
   listingId: string | null;
@@ -106,6 +106,12 @@ export async function createProposal(db: SupabaseClient, userId: string, kind: P
 export async function notifyProposal(db: SupabaseClient, userId: string, kind: ProposalKind, headline: string, count: number): Promise<void> {
   const label = APPROVAL_LABELS[kind].title;
   await logAppEvent(db, userId, { source: "cron", level: "info", code: "automation.proposal", message: `${label}: ${headline} Waiting for your OK in Approvals.`, detail: { kind, count } }).catch(() => false);
+  // Offers to watchers have their own alert: it comes the same evening and
+  // opens straight on the offers, instead of being one of "4 OKs waiting" the next morning.
+  if (kind === "watcher_offers") {
+    await notify(db, userId, "watcherOffers", { title: `${count} offer${count === 1 ? "" : "s"} ready to send`, body: count === 1 ? "Someone is watching this item and hasn't bought it yet. Tap to check and send." : "People are watching these items and haven't bought yet. Tap to check and send.", url: SEND_OFFERS_URL }).catch(() => null);
+    return;
+  }
   await notify(db, userId, "approvals", { title: `${label}: your OK needed`, body: headline, url: "/approvals" }).catch(() => null);
 }
 

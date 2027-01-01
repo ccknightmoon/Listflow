@@ -6,7 +6,7 @@ import OnboardingChecklist from "@/components/OnboardingChecklist";
 import { SyncIndicator } from "@/components/SyncStatus";
 import PhotoPickerInput from "@/components/PhotoPickerInput";
 import ContinueBatchCard from "@/components/ContinueBatchCard";
-import { useApprovalsWaiting } from "@/lib/use-approvals-waiting";
+import { useApprovalsWaiting, useOffersWaiting } from "@/lib/use-approvals-waiting";
 import { useHomeNotices } from "@/lib/use-home-notices";
 import { useScheduledLine } from "@/lib/use-scheduled-line";
 import AlertsPrompt from "@/components/AlertsPrompt";
@@ -123,6 +123,7 @@ export default function DashboardPage() {
   const [statsLoaded, setStatsLoaded] = useState(() => getPageCache<Stats>(STATS_CACHE_KEY) !== undefined);
   const [shipCount, setShipCount] = useState<number | null>(() => getPageCache<number>(SHIP_COUNT_CACHE_KEY) ?? null);
   const approvals = useApprovalsWaiting();
+  const watcherOffers = useOffersWaiting();
   const { notices, dismiss } = useHomeNotices();
   const scheduled = useScheduledLine();
   const [displayName, setDisplayName] = useState<string | null>(() => getPageCache<string>(DISPLAY_NAME_CACHE_KEY) ?? null);
@@ -375,7 +376,8 @@ export default function DashboardPage() {
             toShip: shipCount,
             offers: pendingOffersCount,
             questions: buyerQuestionsCount,
-            approvals,
+            watcherOffers,
+            approvals: approvals == null ? null : approvals - (watcherOffers ?? 0),
             reviews: reviewsCount,
             failedListings,
             draftsNeedPhoto: draftGaps?.photo ?? null,

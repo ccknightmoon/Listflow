@@ -194,3 +194,25 @@ export function smallDropIds(items: Array<{ id: string; from: number; to: number
   if (!(maxDollars > 0)) return [];
   return items.filter((i) => Number.isFinite(i.from) && Number.isFinite(i.to) && i.to > 0 && i.from < ALWAYS_ASK_OVER && i.from - i.to > 0 && i.from - i.to <= maxDollars + 1e-9).map((i) => i.id);
 }
+
+// ---- Offers to watchers, quicker to approve (Jan 1, 2027, Sel) ----
+
+/** Where the "offers ready" alert and the Home row land. */
+export const SEND_OFFERS_URL = "/approvals?show=offers";
+
+/**
+ * Offers to watchers come first on Approvals: who eBay lets you offer to
+ * changes within days, while the other requests keep. They used to sit at the
+ * very bottom (newest first, and they're planned the evening before), so price
+ * drops were approved on 8 days while the offers under them were never seen.
+ */
+export function offersFirst<T extends { kind: ProposalKind }>(open: T[]): T[] {
+  return [...open.filter((p) => p.kind === "watcher_offers"), ...open.filter((p) => p.kind !== "watcher_offers")];
+}
+
+/** An offers plan older than this is checked with eBay again before it's shown as ready to send. */
+export const OFFERS_RECHECK_MS = 2 * 3_600_000;
+export function offersNeedRecheck(createdAt: string, now = Date.now()): boolean {
+  const t = Date.parse(createdAt);
+  return Number.isFinite(t) && now - t > OFFERS_RECHECK_MS;
+}

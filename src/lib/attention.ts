@@ -1,5 +1,7 @@
 // The dashboard's "Needs attention" inbox: one list, most urgent first,
 // only things that actually need Sel right now.
+import { SEND_OFFERS_URL } from "@/lib/approvals";
+
 export interface AttentionCounts {
   toShip: number | null;
   offers: number | null;
@@ -8,6 +10,8 @@ export interface AttentionCounts {
   reviews?: number;
   /** Changes an automation wants an OK for (expire when unanswered). */
   approvals?: number | null;
+  /** Offers to watchers ready to send (their own row: one tap, and they don't keep). */
+  watcherOffers?: number | null;
   failedListings: number | null;
   draftsNeedPhoto: number | null;
   draftsNeedPrice: number | null;
@@ -28,6 +32,7 @@ const DEFS: Array<Omit<AttentionItem, "count"> & { one: string }> = [
   { key: "toShip", label: "Orders to ship", one: "Order to ship", detail: "Buyers are waiting — pack and ship", href: "/ship", tone: "danger" },
   { key: "offers", label: "Offers waiting", one: "Offer waiting", detail: "Accept, counter or decline", href: "/offers", tone: "accent" },
   { key: "questions", label: "Buyer messages", one: "Buyer message", detail: "Quick replies help close sales", href: "/messages", tone: "accent" },
+  { key: "watcherOffers", label: "Offers ready to send to watchers", one: "Offer ready to send to a watcher", detail: "Check them and send in one tap", href: SEND_OFFERS_URL, tone: "accent" },
   { key: "approvals", label: "Changes waiting for your OK", one: "Change waiting for your OK", detail: "Approve or skip before they expire", href: "/approvals", tone: "accent" },
   { key: "reviews", label: "Reviews to answer", one: "Review to answer", detail: "A reply is suggested, ready to edit", href: "/feedback", tone: "accent" },
   { key: "failedListings", label: "Listings that failed", one: "Listing that failed", detail: "Tap to see them: fix in the draft, then Retry", href: "#publish-tray", tone: "danger" },

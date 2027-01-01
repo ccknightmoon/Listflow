@@ -9,16 +9,17 @@
 // the chosen style, so better defaults later reach sellers who never
 // touched them. Pure: server side is notify-server.ts.
 
-export type AlertType = "sale" | "ship" | "approvals" | "offers" | "questions" | "reviews" | "returns" | "pace" | "weekly" | "didIt" | "vacation" | "storage" | "reviewReady";
+export type AlertType = "sale" | "ship" | "approvals" | "watcherOffers" | "offers" | "questions" | "reviews" | "returns" | "pace" | "weekly" | "didIt" | "vacation" | "storage" | "reviewReady";
 export type Delivery = "now" | "roundup" | "off";
 export type Preset = "recommended" | "needs_me" | "once_a_day" | "custom";
 
-export const ALERT_TYPES: AlertType[] = ["reviewReady", "sale", "ship", "approvals", "offers", "questions", "reviews", "returns", "pace", "weekly", "didIt", "vacation", "storage"];
+export const ALERT_TYPES: AlertType[] = ["reviewReady", "sale", "ship", "approvals", "watcherOffers", "offers", "questions", "reviews", "returns", "pace", "weekly", "didIt", "vacation", "storage"];
 
 export const ALERT_LABELS: Record<AlertType, { title: string; help: string }> = {
   sale: { title: "Sale made", help: "Something sold." },
   ship: { title: "Items to ship", help: "Orders that must ship today. Only when something is due." },
   approvals: { title: "Waiting for your OK", help: "Automations that need your tap before they change anything." },
+  watcherOffers: { title: "Offers ready to send", help: "People are watching your items and an offer is ready for your OK. Comes in the evening, when most people shop." },
   offers: { title: "Best Offer received", help: "A buyer made an offer. Offers expire, so these can come right away." },
   questions: { title: "Buyer question", help: "A buyer asked you something." },
   reviews: { title: "Buyer review to answer", help: "A review that asks something, mentions a problem, or is neutral or negative. Plain praise never alerts." },
@@ -32,13 +33,13 @@ export const ALERT_LABELS: Record<AlertType, { title: string; help: string }> = 
 };
 
 export const PRESETS: Record<Exclude<Preset, "custom">, Record<AlertType, Delivery>> = {
-  recommended: { sale: "roundup", ship: "roundup", approvals: "roundup", offers: "now", questions: "now", reviews: "now", returns: "now", pace: "roundup", weekly: "now", didIt: "off", vacation: "roundup", storage: "now", reviewReady: "now" },
-  needs_me: { sale: "off", ship: "roundup", approvals: "roundup", offers: "now", questions: "now", reviews: "now", returns: "now", pace: "off", weekly: "off", didIt: "off", vacation: "roundup", storage: "now", reviewReady: "now" },
-  once_a_day: { sale: "roundup", ship: "roundup", approvals: "roundup", offers: "roundup", questions: "roundup", reviews: "roundup", returns: "roundup", pace: "roundup", weekly: "roundup", didIt: "roundup", vacation: "roundup", storage: "roundup", reviewReady: "roundup" },
+  recommended: { sale: "roundup", ship: "roundup", approvals: "roundup", watcherOffers: "now", offers: "now", questions: "now", reviews: "now", returns: "now", pace: "roundup", weekly: "now", didIt: "off", vacation: "roundup", storage: "now", reviewReady: "now" },
+  needs_me: { sale: "off", ship: "roundup", approvals: "roundup", watcherOffers: "now", offers: "now", questions: "now", reviews: "now", returns: "now", pace: "off", weekly: "off", didIt: "off", vacation: "roundup", storage: "now", reviewReady: "now" },
+  once_a_day: { sale: "roundup", ship: "roundup", approvals: "roundup", watcherOffers: "roundup", offers: "roundup", questions: "roundup", reviews: "roundup", returns: "roundup", pace: "roundup", weekly: "roundup", didIt: "roundup", vacation: "roundup", storage: "roundup", reviewReady: "roundup" },
 };
 
 export const PRESET_LABELS: Record<Preset, { title: string; help: string }> = {
-  recommended: { title: "Recommended", help: "Offers, questions, returns and reviews to answer right away. The rest in your roundup." },
+  recommended: { title: "Recommended", help: "Offers, questions, returns, reviews to answer and offers ready to send right away. The rest in your roundup." },
   needs_me: { title: "Only what needs me", help: "Just things you must act on." },
   once_a_day: { title: "Once a day", help: "Everything in your roundup (urgent offers still come early)." },
   custom: { title: "Custom", help: "Your own mix." },
@@ -86,6 +87,8 @@ export function resolveNotifications(raw: unknown): NotificationPrefs {
   const types = { ...base };
   const t = o.types && typeof o.types === "object" ? (o.types as Record<string, unknown>) : {};
   for (const k of ALERT_TYPES) if (isDelivery(t[k])) types[k] = t[k] as Delivery;
+  // A seller who turned "Waiting for your OK" off before this alert had its own row doesn't want it either.
+  if (t.approvals === "off" && !isDelivery(t.watcherOffers)) types.watcherOffers = "off";
   const q = o.quiet && typeof o.quiet === "object" ? (o.quiet as Record<string, unknown>) : null;
   const quiet = q && typeof q.on === "boolean" && isHour(q.from) && isHour(q.to) && q.from !== q.to
     ? { on: q.on, from: q.from, to: q.to }
@@ -193,6 +196,7 @@ const PLURAL: Record<AlertType, [string, string]> = {
   sale: ["sale", "sales"],
   ship: ["to ship", "to ship"],
   approvals: ["OK waiting", "OKs waiting"],
+  watcherOffers: ["batch of offers to send", "batches of offers to send"],
   offers: ["offer", "offers"],
   questions: ["question", "questions"],
   reviews: ["review to answer", "reviews to answer"],

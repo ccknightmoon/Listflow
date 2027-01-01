@@ -13,7 +13,7 @@ function Chip({ on, label, onClick, testId }: { on: boolean; label: string; onCl
   return (
     <button type="button" data-testid={testId} aria-pressed={on} onClick={onClick}
       className="min-h-[44px] px-3 rounded-full text-sm border"
-      style={on ? { background: "var(--brand-600)", color: "#fff", borderColor: "var(--brand-600)" } : { background: "var(--glass)", borderColor: "var(--glass-line)" }}>
+      style={on ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)" } : { background: "var(--glass)", borderColor: "var(--glass-line)" }}>
       {label}
     </button>
   );
