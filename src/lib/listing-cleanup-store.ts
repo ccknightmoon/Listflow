@@ -1,4 +1,4 @@
-// The listing_fixes table (migration 082) and what the Clean up screen shows
+// The listing_fixes table (migration 083) and what the Clean up screen shows
 // of it. Server only; callers pass the signed-in seller's id.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { selectAllRows } from "@/lib/db-pages";
@@ -38,7 +38,7 @@ export const UNDO_DAYS = 7;
 const MISSING = /listing_fixes.*(does not exist|schema cache)|could not find the table/i;
 export const tableMissing = (e: { message?: string; code?: string } | null | undefined) => !!e && (e.code === "42P01" || e.code === "PGRST205" || MISSING.test(e.message ?? ""));
 
-/** Suggestions ready for an OK (Home's to-do row). 0 before migration 082. */
+/** Suggestions ready for an OK (Home's to-do row). 0 before migration 083. */
 export async function cleanupReadyCount(db: SupabaseClient, userId: string): Promise<number | null> {
   const { count, error } = await db.from("listing_fixes").select("draft_id, drafts!inner(id)", { count: "exact", head: true }).eq("user_id", userId).eq("status", "ready")
     // Sold or ended since: the screen doesn't show them either.
