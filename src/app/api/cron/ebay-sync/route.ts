@@ -11,6 +11,7 @@ import { maybeAutoFeedback } from "@/lib/feedback-server";
 import { runPhotoCleanupForUser } from "@/lib/photo-cleanup-server";
 import { maybeWarnUsage } from "@/lib/storage-usage-server";
 import { triggerWorker } from "@/lib/jobs/trigger";
+import { cleanupDue, startCleanup } from "@/lib/listing-cleanup-server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -50,6 +51,8 @@ export async function GET(req: NextRequest) {
   const waitingJobs = (due.count ?? 0) + (stalled.count ?? 0);
   const workerOrigin = process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin;
   const kicked = waitingJobs > 0 ? await triggerWorker(workerOrigin).catch(() => false) : false;
+  // Same for "Clean up listings", which has its own small worker.
+  if (await cleanupDue(db).catch(() => false)) await startCleanup(workerOrigin);
   const { data: rows, error } = await db.from("ebay_connections").select("user_id");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const users = (rows ?? []).map((r) => r.user_id as string);

@@ -23,3 +23,11 @@ describe("stale deep link", () => {
     expect(attentionItems({ ...zero, stale: 898 })[0].href).toBe("/inventory?status=live&filter=stale&age=30&maxAge=37");
   });
 });
+
+describe("clean up listings", () => {
+  it("shows once suggestions are ready, and opens the screen", () => {
+    const base = { toShip: 0, offers: 0, questions: 0, failedListings: 0, draftsNeedPhoto: 0, draftsNeedPrice: 0, stale: 0 };
+    expect(attentionItems({ ...base, cleanup: 3 })[0]).toMatchObject({ label: "Listing fixes to OK", href: "/cleanup" });
+    expect(attentionItems({ ...base, cleanup: 0 })).toEqual([]);
+  });
+});
