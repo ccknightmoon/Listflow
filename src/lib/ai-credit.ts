@@ -5,6 +5,12 @@
 export const OUT_OF_CREDIT_MESSAGE =
   "The AI account (OpenAI) is out of credit. Add credit in OpenAI billing, then tap Retry. Your photos are saved.";
 
+/** Where credit is added (the app's own OpenAI account). */
+export const OPENAI_BILLING_URL = "https://platform.openai.com/settings/organization/billing/overview";
+
+/** The open batch page tries one waiting item this often (free while there's no credit). */
+export const CREDIT_PROBE_MS = 60_000;
+
 /** A server job that is waiting for credit (tries again by itself). */
 export const OUT_OF_CREDIT_WAITING =
   "Waiting for AI credit: OpenAI is out of credit. Add credit in OpenAI billing and this finishes by itself (checked every 15 minutes).";

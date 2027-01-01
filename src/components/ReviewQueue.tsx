@@ -33,6 +33,7 @@ import { ERAS, eraOfTitle, eraWords } from "@/lib/era";
 import type { EraPrice } from "@/lib/era-price";
 import { ALL_CONDITIONS } from "@/lib/bulk-edit";
 import TitleCounter from "@/components/TitleCounter";
+import { CreditNote } from "@/components/CreditNote";
 import { nextSourceOnError, sourceChain, warmImages } from "@/lib/img-fallback";
 import type { EbayCheck } from "@/lib/ebay-check-client";
 
@@ -78,6 +79,8 @@ interface Props {
   pending?: number;
   /** Items the AI couldn't read (fixed from the list). */
   unread?: number;
+  /** How many of those only wait for AI credit (they finish by themselves). */
+  creditWaiting?: number;
   /** The way out leads to the list of all items ("See all"), not just out. */
   hasList?: boolean;
   onClose: () => void;
@@ -86,7 +89,7 @@ interface Props {
 /** A SKU save: null = saved; text = error; canTake = it's on an unlisted draft and can be moved here. */
 export type SkuSaveResult = string | null | { error: string; canTake: boolean };
 
-export default function ReviewQueue({ open, items: rawItems, decisions: savedDecisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, onSaveTitle, onSaveFacts, onAnswer, paused, checkWithEbay, eraPrice, onSaveSku, onListOne, onFixField, onProblemAction, startAt, editHref, listing, pending = 0, unread = 0, hasList, onClose }: Props) {
+export default function ReviewQueue({ open, items: rawItems, decisions: savedDecisions, onDecide, onSavePrice, onListAll, onEdit, onSetCover, onSaveTitle, onSaveFacts, onAnswer, paused, checkWithEbay, eraPrice, onSaveSku, onListOne, onFixField, onProblemAction, startAt, editHref, listing, pending = 0, unread = 0, creditWaiting = 0, hasList, onClose }: Props) {
   // An approved item that didn't list isn't done: it comes back up first.
   const decisions = useMemo(() => decisionsWithProblems(savedDecisions, rawItems), [savedDecisions, rawItems]);
   const hrefFor = (id: string) => (editHref ? editHref(id) : `/drafts/${id}`);
@@ -592,9 +595,10 @@ export default function ReviewQueue({ open, items: rawItems, decisions: savedDec
                 <Loader2 className="w-4 h-4 animate-spin" /> {pending} more still being read. They show up here.
               </p>
             )}
-            {unread > 0 && (
+            {creditWaiting > 0 && <div className="text-sm mt-2"><CreditNote waiting={creditWaiting} /></div>}
+            {unread > creditWaiting && (
               <button type="button" className="text-sm underline mt-2 min-h-[44px]" style={{ color: "var(--danger)" }} onClick={onClose}>
-                {unread} couldn&apos;t be read. {hasList ? "See all" : "Close"} to try {unread === 1 ? "it" : "them"} again.
+                {unread - creditWaiting} couldn&apos;t be read. {hasList ? "See all" : "Close"} to try {unread - creditWaiting === 1 ? "it" : "them"} again.
               </button>
             )}
             {undecidedLeft > 0 && (
