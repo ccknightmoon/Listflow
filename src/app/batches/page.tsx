@@ -162,6 +162,10 @@ function BatchesInner() {
     const h = eraHintOf(j.result?.card?.analysis as { eraGuess?: unknown; eraGuessWhy?: unknown } | undefined);
     return j.draft_id && h ? [[j.draft_id, h]] : [];
   })), [jobs]);
+  const soldSearches = useMemo(() => new Map(jobs.flatMap((j): Array<[string, string]> => {
+    const s = (j.result?.card?.analysis as { rare?: { search?: unknown } } | undefined)?.rare?.search;
+    return j.draft_id && typeof s === "string" ? [[j.draft_id, s]] : [];
+  })), [jobs]);
   // Listings that failed: the review says why and lists them again.
   const failedJobs = useMemo(() => failedPublishes(jobs), [jobs]);
   const [skuOks, setSkuOks] = useState<Record<string, string>>({});
@@ -173,7 +177,7 @@ function BatchesInner() {
     const problem = failed ? listingProblem({ failed: true, error: failed.error, sku, requireSku: failed.error === NO_SKU_MESSAGE, skuOk: !!sku && skuOks[it.draftId] === sku, fields: [], blockers: [] }) : null;
     // The server's reasons don't change while the page is open: answered ones are left out.
     const done = answered[it.draftId] ?? [];
-    const asked = quickQuestions({ reasons: x.reasons, price: x.price, size: x.size, sizeOptions: x.sizeOptions, can: ["price", "size"] });
+    const asked = quickQuestions({ reasons: x.reasons, price: x.price, size: x.size, sizeOptions: x.sizeOptions, soldSearch: soldSearches.get(it.draftId), can: ["price", "size"] });
     const quick = { ...asked, questions: asked.questions.filter((q) => !done.includes(q.key)) };
     return { ...x, quick, problem, ...(titles[it.draftId] ? { title: titles[it.draftId] } : {}) };
   });

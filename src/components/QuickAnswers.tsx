@@ -4,7 +4,7 @@
 // on the review card and on the short rows of Review & list. An answer that
 // went through takes its question away; one that didn't says why.
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
 import type { QuickKey, QuickQuestion } from "@/lib/quick-questions";
 
 export default function QuickAnswers({ questions, onAnswer, disabled }: {
@@ -36,6 +36,11 @@ export default function QuickAnswers({ questions, onAnswer, disabled }: {
               </button>
             ))}
           </div>
+          {q.link && (
+            <a href={q.link.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 min-h-[44px] text-sm font-semibold underline" style={{ color: "var(--warning-text)" }}>
+              {q.link.label} <ExternalLink className="w-4 h-4" />
+            </a>
+          )}
           {err?.key === q.key && <p className="text-xs mt-1" role="alert" style={{ color: "var(--danger)" }}>{err.text}</p>}
         </div>
       ))}
