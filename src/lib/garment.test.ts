@@ -108,3 +108,10 @@ describe("self-check", () => {
     expect(getListingReadiness({ photoCount: 2, title: "T", price: 10, condition: "Excellent used", shippingMode: "calculated", categoryNeedsReview: true }).ready).toBe(false);
   });
 });
+
+describe("categories written the eBay app's way (\":\" between levels)", () => {
+  it("are read level by level, not as one that mentions shoes", () => {
+    expect(categoryFits("top", "Clothing, Shoes & Accessories:Men:Men's Clothing:Shirts:T-Shirts").ok).toBe(true);
+    expect(categoryFits("top", "Clothing, Shoes & Accessories:Men:Men's Shoes:Athletic Shoes").ok).toBe(false);
+  });
+});
