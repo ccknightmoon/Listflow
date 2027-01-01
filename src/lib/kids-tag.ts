@@ -76,6 +76,27 @@ export const isKidsDepartment = (d: string | null | undefined) => /^(boys?|girls
 /** An eBay category path for children ("... > Kids > Boys > ...", "Baby & Toddler Clothing"). */
 export const isKidsPath = (path: string) => /(^|>)[^>]*\b(kids?|boys?'?|girls?'?|baby|toddlers?|children'?s?|infants?)\b/i.test(path);
 
+const ADULT_PATH = /(^|[>:])[^>:]*\b(men|women)(['’]?s)?\b/i;
+
+/**
+ * An item read before the check above existed (or moved by hand): its tag
+ * says a child's size but it sits in an adult category. Worked out from what
+ * was saved with the item, so a batch opened later is caught too (Jan 1,
+ * 2027, Sel: "Why won't it be flagged though?"). "Youth M", or null.
+ * `kidsOk` = the seller said it's sold as an adult size on purpose.
+ */
+export function kidsMismatch(r: { kidsOk?: boolean; categoryPath?: string | null; size?: string; tag?: unknown; tagText?: string } | null | undefined): string | null {
+  if (!r || r.kidsOk) return null;
+  const path = r.categoryPath ?? "";
+  if (!ADULT_PATH.test(path) || isKidsPath(path)) return null;
+  const k = kidsTag(r as Vision);
+  if (!k) return null;
+  return tidy(`${k.word} ${plainKidsSize(str(r.size))}`);
+}
+
+/** The reason on the card; quick-questions.ts turns it into buttons. */
+export const kidsReason = (size: string) => `The tag says ${size}, but it's set up as an adult size`;
+
 const TITLE_MAX = 80;
 const GARMENT = "(?:graphic|long sleeve|t-?shirt|tee|shirt|polo|button-up|hoodie|sweatshirt|jersey|jacket|pants|jeans|shorts)";
 const SIZE_IN_TITLE = new RegExp(`(^|\\s)((?:size\\s+)?${SIZE})(?=\\s|$)`, "gi");
@@ -85,7 +106,9 @@ export function kidsTitle(title: string, k: KidsTag): string {
   let t = tidy(title.replace(/\b(men's|mens|women's|womens|adult|unisex)\b/gi, " "));
   if (new RegExp(`\\b${k.word}\\s+(size\\s+)?(${SIZE}|${GARMENT})(\\s|$)`, "i").test(t)) return t;
   // The last size in the title is the item's ("Big L 90s Tee Large").
-  const at = [...t.matchAll(SIZE_IN_TITLE)].pop();
+  // A bare number is one only when nothing else is ("... Size L Black Earnhardt 3").
+  const sizes = [...t.matchAll(SIZE_IN_TITLE)];
+  const at = sizes.filter((m) => /^size\s/i.test(m[2])).pop() ?? sizes.filter((m) => !/^\d/.test(m[2]) || /xl$/i.test(m[2])).pop() ?? sizes.pop();
   if (at?.index === undefined) t = `${t} ${k.word}`;
   else t = `${t.slice(0, at.index)}${at[1] || ""}${k.word} ${at[2].replace(/^size\s+/i, "")}${t.slice(at.index + at[0].length)}`;
   t = tidy(t);

@@ -19,6 +19,7 @@ import ReviewQueue from "@/components/ReviewQueue";
 import { ebayCheckDraft } from "@/lib/ebay-check-client";
 import type { Decisions, ProofPhoto, ReviewItem } from "@/lib/review-queue";
 import { quickQuestions, type QuickKey, type QuickResult } from "@/lib/quick-questions";
+import { kidsMismatch, kidsReason, kidsTag, kidsTitle, plainKidsSize } from "@/lib/kids-tag";
 import QuickAnswers from "@/components/QuickAnswers";
 import { shouldOpenReview } from "@/lib/review-queue";
 import { eraHintOf } from "@/lib/era";
@@ -5297,17 +5298,40 @@ export default function BatchUploadPage() {
       skuSuggest: skuSuggestFor(i), skuRead: read && !results.some((_, j) => skuForItem(j) === read || (j !== i && skuSuggestFor(j) === read)) ? read : null,
     });
   }
+  /** The tag says "Youth M": category, Department, size and title move together. */
+  async function makeKidsAt(i: number): Promise<string | null> {
+    const r = results[i];
+    const kids = kidsTag(r as unknown as Record<string, unknown>);
+    if (!r || !kids) return "This item isn't in the batch any more.";
+    const size = plainKidsSize(r.itemSpecifics?.Size?.[0] || r.size || "");
+    const d = await apiFetch<Pick<AiResult, "categoryId" | "categoryPath" | "itemSpecifics" | "missingRequired" | "aspectDefs" | "issues"> & { error?: string }>("/api/ebay/specifics-refill", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kids: kids.department, title: r.suggestedTitle, itemType: r.itemType, brand: r.brand, aspects: { ...r.itemSpecifics, ...(size ? { Size: [size] } : {}) } }),
+      timeoutMs: 30_000,
+    });
+    if (d.error || !d.categoryId) return d.error || "Couldn't change it. Try again.";
+    const aspects = d.itemSpecifics ?? {};
+    setListFieldErrors((prev) => ({ ...prev, [i]: [] }));
+    setResults((prev) => prev.map((x, j) => (j === i ? {
+      ...x, categoryId: d.categoryId, categoryPath: d.categoryPath, categoryNeedsReview: false, department: kids.department, size: aspects.Size?.[0] || size,
+      itemSpecifics: aspects, aspectDefs: d.aspectDefs, missingRequired: d.missingRequired, invalidSpecifics: invalidAfter(aspects, d.aspectDefs ?? []),
+      issues: [...new Set([...(x.issues ?? []), ...(d.issues ?? [])])], suggestedTitle: kidsTitle(x.suggestedTitle, kids),
+    } : x)));
+    markEdited(i);
+    return null;
+  }
   async function answerQuick(i: number, key: QuickKey, value: string): Promise<string | null> {
     if (!results[i]) return "This item isn't in the batch any more.";
     if (key === "size") return saveFactsAt(i, { size: value });
     if (key === "sku") return saveSkuAt(i, value);
+    if (key === "kids" && value === "kids") return makeKidsAt(i);
     if (key === "duplicate") { setDupDismissed((p) => ({ ...p, [i]: true })); return null; }
     if (key === "price") {
       // The seller's own price from here on, even when it's the one already shown.
       setResults((prev) => prev.map((x, j) => (j === i && x.serverPrice !== undefined ? { ...x, serverPrice: undefined } : x)));
       setCustomPrices((prev) => ({ ...prev, [i]: value }));
     } else {
-      setResults((prev) => prev.map((x, j) => (j === i ? { ...x, ...(key === "genuine" ? { authenticityChecked: true } : { mixedOk: true }) } : x)));
+      setResults((prev) => prev.map((x, j) => (j === i ? { ...x, ...(key === "genuine" ? { authenticityChecked: true } : key === "kids" ? { kidsOk: true } : { mixedOk: true }) } : x)));
     }
     markEdited(i);
     return null;
@@ -5478,8 +5502,11 @@ export default function BatchUploadPage() {
     const ap = (r.pricing ?? {}) as AutopilotPrice;
     const confidence = withPriceCheck(currentConfidence(r, group.length), pc);
     const duplicate = (dupMatches[i]?.length ?? 0) > 0 && !dupDismissed[i];
+    const kidsSize = kidsMismatch(r);
+    const kidsOff = kidsSize ? kidsReason(kidsSize) : null;
     return {
       check: readyCheck({
+        kidsOff,
         confidence, blockers: readiness.blockers, priceOk: pc.ok, sellerPriced: sellerPriced(i), duplicate, weightOff: weightOffFor(i),
         hasSku: !!skuForItem(i), requireSku: skuCardsOn && skuRequired(speed.skuCardMode, Object.keys(skuCardInfo).length > 0),
         priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount, houseCount: ap.houseCount, comparableActiveCount: ap.comparableActiveCount, priceWarning: ap.priceWarning,
@@ -5487,7 +5514,7 @@ export default function BatchUploadPage() {
       readiness,
       confidence,
       gate: autoListGate({
-        confidence, blockers: readiness.blockers, priceOk: pc.ok, priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount, houseCount: ap.houseCount,
+        confidence, blockers: kidsOff ? [kidsOff, ...readiness.blockers] : readiness.blockers, priceOk: pc.ok, priceSource: r.pricing ? ap.priceSource : undefined, ownCount: ap.ownCount, houseCount: ap.houseCount,
         comparableActiveCount: ap.comparableActiveCount, priceWarning: ap.priceWarning, duplicate,
         ebayCheck: checkStatus[i]?.state, hasSku: !!customSkus[i], requireSku: skuCardsOn,
         listedOrListing: listStatus[i] === "listed" || listStatus[i] === "listing" || listStatus[i] === "saving", undone: autoUndone.current.has(i),

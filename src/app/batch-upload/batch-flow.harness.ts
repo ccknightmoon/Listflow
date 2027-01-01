@@ -108,6 +108,12 @@ export function makeServer(opts: FakeServerOptions = {}) {
     if (p === "/api/settings") return json(200, { settings: { default_shipping_mode: "calculated" } });
     if (p === "/api/ai-usage") return json(200, { used: 1, limit: 3000 });
     if (p === "/api/ebay/connection-status") return json(200, { connected: true, ebayUsername: "seller" });
+    if (p === "/api/ebay/specifics-refill") {
+      const b = body as { kids?: string; aspects: Record<string, string[]> };
+      if (!b.kids) return json(400, { error: "categoryId required" });
+      const list = (name: string, values: string[]) => ({ name, mode: "SELECTION_ONLY", multi: false, required: true, recommended: true, values });
+      return json(200, { categoryId: "175521", categoryPath: "Clothing, Shoes & Accessories > Kids > Boys > Boys' Clothing (Sizes 4 & Up) > Tops, Shirts & T-Shirts", categoryNeedsReview: false, itemSpecifics: { ...b.aspects, Department: [b.kids] }, missingRequired: [], issues: [], aspectDefs: [list("Size", ["S", "M", "L"]), list("Department", ["Boys", "Unisex Kids"])] });
+    }
     if (p === "/api/ebay/store-categories") return json(200, { categories: [] });
     if (p === "/api/timings" || p === "/api/client-errors" || p === "/api/app-events") return json(200, { ok: true });
     if (p === "/api/detect-item-dividers") {

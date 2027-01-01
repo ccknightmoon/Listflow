@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isKidsPath, kidsTag, kidsTitle, plainKidsSize, withKidsTag } from "./kids-tag";
+import { isKidsPath, kidsMismatch, kidsReason, kidsTag, kidsTitle, plainKidsSize, withKidsTag } from "./kids-tag";
+import { quickQuestions } from "./quick-questions";
 import { pickFitting } from "./category-choice";
 import { categoryQueries } from "./garment";
 
@@ -30,6 +31,7 @@ describe("a child's size on the tag (Dec 31: Youth M listed as men's M)", () => 
   });
   it("says it in the title, by the size, within 80", () => {
     expect(kidsTitle("Vintage 90s Nike T-Shirt Men's Large Red", youth)).toBe("Vintage 90s Nike T-Shirt Youth Large Red");
+    expect(kidsTitle("Dale Earnhardt Nascar T-Shirt Size L Black 3", youth)).toBe("Dale Earnhardt Nascar T-Shirt Youth L Black 3");
     expect(kidsTitle("Gildan Camp Tee Size XL", youth)).toBe("Gildan Camp Tee Youth XL");
     expect(kidsTitle("Gildan Camp T-Shirt Youth Medium", youth)).toBe("Gildan Camp T-Shirt Youth Medium");
     expect(kidsTitle("Nike Youth Graphic Tee Size M", youth)).toBe("Nike Youth Graphic Tee Size M");
@@ -47,5 +49,26 @@ describe("a child's size on the tag (Dec 31: Youth M listed as men's M)", () => 
     expect(pickFitting("top", results, "T-Shirt").categoryId).toBe("15687");
     expect(pickFitting("top", [{ query: "q", suggestions: [mens] }], "T-Shirt", true).needsReview).toBe(true);
     expect(categoryQueries({ kind: "top", itemType: "T-Shirt", department: "Boys" })).toContain("boys' T-Shirt");
+  });
+});
+
+describe("items read before the youth check (Jan 1, 2027)", () => {
+  const MENS = "Clothing, Shoes & Accessories > Men > Men's Clothing > Shirts > T-Shirts";
+  // As saved for SKUs 1942 and 1943.
+  const tee = (size: string) => ({ size, categoryPath: MENS, tag: { size, sizeLine: `Youth ${size}` }, tagText: `GILDAN ACTIVEWEAR / ULTRA BLEND / HEAVYWEIGHT / Youth ${size} / 50% COTTON` });
+  it("catches them from what was saved", () => {
+    expect(kidsMismatch(tee("M"))).toBe("Youth M");
+    expect(kidsMismatch(tee("L"))).toBe("Youth L");
+    expect(kidsTitle("SpongeBob SquarePants Patrick Star Squidward Sandy Cheeks T-Shirt Medium White", kidsTag(tee("M"))!)).toBe("SpongeBob SquarePants Patrick Star Squidward Sandy Cheeks T-Shirt Youth Medium");
+    const q = quickQuestions({ reasons: [kidsReason("Youth M")], price: 22.99, size: "M" });
+    expect(q.rest).toEqual([]);
+    expect(q.questions[0].choices.map((c) => c.label)).toEqual(["Make it Youth M", "Keep it adult"]);
+  });
+  it("quiet when it's settled, already a kids' category, or an adult tag", () => {
+    expect(kidsMismatch({ ...tee("M"), kidsOk: true })).toBeNull();
+    expect(kidsMismatch({ ...tee("M"), categoryPath: "Clothing, Shoes & Accessories > Kids > Boys > Boys' Clothing (Sizes 4 & Up) > Tops, Shirts & T-Shirts" })).toBeNull();
+    expect(kidsMismatch({ size: "M", categoryPath: MENS, tag: { size: "M", sizeLine: "ADULT M" } })).toBeNull();
+    expect(kidsMismatch({ ...tee("XL"), categoryPath: "Sports Mem, Cards & Fan Shop > Fan Apparel & Souvenirs > Football-NFL" })).toBeNull();
+    expect(kidsMismatch(null)).toBeNull();
   });
 });

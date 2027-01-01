@@ -7,7 +7,7 @@
 import { moneyText } from "@/lib/offer-floor";
 import { toNinetyNine } from "@/lib/price-autopilot";
 
-export type QuickKey = "price" | "genuine" | "size" | "sku" | "duplicate" | "mixed";
+export type QuickKey = "price" | "genuine" | "size" | "sku" | "duplicate" | "mixed" | "kids";
 
 export interface QuickChoice {
   /** On the button. */
@@ -60,6 +60,7 @@ export function otherPrice(warning: string): { price: number; whose: "usual" | "
   return ebay ? { price: toNinetyNine(ebay), whose: "ebay" } : null;
 }
 
+const KIDS = /^The tag says (.+), but it's set up as an adult size/;
 const isPrice = (r: string) => /^The price is a guess/.test(r) || otherPrice(r) !== null;
 const isSize = (r: string) => /^(Couldn't read the size on the tag|Between \S+ and \S+ by the measurements|No size tag\b|Size wasn't read from a tag)/.test(r);
 
@@ -121,6 +122,13 @@ export function quickQuestions(i: QuickInput): QuickResult {
     text: `Is this ${mine[0].match(/^Confirm this (.+) is genuine/)![1]} genuine? It's often faked, so check the tag first.`,
     choices: [{ label: "I checked it's genuine", value: "yes" }],
   }));
+  ask("kids", (r) => KIDS.test(r), (mine) => {
+    const size = mine[0].match(KIDS)![1];
+    return {
+      text: `The tag says ${size}, a child's size, but it's set up as an adult size.`,
+      choices: [{ label: `Make it ${size}`, value: "kids" }, { label: "Keep it adult", value: "adult" }],
+    };
+  });
   ask("size", isSize, (mine) => ({ text: sizeText(mine), choices: sizeButtons(i, mine) }));
   ask("price", isPrice, (mine) => (i.price ? priceQuestion(i.price, mine) : null));
   ask("sku", (r) => /^No SKU yet/.test(r), () => {
